@@ -1,0 +1,492 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <script type="importmap">
+    {
+        "imports": {
+            "nanostores": "https://esm.sh/nanostores",
+            "lit": "https://esm.sh/lit",
+            "lit/": "https://esm.sh/lit/"
+        }
+    }
+    </script>
+    <script src="./js/theme-loader.js"></script>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Live Editor</title>
+    <script src="https://cdn.jsdelivr.net/npm/interactjs/dist/interact.min.js"></script>
+    <link rel="stylesheet" href="./css/theme.css">
+    <style>
+        body {
+            padding: 20px;
+            box-sizing: border-box;
+        }
+        /* Modal Styles (adapted from admin.html) */
+        .modal { display: none; position: fixed; z-index: 1000; left: 0; top: 0; width: 100%; height: 100%; overflow: auto; background-color: var(--modal-backdrop-color); backdrop-filter: blur(4px); justify-content: center; align-items: center; }
+        .modal-content { background-color: var(--surface-color); padding: 2rem; border-radius: 12px; width: 90%; max-width: 500px; position: relative; text-align: center; }
+        .modal-content .close-button { color: var(--secondary-text); position: absolute; top: 1rem; right: 1.5rem; font-size: 28px; font-weight: bold; cursor: pointer; }
+        .modal-content h3 { margin-top: 0; color: var(--error-color); }
+        .modal-content p { text-align: center; }
+        .modal-content input { width: 100%; padding: 10px; margin: 1rem 0; box-sizing: border-box; background-color: var(--bg-color); color: var(--primary-text); border: 1px solid var(--border-color); border-radius: 4px; }
+        .modal-content button { background-color: var(--error-color); color: var(--accent-text-color); width: 100%; }
+        .modal-content button:disabled { background-color: var(--disabled-bg-color); cursor: not-allowed; }
+        .button-like-link {
+            background-color: var(--accent-color);
+            color: var(--accent-text-color);
+            padding: 10px 15px;
+            border-radius: 4px;
+            cursor: pointer;
+            font-size: 16px;
+            text-decoration: none;
+            transition: background-color 0.3s;
+            display: inline-block; text-align: center;
+        }
+        #message-box {
+            position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%);
+            background-color: var(--surface-color); color: var(--primary-text); padding: 1rem 2rem; border-radius: 8px;
+            z-index: 2000; opacity: 0; transition: opacity 0.5s; pointer-events: none;
+        }
+        #message-box.show { opacity: 1; }
+        h1, h2 {
+            color: var(--accent-color);
+            text-align: center;
+        }
+        p {
+            text-align: center;
+            max-width: 800px;
+        }
+        .container {
+            display: flex;
+            flex-direction: column; /* Always stack vertically */
+            gap: 20px;
+            width: 100%;
+            max-width: 1200px; /* Match the controls width */
+        }
+        .outputs-container {
+            display: flex;
+            gap: 20px;
+            width: 100%;
+            align-items: flex-start;
+        }
+        .editor-panel {
+            width: 100%;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+        }
+        .output-panel {
+            width: 100%;
+            display: flex;
+            flex: 1; /* Allow panels to grow */
+            flex-direction: column;
+        }
+        /* This is now the viewport for panning and zooming */
+        #board-container {
+            position: relative;
+            width: 100%;
+            /* REVISED: Removed max-width to fill the new container */
+            margin: auto;
+            border-radius: 8px;
+            overflow: hidden; /* Crucial for panning effect */
+            border: 2px solid var(--border-color);
+            cursor: grab;
+        }
+        #board-container:active {
+            cursor: grabbing;
+        }
+        /* This new element will be scaled and moved */
+        #board-content {
+            position: relative;
+            width: 100%;
+            transform-origin: top left;
+            transition: transform 0.1s ease-out;
+            background-repeat: no-repeat;
+            background-position: top left;
+            background-size: 100% 100%;
+        }
+        #board-image {
+            display: block;
+            width: 100%;
+            height: auto;
+        }
+        .draggable-tile {
+            position: absolute;
+            /* FIX: Use CSS variables set by TileRenderer.js for the border */
+            border-width: var(--tile-border-width, 2px);
+            border-color: var(--tile-border-color, transparent);
+            background-color: transparent; /* Default background, will be overridden by renderer */
+            color: var(--primary-text);
+            font-size: 12px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            text-align: center;
+            box-sizing: border-box;
+            cursor: move;
+            touch-action: none;
+            user-select: none;
+            z-index: 1; /* To be under the prerequisite lines */
+            padding: 2px;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+            cursor: pointer;
+        }
+        .draggable-tile:hover { 
+            border-color: var(--tile-hover-border-color, var(--accent-color-light));
+            border-width: var(--tile-hover-border-width, 2px);
+        }
+        #csv-output {
+            width: 100%;
+            height: 400px; /* Adjusted height slightly */
+            font-family: 'Courier New', Courier, monospace;
+            background-color: var(--surface-color);
+            color: var(--primary-text);
+            border: 1px solid var(--border-color);
+            border-radius: 4px;
+            resize: vertical;
+            box-sizing: border-box; /* Ensure padding/border is included in width */
+        }
+        .output-buttons {
+            display: flex;
+            gap: 10px;
+        }
+        button {
+            background-color: var(--accent-color);
+            color: var(--accent-text-color);
+            border: none;
+            padding: 10px 15px;
+            border-radius: 4px;
+            cursor: pointer;
+            font-size: 16px;
+            margin-top: 10px;
+            transition: background-color 0.2s;
+        }
+        button:hover {
+            background-color: var(--accent-color-darker);
+        }
+        .controls button {
+            /* NEW: Give buttons in the control bar a min-width to prevent layout shifts */
+            min-width: 110px;
+        }
+        button:disabled {
+            background-color: var(--disabled-bg-color);
+            cursor: not-allowed;
+            opacity: 0.7;
+        }
+        .controls {
+            margin-bottom: 20px;
+            display: flex;
+            flex-wrap: wrap;
+            gap: 20px;
+            align-items: center;
+            justify-content: center;
+            background-color: var(--surface-color);
+            padding: 15px;
+            border-radius: 8px;
+            width: 100%;
+            max-width: 1200px;
+        }
+        .main-actions {
+            display: flex;
+            gap: 15px;
+        }
+        .file-inputs {
+            display: flex;
+            gap: 15px;
+            flex-wrap: wrap;
+        }
+        .file-inputs > div {
+            display: flex;
+            flex-direction: column;
+        }
+        .file-inputs label {
+            margin-bottom: 5px;
+            font-size: 14px;
+        }
+        .file-inputs input {
+            font-size: 14px;
+        }
+        .zoom-control, .lock-control {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+        .id-vis-control {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+        .prereq-vis-control {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+        .prereq-vis-control select {
+            background-color: var(--bg-color);
+            color: var(--primary-text);
+            border: 1px solid var(--border-color);
+            border-radius: 4px;
+            padding: 5px;
+        }
+        #prereq-lines-svg {
+            position: absolute; top: 0; left: 0;
+            width: 100%; height: 100%;
+            pointer-events: none; z-index: 5;
+            overflow: visible;
+        }
+        /* Details Panel Styles */
+        .details-panel {
+            width: 100%;
+            background-color: var(--surface-color);
+            padding: 15px;
+            border-radius: 8px;
+            box-sizing: border-box;
+        }
+        .details-header {
+            display: flex;
+            justify-content: flex-start;
+            flex-wrap: wrap;
+            align-items: center;
+            margin-bottom: 15px;
+            gap: 15px;
+        }
+        .details-header h2 {
+            margin: 0;
+            flex-shrink: 0;
+        }
+        #add-new-tile-btn {
+            margin-top: 0;
+            background-color: var(--success-color);
+        }
+        .overrides-fieldset.minimized .fieldset-content {
+            display: none;
+        }
+        .overrides-fieldset .fieldset-content {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+            gap: 15px;
+            padding-top: 10px;
+        }
+        .legend-toggle {
+            margin-right: 8px;
+            font-weight: bold;
+            display: inline-block;
+            width: 1em;
+        }
+        .overrides-fieldset legend {
+            color: var(--accent-color);
+        }
+        #teams-container {
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+            padding-top: 10px;
+        }
+        .team-item {
+            display: grid;
+            grid-template-columns: 1fr 80px;
+            gap: 10px;
+            align-items: center;
+        }
+        .team-item input {
+            width: 100%;
+            padding: 8px;
+            box-sizing: border-box;
+            background-color: var(--bg-color);
+            color: var(--primary-text);
+            border: 1px solid var(--border-color);
+            border-radius: 4px;
+        }
+        #add-team-btn {
+            margin-top: 10px;
+            width: fit-content;
+        }
+        /* New layout for the tile details form */
+        #details-form {
+            display: grid;
+            grid-template-columns: repeat(10, 1fr); /* 10 columns for flexible layout */
+            gap: 15px;
+        }
+        /* Assign fields to grid columns/rows */
+        .form-field[data-key="docId"]        { grid-column: span 2; }
+        .form-field[data-key="id"]           { grid-column: span 2; }
+        .form-field[data-key="Name"]         { grid-column: span 3; }
+        .form-field[data-key="Points"]       { grid-column: span 3; }
+
+        .form-field[data-key="Description"]  { grid-column: 1 / -1; } /* Full width */
+
+        /* 5 position fields on one row */
+        .form-field[data-key="Left (%)"]     { grid-column: span 2; }
+        .form-field[data-key="Top (%)"]      { grid-column: span 2; }
+        .form-field[data-key="Width (%)"]    { grid-column: span 2; }
+        .form-field[data-key="Height (%)"]   { grid-column: span 2; }
+        .form-field[data-key="Rotation"]     { grid-column: span 2; }
+
+        .form-field[data-key="Prerequisites"] { grid-column: 1 / -1; } /* Full width */
+        
+        .team-id-display {
+            background-color: var(--bg-color);
+            padding: 8px;
+            border-radius: 4px;
+            font-family: monospace;
+            color: var(--secondary-text);
+            text-align: center;
+        }
+        #prereq-editor-container .fieldset-content {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: flex-start;
+            gap: 10px;
+        }
+        #add-prereq-group-btn {
+            margin-top: 0;
+            /* Revert to standard button size */
+            align-self: flex-start;
+        }
+        .config-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 1rem; }
+        .prereq-or-label {
+            font-weight: bold;
+            color: var(--accent-color);
+        }
+        .error-message {
+            padding: 2rem; background-color: var(--bg-color); border: 2px dashed var(--error-color);
+            border-radius: 8px; text-align: center; width: 80%; word-wrap: break-word;
+            position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+            z-index: 10;
+        }
+        /* NEW: Styles for Publish Diff Modal */
+        #publish-indicator {
+            color: var(--warn-color);
+            font-weight: bold;
+            margin-right: 4px;
+            animation: pulse-indicator 2s infinite;
+        }
+        @keyframes pulse-indicator {
+            0% { opacity: 1; }
+            50% { opacity: 0.5; }
+            100% { opacity: 1; }
+        }
+        .modal-actions { display: flex; justify-content: flex-end; gap: 1rem; margin-top: 1.5rem; }
+        .destructive-btn { background-color: var(--error-color); }
+        .success-btn { background-color: var(--success-color); }
+        #diff-container { border: 1px solid var(--border-color); border-radius: 4px; padding: 1rem; background-color: var(--bg-color); }
+        .diff-item { display: grid; grid-template-columns: auto 1fr; gap: 1rem; align-items: start; padding: 0.75rem; border-bottom: 1px solid var(--border-color); }
+        .diff-item:last-child { border-bottom: none; }
+        .diff-item-content { display: flex; flex-direction: column; }
+        .diff-summary { font-weight: bold; margin-bottom: 0.5rem; }
+        .diff-details { list-style-type: none; margin: 0; padding: 0; font-size: 0.85em; font-family: monospace; }
+        .diff-details li { padding: 2px 5px; border-radius: 3px; white-space: pre-wrap; word-break: break-all; }
+        .diff-details li.highlight { background-color: rgba(255, 193, 7, 0.15); }
+        .diff-details .from { color: var(--error-color); text-decoration: line-through; }
+        .diff-details .to { color: var(--success-color); }
+
+    </style>
+</head>
+<body>
+<div id="global-loader" class="global-loader"></div>
+<div id="message-box"></div>
+
+<div id="main-content" style="display: block; width: 100%; display: flex; flex-direction: column; align-items: center;">
+    <div id="access-denied" style="display: block;">
+        <h1>Access Denied</h1>
+        <p>You must be an Admin to view this page. Please log in with an authorized account.</p>
+    </div>
+    <div id="setup-view" style="display: none; width: 100%; display: flex; flex-direction: column; align-items: center;">
+    <app-navbar></app-navbar>
+    <h1>Bingo Board Live Editor</h1>
+    <p>This is a live editor for the bingo board configuration. All changes to tiles, styles, and settings are saved to Firebase automatically but tile changes need to be published to update main board.</p>
+
+    <div class="controls">
+        <div class="zoom-control">
+            <label for="zoom-slider">Zoom:</label>
+            <input type="range" id="zoom-slider" min="1" max="5" value="1" step="0.1">
+            <span id="zoom-value">100%</span>
+            <button id="reset-zoom">Reset</button>
+        </div>
+        <div class="prereq-vis-control">
+            <label for="prereq-vis-btn">Prerequisite Lines:</label>
+            <button id="prereq-vis-btn" title="Toggle visibility of prerequisite lines for the selected tile.">Hidden</button>
+        </div>
+        <div class="lock-control">
+            <label for="lock-tiles-btn">Tile Editing:</label>
+            <button id="lock-tiles-btn" title="Lock/Unlock tiles to prevent accidental dragging and resizing.">Unlock Tiles</button>
+        </div>
+        <div class="id-vis-control">
+            <label for="show-tile-ids-btn">Tile IDs:</label>
+            <button id="show-tile-ids-btn" title="Toggle the visibility of tile IDs, which are useful for setting prerequisites.">Hide IDs</button>
+        </div>
+    </div>
+
+    <div class="container" style="max-width: 1200px;">
+        <div class="editor-panel">
+            <div id="style-preview-controls"></div>
+            <div id="board-container">
+                <div id="board-content">
+                    <img id="board-image" src="" alt="Bingo board background" style="visibility: hidden;" />
+                    <svg id="prereq-lines-svg"></svg>
+                    <!-- Tiles will be injected here -->
+                </div>
+            </div>
+        </div>
+        <div id="global-style-editor-box" class="details-panel">
+            <div class="details-header">
+                <h2>Global Config &amp; Styles</h2>
+                <button id="toggle-global-styles-btn" title="Toggle Visibility">-</button>
+                <a href="./import_Config.html" class="button-like-link" target="_blank" rel="noopener noreferrer" style="margin-top: 0; margin-left: auto;">Import/Export Config</a>
+            </div>
+            <global-config-form id="global-config-form-component"></global-config-form>
+        </div>
+        <div id="tile-editor-box" class="details-panel">
+            <div class="details-header">
+                <h2>Edit Tile Details</h2>
+                <select id="tile-selector-dropdown"></select>
+                <button id="delete-tile-btn" disabled>Delete Selected Tile</button>
+                <button id="add-new-tile-btn">Add New Tile</button>                
+                <button id="publish-board-btn" class="success-btn" style="margin-left: auto;" title="Review and publish all current tile changes to make them live for players.">
+                    <span id="publish-indicator" style="display: none;">●</span>Publish Board
+                </button>
+                <a href="./import_tiles.html" class="button-like-link" target="_blank" rel="noopener noreferrer">Import/Export Tiles</a>
+                <button id="delete-all-tiles-btn">Delete All Tiles</button>
+            </div>
+            <tile-editor-form id="tile-editor-form-component"></tile-editor-form>
+        </div>
+    </div>
+    </div>
+</div>
+
+<!-- NEW: Mass Delete Confirmation Modal -->
+<div id="delete-all-modal" class="modal" style="display: none;">
+    <div class="modal-content">
+        <span class="close-button">&times;</span>
+        <h3>Confirm Mass Deletion</h3>
+        <p>This is an irreversible action. You are about to delete <strong>ALL</strong> tiles from the board. This cannot be undone.</p>
+        <p>To confirm, please type <code style="background: #111; padding: 2px 5px; border-radius: 3px;">DELETE ALL</code> in the box below.</p>
+        <input type="text" id="delete-confirm-input" autocomplete="off">
+        <button id="delete-confirm-btn" disabled>Confirm Deletion</button>
+    </div>
+</div>
+
+<!-- NEW: Publish Confirmation/Diff Modal -->
+<div id="publish-diff-modal" class="modal" style="display: none;">
+    <div class="modal-content" style="max-width: 900px;">
+        <span class="close-button">&times;</span>
+        <h3>Review Unpublished Changes</h3>
+        <p>Select changes to publish or revert. Unchecked items will be ignored.</p>
+        <div style="display: flex; align-items: center; gap: 10px; padding: 0.5rem; border-bottom: 1px solid var(--border-color);">
+            <input type="checkbox" id="select-all-diff-checkbox" style="margin: 0; width: auto;">
+            <label for="select-all-diff-checkbox" style="margin: 0;">Select All</label>
+        </div>
+        <div id="diff-container" style="max-height: 50vh; overflow-y: auto; text-align: left; margin-bottom: 1.5rem;">
+            <!-- Diff items will be injected here -->
+        </div>
+        <div class="modal-actions">
+            <button id="revert-selected-btn" class="destructive-btn">Revert Selected</button>
+            <button id="publish-selected-btn" class="success-btn">Publish Selected</button>
+        </div>
+    </div>
+</div>
+
+<script type="module" src="./js/pages/setupController.js"></script>
+</body>
+</html>

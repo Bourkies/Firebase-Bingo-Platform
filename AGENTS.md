@@ -1,0 +1,147 @@
+# AI Agent Operating Guidelines & Architecture Standards
+
+> **Project:** Firebase Bingo Platform (Modern SPA & Discord-First Architecture)  
+> **Repository Root:** `Firebase-Bingo-Platform`  
+> **Status Tracker:** See [`PROJECT_STATUS.md`](./PROJECT_STATUS.md) for active sprint tasks.  
+> **Legacy Archive:** Historical code and reference algorithms are stored in [`_legacy_archive/`](./_legacy_archive/).
+
+---
+
+## 1. Project Overview & Architecture Vision
+
+This repository is an interactive RuneScape / Discord Community Bingo Platform. It allows communities to run bingo events with custom board layouts, dynamic tile prerequisites, live scoreboards, and admin submission review queues.
+
+### Core Tech Stack
+* **Framework:** React (TypeScript) + Vite
+* **State Management:** Zustand (centralized stores with strict subscriber lifecycle)
+* **Styling & Aesthetics:** Modern Dark/Light theme with CSS Variables / Vanilla CSS (RuneScape / gaming aesthetic with smooth hover animations and glowing borders)
+* **Tile Rendering:** Scalable **SVG Polygon Engine** (crisp 360° borders for Rectangles, Triangles, Hexagons, and Custom Polygons)
+* **Backend / Database:** Cloud Firestore + Firebase Authentication + Firebase Cloud Functions
+* **Hosting:** Firebase Hosting (100% static client bundle in `dist/`)
+* **Identity:** Discord OAuth2 via Firebase Custom Token (`discord_<id>`)
+* **Testing:** Vitest (unit tests) + Firebase Emulator Suite (local rules & integration testing)
+
+---
+
+## 2. Directory Structure Conventions
+
+```
+Firebase-Bingo-Platform/
+├── .github/workflows/          # CI/CD deployment pipelines
+├── _legacy_archive/            # Read-only reference of previous multi-page implementation
+├── functions/                  # Firebase Cloud Functions (Discord OAuth & admin triggers)
+│   ├── src/
+│   │   ├── auth.ts             # Discord OAuth code exchange & custom token generator
+│   │   └── index.ts
+│   └── package.json
+├── src/
+│   ├── assets/                 # Icons, default board backgrounds, branding
+│   ├── components/             # Reusable UI components
+│   │   ├── ui/                 # Buttons, inputs, modals, tabs, dropdowns, tooltip
+│   │   ├── board/              # Virtual resolution canvas, SVG tile renderer, zoom controls
+│   │   └── layout/             # Navbar, footer, page shells
+│   ├── features/               # Feature-specific pages & modules
+│   │   ├── board/              # Board view, submission modal, tile info dialog
+│   │   ├── scoreboard/         # Leaderboard table, tie-breaker display, points graph, MVPs
+│   │   ├── admin/              # Moderation review queue, approval modal, audit diffs
+│   │   ├── captain/            # Team roster editor, member assignment
+│   │   ├── setup/              # Visual board designer, tile placer, config editor
+│   │   └── dev/                # Dev sandbox, seeder tools, smoke test harness
+│   ├── services/               # Firebase SDK wrappers, Firestore queries, Discord API
+│   ├── stores/                 # Zustand stores (authStore, eventStore, teamStore, uiStore)
+│   ├── types/                  # TypeScript interfaces & Zod validation schemas
+│   ├── utils/                  # Prerequisite graph math, SVG geometry, date formatters
+│   ├── App.tsx                 # Client-side router & provider shell
+│   ├── main.tsx                # App entrypoint
+│   └── index.css               # Design tokens, CSS custom properties, base reset
+├── tests/                      # Automated Vitest test suites & Firestore rule tests
+├── AGENTS.md                   # This instruction file
+├── PROJECT_STATUS.md           # Active phase & task tracking matrix
+├── README.md                   # Getting started & deployment documentation
+├── firestore.rules             # Firestore security rules
+├── storage.rules               # Storage security rules (if applicable)
+└── firebase.json               # Firebase emulators & hosting config
+```
+
+---
+
+## 3. Critical Architectural Rules for AI Agents
+
+### Rule 1: Zero-Waste Firestore Read/Write Pattern
+To avoid high Firestore read costs during live events:
+1. **Never read individual tile documents for public spectators.** All board tile positions and metadata must be bundled in `events/{eventId}/board/tiles` (1 read per board load).
+2. **Never query the submissions collection on public pages.** Public scoreboards must read the cached team progress map in `events/{eventId}/teams/{teamId}` or the aggregated `summary/leaderboard` document.
+3. **Always Clean Up Listeners on Component Unmount.** Any component attaching an `onSnapshot` listener must return an unsubscribe function inside `useEffect`.
+4. **Offline Caching:** Always initialize Firestore with `persistentLocalCache({ tabManager: persistentMultipleTabManager() })`.
+
+### Rule 2: Identity & Discord Linking
+* Every user document in Firestore is identified by their Discord ID: `users/discord_{discordId}`.
+* Firebase Auth UID is `discord_{discordId}`.
+* Profile attributes include:
+  ```ts
+  interface UserProfile {
+    discordId: string;
+    username: string;
+    displayName: string;
+    avatarUrl: string;
+    roles: ('admin' | 'mod' | 'captain')[];
+    teamId: string | null;
+  }
+  ```
+
+### Rule 3: SVG Polygon Tile Rendering (No Clipped Borders)
+* **Never use CSS `border` on `clip-path` shapes.** CSS `border` only wraps the rectangular bounding box.
+* Use scalable SVG `<svg viewBox="...">` and `<polygon points="..." stroke="currentColor" stroke-width="..." fill="..." />` for all non-square tiles (triangles, hexagons, diamonds, custom shapes).
+* The board uses a **Virtual Resolution System** (internal canvas resolution at 3000px width scaled dynamically with transform matrices) to eliminate sub-pixel jitter on mobile devices.
+
+### Rule 4: Submission Evidence (Links Only)
+* Submissions accept external evidence URLs (Imgur, Discord CDN, Gyazo, YouTube, Twitch).
+* Do not upload raw image blobs to Firebase Storage for submissions.
+* Include auto-embed/preview utilities for common image/video domains.
+
+### Rule 5: Strict TypeScript & Zod Validation
+* All data loaded from Firestore or imported from CSV/JSON must be validated through a Zod schema before being committed to a Zustand store.
+* Do not use `any` types. Define explicit types in `src/types/`.
+
+---
+
+## 4. Reference Implementations in `_legacy_archive/`
+
+When implementing complex business logic, consult these golden references in `_legacy_archive/`:
+
+| Feature | Legacy File Reference |
+| :--- | :--- |
+| **Virtual Resolution & Zoom/Pan** | `_legacy_archive/js/components/BingoBoard.js` & `_legacy_archive/js/pages/indexController.js` |
+| **Prerequisite Resolution Engine** | `_legacy_archive/js/core/utils.js` (`checkPrerequisites`) |
+| **Tie-Breaker & Ranking Logic** | `_legacy_archive/js/pages/overviewController.js` |
+| **Seeder / Test Data Generator** | `_legacy_archive/dev/seedController.js` |
+| **Submission Audit Log Formatting** | `_legacy_archive/js/pages/adminController.js` |
+
+---
+
+## 5. Development & Testing Commands
+
+Before pushing any code or completing a session, run the verification pipeline:
+
+```bash
+# 1. Start Firebase Emulators (Auth, Firestore, Functions)
+firebase emulators:start
+
+# 2. Run Local Vite Dev Server
+npm run dev
+
+# 3. Run Unit Tests & Type Check
+npm run test
+npm run typecheck
+```
+
+---
+
+## 6. AI Agent Session Protocol (Handshake & Handoff)
+
+Every AI agent starting a new turn or session **MUST** follow this protocol:
+
+1. **Check Status:** Read [`PROJECT_STATUS.md`](./PROJECT_STATUS.md) to understand the currently active phase and unfinished tasks.
+2. **Consult Schema:** Ensure all new Firestore reads/writes adhere to the optimized data contracts defined in `src/types/`.
+3. **Execute & Test:** Build modular, clean code; write unit tests where appropriate.
+4. **Update Status:** Before ending your session, update [`PROJECT_STATUS.md`](./PROJECT_STATUS.md) by checking off completed tasks and adding notes for the next agent session.

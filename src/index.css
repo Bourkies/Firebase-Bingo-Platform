@@ -1,0 +1,466 @@
+@import url('https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700;900&family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap');
+
+/* ==========================================================================
+   Design System Tokens & Theme Definitions
+   ========================================================================== */
+
+/* 🌙 Dark Theme (Default) */
+:root {
+  --theme-name: "Dark";
+  
+  /* Backgrounds & Canvas */
+  --bg-app: #0d1117;
+  --bg-surface: #161b22;
+  --bg-surface-elevated: #21262d;
+  --bg-surface-hover: #2d333b;
+  --bg-surface-glass: rgba(22, 27, 34, 0.75);
+  
+  /* Text & Typography */
+  --text-primary: #f0f6fc;
+  --text-secondary: #8b949e;
+  --text-muted: #6e7681;
+  --text-inverse: #0d1117;
+  
+  /* Accent & Rune Glow */
+  --accent-primary: #00d2ff;
+  --accent-secondary: #3a7bd5;
+  --accent-gradient: linear-gradient(135deg, #00d2ff 0%, #3a7bd5 100%);
+  --accent-glow: rgba(0, 210, 255, 0.25);
+  --accent-text: #ffffff;
+  
+  /* Borders & Dividers */
+  --border-subtle: #30363d;
+  --border-strong: #484f58;
+  --border-active: #58a6ff;
+  
+  /* Bingo Status Colors */
+  --status-locked-bg: #1c2128;
+  --status-locked-border: #373e47;
+  --status-locked-text: #6e7681;
+  
+  --status-unlocked-bg: #1f2937;
+  --status-unlocked-border: #4b5563;
+  --status-unlocked-text: #d1d5db;
+  
+  --status-submitted-bg: rgba(245, 158, 11, 0.15);
+  --status-submitted-border: #f59e0b;
+  --status-submitted-text: #fbbf24;
+  --status-submitted-glow: rgba(245, 158, 11, 0.3);
+  
+  --status-partially-complete-bg: rgba(56, 189, 248, 0.15);
+  --status-partially-complete-border: #38bdf8;
+  --status-partially-complete-text: #7dd3fc;
+  --status-partially-complete-glow: rgba(56, 189, 248, 0.3);
+  
+  --status-verified-bg: rgba(16, 185, 129, 0.15);
+  --status-verified-border: #10b981;
+  --status-verified-text: #34d399;
+  --status-verified-glow: rgba(16, 185, 129, 0.3);
+  
+  --status-rejected-bg: rgba(239, 68, 68, 0.15);
+  --status-rejected-border: #ef4444;
+  --status-rejected-text: #f87171;
+  --status-rejected-glow: rgba(239, 68, 68, 0.3);
+  
+  /* Semantic Colors */
+  --success: #10b981;
+  --warning: #f59e0b;
+  --danger: #ef4444;
+  --info: #3b82f6;
+  
+  /* Shadows */
+  --shadow-sm: 0 1px 2px 0 rgba(0, 0, 0, 0.4);
+  --shadow-md: 0 4px 6px -1px rgba(0, 0, 0, 0.5), 0 2px 4px -1px rgba(0, 0, 0, 0.3);
+  --shadow-lg: 0 10px 15px -3px rgba(0, 0, 0, 0.6), 0 4px 6px -2px rgba(0, 0, 0, 0.4);
+  --shadow-glow: 0 0 20px var(--accent-glow);
+  
+  /* Font Families */
+  --font-body: 'Inter', system-ui, -apple-system, sans-serif;
+  --font-heading: 'Cinzel', serif, system-ui;
+  --font-mono: 'JetBrains Mono', monospace;
+  
+  /* Layout & Geometry */
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 16px;
+  --radius-full: 9999px;
+  --navbar-height: 64px;
+}
+
+/* ☀️ Light Theme */
+[data-theme="light"] {
+  --theme-name: "Light";
+  
+  --bg-app: #f4f6f8;
+  --bg-surface: #ffffff;
+  --bg-surface-elevated: #f8fafc;
+  --bg-surface-hover: #eef2f6;
+  --bg-surface-glass: rgba(255, 255, 255, 0.85);
+  
+  --text-primary: #1e293b;
+  --text-secondary: #64748b;
+  --text-muted: #94a3b8;
+  --text-inverse: #ffffff;
+  
+  --accent-primary: #0284c7;
+  --accent-secondary: #2563eb;
+  --accent-gradient: linear-gradient(135deg, #0284c7 0%, #2563eb 100%);
+  --accent-glow: rgba(2, 132, 199, 0.2);
+  --accent-text: #ffffff;
+  
+  --border-subtle: #e2e8f0;
+  --border-strong: #cbd5e1;
+  --border-active: #0284c7;
+  
+  --status-locked-bg: #f1f5f9;
+  --status-locked-border: #cbd5e1;
+  --status-locked-text: #64748b;
+  
+  --status-unlocked-bg: #e2e8f0;
+  --status-unlocked-border: #94a3b8;
+  --status-unlocked-text: #334155;
+  
+  --status-submitted-bg: rgba(245, 158, 11, 0.1);
+  --status-submitted-border: #d97706;
+  --status-submitted-text: #b45309;
+  --status-submitted-glow: rgba(245, 158, 11, 0.2);
+  
+  --status-partially-complete-bg: rgba(2, 132, 199, 0.1);
+  --status-partially-complete-border: #0284c7;
+  --status-partially-complete-text: #0369a1;
+  --status-partially-complete-glow: rgba(2, 132, 199, 0.2);
+  
+  --status-verified-bg: rgba(16, 185, 129, 0.1);
+  --status-verified-border: #059669;
+  --status-verified-text: #047857;
+  --status-verified-glow: rgba(16, 185, 129, 0.2);
+  
+  --status-rejected-bg: rgba(239, 68, 68, 0.1);
+  --status-rejected-border: #dc2626;
+  --status-rejected-text: #b91c1c;
+  --status-rejected-glow: rgba(239, 68, 68, 0.2);
+  
+  --shadow-sm: 0 1px 2px 0 rgba(0, 0, 0, 0.05);
+  --shadow-md: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06);
+  --shadow-lg: 0 10px 15px -3px rgba(0, 0, 0, 0.1), 0 4px 6px -2px rgba(0, 0, 0, 0.05);
+  --shadow-glow: 0 0 15px var(--accent-glow);
+}
+
+/* 🐨 Australian Theme */
+[data-theme="australian"] {
+  --theme-name: "Australian";
+  
+  --bg-app: #152218;
+  --bg-surface: #1e3323;
+  --bg-surface-elevated: #28442f;
+  --bg-surface-hover: #34573d;
+  --bg-surface-glass: rgba(30, 51, 35, 0.8);
+  
+  --text-primary: #f5f3e9;
+  --text-secondary: #a9bea9;
+  --text-muted: #748c74;
+  --text-inverse: #152218;
+  
+  --accent-primary: #f59e0b; /* Wattle Gold */
+  --accent-secondary: #d97706;
+  --accent-gradient: linear-gradient(135deg, #f59e0b 0%, #d97706 100%);
+  --accent-glow: rgba(245, 158, 11, 0.25);
+  --accent-text: #152218;
+  
+  --border-subtle: #2d4a34;
+  --border-strong: #3f6648;
+  --border-active: #f59e0b;
+  
+  --status-locked-bg: #1a2b1e;
+  --status-locked-border: #2d4a34;
+  --status-locked-text: #748c74;
+  
+  --status-unlocked-bg: #28442f;
+  --status-unlocked-border: #3f6648;
+  --status-unlocked-text: #e2edd8;
+  
+  --status-submitted-bg: rgba(245, 158, 11, 0.2);
+  --status-submitted-border: #f59e0b;
+  --status-submitted-text: #fcd34d;
+  --status-submitted-glow: rgba(245, 158, 11, 0.35);
+  
+  --status-partially-complete-bg: rgba(56, 189, 248, 0.15);
+  --status-partially-complete-border: #38bdf8;
+  --status-partially-complete-text: #7dd3fc;
+  --status-partially-complete-glow: rgba(56, 189, 248, 0.3);
+  
+  --status-verified-bg: rgba(74, 222, 128, 0.2);
+  --status-verified-border: #4ade80;
+  --status-verified-text: #86efac;
+  --status-verified-glow: rgba(74, 222, 128, 0.35);
+  
+  --status-rejected-bg: rgba(239, 68, 68, 0.2);
+  --status-rejected-border: #ef4444;
+  --status-rejected-text: #fca5a5;
+  --status-rejected-glow: rgba(239, 68, 68, 0.35);
+  
+  --shadow-sm: 0 1px 2px 0 rgba(0, 0, 0, 0.4);
+  --shadow-md: 0 4px 6px -1px rgba(0, 0, 0, 0.5);
+  --shadow-lg: 0 10px 15px -3px rgba(0, 0, 0, 0.6);
+  --shadow-glow: 0 0 20px var(--accent-glow);
+}
+
+/* ==========================================================================
+   CSS Reset & Base Styles
+   ========================================================================== */
+
+*, *::before, *::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html, body {
+  min-height: 100vh;
+  background-color: var(--bg-app);
+  color: var(--text-primary);
+  font-family: var(--font-body);
+  font-size: 15px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  transition: background-color 0.25s ease, color 0.25s ease;
+}
+
+#root {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+
+h1, h2, h3, h4, h5, h6 {
+  font-family: var(--font-heading);
+  letter-spacing: 0.03em;
+  color: var(--text-primary);
+  line-height: 1.25;
+}
+
+a {
+  color: var(--accent-primary);
+  text-decoration: none;
+  transition: color 0.2s ease;
+}
+
+a:hover {
+  text-decoration: underline;
+}
+
+button, input, select, textarea {
+  font-family: inherit;
+  font-size: inherit;
+  color: inherit;
+}
+
+/* ==========================================================================
+   Global UI Components & Utility Classes
+   ========================================================================== */
+
+/* Glass Panel & Cards */
+.card {
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  padding: 1.25rem;
+  box-shadow: var(--shadow-sm);
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.card:hover {
+  border-color: var(--border-strong);
+}
+
+.glass-panel {
+  background-color: var(--bg-surface-glass);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+}
+
+.rune-glow {
+  box-shadow: var(--shadow-glow);
+  border-color: var(--border-active) !important;
+}
+
+/* Buttons */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  padding: 0.5rem 1rem;
+  font-size: 0.875rem;
+  font-weight: 500;
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+  cursor: pointer;
+  transition: all 0.2s ease;
+  user-select: none;
+  white-space: nowrap;
+}
+
+.btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.btn-primary {
+  background: var(--accent-gradient);
+  color: var(--accent-text);
+  box-shadow: var(--shadow-sm);
+}
+
+.btn-primary:hover:not(:disabled) {
+  filter: brightness(1.1);
+  box-shadow: var(--shadow-glow);
+  transform: translateY(-1px);
+}
+
+.btn-secondary {
+  background-color: var(--bg-surface-elevated);
+  border-color: var(--border-subtle);
+  color: var(--text-primary);
+}
+
+.btn-secondary:hover:not(:disabled) {
+  background-color: var(--bg-surface-hover);
+  border-color: var(--border-strong);
+}
+
+.btn-ghost {
+  background: transparent;
+  color: var(--text-secondary);
+}
+
+.btn-ghost:hover:not(:disabled) {
+  background-color: var(--bg-surface-hover);
+  color: var(--text-primary);
+}
+
+.btn-danger {
+  background-color: var(--status-rejected-bg);
+  border-color: var(--status-rejected-border);
+  color: var(--status-rejected-text);
+}
+
+.btn-danger:hover:not(:disabled) {
+  background-color: var(--danger);
+  color: #fff;
+}
+
+.btn-icon {
+  padding: 0.5rem;
+  border-radius: var(--radius-sm);
+}
+
+/* Status Badges */
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.2rem 0.6rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+  border-radius: var(--radius-full);
+  border: 1px solid transparent;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.badge-locked {
+  background: var(--status-locked-bg);
+  border-color: var(--status-locked-border);
+  color: var(--status-locked-text);
+}
+
+.badge-unlocked {
+  background: var(--status-unlocked-bg);
+  border-color: var(--status-unlocked-border);
+  color: var(--status-unlocked-text);
+}
+
+.badge-submitted {
+  background: var(--status-submitted-bg);
+  border-color: var(--status-submitted-border);
+  color: var(--status-submitted-text);
+  box-shadow: 0 0 10px var(--status-submitted-glow);
+}
+
+.badge-partially-complete {
+  background: var(--status-partially-complete-bg);
+  border-color: var(--status-partially-complete-border);
+  color: var(--status-partially-complete-text);
+  box-shadow: 0 0 10px var(--status-partially-complete-glow);
+}
+
+.badge-verified {
+  background: var(--status-verified-bg);
+  border-color: var(--status-verified-border);
+  color: var(--status-verified-text);
+  box-shadow: 0 0 10px var(--status-verified-glow);
+}
+
+.badge-rejected {
+  background: var(--status-rejected-bg);
+  border-color: var(--status-rejected-border);
+  color: var(--status-rejected-text);
+}
+
+/* Form Controls */
+.input, .select, .textarea {
+  width: 100%;
+  padding: 0.55rem 0.85rem;
+  background-color: var(--bg-surface-elevated);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  color: var(--text-primary);
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+  outline: none;
+}
+
+.input:focus, .select:focus, .textarea:focus {
+  border-color: var(--accent-primary);
+  box-shadow: 0 0 0 2px var(--accent-glow);
+}
+
+/* Top Progress / Loading Line */
+.top-loader {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 3px;
+  background: var(--accent-gradient);
+  background-size: 200% auto;
+  animation: loader-slide 1.5s linear infinite;
+  z-index: 9999;
+}
+
+@keyframes loader-slide {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+
+/* Custom Scrollbars */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: var(--bg-app);
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+  border-radius: 4px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--text-secondary);
+}
