@@ -1,0 +1,40 @@
+import { initializeApp, getApps, getApp } from 'firebase/app';
+import { getAuth, connectAuthEmulator } from 'firebase/auth';
+import { initializeFirestore, connectFirestoreEmulator, persistentLocalCache, persistentMultipleTabManager, } from 'firebase/firestore';
+import { getFunctions, connectFunctionsEmulator } from 'firebase/functions';
+// Firebase configuration with environment variable fallbacks
+const firebaseConfig = {
+    apiKey: import.meta.env.VITE_FIREBASE_API_KEY || 'demo-api-key',
+    authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || 'fir-bingo-app.firebaseapp.com',
+    projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID || 'fir-bingo-app',
+    storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET || 'fir-bingo-app.appspot.com',
+    messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID || '123456789',
+    appId: import.meta.env.VITE_FIREBASE_APP_ID || '1:123456789:web:abcdef',
+};
+// Initialize or reuse Firebase App
+export const app = getApps().length === 0 ? initializeApp(firebaseConfig) : getApp();
+// Initialize Firestore with Multi-Tab Local Persistence (Zero-Waste Offline Caching)
+export const db = initializeFirestore(app, {
+    localCache: persistentLocalCache({
+        tabManager: persistentMultipleTabManager(),
+    }),
+});
+// Initialize Auth
+export const auth = getAuth(app);
+// Initialize Functions
+export const functions = getFunctions(app);
+// Check if running against local Firebase Emulators
+const useEmulators = import.meta.env.VITE_USE_EMULATORS === 'true' ||
+    (import.meta.env.DEV && window.location.hostname === 'localhost');
+if (useEmulators && !window.__FIREBASE_EMULATORS_INITIALIZED__) {
+    try {
+        connectAuthEmulator(auth, 'http://localhost:9099', { disableWarnings: true });
+        connectFirestoreEmulator(db, 'localhost', 8080);
+        connectFunctionsEmulator(functions, 'localhost', 5001);
+        window.__FIREBASE_EMULATORS_INITIALIZED__ = true;
+        console.info('Connected to Firebase Local Emulators (Auth: 9099, Firestore: 8080, Functions: 5001)');
+    }
+    catch (err) {
+        console.warn('Firebase emulator connection note:', err);
+    }
+}

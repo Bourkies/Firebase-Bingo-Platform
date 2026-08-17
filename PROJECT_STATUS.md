@@ -12,8 +12,8 @@
 | :--- | :--- | :--- | :--- |
 | **Phase 1** | **Archive Legacy Code & Setup Guidelines** | 🟢 **Complete** | Codebase archived to `_legacy_archive/`, `AGENTS.md`, `PROJECT_STATUS.md`, `README.md` |
 | **Phase 2** | **Vite + React Scaffolding & Design System** | 🟢 **Complete** | `package.json`, Vite configuration, TypeScript types, Dark/Light/Aussie Theme CSS tokens |
-| **Phase 3** | **Optimized Database Schema & Firestore Rules** | 🟡 **Next Up** | Zod schemas, optimized collection layout, updated `firestore.rules` |
-| **Phase 4** | **Discord OAuth Cloud Function & Auth Store** | ⚪ Not Started | `functions/src/auth.ts`, Zustand `authStore`, Discord session persistence |
+| **Phase 3** | **Optimized Database Schema & Firestore Rules** | 🟢 **Complete** | Zod schemas, single-read bundled tiles model, typed Firestore converters, updated `firestore.rules`, Vitest test suite |
+| **Phase 4** | **Discord OAuth Cloud Function & Auth Store** | 🟡 **Next Up** | `functions/src/auth.ts`, Zustand `authStore`, Discord session persistence, offline mock auth switcher |
 | **Phase 5** | **Modular SPA Views & SVG Tile Engine** | ⚪ Not Started | Virtual canvas, SVG polygon rendering, Board, Leaderboard, Admin Queue, Setup |
 | **Phase 6** | **Dev Sandbox & Automated Vitest Suite** | ⚪ Not Started | Seeder dashboard, unit tests for prerequisites & tie-breakers, emulator smoke tests |
 | **Phase 7** | **GitHub Actions CI/CD Pipeline** | ⚪ Not Started | Automated test + build + deploy workflow on merge to `main` |
@@ -36,12 +36,15 @@
 - [x] Establish design tokens and CSS theme variables (Dark, Light, and Australian themes).
 - [x] Setup base layout shell (`App.tsx`, `Navbar`, `Footer`, `ToastContainer`, Route Switcher).
 
-### Phase 3: Schema Design & Security Rules (Next Step)
-- [ ] Create TypeScript interfaces & Zod schemas for `EventConfig`, `TileDefinition`, `TeamProgress`, `Submission`, `UserProfile`.
-- [ ] Write updated `firestore.rules` enforcing the `discord_<id>` auth model and restricted public reads.
-- [ ] Configure local Firebase Emulator test harness for security rules.
+### Phase 3: Schema Design & Security Rules (Complete)
+- [x] Create TypeScript interfaces & Zod schemas for `EventConfig`, `TileDefinition`, `TeamDefinition`, `TeamProgress`, `Submission`, `UserProfile`, and `LeaderboardSummary`.
+- [x] Support full visibility & privacy modes (`public`, `private`, `setupModeEnabled`, `censorTilesBeforeEvent`) plus Fair-Play Playing Admin/Mod view toggles (`competitor` vs `god_view`).
+- [x] Build typed Firestore data converters powered by runtime Zod validation.
+- [x] Implement zero-waste data service functions (`src/services/firestore.ts`) with automatic listener cleanup.
+- [x] Write updated `firestore.rules` enforcing the `discord_<id>` auth model, restricted public reads, setup mode, and team-isolated submissions.
+- [x] Configure Vitest testing suite with unit tests in `tests/schemas.test.ts` (10/10 passing).
 
-### Phase 4: Discord OAuth2 & Auth Service
+### Phase 4: Discord OAuth2 & Auth Service (Next Step)
 - [ ] Scaffold `functions/` directory with Firebase Cloud Functions.
 - [ ] Implement Discord token exchange handler (`functions/src/auth.ts`) minting Firebase custom tokens.
 - [ ] Build client `authStore` in Zustand with login redirects, avatar handling, and role detection.
@@ -68,5 +71,5 @@
 ---
 
 ## 📌 Handoff Notes for Future Agent Sessions
-* **Current Checkpoint:** Phase 2 complete. The Vite + React + TypeScript app shell, strict configuration, design token system (Dark, Light, and Australian themes), Zustand UI store, and feature views are in place.
-* **Next Action:** Phase 3 (Optimized Database Schema & Firestore Security Rules).
+* **Current Checkpoint:** Phase 3 complete. Complete TypeScript types & runtime Zod validation schemas (`src/types/`), typed Firestore data converters and zero-waste service functions (`src/services/`), updated `firestore.rules`, and passing Vitest test suite (`tests/schemas.test.ts`) are in place. Type checking and production builds succeed with 0 errors.
+* **Next Action:** Phase 4 (Discord OAuth Cloud Function & Zustand Auth Store).

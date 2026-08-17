@@ -2,133 +2,203 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    // --- NEW: Role-based helper functions ---
+    // ===============================================================
+    // Authentication & Role Helper Functions (Discord-First Model)
+    // ===============================================================
     function isAuth() {
       return request.auth != null;
     }
-    function userPath() {
-      return /databases/$(database)/documents/users/$(request.auth.token.email);
+
+    function userDoc() {
+      return /databases/$(database)/documents/users/$(request.auth.uid);
     }
+
+    function hasUserDoc() {
+      return isAuth() && exists(userDoc());
+    }
+
     function getUserData() {
-      // UPDATED: Fetch user data using Email as Document ID, matching Architecture.md
-      return get(userPath()).data;
+      return get(userDoc()).data;
     }
+
     function isAdmin() {
-      // Use .get() for safety, matching the storage rule. This ensures it handles missing fields gracefully.
-      return isAuth() && exists(userPath()) && getUserData().get('isAdmin', false) == true;
-    }
-    function isEventMod() {
-      return isAuth() && exists(userPath()) && (getUserData().get('isEventMod', false) == true || isAdmin());
-    }
-    function isCaptainOfTeam(teamName) {
-      // A captain is defined by the captainId field in a document in the /teams collection.
-      // Return false if teamId is null or not a string.
-      return isAuth() && teamName != null && teamName is string &&
-             (get(/databases/$(database)/documents/teams/$(teamName)).data.captainId == request.auth.uid ||
-              get(/databases/$(database)/documents/teams/$(teamName)).data.captainId == request.auth.token.email);
-    }
-    
-    function isCensored() {
-      return exists(/databases/$(database)/documents/config/main) && 
-             get(/databases/$(database)/documents/config/main).data.get('censorTilesBeforeEvent', false) == true;
-    }
-    function isSetupMode() {
-      return exists(/databases/$(database)/documents/config/main) && 
-             get(/databases/$(database)/documents/config/main).data.get('setupModeEnabled', false) == true;
+      return hasUserDoc() && (
+        ('admin' in getUserData().roles) ||
+        getUserData().get('isAdmin', false) == true
+      );
     }
 
-    // Config and Tiles are publicly readable, but only Admins can modify them via the setup page.
+    function isMod() {
+      return isAdmin() || (
+        hasUserDoc() && (
+          ('mod' in getUserData().roles) ||
+          getUserData().get('isEventMod', false) == true
+        )
+      );
+    }
+
+    function isCaptainOfTeam(teamId) {
+      return isAdmin() || (
+        hasUserDoc() &&
+        ('captain' in getUserData().roles) &&
+        getUserData().get('teamId', null) == teamId
+      );
+    }
+
+    // ===============================================================
+    // Event Configuration & Privacy Helper Functions
+    // ===============================================================
+    function eventConfigDoc(eventId) {
+      return /databases/$(database)/documents/events/$(eventId)/config/main;
+    }
+
+    function hasEventConfig(eventId) {
+      return exists(eventConfigDoc(eventId));
+    }
+
+    function getEventConfig(eventId) {
+      return get(eventConfigDoc(eventId)).data;
+    }
+
+    function isSetupMode(eventId) {
+      return hasEventConfig(eventId) &&
+        getEventConfig(eventId).get('setupModeEnabled', false) == true;
+    }
+
+    function isPrivateMode(eventId) {
+      return hasEventConfig(eventId) &&
+        getEventConfig(eventId).get('boardVisibility', 'public') == 'private';
+    }
+
+    // Legacy config helpers
+    function legacyConfigDoc() {
+      return /databases/$(database)/documents/config/main;
+    }
+    function isLegacySetupMode() {
+      return exists(legacyConfigDoc()) &&
+        get(legacyConfigDoc()).data.get('setupModeEnabled', false) == true;
+    }
+
+    // ===============================================================
+    // Users Collection (`users/discord_{discordId}`)
+    // ===============================================================
+    match /users/{userId} {
+      // Authenticated users can read profiles for player attribution
+      allow read: if isAuth();
+
+      // Users can create their own profile upon initial Discord login
+      allow create: if isAuth() && request.auth.uid == userId;
+
+      // Users can update non-privileged profile info; Admins can update any
+      allow update: if isAdmin() || (
+        isAuth() && request.auth.uid == userId &&
+        // Prevent self-elevation to admin or mod
+        request.resource.data.roles == resource.data.roles &&
+        request.resource.data.get('isAdmin', false) == resource.data.get('isAdmin', false) &&
+        request.resource.data.get('isEventMod', false) == resource.data.get('isEventMod', false)
+      );
+
+      allow delete: if isAdmin();
+    }
+
+    // ===============================================================
+    // Modern Scoped Events Architecture (`events/{eventId}/...`)
+    // ===============================================================
+    match /events/{eventId} {
+      allow read: if true;
+      allow write: if isAdmin();
+
+      // Event Configuration
+      match /config/{docId} {
+        allow read: if isMod() || !isSetupMode(eventId);
+        allow write: if isAdmin();
+      }
+
+      // Board Tiles (Bundled Single-Read Document)
+      match /board/{docId} {
+        allow read: if isMod() || !isSetupMode(eventId);
+        allow write: if isAdmin();
+      }
+
+      // Teams Registry
+      match /teams/{teamId} {
+        allow read: if !isPrivateMode(eventId) || isMod() ||
+                       (hasUserDoc() && getUserData().get('teamId', null) == teamId);
+        allow create, delete: if isAdmin();
+        allow update: if isAdmin() || isCaptainOfTeam(teamId);
+      }
+
+      // Team Progress State (Pre-aggregated scoreboard data)
+      match /progress/{teamId} {
+        allow read: if !isPrivateMode(eventId) || isMod() ||
+                       (hasUserDoc() && getUserData().get('teamId', null) == teamId);
+        allow write: if isMod();
+      }
+
+      // Leaderboard Summary (Zero-Waste Public Aggregate)
+      match /summary/{docId} {
+        allow read: if isMod() || !isSetupMode(eventId);
+        allow write: if isMod();
+      }
+
+      // Submissions (Evidence Claims & Review Queue)
+      match /submissions/{subId} {
+        // Read: Mods/Admins OR members of the claiming team
+        allow read: if isMod() || (
+          isAuth() && hasUserDoc() &&
+          getUserData().get('teamId', null) == resource.data.teamId
+        );
+
+        // Create: Mods/Admins OR members submitting for their own team
+        allow create: if isMod() || (
+          isAuth() && hasUserDoc() &&
+          getUserData().get('teamId', null) == request.resource.data.teamId
+        );
+
+        // Update: Mods/Admins OR team members modifying notes/evidence without altering teamId
+        allow update: if isMod() || (
+          isAuth() && hasUserDoc() &&
+          getUserData().get('teamId', null) == resource.data.teamId &&
+          request.resource.data.teamId == resource.data.teamId
+        );
+
+        // Delete: Moderation only
+        allow delete: if isMod();
+      }
+    }
+
+    // ===============================================================
+    // Legacy Root-Level Collection Fallback
+    // ===============================================================
     match /config/{docId} {
-      // UPDATED: Hide config (including board image) from non-admins when in Setup Mode.
-      allow read: if isAdmin() || !isSetupMode();
-      allow write: if isAdmin();
-    }
-    match /tiles/{tileId} {
-      // UPDATED: If Setup Mode is on, ONLY Admins can read.
-      // Otherwise, revert to standard censorship logic.
-      allow read: if isAdmin() || (!isSetupMode() && (!isCensored() || isEventMod()));
+      allow read: if isMod() || !isLegacySetupMode();
       allow write: if isAdmin();
     }
 
-    // NEW: Teams are publicly readable, but only Admins can modify them.
-    // This rule is required to create, update, or delete team documents from the setup page.
+    match /tiles/{tileId} {
+      allow read: if isMod() || !isLegacySetupMode();
+      allow write: if isAdmin();
+    }
+
     match /teams/{teamId} {
       allow read: if true;
-      // Admin can do anything.
-      // Players can update their own team (specifically for aggregation fields like bingoState).
-      // We restrict players to only updating the 'bingoState' field to prevent tampering with team names.
-      allow update: if isAdmin() || (
-        isAuth() && getUserData().team == teamId && 
-        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['bingoState'])
-      );
-      allow create, delete: if isAdmin();
-    }
-
-    // NEW: Styles are publicly readable, but only Admins can modify them.
-    match /styles/{styleId} {
-      // UPDATED: Hide styles in setup mode.
-      allow read: if isAdmin() || !isSetupMode();
       allow write: if isAdmin();
     }
 
     match /submissions/{subId} {
-      // Read is allowed if:
-      // 1. Setup Mode is OFF (or user is Admin), AND
-      // 2. The board is not private, OR
-      // 2. The user is an Event Mod/Admin, OR
-      // 3. The user is logged in and requesting a submission for their own team.
-      allow read: if isAdmin() || (
-                     !isSetupMode() && (
-                       get(/databases/$(database)/documents/config/main).data.boardVisibility != 'private' ||
-                       isEventMod() || (isAuth() && getUserData().team == resource.data.Team)
-                     )
-                   );
-
-      // A logged-in user can create a submission, but only for their own team.
-      allow create: if isEventMod() || (request.auth != null &&
-                      getUserData().team == request.resource.data.Team);
-
-      // An update is allowed if you are an Event Mod, OR
-      // if you are on the submission's team AND you are not changing the team field.
-      allow update: if isAuth() &&
-                      ( isEventMod() ||
-                        (getUserData().team == resource.data.Team &&
-                         request.resource.data.Team == resource.data.Team) );
-
-      allow delete: if isEventMod();
-    }
-
-    match /users/{userEmail} {
-      // UPDATED: Allow any authenticated user to read/list user profiles.
-      // This is required for the public scoreboard to resolve player names from UIDs/Emails.
-      allow read: if isAuth();
-
-      allow create: if request.auth.token.email == userEmail; // A user can create their own profile on first sign-in.
-
-      // Update is allowed if:
-      allow update: if
-        // 1. You are an Admin (can change anything).
-        isAdmin() ||
-        // 2. You are an Event Mod (can change anything except making someone an admin).
-        (isEventMod() && request.resource.data.isAdmin == resource.data.isAdmin) ||
-        // 3. You are a Captain changing ONLY the 'team' field of a user you are captain of.
-        (
-          (isCaptainOfTeam(resource.data.team) || isCaptainOfTeam(request.resource.data.team)) &&
-          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['team'])
-        ) ||
-        // 4. You are updating your OWN profile, under specific conditions.
-        (
-          request.auth.token.email == userEmail &&
-          // You cannot make yourself an admin or mod.
-          request.resource.data.get('isAdmin', false) == resource.data.get('isAdmin', false) &&
-          request.resource.data.get('isEventMod', false) == resource.data.get('isEventMod', false) &&
-          // You can only change your displayName (if not locked), hasSetDisplayName flag, and backfill your email.
-          (resource.data.get('isNameLocked', false) == false || request.resource.data.displayName == resource.data.displayName) &&
-          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['displayName', 'hasSetDisplayName', 'email'])
-        );
-
-      // Admin can delete users (e.g. for cleanup/seeding).
-      allow delete: if isAdmin();
+      allow read: if isMod() || (
+        isAuth() && hasUserDoc() &&
+        getUserData().get('teamId', '') == resource.data.get('Team', '')
+      );
+      allow create: if isMod() || (
+        isAuth() && hasUserDoc() &&
+        getUserData().get('teamId', '') == request.resource.data.get('Team', '')
+      );
+      allow update: if isMod() || (
+        isAuth() && hasUserDoc() &&
+        getUserData().get('teamId', '') == resource.data.get('Team', '')
+      );
+      allow delete: if isMod();
     }
   }
 }
