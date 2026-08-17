@@ -13,8 +13,8 @@
 | **Phase 1** | **Archive Legacy Code & Setup Guidelines** | 🟢 **Complete** | Codebase archived to `_legacy_archive/`, `AGENTS.md`, `PROJECT_STATUS.md`, `README.md` |
 | **Phase 2** | **Vite + React Scaffolding & Design System** | 🟢 **Complete** | `package.json`, Vite configuration, TypeScript types, Dark/Light/Aussie Theme CSS tokens |
 | **Phase 3** | **Optimized Database Schema & Firestore Rules** | 🟢 **Complete** | Zod schemas, single-read bundled tiles model, typed Firestore converters, updated `firestore.rules`, Vitest test suite |
-| **Phase 4** | **Discord OAuth Cloud Function & Auth Store** | 🟡 **Next Up** | `functions/src/auth.ts`, Zustand `authStore`, Discord session persistence, offline mock auth switcher |
-| **Phase 5** | **Modular SPA Views & SVG Tile Engine** | ⚪ Not Started | Virtual canvas, SVG polygon rendering, Board, Leaderboard, Admin Queue, Setup |
+| **Phase 4** | **Discord OAuth Cloud Function & Auth Store** | 🟢 **Complete** | `functions/src/auth.ts`, Zustand `authStore`, Discord session persistence, offline mock auth switcher |
+| **Phase 5** | **Modular SPA Views & SVG Tile Engine** | 🟡 **Next Up** | Virtual canvas, SVG polygon rendering, Board, Leaderboard, Admin Queue, Setup |
 | **Phase 6** | **Dev Sandbox & Automated Vitest Suite** | ⚪ Not Started | Seeder dashboard, unit tests for prerequisites & tie-breakers, emulator smoke tests |
 | **Phase 7** | **GitHub Actions CI/CD Pipeline** | ⚪ Not Started | Automated test + build + deploy workflow on merge to `main` |
 
@@ -44,13 +44,15 @@
 - [x] Write updated `firestore.rules` enforcing the `discord_<id>` auth model, restricted public reads, setup mode, and team-isolated submissions.
 - [x] Configure Vitest testing suite with unit tests in `tests/schemas.test.ts` (10/10 passing).
 
-### Phase 4: Discord OAuth2 & Auth Service (Next Step)
-- [ ] Scaffold `functions/` directory with Firebase Cloud Functions.
-- [ ] Implement Discord token exchange handler (`functions/src/auth.ts`) minting Firebase custom tokens.
-- [ ] Build client `authStore` in Zustand with login redirects, avatar handling, and role detection.
-- [ ] Build mock auth switcher for 100% offline emulator testing.
+### Phase 4: Discord OAuth2 & Auth Service (Complete)
+- [x] Scaffold `functions/` directory with Firebase Cloud Functions (`package.json`, `tsconfig.json`, `index.ts`).
+- [x] Implement Discord token exchange handler (`functions/src/auth.ts`) minting Firebase custom tokens and upserting user profiles.
+- [x] Build client `authStore` in Zustand with login redirects, code handling, avatar URLs, and role detection.
+- [x] Build Fair-Play Playing Admin/Mod view toggle (`competitor` vs `god_view`) with live Firestore sync.
+- [x] Build Mock Auth Persona Switcher (`MockUserSwitcher.tsx`) for 100% offline emulator testing with 6 pre-configured personas.
+- [x] Author comprehensive Vitest test suite (`tests/authStore.test.ts`, 8 tests passing, 18 total).
 
-### Phase 5: Core Views & SVG Polygon Engine
+### Phase 5: Core Views & SVG Polygon Engine (Next Step)
 - [ ] Build SVG Polygon Tile Engine (supporting Rectangle, Hexagon, Triangle, and Custom Polygons with full perimeter strokes).
 - [ ] Build Virtual Resolution Canvas with smooth pan/zoom and touch support.
 - [ ] Build Prerequisite graph evaluation engine.
@@ -71,5 +73,5 @@
 ---
 
 ## 📌 Handoff Notes for Future Agent Sessions
-* **Current Checkpoint:** Phase 3 complete. Complete TypeScript types & runtime Zod validation schemas (`src/types/`), typed Firestore data converters and zero-waste service functions (`src/services/`), updated `firestore.rules`, and passing Vitest test suite (`tests/schemas.test.ts`) are in place. Type checking and production builds succeed with 0 errors.
-* **Next Action:** Phase 4 (Discord OAuth Cloud Function & Zustand Auth Store).
+* **Current Checkpoint:** Phase 4 complete. Cloud functions (`functions/src/auth.ts`), Zustand `authStore` (`src/stores/authStore.ts`), persona switcher (`MockUserSwitcher.tsx`), and test suite (`tests/authStore.test.ts`) are completely implemented. 18/18 Vitest unit tests pass and `npm run build` succeeds without issues.
+* **Next Action:** Phase 5 (Modular SPA Views & SVG Polygon Tile Engine).

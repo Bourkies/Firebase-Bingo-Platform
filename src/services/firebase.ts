@@ -36,11 +36,12 @@ export const auth: Auth = getAuth(app);
 export const functions: Functions = getFunctions(app);
 
 // Check if running against local Firebase Emulators
+const isBrowser = typeof window !== 'undefined';
 const useEmulators =
   import.meta.env.VITE_USE_EMULATORS === 'true' ||
-  (import.meta.env.DEV && window.location.hostname === 'localhost');
+  (import.meta.env.DEV && isBrowser && window.location.hostname === 'localhost');
 
-if (useEmulators && !(window as any).__FIREBASE_EMULATORS_INITIALIZED__) {
+if (isBrowser && useEmulators && !(window as any).__FIREBASE_EMULATORS_INITIALIZED__) {
   try {
     connectAuthEmulator(auth, 'http://localhost:9099', { disableWarnings: true });
     connectFirestoreEmulator(db, 'localhost', 8080);
