@@ -1,6 +1,13 @@
 export type ThemeMode = 'dark' | 'light' | 'australian';
 
-export type AppRoute = 'board' | 'overview' | 'admin' | 'captain' | 'setup' | 'sandbox';
+export type AppRoute =
+  | 'board'
+  | 'overview'
+  | 'admin'
+  | 'captain'
+  | 'users'
+  | 'setup'
+  | 'sandbox';
 
 export interface ToastMessage {
   id: string;

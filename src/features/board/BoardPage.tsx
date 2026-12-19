@@ -1,89 +1,474 @@
-import React from 'react';
-import { LayoutGrid, ZoomIn, ZoomOut, Maximize2 } from 'lucide-react';
+import React, { useEffect, useState, useMemo } from 'react';
+import {
+  Users,
+  Eye,
+  Sparkles,
+  Lock,
+  Clock,
+  AlertTriangle,
+  Archive,
+} from 'lucide-react';
+import { useEventStore } from '../../stores/eventStore';
+import { useTeamStore } from '../../stores/teamStore';
+import { useAuthStore } from '../../stores/authStore';
+import { useUIStore } from '../../stores/uiStore';
+import { isEventMod, isEventAdmin } from '../../types/user';
+import { VirtualCanvas } from '../../components/board/VirtualCanvas';
+import { SvgTile } from '../../components/board/SvgTile';
+import { SubmissionModal } from './SubmissionModal';
+import { computeTileStatus, getDirectPrerequisiteIds } from '../../utils/prerequisites';
+import type { TileDefinition } from '../../types';
+
+function formatCountdown(ms: number): string {
+  const totalSec = Math.max(0, Math.floor(ms / 1000));
+  const d = Math.floor(totalSec / 86400);
+  const h = Math.floor((totalSec % 86400) / 3600);
+  const m = Math.floor((totalSec % 3600) / 60);
+  const s = totalSec % 60;
+  if (d > 0) return `${d}d ${h}h ${m}m`;
+  if (h > 0) return `${h}h ${m}m ${s}s`;
+  return `${m}m ${s}s`;
+}
 
 export const BoardPage: React.FC = () => {
+  const {
+    eventId,
+    events,
+    config,
+    tiles,
+    tileOrder,
+    selectedTileId,
+    setSelectedTileId,
+  } = useEventStore();
+  const { teams, teamProgress, selectedTeamId, setSelectedTeamId } = useTeamStore();
+  const { userProfile, eventMember, privilegedViewMode } = useAuthStore();
+  const setCurrentRoute = useUIStore((s) => s.setCurrentRoute);
+
+  const eventMeta = events.find((e) => e.id === eventId);
+  const isArchived = eventMeta?.status === 'archived';
+  const modUser = isEventMod(userProfile, eventMember);
+  const adminUser = isEventAdmin(userProfile, eventMember);
+  const isAdminGodView = modUser && privilegedViewMode === 'god_view';
+
+  const [activeFilter, setActiveFilter] = useState<string>('all');
+  const [hoveredTile, setHoveredTile] = useState<TileDefinition | null>(null);
+  const [submissionModalTile, setSubmissionModalTile] = useState<TileDefinition | null>(null);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+
+  // Tick countdown clock once per second when startTime/endTime is active
+  useEffect(() => {
+    if (!config.startTime && !config.endTime) return;
+    const timer = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [config.startTime, config.endTime]);
+
+  const userTeamId = eventMember?.teamId ?? null;
+  const isPrivateBoard = config.boardVisibility === 'private';
+
+  // Enforce default/private team selection
+  useEffect(() => {
+    if (isPrivateBoard && !isAdminGodView) {
+      if (userTeamId && selectedTeamId !== userTeamId) {
+        setSelectedTeamId(userTeamId);
+      }
+      return;
+    }
+    if (userTeamId && !selectedTeamId && teams[userTeamId]) {
+      setSelectedTeamId(userTeamId);
+    }
+  }, [isPrivateBoard, isAdminGodView, userTeamId, selectedTeamId, teams, setSelectedTeamId]);
+
+  const effectiveTeamId =
+    isPrivateBoard && !isAdminGodView ? userTeamId : selectedTeamId;
+
+  const currentProgress = effectiveTeamId ? teamProgress[effectiveTeamId] : null;
+  const teamTileStates = currentProgress?.tileStates || {};
+
+  const isCensored = Boolean(config.censorTilesBeforeEvent && !isAdminGodView);
+  const unlockOnVerifiedOnly = Boolean(config.unlockOnVerifiedOnly);
+
+  const computedTiles = useMemo(() => {
+    return tileOrder
+      .map((id) => tiles[id])
+      .filter(Boolean)
+      .map((tile) => {
+        const status = computeTileStatus(tile, {
+          teamTileStates,
+          unlockOnVerifiedOnly,
+        });
+        return { tile, status };
+      });
+  }, [tileOrder, tiles, teamTileStates, unlockOnVerifiedOnly]);
+
+  const filteredTiles = useMemo(() => {
+    if (activeFilter === 'all') return computedTiles;
+    return computedTiles.filter(({ status }) => status === activeFilter);
+  }, [computedTiles, activeFilter]);
+
+  const hoveredPrereqIds = useMemo(() => {
+    if (!hoveredTile) return new Set<string>();
+    return new Set(getDirectPrerequisiteIds(hoveredTile));
+  }, [hoveredTile]);
+
+  // Setup mode gate for non-mods
+  if (config.setupModeEnabled && !modUser) {
+    return (
+      <div style={{ padding: '2rem 1.5rem', maxWidth: '800px', margin: '0 auto', width: '100%' }}>
+        <div
+          className="card"
+          style={{
+            textAlign: 'center',
+            padding: '3.5rem 2rem',
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            gap: '1rem',
+          }}
+        >
+          <div
+            style={{
+              width: '64px',
+              height: '64px',
+              borderRadius: '50%',
+              backgroundColor: 'rgba(245, 158, 11, 0.12)',
+              border: '1px solid rgba(245, 158, 11, 0.3)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+            }}
+          >
+            <Sparkles size={32} color="#f59e0b" />
+          </div>
+          <h2 style={{ fontSize: '1.6rem', margin: 0 }}>Event Under Preparation</h2>
+          <p style={{ color: 'var(--text-secondary)', maxWidth: '480px', margin: 0, lineHeight: 1.6 }}>
+            The bingo board is currently in Setup Mode and being prepared by event organizers. Check back soon when the event goes live!
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  // Empty board cold start
+  if (tileOrder.length === 0) {
+    return (
+      <div style={{ padding: '2rem 1.5rem', maxWidth: '800px', margin: '0 auto', width: '100%' }}>
+        <div
+          className="card"
+          style={{
+            textAlign: 'center',
+            padding: '3.5rem 2rem',
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            gap: '1rem',
+            border: '1px solid var(--accent-glow)',
+          }}
+        >
+          <h2 style={{ fontSize: '1.6rem', margin: 0 }}>No Board Layout Found</h2>
+          <p style={{ color: 'var(--text-secondary)', maxWidth: '500px', margin: 0, lineHeight: 1.6 }}>
+            {adminUser
+              ? 'This event does not have any board tiles yet. Open the Designer to import a legacy board CSV/JSON or place new tiles.'
+              : 'No tiles have been published for this event yet.'}
+          </p>
+          {adminUser && (
+            <button className="btn btn-primary" onClick={() => setCurrentRoute('setup')}>
+              Open Board Designer
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  const handleTileClick = (tile: TileDefinition) => {
+    setSelectedTileId(tile.id);
+    if (isCensored) return;
+
+    const status = computeTileStatus(tile, {
+      teamTileStates,
+      unlockOnVerifiedOnly,
+    });
+
+    if (status !== 'locked' || isAdminGodView) {
+      setSubmissionModalTile(tile);
+    }
+  };
+
+  // Countdown calculation
+  let countdownBanner: { label: string; value: string; tone: string } | null = null;
+  if (config.startTime && nowMs < config.startTime) {
+    countdownBanner = {
+      label: 'Event Starts In',
+      value: formatCountdown(config.startTime - nowMs),
+      tone: '#f59e0b',
+    };
+  } else if (config.endTime && nowMs < config.endTime) {
+    countdownBanner = {
+      label: 'Event Ends In',
+      value: formatCountdown(config.endTime - nowMs),
+      tone: '#10b981',
+    };
+  } else if (config.endTime && nowMs >= config.endTime) {
+    countdownBanner = {
+      label: 'Event Window',
+      value: 'Ended',
+      tone: '#94a3b8',
+    };
+  }
+
   return (
-    <div style={{ padding: '1.5rem', maxWidth: '1400px', margin: '0 auto', width: '100%' }}>
-      {/* Board Header Controls */}
+    <div style={{ padding: '1.25rem', maxWidth: '1600px', margin: '0 auto', width: '100%' }}>
+      {/* Mod Setup Mode Warning */}
+      {config.setupModeEnabled && modUser && (
+        <div
+          style={{
+            marginBottom: '0.85rem',
+            padding: '0.75rem 1rem',
+            borderRadius: 'var(--radius-sm)',
+            backgroundColor: 'rgba(245, 158, 11, 0.14)',
+            border: '1px solid #f59e0b',
+            color: '#fbbf24',
+            display: 'flex',
+            alignItems: 'center',
+            gap: '8px',
+            fontWeight: 700,
+            fontSize: '0.95rem',
+          }}
+        >
+          <AlertTriangle size={18} />
+          <span>SETUP MODE IS ON — Board is hidden from non-moderators.</span>
+        </div>
+      )}
+
+      {/* Archived Event Banner */}
+      {isArchived && (
+        <div
+          style={{
+            marginBottom: '0.85rem',
+            padding: '0.65rem 1rem',
+            borderRadius: 'var(--radius-sm)',
+            backgroundColor: 'rgba(100, 116, 139, 0.16)',
+            border: '1px solid var(--border-strong)',
+            color: 'var(--text-secondary)',
+            display: 'flex',
+            alignItems: 'center',
+            gap: '8px',
+            fontSize: '0.88rem',
+          }}
+        >
+          <Archive size={16} />
+          <span>
+            <strong>Archived Event:</strong> This board is preserved in read-only mode for historical viewing.
+          </span>
+        </div>
+      )}
+
+      {/* Censored Banner */}
+      {isCensored && (
+        <div
+          style={{
+            marginBottom: '0.85rem',
+            padding: '0.65rem 1rem',
+            borderRadius: 'var(--radius-sm)',
+            backgroundColor: 'rgba(56, 189, 248, 0.12)',
+            border: '1px solid rgba(56, 189, 248, 0.35)',
+            color: '#7dd3fc',
+            display: 'flex',
+            alignItems: 'center',
+            gap: '8px',
+            fontSize: '0.88rem',
+          }}
+        >
+          <Lock size={16} />
+          <span>Tile details are censored until the event begins. Submissions are paused.</span>
+        </div>
+      )}
+
+      {/* Board Controls & Team Selector Bar */}
       <div
         className="card"
         style={{
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
-          marginBottom: '1.5rem',
+          marginBottom: '1rem',
           flexWrap: 'wrap',
           gap: '1rem',
         }}
       >
         <div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.25rem' }}>
-            <h2 style={{ fontSize: '1.25rem', margin: 0 }}>Active Event Board</h2>
-            <span className="badge badge-unlocked">Live</span>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap', marginBottom: '0.2rem' }}>
+            <h2 style={{ fontSize: '1.25rem', margin: 0 }}>{config.boardTitle || config.pageTitle}</h2>
+            {isAdminGodView && (
+              <span className="badge badge-verified" style={{ display: 'inline-flex', gap: '4px' }}>
+                <Eye size={12} /> God View
+              </span>
+            )}
+            {countdownBanner && (
+              <span
+                className="badge"
+                style={{
+                  borderColor: countdownBanner.tone,
+                  color: countdownBanner.tone,
+                  backgroundColor: 'rgba(15, 23, 42, 0.4)',
+                }}
+              >
+                <Clock size={12} />
+                {countdownBanner.label}: {countdownBanner.value}
+              </span>
+            )}
           </div>
-          <p style={{ color: 'var(--text-secondary)', fontSize: '0.875rem', margin: 0 }}>
-            Interactive virtual canvas with SVG polygon tile rendering and live progress.
-          </p>
+          {config.welcomeMessage && (
+            <p style={{ color: 'var(--text-secondary)', fontSize: '0.82rem', margin: 0 }}>
+              {config.welcomeMessage}
+            </p>
+          )}
         </div>
 
-        {/* View Controls */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-          <button className="btn btn-secondary btn-icon" title="Zoom Out">
-            <ZoomOut size={16} />
-          </button>
-          <button className="btn btn-secondary btn-icon" title="Zoom In">
-            <ZoomIn size={16} />
-          </button>
-          <button className="btn btn-secondary btn-icon" title="Reset View">
-            <Maximize2 size={16} />
-          </button>
+        {/* Team Selector & Filters */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <label
+              htmlFor="team-selector"
+              style={{
+                fontSize: '0.85rem',
+                color: 'var(--text-secondary)',
+                display: 'flex',
+                alignItems: 'center',
+                gap: '4px',
+              }}
+            >
+              <Users size={14} />
+              <span>Team:</span>
+            </label>
+            <select
+              id="team-selector"
+              className="input"
+              style={{ minWidth: '200px', padding: '6px 12px', width: 'auto' }}
+              value={effectiveTeamId || ''}
+              disabled={isPrivateBoard && !isAdminGodView}
+              onChange={(e) => setSelectedTeamId(e.target.value)}
+            >
+              {isPrivateBoard && !isAdminGodView && !userTeamId && (
+                <option value="">No Team Assigned (Private Board)</option>
+              )}
+              {Object.values(teams)
+                .filter((t) => !isPrivateBoard || isAdminGodView || t.id === userTeamId)
+                .map((team) => {
+                  const isMine = team.id === userTeamId;
+                  return (
+                    <option key={team.id} value={team.id}>
+                      {team.name}
+                      {isMine ? ' (Your Team)' : ''} ({teamProgress[team.id]?.totalScore || 0} pts)
+                    </option>
+                  );
+                })}
+            </select>
+          </div>
+
+          {/* Filter Pills */}
+          <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+            {[
+              { id: 'all', label: 'All' },
+              { id: 'unlocked', label: 'Unlocked' },
+              { id: 'partially_complete', label: 'Drafts' },
+              { id: 'submitted', label: 'Submitted' },
+              { id: 'needs_action', label: 'Needs Action' },
+              { id: 'verified', label: 'Verified' },
+              { id: 'locked', label: 'Locked' },
+            ].map((f) => (
+              <button
+                key={f.id}
+                type="button"
+                className={`btn ${activeFilter === f.id ? 'btn-primary' : 'btn-secondary'}`}
+                style={{ padding: '5px 10px', fontSize: '0.78rem' }}
+                onClick={() => setActiveFilter(f.id)}
+              >
+                {f.label}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
 
-      {/* Virtual Canvas Placeholder */}
+      {/* Virtual Canvas with Scalable SVG Polygon Tiles */}
+      <VirtualCanvas
+        virtualWidth={config.virtualWidth || 3000}
+        virtualHeight={config.virtualHeight || 2000}
+        backgroundImageUrl={config.boardImageUrl}
+      >
+        {filteredTiles.map(({ tile, status }) => (
+          <SvgTile
+            key={tile.id}
+            tile={tile}
+            status={status}
+            eventConfig={config}
+            isSelected={selectedTileId === tile.id}
+            isPrereqHighlighted={hoveredPrereqIds.has(tile.id)}
+            isCensored={isCensored}
+            allowLockedClick={isAdminGodView}
+            onClick={handleTileClick}
+            onMouseEnter={(_, t) => setHoveredTile(t)}
+            onMouseLeave={() => setHoveredTile(null)}
+          />
+        ))}
+      </VirtualCanvas>
+
+      {/* Bottom Status Legend & Hovered Tile Details */}
       <div
-        className="card rune-glow"
+        className="card"
         style={{
-          minHeight: '520px',
+          marginTop: '1rem',
           display: 'flex',
-          flexDirection: 'column',
+          justifyContent: 'space-between',
           alignItems: 'center',
-          justifyContent: 'center',
-          background: 'radial-gradient(circle at center, var(--bg-surface-elevated) 0%, var(--bg-surface) 100%)',
-          textAlign: 'center',
-          position: 'relative',
-          overflow: 'hidden',
+          flexWrap: 'wrap',
+          gap: '1rem',
+          padding: '12px 20px',
         }}
       >
-        <div
-          style={{
-            width: '64px',
-            height: '64px',
-            borderRadius: '50%',
-            background: 'var(--accent-glow)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            marginBottom: '1rem',
-            color: 'var(--accent-primary)',
-          }}
-        >
-          <LayoutGrid size={32} />
-        </div>
-        <h3 style={{ fontSize: '1.25rem', marginBottom: '0.5rem' }}>SVG Polygon Canvas Ready</h3>
-        <p style={{ maxWidth: '500px', color: 'var(--text-secondary)', fontSize: '0.9rem', marginBottom: '1.5rem' }}>
-          Phase 2 scaffolding is complete. In Phase 5, the SVG Polygon Tile Engine (Rectangles, Triangles, Hexagons with crisp stroke borders) will render here.
-        </p>
-
-        {/* Sample Status Tokens Preview */}
-        <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', justifyContent: 'center' }}>
+        <div style={{ display: 'flex', gap: '12px', alignItems: 'center', flexWrap: 'wrap' }}>
+          <span style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', fontWeight: 600 }}>
+            Legend:
+          </span>
           <span className="badge badge-locked">Locked</span>
           <span className="badge badge-unlocked">Unlocked</span>
+          <span className="badge badge-partially-complete">Draft</span>
           <span className="badge badge-submitted">Submitted</span>
-          <span className="badge badge-partially-complete">Partially Done</span>
+          <span className="badge badge-needs-action">Needs Action</span>
           <span className="badge badge-verified">Verified</span>
         </div>
+
+        {hoveredTile && (
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.85rem', flexWrap: 'wrap' }}>
+            <Sparkles size={14} color="var(--accent-primary)" />
+            <strong>{isCensored ? 'Censored Tile' : `${hoveredTile.id}: ${hoveredTile.name}`}</strong>
+            {!isCensored && (
+              <>
+                <span style={{ color: 'var(--text-secondary)' }}>({hoveredTile.points} pts)</span>
+                {hoveredTile.description && (
+                  <span style={{ color: 'var(--text-muted)' }}>— {hoveredTile.description}</span>
+                )}
+              </>
+            )}
+          </div>
+        )}
       </div>
+
+      {/* Submission Dialog */}
+      {submissionModalTile && effectiveTeamId && (
+        <SubmissionModal
+          tile={submissionModalTile}
+          teamId={effectiveTeamId}
+          status={computeTileStatus(submissionModalTile, {
+            teamTileStates,
+            unlockOnVerifiedOnly,
+            isAdminGodView,
+          })}
+          isOpen={Boolean(submissionModalTile)}
+          onClose={() => setSubmissionModalTile(null)}
+        />
+      )}
     </div>
   );
 };

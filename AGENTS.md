@@ -29,28 +29,30 @@ This repository is an interactive RuneScape / Discord Community Bingo Platform. 
 Firebase-Bingo-Platform/
 ├── .github/workflows/          # CI/CD deployment pipelines
 ├── _legacy_archive/            # Read-only reference of previous multi-page implementation
-├── functions/                  # Firebase Cloud Functions (Discord OAuth & admin triggers)
+├── functions/                  # Firebase Cloud Functions (Discord OAuth & emulator dev auth)
 │   ├── src/
 │   │   ├── auth.ts             # Discord OAuth code exchange & custom token generator
+│   │   ├── devAuth.ts          # Emulator-only devSignInAsPersona custom token helper
 │   │   └── index.ts
 │   └── package.json
 ├── src/
 │   ├── assets/                 # Icons, default board backgrounds, branding
 │   ├── components/             # Reusable UI components
-│   │   ├── ui/                 # Buttons, inputs, modals, tabs, dropdowns, tooltip
+│   │   ├── ui/                 # Buttons, inputs, modals, toast, persona switcher, dev log dock
 │   │   ├── board/              # Virtual resolution canvas, SVG tile renderer, zoom controls
-│   │   └── layout/             # Navbar, footer, page shells
+│   │   └── layout/             # Navbar, connection ribbon, footer, page shells
 │   ├── features/               # Feature-specific pages & modules
 │   │   ├── board/              # Board view, submission modal, tile info dialog
 │   │   ├── scoreboard/         # Leaderboard table, tie-breaker display, points graph, MVPs
 │   │   ├── admin/              # Moderation review queue, approval modal, audit diffs
 │   │   ├── captain/            # Team roster editor, member assignment
-│   │   ├── setup/              # Visual board designer, tile placer, config editor
-│   │   └── dev/                # Dev sandbox, seeder tools, smoke test harness
+│   │   ├── users/              # Pre-join registration, event roles, site-wide name overrides
+│   │   ├── setup/              # Visual board designer, tile placer, multi-event & import/export
+│   │   └── dev/                # Dev sandbox, seeder tools, custom dev account creator
 │   ├── services/               # Firebase SDK wrappers, Firestore queries, Discord API
-│   ├── stores/                 # Zustand stores (authStore, eventStore, teamStore, uiStore)
+│   ├── stores/                 # Zustand stores (authStore, connectionStore, eventStore, teamStore, uiStore)
 │   ├── types/                  # TypeScript interfaces & Zod validation schemas
-│   ├── utils/                  # Prerequisite graph math, SVG geometry, date formatters
+│   ├── utils/                  # Prerequisite graph math, SVG geometry, styles, migration, dev log capture
 │   ├── App.tsx                 # Client-side router & provider shell
 │   ├── main.tsx                # App entrypoint
 │   └── index.css               # Design tokens, CSS custom properties, base reset
@@ -70,24 +72,17 @@ Firebase-Bingo-Platform/
 ### Rule 1: Zero-Waste Firestore Read/Write Pattern
 To avoid high Firestore read costs during live events:
 1. **Never read individual tile documents for public spectators.** All board tile positions and metadata must be bundled in `events/{eventId}/board/tiles` (1 read per board load).
-2. **Never query the submissions collection on public pages.** Public scoreboards must read the cached team progress map in `events/{eventId}/teams/{teamId}` or the aggregated `summary/leaderboard` document.
+2. **Never query the submissions collection on public pages.** Public scoreboards must read the cached team progress map in `events/{eventId}/progress/{teamId}` or the aggregated `events/{eventId}/summary/leaderboard` document.
 3. **Always Clean Up Listeners on Component Unmount.** Any component attaching an `onSnapshot` listener must return an unsubscribe function inside `useEffect`.
 4. **Offline Caching:** Always initialize Firestore with `persistentLocalCache({ tabManager: persistentMultipleTabManager() })`.
 
-### Rule 2: Identity & Discord Linking
-* Every user document in Firestore is identified by their Discord ID: `users/discord_{discordId}`.
-* Firebase Auth UID is `discord_{discordId}`.
-* Profile attributes include:
-  ```ts
-  interface UserProfile {
-    discordId: string;
-    username: string;
-    displayName: string;
-    avatarUrl: string;
-    roles: ('admin' | 'mod' | 'captain')[];
-    teamId: string | null;
-  }
-  ```
+### Rule 2: Identity, Discord Linking & Multi-Event Roles
+* Real Discord users in Firestore are identified by their snowflake ID: `users/discord_{discordId}` (Firebase Auth UID is `discord_{discordId}`).
+* Imported historical players without Discord IDs use unclaimable `users/legacy_{slug}` accounts (`isLegacyAccount: true`).
+* **Global profile (`users/{uid}`):** stores `isSiteAdmin`, `hasLoggedIn`, `isLegacyAccount`, `avatarUrl`, `isNameLocked`, and site-wide display name hierarchy (`adminDisplayNameOverride > userDisplayNameOverride > discordGuildNickname > discordDisplayName > preJoinName > discordUsername`).
+* **Per-event membership (`events/{eventId}/members/{uid}`):** stores `role` (`'event_admin' | 'event_mod' | 'player'`), `teamId`, `isCaptain`, and cached `displayName` / `avatarUrl`.
+* Global app registry `config/app` holds `activeEventId`; event metadata lives at `events/{eventId}` with `status: 'draft' | 'active' | 'archived'`. Archived events are read-only in both UI and `firestore.rules`.
+* Always consult [`src/types/user.ts`](./src/types/user.ts) and [`src/types/event.ts`](./src/types/event.ts) as the source of truth for exact schemas.
 
 ### Rule 3: SVG Polygon Tile Rendering (No Clipped Borders)
 * **Never use CSS `border` on `clip-path` shapes.** CSS `border` only wraps the rectangular bounding box.

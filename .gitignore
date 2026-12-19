@@ -18,6 +18,7 @@ vite.config.d.ts
 !tsconfig.app.json
 !tsconfig.node.json
 !firebase.json
+!firestore.indexes.json
 .firebaserc
 firebase-config.js
 /firebase-data/

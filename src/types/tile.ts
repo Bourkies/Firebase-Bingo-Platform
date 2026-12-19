@@ -1,6 +1,14 @@
 import { z } from 'zod';
 
-export const TileShapeSchema = z.enum(['rectangle', 'triangle', 'hexagon', 'diamond', 'polygon']);
+export const TileShapeSchema = z.enum([
+  'rectangle',
+  'triangle',
+  'triangle-down',
+  'hexagon',
+  'diamond',
+  'circle',
+  'polygon',
+]);
 export type TileShape = z.infer<typeof TileShapeSchema>;
 
 export const TilePointSchema = z.object({
@@ -22,22 +30,23 @@ export type TileBounds = z.infer<typeof TileBoundsSchema>;
  * - Array of Array of strings (DNF: (A AND B) OR (C AND D))
  * - Comma-separated or JSON string from legacy imports
  */
-export const TilePrerequisitesSchema = z.union([
-  z.array(z.array(z.string())),
-  z.string().transform((val) => {
-    if (!val || val.trim() === '') return [];
-    try {
-      const parsed = JSON.parse(val);
-      if (Array.isArray(parsed)) {
-        return parsed.map((item) => (Array.isArray(item) ? item : [String(item)]));
+export const TilePrerequisitesSchema = z
+  .union([
+    z.array(z.array(z.string())),
+    z.string().transform((val) => {
+      if (!val || val.trim() === '') return [];
+      try {
+        const parsed = JSON.parse(val);
+        if (Array.isArray(parsed)) {
+          return parsed.map((item) => (Array.isArray(item) ? item.map(String) : [String(item)]));
+        }
+      } catch {
+        return [val.split(/[,;]/).map((s) => s.trim()).filter(Boolean)];
       }
-    } catch {
-      // Fallback: parse comma/semi-colon separated string
-      return [val.split(/[,;]/).map((s) => s.trim()).filter(Boolean)];
-    }
-    return [];
-  }),
-]).default([]);
+      return [];
+    }),
+  ])
+  .default([]);
 
 export type TilePrerequisites = z.infer<typeof TilePrerequisitesSchema>;
 
@@ -71,7 +80,7 @@ export const PackedTilesDocSchema = z.object({
   eventId: z.string().default('default'),
   tiles: z.record(TileDefinitionSchema).default({}),
   tileOrder: z.array(z.string()).default([]),
-  version: z.number().default(1),
+  version: z.number().default(2),
   updatedAt: z.number().default(() => Date.now()),
 });
 

@@ -1,7 +1,7 @@
 # Project Progress & Sprint Status Matrix
 
-> **Active Sprint:** Modern SPA Refactor & Discord OAuth Architecture  
-> **Last Updated:** 2026-08-17  
+> **Active Sprint:** Modern SPA Refactor, Multi-Event Support & Emulator Auth Verification  
+> **Last Updated:** 2026-12-20  
 > **Operating Guide:** Refer to [`AGENTS.md`](./AGENTS.md) for architectural conventions.
 
 ---
@@ -14,9 +14,60 @@
 | **Phase 2** | **Vite + React Scaffolding & Design System** | 🟢 **Complete** | `package.json`, Vite configuration, TypeScript types, Dark/Light/Aussie Theme CSS tokens |
 | **Phase 3** | **Optimized Database Schema & Firestore Rules** | 🟢 **Complete** | Zod schemas, single-read bundled tiles model, typed Firestore converters, updated `firestore.rules`, Vitest test suite |
 | **Phase 4** | **Discord OAuth Cloud Function & Auth Store** | 🟢 **Complete** | `functions/src/auth.ts`, Zustand `authStore`, Discord session persistence, offline mock auth switcher |
-| **Phase 5** | **Modular SPA Views & SVG Tile Engine** | 🟡 **Next Up** | Virtual canvas, SVG polygon rendering, Board, Leaderboard, Admin Queue, Setup |
-| **Phase 6** | **Dev Sandbox & Automated Vitest Suite** | ⚪ Not Started | Seeder dashboard, unit tests for prerequisites & tie-breakers, emulator smoke tests |
-| **Phase 7** | **GitHub Actions CI/CD Pipeline** | ⚪ Not Started | Automated test + build + deploy workflow on merge to `main` |
+| **Phase 5A** | **DB Connection Guard & Standalone Migration** | 🟢 **Complete** | Connection observer, offline cached warning ribbon, standalone legacy CSV & JSON migration tool |
+| **Phase 5B** | **3-Tier Style Engine, Backgrounds & Stamps** | 🟢 **Complete** | Level 1 global & Level 3 tile stamp engine, background image layer, prerequisite hover highlighting |
+| **Phase 5C** | **Comprehensive Board Designer & Live Setup** | 🟢 **Complete** | Tab reordering (Event Rules first), Clan branding, clean Tile Editor header, live Tile Status SVG preview, board preview toolbar, Undo/Redo & Firestore auto-save |
+| **Phase 5D** | **Moderation Hub & Feedback Alert Loop** | 🟢 **Complete** | Review queue, structured rejection/needs_action feedback dialog, append-only audit trail, resubmit alert |
+| **Phase 6** | **Feature Completeness, Polish & Expansion** | 🟢 **Complete** | Multi-event architecture, pre-join Discord snowflake registration, site-wide display name hierarchy, Scoreboard SVG chart/tie-breakers/MVPs, Captain & Users hubs, Board Designer drag/resize & Level 1/3 style overrides, Dev Sandbox seeder, Dev Console Log Capture Dock |
+| **Phase 7** | **Dev Quality Assurance & Full Smoke Test** | 🟢 **Complete** | Automated Vitest suite (9 files, 52/52 tests passing), legacy dataset migration verification, live Auth/Firestore/Functions Emulator RBAC & persona smoke test passing |
+| **Phase 8** | **GitHub Actions CI/CD Pipeline** | ⚪ Not Started | Automated test + build + deploy workflow on merge to `main` |
+
+---
+
+## 🏛️ Architectural Standards & Core Decisions (Handoff Reference)
+
+### 1. Offline Caching & Connection Heartbeat Standard
+* **IndexedDB Persistence:** Firestore is configured with `persistentLocalCache()`. When a user loads a board and subsequently loses internet or emulator connectivity, the board remains interactive and renders the last known cached data.
+* **Non-Intrusive Offline Ribbon:** If disconnected while viewing a board, display a discreet top status banner: `⚠️ Offline — Reconnecting to Firebase... (Viewing cached board — submissions paused)`.
+* **Submission Safety Guard:** The submission button must be disabled with a tooltip whenever offline to prevent orphaned or out-of-sync writes.
+* **Empty Cold-Start State:** If loading with 0 cached database documents, show an uninitialized state prompting the admin to open Setup and create/import a board.
+
+### 2. Standalone Legacy Migration Architecture
+* **Strict Decoupling:** Core 2.0 import/export tools only accept and produce the clean 2.0 schema (`bounds: { x, y, width, height }`, `polygonPoints`, `prerequisites: string[][]`).
+* **Standalone Utility (`src/utils/legacyMigration.ts`):** Converts 1.0 JSON exports (`Left (%)`, `Top (%)`, `Overrides (JSON)`, comma strings) and legacy submission CSVs/JSONs into 2.0 documents without polluting the core app.
+
+### 3. Three-Tier Styling & Stamp Hierarchy
+* **Level 1: Global Status Defaults (Set in Event Rules):**
+  * Sets default shape, colors, fill opacities, border widths, hover borders, and **Level 1 global default stamps** (e.g., green checkmark for `verified`, warning icon for `needs_action`) across the entire board.
+* **Level 2: Tile-Level Geometry & Identity (Fixed per tile):**
+  * Geometry (`shape`, `bounds: { x, y, width, height, rotation }`) and task details (`id`, `name`, `description`, `points`, `prerequisites`, `iconUrl`) are fixed to the tile and never change based on status.
+* **Level 3: Tile-Level Visual Overrides (Optional per status):**
+  * An individual tile can optionally override specific visual properties for a given status (e.g. custom gold border or a **Level 3 unique stamp image** with custom scale, rotation, and alignment) without modifying tile geometry.
+
+### 4. Structured Moderation & Feedback Lifecycle
+* **Structured Moderator Feedback:** When an admin marks a submission as `needs_action` or `rejected`, they must provide structured guidance notes.
+* **Append-Only History:** Notes and actions are appended to `submission.history` with actor Discord ID, name, action, and timestamp.
+* **Player Feedback Alert:** Viewing a tile marked `needs_action` displays a prominent alert with the moderator's exact instructions and a 1-click resubmission form.
+
+### 5. Configurable Leveled Logging Standard (`src/utils/logger.ts`)
+* **Log Levels:** `TRACE` (0), `DEBUG` (1), `INFO` (2), `WARN` (3), `ERROR` (4), `SILENT` (5).
+* **Namespaced Format:** `[ModuleName] [LEVEL] message...` with styled color-coded browser console tags.
+* **Runtime Toggle:** Controlled via `localStorage.getItem('BINGO_LOG_LEVEL')` or `?log_level=debug`.
+* **Logging Rollout Status Matrix:**
+  * [x] `src/utils/logger.ts` (Core engine created with multi-module color codes & test suite)
+  * [x] `src/utils/legacyMigration.ts` (CSV & JSON migration logging)
+  * [x] `src/services/firestore.ts` (Firestore reads/writes/subscriptions)
+  * [x] `src/stores/authStore.ts` (Discord token exchange & session lifecycle)
+  * [x] `src/stores/connectionStore.ts` (Online/offline state & emulator health probes)
+  * [x] `src/stores/eventStore.ts` (Board tile packing & listener triggers)
+  * [x] `src/stores/teamStore.ts` (Team progress calculations & submissions)
+  * [x] `src/components/board/VirtualCanvas.tsx` (Zoom, pan, transform math)
+  * [x] `src/components/board/SvgTile.tsx` (Tile click & hover triggers)
+  * [x] `src/features/board/SubmissionModal.tsx` (Evidence submission dispatch & errors)
+  * [x] `src/features/admin/AdminPage.tsx` (Submission moderation actions & review queue)
+  * [x] `src/features/setup/SetupPage.tsx` (Board export, Firestore commits & migration)
+  * [x] `src/features/scoreboard/ScoreboardPage.tsx` (Leaderboard calculations & rankings)
+  * [x] `src/features/captain/CaptainPage.tsx` (Team roster mutations)
 
 ---
 
@@ -52,26 +103,70 @@
 - [x] Build Mock Auth Persona Switcher (`MockUserSwitcher.tsx`) for 100% offline emulator testing with 6 pre-configured personas.
 - [x] Author comprehensive Vitest test suite (`tests/authStore.test.ts`, 8 tests passing, 18 total).
 
-### Phase 5: Core Views & SVG Polygon Engine (Next Step)
-- [ ] Build SVG Polygon Tile Engine (supporting Rectangle, Hexagon, Triangle, and Custom Polygons with full perimeter strokes).
-- [ ] Build Virtual Resolution Canvas with smooth pan/zoom and touch support.
-- [ ] Build Prerequisite graph evaluation engine.
-- [ ] Build Board View (`/`) with submission dialog (external link sharing & contributor tagging).
-- [ ] Build Scoreboard & Overview View (`/overview`) with leaderboard, tie-breaker sorting, and activity feed.
-- [ ] Build Admin Moderation Hub (`/admin`) with review queue, evidence preview, and audit diffs.
-- [ ] Build Captain Dashboard (`/captain`) for team roster management.
-- [ ] Build Setup / Board Designer (`/setup`) for placing tiles and editing board properties.
+### Phase 5A: Connection Guard & Standalone Migration (Complete)
+- [x] Implement standalone legacy 1.0 migration utility (`src/utils/legacyMigration.ts`) with dual CSV and JSON parsing support.
+- [x] Fix Firestore nested array restriction (`string[][]` and `number[][]`) in `src/services/converters.ts` with transparent object serialization.
+- [x] Build realtime Firestore connection state observer (`src/stores/connectionStore.ts`) with active emulator heartbeat probe and offline cache ribbon.
+- [x] Establish truthful empty database states in `eventStore.ts` and `BoardPage.tsx` with zero fake mock ghost fallbacks.
+- [x] Add Legacy 1.0 migration converter and explicit on-demand "Starter Template" in Setup (`src/features/setup/SetupPage.tsx`).
+- [x] Build configurable leveled logging system (`src/utils/logger.ts`) with styled browser console tags.
+- [x] Author comprehensive Vitest test suite (`tests/migration.test.ts`, 3/3 passing, 34/34 total).
 
-### Phase 6: Sandbox & Quality Assurance
-- [ ] Build Dev Sandbox (`/dev/sandbox`) with 1-click test database seeder and instant role switcher.
-- [ ] Write Vitest unit tests for prerequisite calculations, tie-breakers, and SVG boundary points.
-- [ ] Verify full smoke test workflow in local Firebase Emulators.
+### Phase 5B: 3-Tier Style Engine, Backgrounds & Stamps (Complete)
+- [x] Implement 3-tier style and stamp resolver (`src/utils/styles.ts`) merging Level 1 status defaults with Level 3 tile overrides.
+- [x] Implement Level 1 (global status defaults) and Level 3 (tile-specific overrides) SVG stamp rendering with scale, rotation, and offsets.
+- [x] Build background image layer in `VirtualCanvas.tsx` with dynamic aspect-ratio fitting and full SVG viewport scaling.
+- [x] Implement legacy status styles & stamps parser (`parseLegacyStyles`) supporting full legacy config import.
+- [x] Author comprehensive Vitest test suite (`tests/migration.test.ts`, 4/4 passing, 35/35 total).
 
-### Phase 7: Deployment Automation
+### Phase 5C: Comprehensive Board Designer & Overrides (Complete)
+- [x] Build dual-input position editor (sliders + numbers) for tile `x`, `y`, `width`, `height`, and `rotation`.
+- [x] Build Level 1 Global Status Style Customizer (colors, opacities, border widths, global stamps).
+- [x] Build Level 3 Visual Override Drawer for customizing individual tile status appearances.
+- [x] Build interactive chip-based prerequisite rule builder with AND groups and OR branches.
+- [x] Build modern 2.0 JSON Import/Export tool with standalone legacy converter integration.
+
+### Phase 6: Feature Completeness, Polish & Expansion (Complete)
+- [x] **Board Experience (`src/features/board/`):**
+  - [x] Add prerequisite hover highlighting / dependency glow on locked tiles and separate `unlockOnVerifiedOnly` / `scoreOnVerifiedOnly` enforcement.
+  - [x] Add Canvas Zoom Controls (+, -, Reset, Fit-to-screen) and non-passive wheel zoom on VirtualCanvas.
+  - [x] Restore full v1 submission modal workflow (multi-evidence links, drafts `partially_complete`, team roster contributor picker, resubmit on `needs_action`).
+- [x] **Scoreboard & Clan Overview (`src/features/scoreboard/`):**
+  - [x] Add Tie-Breaker metric breakdown tabs (Hard Tiles count, Total Completion Time, Earliest Finish) and stepped SVG Points-Over-Time chart.
+  - [x] Add MVP Player Leaderboard calculations & medal awards (split-point weighting across contributors).
+  - [x] Enrich Activity Feed with direct evidence thumbnail lightbox triggers and relative time formatting.
+- [x] **Captain & Users Hubs (`src/features/captain/`, `src/features/users/`):**
+  - [x] Add Firestore persistent team roster mutations (`assignUserToTeam`, `saveTeam`, `createTeam`, `deleteTeam`).
+  - [x] Add Team Color Picker, Team Avatar / Banner URL editor, and Captain role transfer.
+  - [x] Add Pre-Join Discord snowflake registration, per-event RBAC roles (`event_admin`, `event_mod`, `player`), and site-wide Display Name Hierarchy overrides + name lock.
+- [x] **Dev Sandbox & Emulator Auth (`src/features/dev/`, `functions/src/devAuth.ts`):**
+  - [x] Build 1-click comprehensive event seeder (generates 16 varied polygon tiles, 4 teams, 8 users, realistic submissions & progress).
+  - [x] Wire emulator-only `devSignInAsPersona` custom-token login so Persona Switcher exercises real Firebase Auth & `firestore.rules`.
+  - [x] Add DEV-only Console Log Capture & 1-Click Session Copier (`src/utils/devConsoleCapture.ts`, `src/components/ui/DevLogDock.tsx`, `window.__copyBingoLogs()`).
+  - [x] Add Firestore latency simulation and offline network toggles for stress testing.
+- [x] **Import/Export & 3-Tier Visual Polish (`src/features/setup/`, `src/utils/styles.ts`, `src/features/board/`):**
+  - [x] Fix Level 1 `statusStyles.shape` inheritance for default `rectangle` tiles, preserve transparent borders when `borderWidth === 0`, and render true team tile status (including `locked` fills/stamps) in God View with click-through access (`allowLockedClick`).
+  - [x] Propagate imported legacy config shape to existing default `rectangle` tiles, add Status Default Shape selector & Apply-to-All-Tiles control, auto-register missing `events/{eventId}` metadata on import, auto-detect Legacy 1.0 JSON, and parse ISO date strings without `NaN`.
+- [x] **Identity & Event Countdown:**
+  - [x] Add initial RSN / Display Name modal on Discord login if prompt is enabled + User Override & Hierarchy viewer in Navbar.
+  - [x] Add Event Start/End Countdown Timer banner on Board & Scoreboard, plus Read-Only Archive Event mode.
+
+### Phase 7: Dev Quality Assurance & Full Smoke Test (Complete)
+- [x] Validate end-to-end auth, multi-event RBAC, pre-registration, cross-team denial, self-verify denial, and archived-event write lock against live Auth, Firestore, and Cloud Functions Emulators.
+- [x] Verify real legacy CSV/JSON exports (`AU_25`, `chicken`) into modern 2.0 schemas with unclaimable `legacy_*` user accounts and multi-file Vitest suite (9 files, 52/52 passing, including `tests/devConsoleCapture.test.ts`, ISO date parsing, and Level 1 shape inheritance tests).
+- [x] Confirm `firestore.indexes.json` is un-ignored in `.gitignore`, `.env.example` documents Cloud Functions env vars, and `README.md` / `AGENTS.md` / `PROJECT_STATUS.md` match current architecture.
+
+### Phase 8: Deployment Automation
 - [ ] Configure GitHub Actions workflow (`.github/workflows/deploy.yml`) for automated build and deploy on merge.
 
 ---
 
 ## 📌 Handoff Notes for Future Agent Sessions
-* **Current Checkpoint:** Phase 4 complete. Cloud functions (`functions/src/auth.ts`), Zustand `authStore` (`src/stores/authStore.ts`), persona switcher (`MockUserSwitcher.tsx`), and test suite (`tests/authStore.test.ts`) are completely implemented. 18/18 Vitest unit tests pass and `npm run build` succeeds without issues.
-* **Next Action:** Phase 5 (Modular SPA Views & SVG Polygon Tile Engine).
+
+### Current System State:
+1. **Build & Tests:** All **52 / 52 Vitest unit tests** (9 test files) pass, `functions` (`firebase-functions@^6.6.0` + `tsc`) builds cleanly, `tsc -b` reports 0 errors, `vite build` bundles cleanly into `dist/` with zero dev-persona or dev-log-dock leakage, and live Firebase Emulator smoke testing (`auth,firestore,functions`) passes end-to-end.
+2. **Local Development Workflow:**
+   * Terminal 1: `firebase emulators:start` (Auth `:9099`, Functions `:5001`, Firestore `:8080`, UI `:4000`).
+   * Terminal 2: `npm run dev` (automatically connects to local emulators and enables the Dev Persona Switcher + Dev Sandbox Seeder).
+3. **Production Deployment Notes:**
+   * Configure `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET`, `DISCORD_REDIRECT_URI`, optional `DISCORD_GUILD_ID`, and initial `ADMIN_DISCORD_IDS` in Cloud Functions environment config, plus `VITE_DISCORD_CLIENT_ID` in `.env` before deploying.

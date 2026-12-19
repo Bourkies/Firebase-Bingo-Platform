@@ -405,10 +405,93 @@ button, input, select, textarea {
   box-shadow: 0 0 10px var(--status-verified-glow);
 }
 
-.badge-rejected {
+.badge-rejected,
+.badge-needs-action {
   background: var(--status-rejected-bg);
   border-color: var(--status-rejected-border);
   color: var(--status-rejected-text);
+}
+
+/* Native <dialog> Top-Layer & Scroll Containment */
+dialog.modal-dialog:not([open]) {
+  display: none;
+}
+
+dialog.modal-dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog.modal-dialog::backdrop {
+  background: rgba(2, 6, 23, 0.78);
+  backdrop-filter: blur(4px);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+/* Sortable Table Accessibility & UX */
+.table-scroll-region {
+  overflow-x: auto;
+  border-radius: var(--radius-sm);
+}
+
+.sortable-table {
+  width: 100%;
+  min-inline-size: 640px;
+  border-collapse: collapse;
+  text-align: left;
+}
+
+.sortable-table th {
+  padding: 0.7rem 0.65rem;
+  border-bottom: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+  font-size: 0.82rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.sortable-table th:has(> button) {
+  padding: 0;
+}
+
+.sortable-table th > button {
+  width: 100%;
+  min-height: 36px;
+  padding: 0.7rem 0.65rem;
+  background: transparent;
+  border: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  cursor: pointer;
+}
+
+.sortable-table th > button:hover {
+  color: var(--text-primary);
+  background-color: var(--bg-surface-hover);
+}
+
+.sortable-table th > button:focus-visible {
+  outline: 2px solid var(--accent-primary);
+  outline-offset: -2px;
+}
+
+.sortable-table td {
+  padding: 0.75rem 0.65rem;
+  border-bottom: 1px solid var(--border-subtle);
+  vertical-align: middle;
+}
+
+.sr-only-live {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
 /* Form Controls */

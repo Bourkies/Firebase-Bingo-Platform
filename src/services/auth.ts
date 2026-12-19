@@ -1,11 +1,28 @@
 import { httpsCallable } from 'firebase/functions';
 import { signInWithCustomToken, signOut as fbSignOut } from 'firebase/auth';
-import { auth, functions } from './firebase';
-import type { UserProfile } from '@/types/user';
+import { auth, functions, isUsingEmulators } from './firebase';
+import type { EventRole, PrivilegedViewMode, UserProfile } from '@/types/user';
 
 export interface ExchangeCodeResponse {
   customToken: string;
   profile: UserProfile;
+}
+
+export interface DevSignInPayload {
+  discordId: string;
+  preJoinName?: string | null;
+  discordDisplayName?: string | null;
+  discordGuildNickname?: string | null;
+  discordUsername?: string | null;
+  avatarUrl?: string | null;
+  isSiteAdmin?: boolean;
+  privilegedViewMode?: PrivilegedViewMode;
+  simulateDiscordLogin?: boolean;
+  eventId?: string;
+  eventRole?: EventRole;
+  teamId?: string | null;
+  isCaptain?: boolean;
+  forceUpdateMember?: boolean;
 }
 
 /**
@@ -22,16 +39,18 @@ export function initiateDiscordLogin(redirectUriOverride?: string): void {
     console.warn('VITE_DISCORD_CLIENT_ID is not configured in environment variables.');
   }
 
+  const hasGuildId = Boolean(import.meta.env.VITE_DISCORD_GUILD_ID);
+  const scope = hasGuildId ? 'identify guilds.members.read' : 'identify';
+
   const params = new URLSearchParams({
     client_id: clientId || 'dummy-client-id',
     redirect_uri: redirectUri,
     response_type: 'code',
-    scope: 'identify',
+    scope,
     prompt: 'consent',
   });
 
-  const discordAuthUrl = `https://discord.com/api/oauth2/authorize?${params.toString()}`;
-  window.location.href = discordAuthUrl;
+  window.location.href = `https://discord.com/api/oauth2/authorize?${params.toString()}`;
 }
 
 /**
@@ -51,11 +70,25 @@ export async function handleDiscordAuthCode(
     'exchangeDiscordCode'
   );
 
-  const result = await exchangeFn({
-    code,
-    redirectUri,
-  });
+  const result = await exchangeFn({ code, redirectUri });
+  const { customToken, profile } = result.data;
+  await signInWithCustomToken(auth, customToken);
+  return profile;
+}
 
+/**
+ * Emulator-only sign in via devSignInAsPersona Cloud Function.
+ */
+export async function devSignInWithEmulator(payload: DevSignInPayload): Promise<UserProfile> {
+  if (!import.meta.env.DEV || !isUsingEmulators) {
+    throw new Error('Dev persona emulator sign-in is only available in local dev emulator mode.');
+  }
+
+  const devSignInFn = httpsCallable<DevSignInPayload, ExchangeCodeResponse>(
+    functions,
+    'devSignInAsPersona'
+  );
+  const result = await devSignInFn(payload);
   const { customToken, profile } = result.data;
   await signInWithCustomToken(auth, customToken);
   return profile;

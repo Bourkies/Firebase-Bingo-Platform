@@ -1,149 +1,665 @@
-import React from 'react';
+import React, { useState } from 'react';
+import { setDoc } from 'firebase/firestore';
 import { useUIStore } from '@/stores/uiStore';
-import { useAuthStore, MOCK_PERSONAS, type MockPersonaKey } from '@/stores/authStore';
-import { Database, RefreshCw, UserCheck, Sparkles, Check } from 'lucide-react';
+import { useAuthStore, DEV_PERSONAS, type MockPersonaKey } from '@/stores/authStore';
+import { useEventStore, DEFAULT_BASE_CONFIG } from '@/stores/eventStore';
+import { useTeamStore } from '@/stores/teamStore';
+import {
+  saveEventMeta,
+  setActiveEventId,
+  saveEventConfig,
+  saveBoardTiles,
+  saveTeam,
+  saveEventMember,
+  preRegisterUser,
+  recalculateAllEventProgress,
+} from '@/services/firestore';
+import { submissionDocRef } from '@/services/converters';
+import { resolveDisplayNameWithSource, type EventRole } from '@/types/user';
+import type { Submission, TeamDefinition, TileDefinition, TileShape } from '@/types';
+import { Database, RefreshCw, UserCheck, Sparkles, Check, Calculator, UserPlus } from 'lucide-react';
 
 export const SandboxPage: React.FC = () => {
   const addToast = useUIStore((state) => state.addToast);
   const currentMockKey = useAuthStore((state) => state.mockPersonaKey);
   const userProfile = useAuthStore((state) => state.userProfile);
+  const eventMember = useAuthStore((state) => state.eventMember);
   const isMockAuth = useAuthStore((state) => state.isMockAuth);
   const setMockPersona = useAuthStore((state) => state.setMockPersona);
+  const signInAsCustomDevUser = useAuthStore((state) => state.signInAsCustomDevUser);
   const privilegedViewMode = useAuthStore((state) => state.privilegedViewMode);
   const togglePrivilegedViewMode = useAuthStore((state) => state.togglePrivilegedViewMode);
 
-  const handleSeedDatabase = () => {
-    addToast({
-      type: 'success',
-      title: 'Database Seeder',
-      message: 'Local mock test data generated successfully for emulator testing.',
-    });
+  const eventId = useEventStore((state) => state.eventId);
+  const switchEvent = useEventStore((state) => state.switchEvent);
+  const teams = useTeamStore((state) => state.teams);
+
+  const [isSeeding, setIsSeeding] = useState(false);
+  const [isRecalculating, setIsRecalculating] = useState(false);
+
+  // Quick Custom Account
+  const [newDiscordId, setNewDiscordId] = useState('100000000000000099');
+  const [newName, setNewName] = useState('DevTester99');
+  const [newSiteAdmin, setNewSiteAdmin] = useState(false);
+  const [newRole, setNewRole] = useState<EventRole>('player');
+  const [newTeamId, setNewTeamId] = useState('');
+
+  if (!import.meta.env.DEV) {
+    return null;
+  }
+
+  const handleSeedDatabase = async () => {
+    setIsSeeding(true);
+    try {
+      // Ensure we are signed in as Site Admin in the emulator so Firestore rules permit full seeding
+      if (!userProfile?.isSiteAdmin) {
+        await setMockPersona('site_admin', 'event_2026_test');
+      }
+
+      const seedEventId = 'event_2026_test';
+      const now = Date.now();
+
+      await saveEventMeta({
+        id: seedEventId,
+        title: 'Gielinor Championship 2026',
+        organizationName: 'AU OSRS Community',
+        status: 'active',
+        isLegacyImport: false,
+        startTime: now - 86400000 * 3,
+        endTime: now + 86400000 * 7,
+        createdAt: now,
+        updatedAt: now,
+      });
+      await setActiveEventId(seedEventId, 'OSRS Clan Bingo');
+
+      await saveEventConfig(
+        {
+          ...DEFAULT_BASE_CONFIG,
+          id: seedEventId,
+          pageTitle: 'Gielinor Championship 2026',
+          boardTitle: 'Championship Hex & Polygon Board',
+          organizationName: 'AU OSRS Community',
+          boardVisibility: 'public',
+          setupModeEnabled: false,
+          censorTilesBeforeEvent: false,
+          scoreOnVerifiedOnly: true,
+          unlockOnVerifiedOnly: false,
+          enableOverviewPage: true,
+          startTime: now - 86400000 * 3,
+          endTime: now + 86400000 * 7,
+          welcomeMessage: 'Submit RuneLite drop screenshots with chat timestamp visible!',
+        },
+        seedEventId
+      );
+
+      // Build 16 varied polygon tiles with DNF prerequisites
+      const shapes: TileShape[] = ['hexagon', 'hexagon', 'diamond', 'triangle', 'rectangle', 'circle'];
+      const tiers = ['easy', 'medium', 'hard', 'elite'];
+      const tileNames = [
+        'Barrows Gloves', 'Fire Cape', 'Berserker Ring', 'Sarachnis Cudgel',
+        'Zulrah Unique', 'Vorkath Head', 'Dragon Warhammer', 'Osmumten Fang',
+        'Bandos Tassets', 'Armadyl Crossbow', 'Cerberus Crystal', 'Voidwaker Blade',
+        'Torva Platebody', 'Tumeken Shadow', 'Twisted Bow', 'Infernal Cape',
+      ];
+
+      const seededTiles: Record<string, TileDefinition> = {};
+      const seededOrder: string[] = [];
+
+      tileNames.forEach((name, i) => {
+        const id = `T${i + 1}`;
+        const col = i % 4;
+        const row = Math.floor(i / 4);
+        const prereqs: string[][] =
+          row === 0
+            ? []
+            : row === 1
+            ? [[`T${col + 1}`]]
+            : row === 2
+            ? [[`T${col + 5}`, `T${((col + 1) % 4) + 5}`]]
+            : [[`T${col + 9}`], [`T${((col + 2) % 4) + 9}`]];
+
+        seededTiles[id] = {
+          id,
+          docId: id,
+          name,
+          description: `Obtain ${name} and submit screenshot evidence with timestamp.`,
+          points: (row + 1) * 2 + (col === 3 ? 2 : 0),
+          shape: shapes[i % shapes.length],
+          polygonPoints: [],
+          bounds: {
+            x: 340 + col * 580 + (row % 2 === 1 ? 140 : 0),
+            y: 180 + row * 420,
+            width: 300,
+            height: 250,
+          },
+          rotation: 0,
+          prerequisites: prereqs,
+          overrides: null,
+          iconUrl: null,
+          wikiUrl: `https://oldschool.runescape.wiki/w/${encodeURIComponent(name.replace(/\s+/g, '_'))}`,
+          tier: tiers[row],
+          category: 'pvm',
+          isCensored: false,
+          customStyles: null,
+        };
+        seededOrder.push(id);
+      });
+
+      await saveBoardTiles(
+        {
+          eventId: seedEventId,
+          tiles: seededTiles,
+          tileOrder: seededOrder,
+          version: 2,
+          updatedAt: now,
+        },
+        seedEventId
+      );
+
+      // Seed 8 real Discord users (including 2 pre-registered hasLoggedIn: false users!)
+      const zamCapt = await preRegisterUser({
+        discordId: '100000000000000004',
+        preJoinName: 'ChaosLord',
+        createdForEventId: seedEventId,
+      });
+      const zamP1 = await preRegisterUser({
+        discordId: '100000000000000005',
+        preJoinName: 'BloodMage',
+        createdForEventId: seedEventId,
+      });
+      const zamPreJoin = await preRegisterUser({
+        discordId: '100000000000000011',
+        preJoinName: 'PreJoinZamorak',
+        createdForEventId: seedEventId,
+      });
+
+      const saraCapt = await preRegisterUser({
+        discordId: '100000000000000006',
+        preJoinName: 'HolyPaladin',
+        createdForEventId: seedEventId,
+      });
+      const saraPreJoin = await preRegisterUser({
+        discordId: '100000000000000012',
+        preJoinName: 'PreJoinSaradomin',
+        createdForEventId: seedEventId,
+      });
+
+      const guthCapt = await preRegisterUser({
+        discordId: '100000000000000013',
+        preJoinName: 'NatureWarden',
+        createdForEventId: seedEventId,
+      });
+      const armaCapt = await preRegisterUser({
+        discordId: '100000000000000014',
+        preJoinName: 'SkyAvianse',
+        createdForEventId: seedEventId,
+      });
+
+      const seedTeams: TeamDefinition[] = [
+        {
+          id: 'team_zamorak',
+          name: 'Order of Zamorak',
+          color: '#ef4444',
+          captainId: zamCapt.uid,
+          captainName: zamCapt.displayName,
+          avatarUrl: null,
+          members: [zamCapt.displayName, zamP1.displayName, zamPreJoin.displayName],
+          roster: [
+            { uid: zamCapt.uid, discordId: zamCapt.discordId, displayName: zamCapt.displayName, avatarUrl: zamCapt.avatarUrl, isCaptain: true, isLegacyAccount: false, hasLoggedIn: zamCapt.hasLoggedIn },
+            { uid: zamP1.uid, discordId: zamP1.discordId, displayName: zamP1.displayName, avatarUrl: zamP1.avatarUrl, isCaptain: false, isLegacyAccount: false, hasLoggedIn: zamP1.hasLoggedIn },
+            { uid: zamPreJoin.uid, discordId: zamPreJoin.discordId, displayName: zamPreJoin.displayName, avatarUrl: null, isCaptain: false, isLegacyAccount: false, hasLoggedIn: false },
+          ],
+          createdAt: now,
+          updatedAt: now,
+        },
+        {
+          id: 'team_saradomin',
+          name: 'Saradomin Knights',
+          color: '#3b82f6',
+          captainId: saraCapt.uid,
+          captainName: saraCapt.displayName,
+          avatarUrl: null,
+          members: [saraCapt.displayName, saraPreJoin.displayName],
+          roster: [
+            { uid: saraCapt.uid, discordId: saraCapt.discordId, displayName: saraCapt.displayName, avatarUrl: saraCapt.avatarUrl, isCaptain: true, isLegacyAccount: false, hasLoggedIn: saraCapt.hasLoggedIn },
+            { uid: saraPreJoin.uid, discordId: saraPreJoin.discordId, displayName: saraPreJoin.displayName, avatarUrl: null, isCaptain: false, isLegacyAccount: false, hasLoggedIn: false },
+          ],
+          createdAt: now,
+          updatedAt: now,
+        },
+        {
+          id: 'team_guthix',
+          name: 'Guthix Druids',
+          color: '#10b981',
+          captainId: guthCapt.uid,
+          captainName: guthCapt.displayName,
+          avatarUrl: null,
+          members: [guthCapt.displayName],
+          roster: [
+            { uid: guthCapt.uid, discordId: guthCapt.discordId, displayName: guthCapt.displayName, avatarUrl: null, isCaptain: true, isLegacyAccount: false, hasLoggedIn: false },
+          ],
+          createdAt: now,
+          updatedAt: now,
+        },
+        {
+          id: 'team_armadyl',
+          name: 'Armadyl Aviansie',
+          color: '#f59e0b',
+          captainId: armaCapt.uid,
+          captainName: armaCapt.displayName,
+          avatarUrl: null,
+          members: [armaCapt.displayName],
+          roster: [
+            { uid: armaCapt.uid, discordId: armaCapt.discordId, displayName: armaCapt.displayName, avatarUrl: null, isCaptain: true, isLegacyAccount: false, hasLoggedIn: false },
+          ],
+          createdAt: now,
+          updatedAt: now,
+        },
+      ];
+
+      for (const t of seedTeams) {
+        await saveTeam(t, seedEventId);
+        for (const r of t.roster) {
+          await saveEventMember(seedEventId, {
+            uid: r.uid,
+            discordId: r.discordId,
+            eventId: seedEventId,
+            role: 'player',
+            teamId: t.id,
+            isCaptain: r.isCaptain,
+            displayName: r.displayName,
+            avatarUrl: r.avatarUrl,
+            updatedAt: now,
+          });
+        }
+      }
+
+      // Seed realistic submissions across all 4 statuses
+      const sampleSubs: Submission[] = [
+        {
+          id: 'seed_sub_zam_1',
+          eventId: seedEventId,
+          tileId: 'T1',
+          tileName: 'Barrows Gloves',
+          teamId: 'team_zamorak',
+          teamName: 'Order of Zamorak',
+          submittedBy: { uid: zamCapt.uid, discordId: zamCapt.discordId, displayName: zamCapt.displayName },
+          contributingPlayerIds: [zamCapt.uid, zamP1.uid],
+          contributingPlayers: [zamCapt.displayName, zamP1.displayName],
+          evidence: [{ id: 'ev1', label: 'Quest Complete', url: 'https://i.imgur.com/5j2jEla.jpeg' }],
+          evidenceUrl: 'https://i.imgur.com/5j2jEla.jpeg',
+          notes: 'Unlocked Barrows Gloves early!',
+          status: 'verified',
+          adminFeedback: null,
+          reviewedBy: { discordId: '100000000000000001', displayName: 'Zezima' },
+          reviewedAt: now - 3600000 * 30,
+          submittedAt: now - 3600000 * 32,
+          completedAt: now - 3600000 * 32,
+          isArchived: false,
+          history: [
+            {
+              timestamp: now - 3600000 * 32,
+              action: 'Create Submission',
+              actorId: zamCapt.uid,
+              actorName: zamCapt.displayName,
+              changes: [{ field: 'Status', from: 'N/A', to: 'submitted' }],
+            },
+            {
+              timestamp: now - 3600000 * 30,
+              action: 'Admin: verified',
+              actorId: 'discord_100000000000000001',
+              actorName: 'Zezima',
+              changes: [{ field: 'Status', from: 'submitted', to: 'verified' }],
+            },
+          ],
+        },
+        {
+          id: 'seed_sub_zam_2',
+          eventId: seedEventId,
+          tileId: 'T2',
+          tileName: 'Fire Cape',
+          teamId: 'team_zamorak',
+          teamName: 'Order of Zamorak',
+          submittedBy: { uid: zamP1.uid, discordId: zamP1.discordId, displayName: zamP1.displayName },
+          contributingPlayerIds: [zamP1.uid],
+          contributingPlayers: [zamP1.displayName],
+          evidence: [{ id: 'ev2', label: 'Jad Kill', url: 'https://i.imgur.com/7JFMvzR.jpeg' }],
+          evidenceUrl: 'https://i.imgur.com/7JFMvzR.jpeg',
+          notes: '42 minute cape',
+          status: 'verified',
+          adminFeedback: null,
+          reviewedBy: { discordId: '100000000000000003', displayName: 'Mod Gielinor' },
+          reviewedAt: now - 3600000 * 18,
+          submittedAt: now - 3600000 * 20,
+          completedAt: now - 3600000 * 20,
+          isArchived: false,
+          history: [],
+        },
+        {
+          id: 'seed_sub_zam_5',
+          eventId: seedEventId,
+          tileId: 'T5',
+          tileName: 'Zulrah Unique',
+          teamId: 'team_zamorak',
+          teamName: 'Order of Zamorak',
+          submittedBy: { uid: zamCapt.uid, discordId: zamCapt.discordId, displayName: zamCapt.displayName },
+          contributingPlayerIds: [zamCapt.uid],
+          contributingPlayers: [zamCapt.displayName],
+          evidence: [{ id: 'ev3', label: 'Tanz Fang', url: 'https://i.imgur.com/5j2jEla.jpeg' }],
+          evidenceUrl: 'https://i.imgur.com/5j2jEla.jpeg',
+          notes: 'Pending mod review',
+          status: 'submitted',
+          adminFeedback: null,
+          reviewedBy: null,
+          reviewedAt: null,
+          submittedAt: now - 3600000 * 2,
+          completedAt: now - 3600000 * 2,
+          isArchived: false,
+          history: [],
+        },
+        {
+          id: 'seed_sub_sara_1',
+          eventId: seedEventId,
+          tileId: 'T1',
+          tileName: 'Barrows Gloves',
+          teamId: 'team_saradomin',
+          teamName: 'Saradomin Knights',
+          submittedBy: { uid: saraCapt.uid, discordId: saraCapt.discordId, displayName: saraCapt.displayName },
+          contributingPlayerIds: [saraCapt.uid],
+          contributingPlayers: [saraCapt.displayName],
+          evidence: [{ id: 'ev4', label: 'RFD Chest', url: 'https://i.imgur.com/7JFMvzR.jpeg' }],
+          evidenceUrl: 'https://i.imgur.com/7JFMvzR.jpeg',
+          notes: 'Done!',
+          status: 'verified',
+          adminFeedback: null,
+          reviewedBy: { discordId: '100000000000000001', displayName: 'Zezima' },
+          reviewedAt: now - 3600000 * 26,
+          submittedAt: now - 3600000 * 27,
+          completedAt: now - 3600000 * 27,
+          isArchived: false,
+          history: [],
+        },
+        {
+          id: 'seed_sub_sara_2',
+          eventId: seedEventId,
+          tileId: 'T2',
+          tileName: 'Fire Cape',
+          teamId: 'team_saradomin',
+          teamName: 'Saradomin Knights',
+          submittedBy: { uid: saraCapt.uid, discordId: saraCapt.discordId, displayName: saraCapt.displayName },
+          contributingPlayerIds: [saraCapt.uid],
+          contributingPlayers: [saraCapt.displayName],
+          evidence: [{ id: 'ev5', label: 'Cropped Pic', url: 'https://i.imgur.com/5j2jEla.jpeg' }],
+          evidenceUrl: 'https://i.imgur.com/5j2jEla.jpeg',
+          notes: 'Forgot timestamp',
+          status: 'needs_action',
+          adminFeedback: 'Missing in-game timestamp or chat log verification',
+          reviewedBy: { discordId: '100000000000000003', displayName: 'Mod Gielinor' },
+          reviewedAt: now - 3600000 * 4,
+          submittedAt: now - 3600000 * 5,
+          completedAt: null,
+          isArchived: false,
+          history: [],
+        },
+        {
+          id: 'seed_sub_guth_1',
+          eventId: seedEventId,
+          tileId: 'T3',
+          tileName: 'Berserker Ring',
+          teamId: 'team_guthix',
+          teamName: 'Guthix Druids',
+          submittedBy: { uid: guthCapt.uid, discordId: guthCapt.discordId, displayName: guthCapt.displayName },
+          contributingPlayerIds: [guthCapt.uid],
+          contributingPlayers: [guthCapt.displayName],
+          evidence: [{ id: 'ev6', label: '1/2 KC', url: 'https://i.imgur.com/5j2jEla.jpeg' }],
+          evidenceUrl: 'https://i.imgur.com/5j2jEla.jpeg',
+          notes: 'Draft saved mid-trip',
+          status: 'partially_complete',
+          adminFeedback: null,
+          reviewedBy: null,
+          reviewedAt: null,
+          submittedAt: now - 3600000,
+          completedAt: null,
+          isArchived: false,
+          history: [],
+        },
+      ];
+
+      for (const sub of sampleSubs) {
+        await setDoc(submissionDocRef(seedEventId, sub.id), sub);
+      }
+
+      await recalculateAllEventProgress(seedEventId);
+      switchEvent(seedEventId);
+
+      addToast({
+        type: 'success',
+        title: 'Seed Complete!',
+        message: 'Created 16-tile Championship 2026 event, 4 teams, 8 Discord users (including pre-join stubs), and sample submissions.',
+      });
+    } catch (err: any) {
+      addToast({
+        type: 'error',
+        title: 'Seeder Error',
+        message: err?.message || 'Make sure Firebase Emulators (Auth, Firestore, Functions) are running.',
+      });
+    } finally {
+      setIsSeeding(false);
+    }
   };
 
-  const handleSelectPersona = (key: MockPersonaKey) => {
-    setMockPersona(key);
-    const persona = MOCK_PERSONAS[key];
-    addToast({
-      type: 'success',
-      title: 'Dev Persona Changed',
-      message: `Active session persona switched to ${persona.label}.`,
-    });
+  const handleRecalculate = async () => {
+    setIsRecalculating(true);
+    try {
+      await recalculateAllEventProgress(eventId);
+      addToast({
+        type: 'success',
+        title: 'Recalculated',
+        message: `Rebuilt all team progress & leaderboard summary for [${eventId}].`,
+      });
+    } catch (err: any) {
+      addToast({ type: 'error', title: 'Error', message: err?.message });
+    } finally {
+      setIsRecalculating(false);
+    }
   };
+
+  const handleCreateCustom = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      const p = await signInAsCustomDevUser({
+        discordId: newDiscordId.trim(),
+        discordDisplayName: newName.trim() || `User_${newDiscordId.slice(-4)}`,
+        isSiteAdmin: newSiteAdmin,
+        simulateDiscordLogin: true,
+        eventId,
+        eventRole: newRole,
+        teamId: newTeamId || null,
+        forceUpdateMember: true,
+      });
+      addToast({ type: 'success', title: 'Account Ready', message: `Signed in as ${p.displayName}` });
+    } catch (err: any) {
+      addToast({ type: 'error', title: 'Failed', message: err?.message });
+    }
+  };
+
+  const nameSource = userProfile ? resolveDisplayNameWithSource(userProfile) : null;
 
   return (
     <div style={{ padding: '1.5rem', maxWidth: '1200px', margin: '0 auto', width: '100%' }}>
       <div style={{ marginBottom: '1.5rem' }}>
-        <h2 style={{ fontSize: '1.5rem', marginBottom: '0.25rem' }}>Developer Sandbox & Tools</h2>
-        <p style={{ color: 'var(--text-secondary)', fontSize: '0.9rem' }}>
-          Local emulator utilities, role spoofing, and 1-click test database generators.
+        <h1 style={{ fontSize: '1.5rem', marginBottom: '0.25rem' }}>Developer Sandbox & Emulator Tools</h1>
+        <p style={{ color: 'var(--text-secondary)', fontSize: '0.9rem', margin: 0 }}>
+          Real Firebase Auth Emulator persona switching, 1-click Firestore seeder, and progress recalculation.
         </p>
       </div>
 
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: '1.25rem' }}>
-        {/* Mock Seeder Tool */}
-        <div className="card">
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', marginBottom: '1rem' }}>
+        {/* Real Emulator Seeder */}
+        <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '0.9rem' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
             <div style={{ padding: '0.5rem', background: 'var(--accent-glow)', borderRadius: 'var(--radius-sm)' }}>
               <Database size={20} color="var(--accent-primary)" />
             </div>
             <div>
-              <h3 style={{ fontSize: '1.05rem', margin: 0 }}>Emulator Test Data Seeder</h3>
-              <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>Populate Firestore with sample board & teams</div>
+              <h2 style={{ fontSize: '1.05rem', margin: 0 }}>1-Click Emulator Seeder</h2>
+              <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
+                Populates real Firestore & Auth Emulator data
+              </div>
             </div>
           </div>
-          <p style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', marginBottom: '1.25rem' }}>
-            Creates a full mock event with 25 polygon tiles, 4 balanced teams, sample submissions, and audit logs.
+          <p style={{ fontSize: '0.84rem', color: 'var(--text-secondary)', margin: 0 }}>
+            Creates <code>event_2026_test</code> with 16 polygon tiles, DNF prerequisites, 4 teams, 8 Discord accounts (including 2 pre-join stubs), and submissions in every status.
           </p>
-          <button onClick={handleSeedDatabase} className="btn btn-primary" style={{ width: '100%' }}>
-            <RefreshCw size={16} />
-            <span>Generate Mock Event Data</span>
-          </button>
+          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginTop: 'auto' }}>
+            <button onClick={handleSeedDatabase} disabled={isSeeding} className="btn btn-primary" style={{ flex: 1 }}>
+              <RefreshCw size={15} />
+              <span>{isSeeding ? 'Seeding Firestore...' : 'Seed Full Test Event'}</span>
+            </button>
+            <button onClick={handleRecalculate} disabled={isRecalculating} className="btn btn-secondary">
+              <Calculator size={15} />
+              <span>Recalculate</span>
+            </button>
+          </div>
         </div>
 
-        {/* Current Auth Session Card */}
+        {/* Active Auth & Name Hierarchy Inspector */}
         <div className="card">
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', marginBottom: '1rem' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', marginBottom: '0.85rem' }}>
             <div style={{ padding: '0.5rem', background: 'rgba(16, 185, 129, 0.15)', borderRadius: 'var(--radius-sm)' }}>
-              <UserCheck size={20} color="var(--status-success)" />
+              <UserCheck size={20} color="var(--success)" />
             </div>
             <div>
-              <h3 style={{ fontSize: '1.05rem', margin: 0 }}>Active Auth Session</h3>
-              <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>Current simulated permissions & state</div>
+              <h2 style={{ fontSize: '1.05rem', margin: 0 }}>Active Auth Session</h2>
+              <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>Real Firebase Auth Emulator state</div>
             </div>
           </div>
 
-          <div style={{ marginBottom: '1rem', fontSize: '0.85rem' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.35rem' }}>
-              <span style={{ color: 'var(--text-muted)' }}>Status:</span>
-              <span style={{ fontWeight: 600, color: isMockAuth ? '#f59e0b' : 'var(--text-primary)' }}>
-                {isMockAuth ? 'Mock Persona Active' : userProfile ? 'Authenticated' : 'Spectator (Logged Out)'}
-              </span>
-            </div>
-            <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.35rem' }}>
-              <span style={{ color: 'var(--text-muted)' }}>User:</span>
-              <span>{userProfile?.displayName || 'Anonymous Spectator'}</span>
-            </div>
-            <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.35rem' }}>
-              <span style={{ color: 'var(--text-muted)' }}>Roles:</span>
-              <span>{userProfile?.roles?.join(', ') || 'none'}</span>
-            </div>
-            <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.35rem' }}>
-              <span style={{ color: 'var(--text-muted)' }}>Assigned Team:</span>
-              <span>{userProfile?.teamId || 'none'}</span>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem', fontSize: '0.84rem', marginBottom: '0.85rem' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+              <span style={{ color: 'var(--text-muted)' }}>Mode:</span>
+              <strong style={{ color: isMockAuth ? '#f59e0b' : 'var(--text-primary)' }}>
+                {userProfile ? 'Firebase Auth Active' : 'Spectator (Signed Out)'}
+              </strong>
             </div>
             <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-              <span style={{ color: 'var(--text-muted)' }}>View Mode:</span>
-              <span style={{ textTransform: 'capitalize' }}>{privilegedViewMode.replace('_', ' ')}</span>
+              <span style={{ color: 'var(--text-muted)' }}>Effective Name:</span>
+              <span>
+                {userProfile?.displayName || 'Anonymous'} {nameSource ? `(${nameSource.source})` : ''}
+              </span>
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+              <span style={{ color: 'var(--text-muted)' }}>Site Admin:</span>
+              <span>{userProfile?.isSiteAdmin ? 'Yes' : 'No'}</span>
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+              <span style={{ color: 'var(--text-muted)' }}>Event ({eventId}):</span>
+              <span>
+                {eventMember?.role || 'none'} • Team: {eventMember?.teamId || 'none'} {eventMember?.isCaptain ? '(Captain)' : ''}
+              </span>
             </div>
           </div>
 
           {userProfile && (
-            <button
-              onClick={togglePrivilegedViewMode}
-              className="btn btn-secondary"
-              style={{ width: '100%', fontSize: '0.8rem' }}
-            >
-              Toggle Fair-Play Mode (Current: {privilegedViewMode})
+            <button onClick={togglePrivilegedViewMode} className="btn btn-secondary" style={{ width: '100%', fontSize: '0.8rem' }}>
+              Toggle View Mode (Current: {privilegedViewMode})
             </button>
           )}
         </div>
+
+        {/* Quick Custom Dev Account Creator */}
+        <form onSubmit={handleCreateCustom} className="card" style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+          <h2 style={{ fontSize: '1.05rem', margin: 0, display: 'flex', alignItems: 'center', gap: '6px' }}>
+            <UserPlus size={18} color="var(--accent-primary)" />
+            <span>Create Test User</span>
+          </h2>
+          <input
+            type="text"
+            className="input"
+            placeholder="Discord Snowflake"
+            value={newDiscordId}
+            onChange={(e) => setNewDiscordId(e.target.value)}
+          />
+          <input
+            type="text"
+            className="input"
+            placeholder="Display Name"
+            value={newName}
+            onChange={(e) => setNewName(e.target.value)}
+          />
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
+            <select className="input" value={newRole} onChange={(e) => setNewRole(e.target.value as EventRole)}>
+              <option value="player">Player</option>
+              <option value="event_mod">Event Mod</option>
+              <option value="event_admin">Event Admin</option>
+            </select>
+            <select className="input" value={newTeamId} onChange={(e) => setNewTeamId(e.target.value)}>
+              <option value="">No Team</option>
+              {Object.values(teams).map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.name}
+                </option>
+              ))}
+            </select>
+          </div>
+          <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '0.82rem' }}>
+            <input type="checkbox" checked={newSiteAdmin} onChange={(e) => setNewSiteAdmin(e.target.checked)} />
+            <span>Grant Site Admin</span>
+          </label>
+          <button type="submit" className="btn btn-primary" style={{ marginTop: 'auto' }}>
+            Create & Sign In
+          </button>
+        </form>
       </div>
 
-      {/* Role & Persona Switcher Grid */}
+      {/* Preset Personas Grid */}
       <div style={{ marginTop: '1.75rem' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.75rem' }}>
           <Sparkles size={18} color="var(--accent-primary)" />
-          <h3 style={{ fontSize: '1.15rem', margin: 0 }}>Instant Persona Switcher</h3>
+          <h2 style={{ fontSize: '1.15rem', margin: 0 }}>Instant Emulator Persona Switcher</h2>
         </div>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '0.85rem' }}>
-          {(Object.keys(MOCK_PERSONAS) as MockPersonaKey[]).map((key) => {
-            const persona = MOCK_PERSONAS[key];
-            const isSelected = (currentMockKey === key) || (key === 'spectator' && !currentMockKey);
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '0.85rem' }}>
+          {(Object.keys(DEV_PERSONAS) as MockPersonaKey[]).map((key) => {
+            const persona = DEV_PERSONAS[key];
+            const isSelected =
+              (key === 'spectator' && !userProfile) ||
+              (persona.profile && userProfile?.uid === persona.profile.uid) ||
+              currentMockKey === key;
 
             return (
-              <div
+              <button
                 key={key}
-                onClick={() => handleSelectPersona(key)}
-                className="glass-card"
+                type="button"
+                onClick={async () => {
+                  try {
+                    await setMockPersona(key, eventId);
+                    addToast({
+                      type: 'success',
+                      title: 'Dev Persona Switched',
+                      message: `Signed into emulator as ${persona.label}.`,
+                    });
+                  } catch (err: any) {
+                    addToast({ type: 'error', title: 'Sign-In Failed', message: err?.message });
+                  }
+                }}
+                className="card"
                 style={{
                   padding: '1rem',
-                  borderRadius: 'var(--radius-md)',
                   cursor: 'pointer',
+                  textAlign: 'left',
                   border: isSelected ? '1.5px solid var(--accent-primary)' : '1px solid var(--border-subtle)',
-                  background: isSelected ? 'rgba(99, 102, 241, 0.12)' : 'rgba(255, 255, 255, 0.02)',
+                  background: isSelected ? 'rgba(0, 210, 255, 0.1)' : 'var(--bg-surface)',
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'space-between',
                 }}
               >
                 <div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', marginBottom: '0.2rem' }}>
-                    <span style={{ fontWeight: 600, fontSize: '0.9rem' }}>{persona.label}</span>
-                  </div>
+                  <div style={{ fontWeight: 600, fontSize: '0.9rem', marginBottom: '0.2rem' }}>{persona.label}</div>
                   <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>{persona.roleSummary}</div>
                 </div>
                 {isSelected && <Check size={18} color="var(--accent-primary)" />}
-              </div>
+              </button>
             );
           })}
         </div>

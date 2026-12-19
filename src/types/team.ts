@@ -1,26 +1,57 @@
 import { z } from 'zod';
 
-export const TileProgressStatusSchema = z.enum([
-  'locked',
-  'unlocked',
-  'in_progress',
-  'submitted',
-  'verified',
-  'rejected',
-]);
+export const TileProgressStatusSchema = z.preprocess(
+  (val) => {
+    if (val === 'in_progress') return 'partially_complete';
+    if (val === 'rejected') return 'needs_action';
+    if (val === 'pending') return 'submitted';
+    if (val === 'approved') return 'verified';
+    return val;
+  },
+  z.enum([
+    'locked',
+    'unlocked',
+    'partially_complete',
+    'submitted',
+    'needs_action',
+    'verified',
+  ])
+);
 export type TileProgressStatus = z.infer<typeof TileProgressStatusSchema>;
+
+export const EvidenceItemSchema = z.object({
+  id: z.string().default(() => Math.random().toString(36).slice(2, 10)),
+  label: z.string().default(''),
+  url: z.string().default(''),
+});
+export type EvidenceItem = z.infer<typeof EvidenceItemSchema>;
 
 export const TileProgressStateSchema = z.object({
   status: TileProgressStatusSchema.default('unlocked'),
   timestamp: z.number().default(() => Date.now()),
+  completedAt: z.number().optional().nullable().default(null),
+  verifiedAt: z.number().optional().nullable().default(null),
+  verifiedBy: z.string().optional().nullable().default(null),
+  playerIds: z.array(z.string()).default([]),
   players: z.array(z.string()).default([]),
   pointsAwarded: z.number().default(0),
-  evidenceUrl: z.string().optional().nullable(),
-  submissionId: z.string().optional().nullable(),
-  verifiedAt: z.number().optional().nullable(),
-  verifiedBy: z.string().optional().nullable(),
+  evidence: z.array(EvidenceItemSchema).default([]),
+  evidenceUrl: z.string().optional().nullable().default(null),
+  submissionId: z.string().optional().nullable().default(null),
+  adminFeedback: z.string().optional().nullable().default(null),
 });
 export type TileProgressState = z.infer<typeof TileProgressStateSchema>;
+
+export const TeamRosterMemberSchema = z.object({
+  uid: z.string().min(1),
+  discordId: z.string().min(1),
+  displayName: z.string().default(''),
+  avatarUrl: z.string().nullable().default(null),
+  isCaptain: z.boolean().default(false),
+  isLegacyAccount: z.boolean().default(false),
+  hasLoggedIn: z.boolean().default(false),
+});
+export type TeamRosterMember = z.infer<typeof TeamRosterMemberSchema>;
 
 export const TeamDefinitionSchema = z.object({
   id: z.string().min(1, 'Team ID is required'),
@@ -30,6 +61,7 @@ export const TeamDefinitionSchema = z.object({
   captainName: z.string().optional().nullable(),
   avatarUrl: z.string().optional().nullable(),
   members: z.array(z.string()).default([]),
+  roster: z.array(TeamRosterMemberSchema).default([]),
   createdAt: z.number().default(() => Date.now()),
   updatedAt: z.number().default(() => Date.now()),
 });
@@ -50,6 +82,7 @@ export const TeamProgressSchema = z.object({
   completedTileCount: z.number().default(0),
   lastSubmissionTime: z.number().nullable().default(null),
   lastVerificationTime: z.number().nullable().default(null),
+  lastCompletionTime: z.number().nullable().default(null),
   tieBreakers: TeamTieBreakersSchema.default({
     totalCompletionTimeMs: 0,
     hardTilesCompleted: 0,

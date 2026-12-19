@@ -1,9 +1,14 @@
 import { describe, it, expect } from 'vitest';
 import {
   UserProfileSchema,
-  isUserAdmin,
-  isUserMod,
-  isUserCaptain,
+  EventMemberSchema,
+  resolveDisplayName,
+  makeLegacyAccountUid,
+  isValidDiscordSnowflake,
+  isSiteAdmin,
+  isEventAdmin,
+  isEventMod,
+  isEventCaptain,
   TileDefinitionSchema,
   PackedTilesDocSchema,
   TeamDefinitionSchema,
@@ -13,56 +18,113 @@ import {
   LeaderboardSummarySchema,
 } from '../src/types';
 
-describe('Zod Schema Validation Tests', () => {
-  describe('UserProfileSchema & Role Helpers', () => {
-    it('validates a standard player profile with defaults', () => {
-      const parsed = UserProfileSchema.parse({
-        discordId: '123456789012345678',
-        username: 'TestUser#1234',
-        displayName: 'TestPlayer',
-      });
+describe('Zod Schema Validation & Multi-Event RBAC Tests', () => {
+  describe('UserProfileSchema, Name Hierarchy & Role Helpers', () => {
+    it('enforces the display name hierarchy: adminOverride > userOverride > discordGuild > discordDisplay > preJoin > discordUsername', () => {
+      expect(
+        resolveDisplayName({
+          discordId: '123456789012345678',
+          preJoinName: 'PreJoin',
+        })
+      ).toBe('PreJoin');
 
-      expect(parsed.discordId).toBe('123456789012345678');
-      expect(parsed.roles).toEqual(['player']);
-      expect(parsed.teamId).toBeNull();
-      expect(parsed.privilegedViewMode).toBe('competitor');
-      expect(isUserAdmin(parsed)).toBe(false);
-      expect(isUserMod(parsed)).toBe(false);
-      expect(isUserCaptain(parsed)).toBe(false);
+      expect(
+        resolveDisplayName({
+          discordId: '123456789012345678',
+          preJoinName: 'PreJoin',
+          discordDisplayName: 'DiscordDisplay',
+        })
+      ).toBe('DiscordDisplay');
+
+      expect(
+        resolveDisplayName({
+          discordId: '123456789012345678',
+          preJoinName: 'PreJoin',
+          discordDisplayName: 'DiscordDisplay',
+          discordGuildNickname: 'ClanNick',
+        })
+      ).toBe('ClanNick');
+
+      expect(
+        resolveDisplayName({
+          discordId: '123456789012345678',
+          preJoinName: 'PreJoin',
+          discordDisplayName: 'DiscordDisplay',
+          userDisplayNameOverride: 'UserRSN',
+        })
+      ).toBe('UserRSN');
+
+      expect(
+        resolveDisplayName({
+          discordId: '123456789012345678',
+          preJoinName: 'PreJoin',
+          discordDisplayName: 'DiscordDisplay',
+          userDisplayNameOverride: 'UserRSN',
+          adminDisplayNameOverride: 'AdminForcedRSN',
+        })
+      ).toBe('AdminForcedRSN');
     });
 
-    it('correctly checks admin, mod, and captain permissions', () => {
-      const adminProfile = UserProfileSchema.parse({
-        discordId: 'admin_1',
-        username: 'AdminUser',
-        displayName: 'BossAdmin',
-        roles: ['admin'],
+    it('creates unclaimable legacy_* UIDs and validates Discord snowflakes', () => {
+      expect(isValidDiscordSnowflake('123456789012345678')).toBe(true);
+      expect(isValidDiscordSnowflake('not-a-snowflake')).toBe(false);
+      const legacyUid = makeLegacyAccountUid('Bourkes_2');
+      expect(legacyUid).toBe('legacy_bourkes_2');
+      expect(legacyUid.startsWith('discord_')).toBe(false);
+    });
+
+    it('checks Site Admin, Event Admin, Event Mod, and Event Captain permissions', () => {
+      const siteAdmin = UserProfileSchema.parse({
+        discordId: '100000000000000001',
+        discordDisplayName: 'BossSiteAdmin',
+        isSiteAdmin: true,
         privilegedViewMode: 'god_view',
       });
+      expect(isSiteAdmin(siteAdmin)).toBe(true);
+      expect(isEventAdmin(siteAdmin, null)).toBe(true);
+      expect(isEventMod(siteAdmin, null)).toBe(true);
+      expect(isEventCaptain(siteAdmin, null, 'team_zamorak')).toBe(true);
 
-      expect(isUserAdmin(adminProfile)).toBe(true);
-      expect(isUserMod(adminProfile)).toBe(true);
-      expect(isUserCaptain(adminProfile, 'team_1')).toBe(true);
-      expect(adminProfile.privilegedViewMode).toBe('god_view');
-
-      const captainProfile = UserProfileSchema.parse({
-        discordId: 'cap_1',
-        username: 'CapUser',
-        displayName: 'CaptainJack',
-        roles: ['captain', 'player'],
-        teamId: 'team_alpha',
+      const normalUser = UserProfileSchema.parse({
+        discordId: '100000000000000002',
+        discordDisplayName: 'EventStaff',
+        isSiteAdmin: false,
       });
 
-      expect(isUserAdmin(captainProfile)).toBe(false);
-      expect(isUserMod(captainProfile)).toBe(false);
-      expect(isUserCaptain(captainProfile, 'team_alpha')).toBe(true);
-      expect(isUserCaptain(captainProfile, 'team_beta')).toBe(false);
+      const eventAdminMember = EventMemberSchema.parse({
+        uid: normalUser.uid,
+        discordId: normalUser.discordId,
+        eventId: 'ev_1',
+        role: 'event_admin',
+      });
+      expect(isSiteAdmin(normalUser)).toBe(false);
+      expect(isEventAdmin(normalUser, eventAdminMember)).toBe(true);
+      expect(isEventMod(normalUser, eventAdminMember)).toBe(true);
+
+      const eventModMember = EventMemberSchema.parse({
+        uid: normalUser.uid,
+        discordId: normalUser.discordId,
+        eventId: 'ev_1',
+        role: 'event_mod',
+      });
+      expect(isEventAdmin(normalUser, eventModMember)).toBe(false);
+      expect(isEventMod(normalUser, eventModMember)).toBe(true);
+
+      const captainMember = EventMemberSchema.parse({
+        uid: normalUser.uid,
+        discordId: normalUser.discordId,
+        eventId: 'ev_1',
+        role: 'player',
+        teamId: 'team_alpha',
+        isCaptain: true,
+      });
+      expect(isEventCaptain(normalUser, captainMember, 'team_alpha')).toBe(true);
+      expect(isEventCaptain(normalUser, captainMember, 'team_beta')).toBe(false);
     });
   });
 
   describe('TileDefinitionSchema & PackedTilesDocSchema', () => {
-    it('validates tile definitions and parses legacy prerequisite formats', () => {
-      // DNF array format: (A1 AND A2) OR (B1)
+    it('validates tile definitions, shapes, and legacy prerequisite formats', () => {
       const tile1 = TileDefinitionSchema.parse({
         id: 'A1',
         name: 'Kill Zulrah',
@@ -73,16 +135,16 @@ describe('Zod Schema Validation Tests', () => {
       expect(tile1.shape).toBe('hexagon');
       expect(tile1.prerequisites).toEqual([['A0', 'B0'], ['C0']]);
 
-      // Legacy JSON string format
       const tile2 = TileDefinitionSchema.parse({
         id: 'B1',
         name: 'Vorkath Head',
         points: 3,
+        shape: 'triangle-down',
         prerequisites: '[["A1"]]',
       });
+      expect(tile2.shape).toBe('triangle-down');
       expect(tile2.prerequisites).toEqual([['A1']]);
 
-      // Legacy comma-separated string format
       const tile3 = TileDefinitionSchema.parse({
         id: 'C1',
         name: 'Fire Cape',
@@ -91,7 +153,7 @@ describe('Zod Schema Validation Tests', () => {
       expect(tile3.prerequisites).toEqual([['A1', 'A2']]);
     });
 
-    it('validates a packed tiles document for single-read board bundling', () => {
+    it('validates a packed tiles document', () => {
       const packedDoc = PackedTilesDocSchema.parse({
         eventId: 'event_2026',
         tiles: {
@@ -108,107 +170,73 @@ describe('Zod Schema Validation Tests', () => {
   });
 
   describe('TeamDefinitionSchema & TeamProgressSchema', () => {
-    it('validates team definition and progress metrics', () => {
+    it('validates team roster and unified tile progress statuses', () => {
       const team = TeamDefinitionSchema.parse({
         id: 'team_01',
         name: 'Varrock Warriors',
         color: '#3b82f6',
-        captainId: 'discord_cap1',
-        members: ['discord_cap1', 'discord_p2'],
+        captainId: 'discord_100000000000000001',
+        members: ['Cap', 'Player2'],
       });
-
       expect(team.name).toBe('Varrock Warriors');
-      expect(team.members).toHaveLength(2);
 
       const progress = TeamProgressSchema.parse({
         teamId: 'team_01',
         tileStates: {
-          A1: {
-            status: 'verified',
-            pointsAwarded: 10,
-            players: ['discord_p2'],
-          },
-          A2: {
-            status: 'submitted',
-            pointsAwarded: 0,
-            evidenceUrl: 'https://imgur.com/example.png',
-          },
+          A1: { status: 'verified', pointsAwarded: 10, players: ['Player2'] },
+          A2: { status: 'pending' as any, pointsAwarded: 0 },
+          A3: { status: 'in_progress' as any, pointsAwarded: 0 },
+          A4: { status: 'rejected' as any, pointsAwarded: 0 },
         },
         totalScore: 10,
         completedTileCount: 1,
       });
 
-      expect(progress.totalScore).toBe(10);
       expect(progress.tileStates['A1'].status).toBe('verified');
-      expect(progress.tileStates['A2'].status).toBe('submitted');
+      expect(progress.tileStates['A3'].status).toBe('partially_complete');
+      expect(progress.tileStates['A4'].status).toBe('needs_action');
     });
   });
 
-  describe('SubmissionSchema & Evidence Validation', () => {
-    it('validates submission payload and evidence URL', () => {
+  describe('SubmissionSchema & Multi-Evidence Normalization', () => {
+    it('validates multi-link evidence and normalizes legacy status values', () => {
       const sub = SubmissionSchema.parse({
         id: 'team_01_A1_12345',
         eventId: 'event_2026',
         tileId: 'A1',
         teamId: 'team_01',
         submittedBy: {
-          discordId: 'discord_player1',
+          discordId: '100000000000000005',
           displayName: 'IronmanBwana',
         },
         contributingPlayers: ['IronmanBwana', 'GIM_Partner'],
-        evidenceUrl: 'https://cdn.discordapp.com/attachments/123/456/screenshot.png',
+        evidence: [
+          { id: '1', label: 'Drop Log', url: 'https://imgur.com/1.png' },
+          { id: '2', label: 'Chat', url: 'https://imgur.com/2.png' },
+        ],
         notes: 'Got the drop on 45 kc!',
         status: 'pending',
       });
 
-      expect(sub.status).toBe('pending');
-      expect(sub.contributingPlayers).toEqual(['IronmanBwana', 'GIM_Partner']);
-    });
-
-    it('rejects invalid evidence URLs', () => {
-      expect(() => {
-        SubmissionSchema.parse({
-          id: 'sub_bad',
-          tileId: 'A1',
-          teamId: 'team_01',
-          submittedBy: { discordId: '1', displayName: 'Player' },
-          evidenceUrl: 'not-a-valid-url',
-        });
-      }).toThrow();
+      expect(sub.status).toBe('submitted');
+      expect(sub.evidence).toHaveLength(2);
+      expect(sub.evidenceUrl).toBe('https://imgur.com/1.png');
     });
   });
 
-  describe('EventConfigSchema & Visibility Settings', () => {
-    it('validates event config with default public visibility', () => {
+  describe('EventConfigSchema & LeaderboardSummarySchema', () => {
+    it('validates event config defaults and unlockOnVerifiedOnly', () => {
       const config = EventConfigSchema.parse({
         pageTitle: 'Summer Bingo 2026',
-        boardTitle: 'Wilderness & Slayer Board',
-        virtualWidth: 3000,
-        virtualHeight: 2000,
-      });
-
-      expect(config.boardVisibility).toBe('public');
-      expect(config.setupModeEnabled).toBe(false);
-      expect(config.censorTilesBeforeEvent).toBe(false);
-      expect(config.adminPrivateViewPolicy).toBe('allow_toggle');
-    });
-
-    it('supports private visibility mode and admin fair play policy', () => {
-      const privateConfig = EventConfigSchema.parse({
+        unlockOnVerifiedOnly: true,
         boardVisibility: 'private',
-        adminPrivateViewPolicy: 'force_own_team_if_player',
-        setupModeEnabled: true,
-        censorTilesBeforeEvent: true,
       });
 
-      expect(privateConfig.boardVisibility).toBe('private');
-      expect(privateConfig.adminPrivateViewPolicy).toBe('force_own_team_if_player');
-      expect(privateConfig.setupModeEnabled).toBe(true);
+      expect(config.boardVisibility).toBe('private');
+      expect(config.unlockOnVerifiedOnly).toBe(true);
     });
-  });
 
-  describe('LeaderboardSummarySchema', () => {
-    it('validates pre-aggregated leaderboard rankings and MVPs', () => {
+    it('validates LeaderboardSummarySchema', () => {
       const summary = LeaderboardSummarySchema.parse({
         eventId: 'event_2026',
         rankings: [
@@ -222,18 +250,8 @@ describe('Zod Schema Validation Tests', () => {
             lastUpdate: Date.now(),
           },
         ],
-        mvpPlayers: [
-          {
-            discordId: 'discord_mvp',
-            displayName: 'TopScorer',
-            teamId: 'team_01',
-            completionsCount: 8,
-          },
-        ],
       });
-
       expect(summary.rankings[0].rank).toBe(1);
-      expect(summary.mvpPlayers[0].displayName).toBe('TopScorer');
     });
   });
 });

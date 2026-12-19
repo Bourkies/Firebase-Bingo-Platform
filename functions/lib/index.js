@@ -41,4 +41,9 @@ if (admin.apps.length === 0) {
 }
 var auth_1 = require("./auth");
 Object.defineProperty(exports, "exchangeDiscordCode", { enumerable: true, get: function () { return auth_1.exchangeDiscordCode; } });
+// Only expose devSignInAsPersona when running inside Firebase Local Emulators
+if (process.env.FUNCTIONS_EMULATOR === 'true') {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    exports.devSignInAsPersona = require('./devAuth').devSignInAsPersona;
+}
 //# sourceMappingURL=index.js.map

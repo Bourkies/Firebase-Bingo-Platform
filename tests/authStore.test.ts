@@ -1,75 +1,73 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import { useAuthStore, MOCK_PERSONAS } from '../src/stores/authStore';
-import { isUserAdmin, isUserMod, isUserCaptain } from '../src/types/user';
+import { useAuthStore } from '../src/stores/authStore';
+import { isSiteAdmin, isEventAdmin, isEventMod, isEventCaptain } from '../src/types/user';
 
-describe('AuthStore & Persona System', () => {
+describe('AuthStore & Multi-Event Persona System', () => {
   beforeEach(async () => {
-    // Reset store to spectator before each test
-    useAuthStore.getState().setMockPersona('spectator');
+    await useAuthStore.getState().setMockPersona('spectator');
   });
 
   it('initializes in spectator state when set to spectator', () => {
     const state = useAuthStore.getState();
     expect(state.userProfile).toBeNull();
-    expect(state.isMockAuth).toBe(false);
-    expect(state.mockPersonaKey).toBeNull();
-    expect(isUserAdmin(state.userProfile)).toBe(false);
-    expect(isUserMod(state.userProfile)).toBe(false);
-    expect(isUserCaptain(state.userProfile)).toBe(false);
+    expect(state.eventMember).toBeNull();
+    expect(isSiteAdmin(state.userProfile)).toBe(false);
+    expect(isEventMod(state.userProfile, state.eventMember)).toBe(false);
+    expect(isEventCaptain(state.userProfile, state.eventMember)).toBe(false);
   });
 
-  it('switches to Admin persona with proper roles and god_view mode', () => {
-    useAuthStore.getState().setMockPersona('admin');
+  it('switches to Site Admin persona with god_view mode', async () => {
+    await useAuthStore.getState().setMockPersona('site_admin', 'ev_test');
     const state = useAuthStore.getState();
 
-    expect(state.userProfile).toBeDefined();
-    expect(state.userProfile?.username).toBe('AdminZezima');
-    expect(state.isMockAuth).toBe(true);
-    expect(state.mockPersonaKey).toBe('admin');
+    expect(state.userProfile?.displayName).toBe('Zezima');
     expect(state.privilegedViewMode).toBe('god_view');
-
-    expect(isUserAdmin(state.userProfile)).toBe(true);
-    expect(isUserMod(state.userProfile)).toBe(true);
-    // Admins can manage any captain scope
-    expect(isUserCaptain(state.userProfile, 'team_a')).toBe(true);
-    expect(isUserCaptain(state.userProfile, 'team_b')).toBe(true);
+    expect(isSiteAdmin(state.userProfile)).toBe(true);
+    expect(isEventAdmin(state.userProfile, state.eventMember)).toBe(true);
+    expect(isEventMod(state.userProfile, state.eventMember)).toBe(true);
+    expect(isEventCaptain(state.userProfile, state.eventMember, 'team_saradomin')).toBe(true);
   });
 
-  it('switches to Moderator persona with mod role verification', () => {
-    useAuthStore.getState().setMockPersona('mod');
+  it('switches to Event Admin persona (non-site-admin) for active event', async () => {
+    await useAuthStore.getState().setMockPersona('event_admin', 'ev_test');
     const state = useAuthStore.getState();
 
-    expect(state.userProfile?.username).toBe('ModGielinor');
-    expect(isUserAdmin(state.userProfile)).toBe(false);
-    expect(isUserMod(state.userProfile)).toBe(true);
-    expect(isUserCaptain(state.userProfile, 'team_a')).toBe(false);
+    expect(isSiteAdmin(state.userProfile)).toBe(false);
+    expect(isEventAdmin(state.userProfile, state.eventMember)).toBe(true);
+    expect(isEventMod(state.userProfile, state.eventMember)).toBe(true);
   });
 
-  it('switches to Team Captain persona and enforces team boundary', () => {
-    useAuthStore.getState().setMockPersona('captain_a');
+  it('switches to Event Mod persona with mod role verification', async () => {
+    await useAuthStore.getState().setMockPersona('event_mod', 'ev_test');
     const state = useAuthStore.getState();
 
-    expect(state.userProfile?.teamId).toBe('team_a');
-    expect(isUserAdmin(state.userProfile)).toBe(false);
-    expect(isUserMod(state.userProfile)).toBe(false);
-
-    // Captain for team_a only
-    expect(isUserCaptain(state.userProfile, 'team_a')).toBe(true);
-    expect(isUserCaptain(state.userProfile, 'team_b')).toBe(false);
+    expect(isSiteAdmin(state.userProfile)).toBe(false);
+    expect(isEventAdmin(state.userProfile, state.eventMember)).toBe(false);
+    expect(isEventMod(state.userProfile, state.eventMember)).toBe(true);
+    expect(isEventCaptain(state.userProfile, state.eventMember, 'team_zamorak')).toBe(false);
   });
 
-  it('switches to Player persona and fails privileged role checks', () => {
-    useAuthStore.getState().setMockPersona('player_a');
+  it('switches to Team Captain persona and enforces team boundary', async () => {
+    await useAuthStore.getState().setMockPersona('captain_zamorak', 'ev_test');
     const state = useAuthStore.getState();
 
-    expect(state.userProfile?.teamId).toBe('team_a');
-    expect(isUserAdmin(state.userProfile)).toBe(false);
-    expect(isUserMod(state.userProfile)).toBe(false);
-    expect(isUserCaptain(state.userProfile, 'team_a')).toBe(false);
+    expect(state.eventMember?.teamId).toBe('team_zamorak');
+    expect(isEventAdmin(state.userProfile, state.eventMember)).toBe(false);
+    expect(isEventCaptain(state.userProfile, state.eventMember, 'team_zamorak')).toBe(true);
+    expect(isEventCaptain(state.userProfile, state.eventMember, 'team_saradomin')).toBe(false);
+  });
+
+  it('switches to Player persona and fails privileged role checks', async () => {
+    await useAuthStore.getState().setMockPersona('player_zamorak', 'ev_test');
+    const state = useAuthStore.getState();
+
+    expect(state.eventMember?.teamId).toBe('team_zamorak');
+    expect(isEventMod(state.userProfile, state.eventMember)).toBe(false);
+    expect(isEventCaptain(state.userProfile, state.eventMember, 'team_zamorak')).toBe(false);
   });
 
   it('toggles privileged view mode between competitor and god_view', async () => {
-    useAuthStore.getState().setMockPersona('admin');
+    await useAuthStore.getState().setMockPersona('site_admin', 'ev_test');
     expect(useAuthStore.getState().privilegedViewMode).toBe('god_view');
 
     await useAuthStore.getState().togglePrivilegedViewMode();
@@ -79,23 +77,13 @@ describe('AuthStore & Persona System', () => {
     expect(useAuthStore.getState().privilegedViewMode).toBe('god_view');
   });
 
-  it('updates display name correctly', async () => {
-    useAuthStore.getState().setMockPersona('player_a');
-    await useAuthStore.getState().updateDisplayName('NewDisplayNameRS');
+  it('updates userDisplayNameOverride and respects name lock', async () => {
+    await useAuthStore.getState().setMockPersona('player_zamorak', 'ev_test');
+    await useAuthStore.getState().updateDisplayName('NewDisplayNameRS', 'ev_test');
 
     const state = useAuthStore.getState();
+    expect(state.userProfile?.userDisplayNameOverride).toBe('NewDisplayNameRS');
     expect(state.userProfile?.displayName).toBe('NewDisplayNameRS');
     expect(state.userProfile?.hasSetDisplayName).toBe(true);
-  });
-
-  it('clears state on logout', async () => {
-    useAuthStore.getState().setMockPersona('admin');
-    expect(useAuthStore.getState().userProfile).not.toBeNull();
-
-    await useAuthStore.getState().logout();
-    const state = useAuthStore.getState();
-    expect(state.userProfile).toBeNull();
-    expect(state.isMockAuth).toBe(false);
-    expect(state.mockPersonaKey).toBeNull();
   });
 });

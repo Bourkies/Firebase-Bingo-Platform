@@ -6,3 +6,9 @@ if (admin.apps.length === 0) {
 }
 
 export { exchangeDiscordCode } from './auth';
+
+// Only expose devSignInAsPersona when running inside Firebase Local Emulators
+if (process.env.FUNCTIONS_EMULATOR === 'true') {
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  exports.devSignInAsPersona = require('./devAuth').devSignInAsPersona;
+}
