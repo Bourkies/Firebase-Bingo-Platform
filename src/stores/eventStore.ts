@@ -6,8 +6,6 @@ import {
   subscribeEvents,
   subscribeEventConfig,
   subscribeBoardTiles,
-  getEventConfig,
-  getBoardTiles,
 } from '../services/firestore';
 import { createLogger } from '../utils/logger';
 
@@ -60,10 +58,8 @@ interface EventState {
   error: string | null;
   selectedTileId: string | null;
 
-  setEventId: (id: string) => void;
   switchEvent: (id: string) => void;
   setSelectedTileId: (id: string | null) => void;
-  loadEventData: (eventId?: string) => Promise<void>;
   subscribeEventRegistry: () => () => void;
   subscribeToEvent: (eventId?: string) => () => void;
 }
@@ -82,8 +78,6 @@ export const useEventStore = create<EventState>((set, get) => ({
   error: null,
   selectedTileId: null,
 
-  setEventId: (eventId) => set({ eventId, isLoaded: false }),
-
   switchEvent: (eventId) => {
     log.info(`Switching active viewed event to [${eventId}]`);
     set({
@@ -97,38 +91,6 @@ export const useEventStore = create<EventState>((set, get) => ({
   },
 
   setSelectedTileId: (selectedTileId) => set({ selectedTileId }),
-
-  loadEventData: async (eventId = 'default') => {
-    set({ isLoading: true, error: null });
-    log.debug(`Loading event data for [${eventId}]...`);
-    try {
-      const [config, packedTiles] = await Promise.all([
-        getEventConfig(eventId),
-        getBoardTiles(eventId),
-      ]);
-
-      const count = packedTiles?.tiles ? Object.keys(packedTiles.tiles).length : 0;
-      set({
-        config: config || { ...DEFAULT_BASE_CONFIG, id: eventId },
-        tiles: packedTiles?.tiles || {},
-        tileOrder: packedTiles?.tileOrder || [],
-        isInitialized: Boolean(packedTiles && Object.keys(packedTiles.tiles).length > 0),
-        isLoaded: true,
-        isLoading: false,
-      });
-      log.info(`Loaded event [${eventId}] - Tiles: ${count}`);
-    } catch (err: any) {
-      log.warn('Could not fetch remote event data:', err);
-      set({
-        config: { ...DEFAULT_BASE_CONFIG, id: eventId },
-        tiles: {},
-        tileOrder: [],
-        isInitialized: false,
-        isLoaded: false,
-        isLoading: false,
-      });
-    }
-  },
 
   subscribeEventRegistry: () => {
     let latestRegistryActiveId: string | null = null;

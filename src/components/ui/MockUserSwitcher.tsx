@@ -1,9 +1,11 @@
 import React, { useEffect, useState } from 'react';
+import { useAuthStore } from '@/stores/authStore';
 import {
-  useAuthStore,
   DEV_PERSONAS,
+  buildDevPersonaSignInPayload,
+  findDevPersonaByUid,
   type MockPersonaKey,
-} from '@/stores/authStore';
+} from '@/dev/personas';
 import { useEventStore } from '@/stores/eventStore';
 import { useTeamStore } from '@/stores/teamStore';
 import { useUIStore } from '@/stores/uiStore';
@@ -23,8 +25,8 @@ const randomSnowflake = () =>
 export const MockUserSwitcher: React.FC<MockUserSwitcherProps> = ({ isOpen, onClose }) => {
   const currentMockKey = useAuthStore((state) => state.mockPersonaKey);
   const activeProfile = useAuthStore((state) => state.userProfile);
-  const setMockPersona = useAuthStore((state) => state.setMockPersona);
-  const signInAsCustomDevUser = useAuthStore((state) => state.signInAsCustomDevUser);
+  const signInAsDevUser = useAuthStore((state) => state.signInAsDevUser);
+  const logout = useAuthStore((state) => state.logout);
   const eventId = useEventStore((state) => state.eventId);
   const teams = useTeamStore((state) => state.teams);
   const addToast = useUIStore((state) => state.addToast);
@@ -57,7 +59,11 @@ export const MockUserSwitcher: React.FC<MockUserSwitcherProps> = ({ isOpen, onCl
   const handleSelectPreset = async (key: MockPersonaKey) => {
     setBusyUid(key);
     try {
-      await setMockPersona(key, eventId);
+      if (key === 'spectator') {
+        await logout();
+      } else {
+        await signInAsDevUser(buildDevPersonaSignInPayload(key, eventId), key);
+      }
       const persona = DEV_PERSONAS[key];
       addToast({
         type: 'success',
@@ -66,11 +72,14 @@ export const MockUserSwitcher: React.FC<MockUserSwitcherProps> = ({ isOpen, onCl
         duration: 3000,
       });
       onClose();
-    } catch (err: any) {
+    } catch (err: unknown) {
       addToast({
         type: 'error',
         title: 'Emulator Sign-In Failed',
-        message: err?.message || 'Ensure Firebase Emulators (Auth, Firestore, Functions) are running.',
+        message:
+          err instanceof Error
+            ? err.message
+            : 'Ensure Firebase Emulators (Auth, Firestore, Functions) are running.',
       });
     } finally {
       setBusyUid(null);
@@ -80,21 +89,31 @@ export const MockUserSwitcher: React.FC<MockUserSwitcherProps> = ({ isOpen, onCl
   const handleSignInExistingUser = async (u: UserProfile, simulateDiscordLogin = true) => {
     setBusyUid(u.uid);
     try {
-      await signInAsCustomDevUser({
-        discordId: u.discordId,
-        discordDisplayName:
-          u.discordDisplayName || (simulateDiscordLogin ? `${u.discordUsername || `Discord_${u.discordId.slice(-4)}`}_Live` : null),
-        simulateDiscordLogin,
-        eventId,
-      });
+      await signInAsDevUser(
+        {
+          discordId: u.discordId,
+          discordDisplayName:
+            u.discordDisplayName ||
+            (simulateDiscordLogin
+              ? `${u.discordUsername || `Discord_${u.discordId.slice(-4)}`}_Live`
+              : null),
+          simulateDiscordLogin,
+          eventId,
+        },
+        null
+      );
       addToast({
         type: 'success',
         title: 'Signed Into Emulator User',
         message: `Active session: ${u.displayName} (${u.discordId})`,
       });
       onClose();
-    } catch (err: any) {
-      addToast({ type: 'error', title: 'Sign-In Failed', message: err?.message });
+    } catch (err: unknown) {
+      addToast({
+        type: 'error',
+        title: 'Sign-In Failed',
+        message: err instanceof Error ? err.message : 'Unable to sign in.',
+      });
     } finally {
       setBusyUid(null);
     }
@@ -105,18 +124,21 @@ export const MockUserSwitcher: React.FC<MockUserSwitcherProps> = ({ isOpen, onCl
     if (!customId.trim()) return;
     setBusyUid('custom');
     try {
-      const profile = await signInAsCustomDevUser({
-        discordId: customId.trim(),
-        discordDisplayName: customName.trim() || `Tester_${customId.slice(-4)}`,
-        discordUsername: (customName.trim() || `tester_${customId.slice(-4)}`).toLowerCase(),
-        isSiteAdmin: customSiteAdmin,
-        simulateDiscordLogin: true,
-        eventId,
-        eventRole: customRole,
-        teamId: customTeam || null,
-        isCaptain: Boolean(customTeam && customCaptain),
-        forceUpdateMember: true,
-      });
+      const profile = await signInAsDevUser(
+        {
+          discordId: customId.trim(),
+          discordDisplayName: customName.trim() || `Tester_${customId.slice(-4)}`,
+          discordUsername: (customName.trim() || `tester_${customId.slice(-4)}`).toLowerCase(),
+          isSiteAdmin: customSiteAdmin,
+          simulateDiscordLogin: true,
+          eventId,
+          eventRole: customRole,
+          teamId: customTeam || null,
+          isCaptain: Boolean(customTeam && customCaptain),
+          forceUpdateMember: true,
+        },
+        null
+      );
       addToast({
         type: 'success',
         title: 'Custom Test Account Created',
@@ -125,8 +147,12 @@ export const MockUserSwitcher: React.FC<MockUserSwitcherProps> = ({ isOpen, onCl
       setCustomId(randomSnowflake());
       setCustomName('');
       onClose();
-    } catch (err: any) {
-      addToast({ type: 'error', title: 'Create Failed', message: err?.message });
+    } catch (err: unknown) {
+      addToast({
+        type: 'error',
+        title: 'Create Failed',
+        message: err instanceof Error ? err.message : 'Unable to create test account.',
+      });
     } finally {
       setBusyUid(null);
     }
@@ -339,5 +365,45 @@ export const MockUserSwitcher: React.FC<MockUserSwitcherProps> = ({ isOpen, onCl
         </form>
       </div>
     </ModalDialog>
+  );
+};
+
+export const DevPersonaControl: React.FC = () => {
+  const [isOpen, setIsOpen] = useState(false);
+  const isMockAuth = useAuthStore((state) => state.isMockAuth);
+  const mockPersonaKey = useAuthStore((state) => state.mockPersonaKey);
+  const activeProfile = useAuthStore((state) => state.userProfile);
+
+  if (!import.meta.env.DEV) return null;
+
+  const matchedPersona =
+    (mockPersonaKey && mockPersonaKey in DEV_PERSONAS
+      ? DEV_PERSONAS[mockPersonaKey as MockPersonaKey]
+      : null) ?? findDevPersonaByUid(activeProfile?.uid);
+
+  const label = matchedPersona ? matchedPersona.badge : isMockAuth ? 'Dev User' : 'Dev Persona';
+  const isHighlighted = isMockAuth || Boolean(matchedPersona);
+
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => setIsOpen(true)}
+        className="btn btn-secondary"
+        style={{
+          fontSize: '0.75rem',
+          padding: '0.35rem 0.65rem',
+          borderColor: isHighlighted ? '#f59e0b' : 'var(--border-subtle)',
+          backgroundColor: isHighlighted ? 'rgba(245, 158, 11, 0.12)' : 'transparent',
+        }}
+        title="Switch Emulator Auth Persona"
+      >
+        <Sparkles size={14} color={isHighlighted ? '#f59e0b' : 'var(--text-muted)'} />
+        <span style={{ color: isHighlighted ? '#f59e0b' : 'var(--text-secondary)' }}>
+          {label}
+        </span>
+      </button>
+      <MockUserSwitcher isOpen={isOpen} onClose={() => setIsOpen(false)} />
+    </>
   );
 };

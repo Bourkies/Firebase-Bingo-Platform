@@ -1,11 +1,18 @@
 import React, { useState } from 'react';
 import { useUIStore } from '@/stores/uiStore';
-import { useAuthStore, DEV_PERSONAS } from '@/stores/authStore';
+import { useAuthStore } from '@/stores/authStore';
 import { useConnectionStore } from '@/stores/connectionStore';
 import { useEventStore } from '@/stores/eventStore';
 import { useEventAccessPolicy } from '@/hooks/useEventAccessPolicy';
 import type { AppRoute, ThemeMode } from '@/types/ui';
-import { MockUserSwitcher } from '@/components/ui/MockUserSwitcher';
+
+const DevPersonaControl = import.meta.env.DEV
+  ? React.lazy(() =>
+      import('@/components/ui/MockUserSwitcher').then((m) => ({
+        default: m.DevPersonaControl,
+      }))
+    )
+  : null;
 import {
   LayoutGrid,
   Trophy,
@@ -36,8 +43,6 @@ export const Navbar: React.FC = () => {
 
   const userProfile = useAuthStore((state) => state.userProfile);
   const eventMember = useAuthStore((state) => state.eventMember);
-  const isMockAuth = useAuthStore((state) => state.isMockAuth);
-  const mockPersonaKey = useAuthStore((state) => state.mockPersonaKey);
   const loginWithDiscord = useAuthStore((state) => state.loginWithDiscord);
   const logout = useAuthStore((state) => state.logout);
   const togglePrivilegedViewMode = useAuthStore((state) => state.togglePrivilegedViewMode);
@@ -53,7 +58,6 @@ export const Navbar: React.FC = () => {
   const isDbConnected = useConnectionStore((state) => state.isDbConnected);
   const isOnline = useConnectionStore((state) => state.isOnline);
 
-  const [isMockModalOpen, setIsMockModalOpen] = useState(false);
   const [isProfileMenuOpen, setIsProfileMenuOpen] = useState(false);
   const [isRefreshingProfile, setIsRefreshingProfile] = useState(false);
   const [avatarFailed, setAvatarFailed] = useState(false);
@@ -328,25 +332,10 @@ export const Navbar: React.FC = () => {
           </div>
 
           {/* Dev Persona Switcher Button (DEV ONLY) */}
-          {import.meta.env.DEV && (
-            <button
-              onClick={() => setIsMockModalOpen(true)}
-              className="btn btn-secondary"
-              style={{
-                fontSize: '0.75rem',
-                padding: '0.35rem 0.65rem',
-                borderColor: isMockAuth ? '#f59e0b' : 'var(--border-subtle)',
-                backgroundColor: isMockAuth ? 'rgba(245, 158, 11, 0.12)' : 'transparent',
-              }}
-              title="Switch Emulator Auth Persona"
-            >
-              <Sparkles size={14} color={isMockAuth ? '#f59e0b' : 'var(--text-muted)'} />
-              <span style={{ color: isMockAuth ? '#f59e0b' : 'var(--text-secondary)' }}>
-                {isMockAuth && mockPersonaKey
-                  ? DEV_PERSONAS[mockPersonaKey]?.badge || 'Dev User'
-                  : 'Dev Persona'}
-              </span>
-            </button>
+          {DevPersonaControl && (
+            <React.Suspense fallback={null}>
+              <DevPersonaControl />
+            </React.Suspense>
           )}
 
           {/* Theme Switcher */}
@@ -500,10 +489,6 @@ export const Navbar: React.FC = () => {
           )}
         </div>
       </header>
-
-      {import.meta.env.DEV && (
-        <MockUserSwitcher isOpen={isMockModalOpen} onClose={() => setIsMockModalOpen(false)} />
-      )}
     </>
   );
 };

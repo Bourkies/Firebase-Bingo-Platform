@@ -21,7 +21,12 @@ import { AdminPage } from '@/features/admin/AdminPage';
 import { TeamsPage } from '@/features/teams/TeamsPage';
 import { UsersPage } from '@/features/users/UsersPage';
 import { SetupPage } from '@/features/setup/SetupPage';
-import { SandboxPage } from '@/features/dev/SandboxPage';
+
+const SandboxPage = import.meta.env.DEV
+  ? React.lazy(() =>
+      import('@/features/dev/SandboxPage').then((m) => ({ default: m.SandboxPage }))
+    )
+  : null;
 
 const VALID_ROUTES: AppRoute[] = [
   'board',
@@ -164,7 +169,13 @@ export const App: React.FC = () => {
       case 'setup':
         return <SetupPage />;
       case 'sandbox':
-        return import.meta.env.DEV ? <SandboxPage /> : <BoardPage />;
+        return SandboxPage ? (
+          <React.Suspense fallback={null}>
+            <SandboxPage />
+          </React.Suspense>
+        ) : (
+          <BoardPage />
+        );
       case 'board':
       default:
         return <BoardPage />;

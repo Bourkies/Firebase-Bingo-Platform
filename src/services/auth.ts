@@ -1,29 +1,18 @@
+import { onAuthStateChanged, signInWithCustomToken, signOut as fbSignOut } from 'firebase/auth';
+import { onSnapshot } from 'firebase/firestore';
 import { httpsCallable } from 'firebase/functions';
-import { signInWithCustomToken, signOut as fbSignOut } from 'firebase/auth';
 import { auth, functions, isUsingEmulators } from './firebase';
-import type { DiscordGuildProfile, EventRole, PrivilegedViewMode, UserProfile } from '@/types/user';
+import { userDocRef } from './converters';
+import { subscribeEventMember, updateUserSiteProfile } from './firestore';
+import { useConnectionStore } from '../stores/connectionStore';
+import type { AuthSessionGateway, DevSignInPayload } from '../domain/authSession';
+import type { UserProfile } from '../types/user';
 
-export interface ExchangeCodeResponse {
+export type { DevSignInPayload };
+
+interface ExchangeCodeResponse {
   customToken: string;
   profile: UserProfile;
-}
-
-export interface DevSignInPayload {
-  discordId: string;
-  discordDisplayName?: string | null;
-  discordUsername?: string | null;
-  discordGuildProfiles?: Record<string, DiscordGuildProfile>;
-  avatarUrl?: string | null;
-  isSiteAdmin?: boolean;
-  privilegedViewMode?: PrivilegedViewMode;
-  simulateDiscordLogin?: boolean;
-  eventId?: string;
-  eventRole?: EventRole;
-  teamId?: string | null;
-  isCaptain?: boolean;
-  adminName?: string | null;
-  forceAdminName?: boolean;
-  forceUpdateMember?: boolean;
 }
 
 /**
@@ -31,7 +20,7 @@ export interface DevSignInPayload {
  * Always requests `identify guilds.members.read` so per-event `discordGuildId`
  * lookups work dynamically without build-time env configuration.
  */
-export function initiateDiscordLogin(
+function initiateDiscordLogin(
   redirectUriOverride?: string,
   options?: { prompt?: 'none' | 'consent' }
 ): void {
@@ -60,14 +49,14 @@ export function initiateDiscordLogin(
  * Re-runs Discord OAuth silently (`prompt=none`) to refresh global and per-server
  * nicknames & avatars without requiring the user to sign out first.
  */
-export function refreshDiscordProfileRedirect(redirectUriOverride?: string): void {
+function refreshDiscordProfileRedirect(redirectUriOverride?: string): void {
   initiateDiscordLogin(redirectUriOverride, { prompt: 'none' });
 }
 
 /**
- * Exchange the Discord OAuth code for a Firebase custom token and sign in
+ * Exchange the Discord OAuth code for a Firebase custom token and sign in.
  */
-export async function handleDiscordAuthCode(
+async function handleDiscordAuthCode(
   code: string,
   redirectUriOverride?: string
 ): Promise<UserProfile> {
@@ -90,7 +79,7 @@ export async function handleDiscordAuthCode(
 /**
  * Emulator-only sign in via devSignInAsPersona Cloud Function.
  */
-export async function devSignInWithEmulator(payload: DevSignInPayload): Promise<UserProfile> {
+async function devSignInWithEmulator(payload: DevSignInPayload): Promise<UserProfile> {
   if (!import.meta.env.DEV || !isUsingEmulators) {
     throw new Error('Dev persona emulator sign-in is only available in local dev emulator mode.');
   }
@@ -105,9 +94,63 @@ export async function devSignInWithEmulator(payload: DevSignInPayload): Promise<
   return profile;
 }
 
-/**
- * Sign out of Firebase Auth
- */
-export async function logoutFirebaseAuth(): Promise<void> {
+async function logoutFirebaseAuth(): Promise<void> {
   await fbSignOut(auth);
 }
+
+export const firebaseAuthGateway: AuthSessionGateway = {
+  supportsEmulatorDevAuth: Boolean(import.meta.env.DEV && isUsingEmulators),
+
+  subscribeAuthState(onChange) {
+    return onAuthStateChanged(auth, (user) => {
+      onChange(
+        user
+          ? {
+              uid: user.uid,
+              displayName: user.displayName,
+              photoURL: user.photoURL,
+            }
+          : null
+      );
+    });
+  },
+
+  subscribeUserProfile(uid, onUpdate, onError) {
+    return onSnapshot(
+      userDocRef(uid),
+      (snap) => {
+        useConnectionStore.getState().recordSync();
+        onUpdate(snap.exists() ? snap.data() : null);
+      },
+      onError
+    );
+  },
+
+  subscribeEventMember(eventId, uid, onUpdate, onError) {
+    return subscribeEventMember(eventId, uid, onUpdate, onError);
+  },
+
+  updatePrivilegedViewMode(uid, mode) {
+    return updateUserSiteProfile(uid, { privilegedViewMode: mode });
+  },
+
+  initiateDiscordLogin(redirectUriOverride) {
+    initiateDiscordLogin(redirectUriOverride);
+  },
+
+  redirectRefreshDiscordProfile(redirectUriOverride) {
+    refreshDiscordProfileRedirect(redirectUriOverride);
+  },
+
+  exchangeDiscordCode(code, redirectUriOverride) {
+    return handleDiscordAuthCode(code, redirectUriOverride);
+  },
+
+  devSignIn(payload) {
+    return devSignInWithEmulator(payload);
+  },
+
+  signOut() {
+    return logoutFirebaseAuth();
+  },
+};

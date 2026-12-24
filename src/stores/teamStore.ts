@@ -1,10 +1,8 @@
 import { create } from 'zustand';
 import type { TeamDefinition, TeamProgress } from '../types';
 import {
-  subscribeAllTeams,
+  subscribeTeams,
   subscribeAllTeamProgress,
-  getAllTeams,
-  getAllTeamProgress,
 } from '../services/firestore';
 import { createLogger } from '../utils/logger';
 
@@ -18,9 +16,7 @@ interface TeamState {
   error: string | null;
 
   setSelectedTeamId: (teamId: string | null) => void;
-  loadTeamsData: (eventId?: string) => Promise<void>;
   subscribeToTeams: (eventId?: string) => () => void;
-  clearTeams: () => void;
 }
 
 export const useTeamStore = create<TeamState>((set, get) => ({
@@ -32,53 +28,11 @@ export const useTeamStore = create<TeamState>((set, get) => ({
 
   setSelectedTeamId: (selectedTeamId) => set({ selectedTeamId }),
 
-  clearTeams: () => set({ teams: {}, teamProgress: {}, selectedTeamId: null }),
-
-  loadTeamsData: async (eventId = 'default') => {
-    set({ isLoading: true, error: null });
-    log.debug(`Loading teams and progress for [${eventId}]...`);
-    try {
-      const [teamsList, progressList] = await Promise.all([
-        getAllTeams(eventId),
-        getAllTeamProgress(eventId),
-      ]);
-
-      const teamsMap: Record<string, TeamDefinition> = {};
-      teamsList.forEach((t) => {
-        teamsMap[t.id] = t;
-      });
-
-      const progressMap: Record<string, TeamProgress> = {};
-      progressList.forEach((p) => {
-        progressMap[p.teamId] = p;
-      });
-
-      const teamIds = Object.keys(teamsMap);
-      set({
-        teams: teamsMap,
-        teamProgress: progressMap,
-        selectedTeamId:
-          get().selectedTeamId && teamsMap[get().selectedTeamId!]
-            ? get().selectedTeamId
-            : teamIds[0] || null,
-        isLoading: false,
-      });
-    } catch (err: any) {
-      log.warn('Could not fetch teams from Firestore:', err);
-      set({
-        teams: {},
-        teamProgress: {},
-        selectedTeamId: null,
-        isLoading: false,
-      });
-    }
-  },
-
   subscribeToTeams: (eventId = 'default') => {
     log.debug(`Subscribing to teams and progress for [${eventId}]...`);
     set({ teams: {}, teamProgress: {}, selectedTeamId: null });
 
-    const unsubTeams = subscribeAllTeams(
+    const unsubTeams = subscribeTeams(
       eventId,
       (teamsList: TeamDefinition[]) => {
         const teamsMap: Record<string, TeamDefinition> = {};

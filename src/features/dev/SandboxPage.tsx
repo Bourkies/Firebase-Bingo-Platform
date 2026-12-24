@@ -1,6 +1,11 @@
 import React, { useState } from 'react';
 import { useUIStore } from '@/stores/uiStore';
-import { useAuthStore, DEV_PERSONAS, type MockPersonaKey } from '@/stores/authStore';
+import { useAuthStore } from '@/stores/authStore';
+import {
+  DEV_PERSONAS,
+  buildDevPersonaSignInPayload,
+  type MockPersonaKey,
+} from '@/dev/personas';
 import { useEventStore, DEFAULT_BASE_CONFIG } from '@/stores/eventStore';
 import { useTeamStore } from '@/stores/teamStore';
 import {
@@ -24,8 +29,8 @@ export const SandboxPage: React.FC = () => {
   const userProfile = useAuthStore((state) => state.userProfile);
   const eventMember = useAuthStore((state) => state.eventMember);
   const isMockAuth = useAuthStore((state) => state.isMockAuth);
-  const setMockPersona = useAuthStore((state) => state.setMockPersona);
-  const signInAsCustomDevUser = useAuthStore((state) => state.signInAsCustomDevUser);
+  const signInAsDevUser = useAuthStore((state) => state.signInAsDevUser);
+  const logout = useAuthStore((state) => state.logout);
   const privilegedViewMode = useAuthStore((state) => state.privilegedViewMode);
   const togglePrivilegedViewMode = useAuthStore((state) => state.togglePrivilegedViewMode);
 
@@ -52,7 +57,10 @@ export const SandboxPage: React.FC = () => {
     try {
       // Ensure we are signed in as Site Admin in the emulator so Firestore rules permit full seeding
       if (!userProfile?.isSiteAdmin) {
-        await setMockPersona('site_admin', 'event_2026_test');
+        await signInAsDevUser(
+          buildDevPersonaSignInPayload('site_admin', 'event_2026_test'),
+          'site_admin'
+        );
       }
 
       const seedEventId = 'event_2026_test';
@@ -473,16 +481,19 @@ export const SandboxPage: React.FC = () => {
   const handleCreateCustom = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      const p = await signInAsCustomDevUser({
-        discordId: newDiscordId.trim(),
-        discordDisplayName: newName.trim() || `User_${newDiscordId.slice(-4)}`,
-        isSiteAdmin: newSiteAdmin,
-        simulateDiscordLogin: true,
-        eventId,
-        eventRole: newRole,
-        teamId: newTeamId || null,
-        forceUpdateMember: true,
-      });
+      const p = await signInAsDevUser(
+        {
+          discordId: newDiscordId.trim(),
+          discordDisplayName: newName.trim() || `User_${newDiscordId.slice(-4)}`,
+          isSiteAdmin: newSiteAdmin,
+          simulateDiscordLogin: true,
+          eventId,
+          eventRole: newRole,
+          teamId: newTeamId || null,
+          forceUpdateMember: true,
+        },
+        null
+      );
       addToast({ type: 'success', title: 'Account Ready', message: `Signed in as ${p.displayName}` });
     } catch (err: any) {
       addToast({ type: 'error', title: 'Failed', message: err?.message });
@@ -638,7 +649,11 @@ export const SandboxPage: React.FC = () => {
                 type="button"
                 onClick={async () => {
                   try {
-                    await setMockPersona(key, eventId);
+                    if (key === 'spectator') {
+                      await logout();
+                    } else {
+                      await signInAsDevUser(buildDevPersonaSignInPayload(key, eventId), key);
+                    }
                     addToast({
                       type: 'success',
                       title: 'Dev Persona Switched',

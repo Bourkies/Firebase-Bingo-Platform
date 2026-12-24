@@ -1,12 +1,15 @@
 import {
   collection,
   doc,
+  type DocumentData,
   type FirestoreDataConverter,
+  type PartialWithFieldValue,
   type QueryDocumentSnapshot,
+  type SetOptions,
   type SnapshotOptions,
   type WithFieldValue,
 } from 'firebase/firestore';
-import { type ZodType } from 'zod';
+import type { ZodIssue, ZodType, ZodTypeDef } from 'zod';
 import { db } from './firebase';
 import {
   UserProfileSchema,
@@ -30,18 +33,68 @@ import {
   type Submission,
 } from '../types';
 
+export class FirestoreSchemaError extends Error {
+  readonly direction: 'read' | 'write';
+  readonly target: string;
+  readonly issues: ZodIssue[];
+
+  constructor(direction: 'read' | 'write', target: string, issues: ZodIssue[]) {
+    const summary = issues
+      .map((issue) => `${issue.path.join('.') || '<root>'}: ${issue.message}`)
+      .join('; ');
+    super(`Firestore ${direction} schema validation failed for [${target}]: ${summary}`);
+    this.name = 'FirestoreSchemaError';
+    this.direction = direction;
+    this.target = target;
+    this.issues = issues;
+  }
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+const restorePrerequisites = (raw: unknown): string[][] => {
+  if (!Array.isArray(raw)) return [];
+  return raw.map((item) => {
+    if (isRecord(item) && Array.isArray(item.reqs)) {
+      return item.reqs.map(String);
+    }
+    if (Array.isArray(item)) {
+      return item.map(String);
+    }
+    return [String(item)];
+  });
+};
+
+const restorePolygonPoints = (raw: unknown): Array<{ x: number; y: number }> => {
+  if (!Array.isArray(raw)) return [];
+  return raw.map((pt) => {
+    if (isRecord(pt) && typeof pt.x === 'number' && typeof pt.y === 'number') {
+      return { x: pt.x, y: pt.y };
+    }
+    if (Array.isArray(pt)) {
+      return { x: Number(pt[0] ?? 0), y: Number(pt[1] ?? 0) };
+    }
+    return { x: 0, y: 0 };
+  });
+};
+
 /**
- * Generic helper to build a FirestoreDataConverter backed by a Zod Schema
+ * Generic helper to build a strict FirestoreDataConverter backed by a Zod schema.
+ * Throws FirestoreSchemaError on invalid reads or writes rather than silently casting.
  */
-export function createZodConverter<T extends Record<string, any>>(
-  schema: ZodType<T, any, any>
+export function createZodConverter<T extends DocumentData>(
+  schema: ZodType<T, ZodTypeDef, unknown>,
+  label: string = 'Document'
 ): FirestoreDataConverter<T> {
   return {
-    toFirestore(modelObject: WithFieldValue<T>) {
+    toFirestore(
+      modelObject: WithFieldValue<T> | PartialWithFieldValue<T>,
+      _options?: SetOptions
+    ): DocumentData {
       const result = schema.safeParse(modelObject);
       if (!result.success) {
-        console.warn('Zod Firestore serialization warning:', result.error);
-        return modelObject as Record<string, any>;
+        throw new FirestoreSchemaError('write', label, result.error.issues);
       }
       return result.data;
     },
@@ -54,23 +107,21 @@ export function createZodConverter<T extends Record<string, any>>(
       });
 
       if (!result.success) {
-        console.error(`Zod Schema validation failed for document [${snapshot.ref.path}]:`, result.error);
-        return {
-          ...data,
-          id: data.id || snapshot.id,
-          uid: data.uid || snapshot.id,
-        } as unknown as T;
+        throw new FirestoreSchemaError('read', snapshot.ref.path, result.error.issues);
       }
       return result.data;
     },
   };
 }
 
-export const userProfileConverter = createZodConverter<UserProfile>(UserProfileSchema);
-export const eventMemberConverter = createZodConverter<EventMember>(EventMemberSchema);
-export const eventMetaConverter = createZodConverter<EventMeta>(EventMetaSchema);
-export const appRegistryConverter = createZodConverter<AppRegistryConfig>(AppRegistryConfigSchema);
-export const eventConfigConverter = createZodConverter<EventConfig>(EventConfigSchema);
+const userProfileConverter = createZodConverter<UserProfile>(UserProfileSchema, 'UserProfile');
+const eventMemberConverter = createZodConverter<EventMember>(EventMemberSchema, 'EventMember');
+const eventMetaConverter = createZodConverter<EventMeta>(EventMetaSchema, 'EventMeta');
+const appRegistryConverter = createZodConverter<AppRegistryConfig>(
+  AppRegistryConfigSchema,
+  'AppRegistryConfig'
+);
+const eventConfigConverter = createZodConverter<EventConfig>(EventConfigSchema, 'EventConfig');
 
 /**
  * Custom converter for PackedTilesDoc to handle Firestore's restriction against nested arrays.
@@ -78,78 +129,50 @@ export const eventConfigConverter = createZodConverter<EventConfig>(EventConfigS
  * Preserves `polygonPoints` as `Array<{ x: number; y: number }>` matching TilePointSchema.
  */
 export const packedTilesDocConverter: FirestoreDataConverter<PackedTilesDoc> = {
-  toFirestore(modelObject: WithFieldValue<PackedTilesDoc>) {
-    const rawTiles = (modelObject.tiles || {}) as Record<string, any>;
-    const firestoreTiles: Record<string, any> = {};
+  toFirestore(
+    modelObject: WithFieldValue<PackedTilesDoc> | PartialWithFieldValue<PackedTilesDoc>,
+    _options?: SetOptions
+  ): DocumentData {
+    const parsed = PackedTilesDocSchema.safeParse(modelObject);
+    if (!parsed.success) {
+      throw new FirestoreSchemaError('write', 'PackedTilesDoc', parsed.error.issues);
+    }
 
-    Object.entries(rawTiles).forEach(([id, tile]) => {
-      const safePrereqs = Array.isArray(tile.prerequisites)
-        ? tile.prerequisites.map((group: any) =>
-            Array.isArray(group)
-              ? { reqs: group.map(String) }
-              : group && Array.isArray(group.reqs)
-              ? { reqs: group.reqs.map(String) }
-              : { reqs: [String(group)] }
-          )
-        : [];
+    const valid = parsed.data;
+    const firestoreTiles: Record<string, Record<string, unknown>> = {};
 
-      const safePolygonPoints = Array.isArray(tile.polygonPoints)
-        ? tile.polygonPoints.map((pt: any) =>
-            Array.isArray(pt)
-              ? { x: Number(pt[0] ?? 0), y: Number(pt[1] ?? 0) }
-              : { x: Number(pt?.x ?? 0), y: Number(pt?.y ?? 0) }
-          )
-        : [];
-
+    for (const [id, tile] of Object.entries(valid.tiles)) {
       firestoreTiles[id] = {
         ...tile,
-        prerequisites: safePrereqs,
-        polygonPoints: safePolygonPoints,
+        prerequisites: tile.prerequisites.map((group) => ({ reqs: group.map(String) })),
+        polygonPoints: tile.polygonPoints.map((pt) => ({ x: pt.x, y: pt.y })),
       };
-    });
+    }
 
     return {
-      eventId: modelObject.eventId || 'default',
+      eventId: valid.eventId,
       tiles: firestoreTiles,
-      tileOrder: modelObject.tileOrder || [],
-      version: modelObject.version || 2,
-      updatedAt: modelObject.updatedAt || Date.now(),
+      tileOrder: valid.tileOrder,
+      version: valid.version,
+      updatedAt: valid.updatedAt,
     };
   },
   fromFirestore(snapshot: QueryDocumentSnapshot, options?: SnapshotOptions): PackedTilesDoc {
     const data = snapshot.data(options);
-    const rawTiles = (data.tiles || {}) as Record<string, any>;
-    const restoredTiles: Record<string, any> = {};
+    const rawTiles = isRecord(data.tiles) ? data.tiles : {};
+    const restoredTiles: Record<string, Record<string, unknown>> = {};
 
-    Object.entries(rawTiles).forEach(([id, tile]) => {
-      let restoredPrereqs: string[][] = [];
-      if (Array.isArray(tile.prerequisites)) {
-        restoredPrereqs = tile.prerequisites.map((item: any) =>
-          item && Array.isArray(item.reqs)
-            ? item.reqs.map(String)
-            : Array.isArray(item)
-            ? item.map(String)
-            : [String(item)]
-        );
+    for (const [id, tileValue] of Object.entries(rawTiles)) {
+      if (!isRecord(tileValue)) {
+        restoredTiles[id] = {};
+        continue;
       }
-
-      let restoredPolygonPoints: Array<{ x: number; y: number }> = [];
-      if (Array.isArray(tile.polygonPoints)) {
-        restoredPolygonPoints = tile.polygonPoints.map((pt: any) =>
-          pt && typeof pt.x === 'number' && typeof pt.y === 'number'
-            ? { x: pt.x, y: pt.y }
-            : Array.isArray(pt)
-            ? { x: Number(pt[0] ?? 0), y: Number(pt[1] ?? 0) }
-            : { x: 0, y: 0 }
-        );
-      }
-
       restoredTiles[id] = {
-        ...tile,
-        prerequisites: restoredPrereqs,
-        polygonPoints: restoredPolygonPoints,
+        ...tileValue,
+        prerequisites: restorePrerequisites(tileValue.prerequisites),
+        polygonPoints: restorePolygonPoints(tileValue.polygonPoints),
       };
-    });
+    }
 
     const parsed = PackedTilesDocSchema.safeParse({
       ...data,
@@ -157,23 +180,19 @@ export const packedTilesDocConverter: FirestoreDataConverter<PackedTilesDoc> = {
     });
 
     if (!parsed.success) {
-      console.warn('PackedTilesDocSchema parse warning:', parsed.error);
-      return {
-        eventId: String(data.eventId || snapshot.id),
-        tiles: restoredTiles,
-        tileOrder: Array.isArray(data.tileOrder) ? data.tileOrder : Object.keys(restoredTiles),
-        version: Number(data.version) || 2,
-        updatedAt: Number(data.updatedAt) || Date.now(),
-      } as PackedTilesDoc;
+      throw new FirestoreSchemaError('read', snapshot.ref.path, parsed.error.issues);
     }
 
     return parsed.data;
   },
 };
 
-export const teamDefinitionConverter = createZodConverter<TeamDefinition>(TeamDefinitionSchema);
-export const teamProgressConverter = createZodConverter<TeamProgress>(TeamProgressSchema);
-export const submissionConverter = createZodConverter<Submission>(SubmissionSchema);
+const teamDefinitionConverter = createZodConverter<TeamDefinition>(
+  TeamDefinitionSchema,
+  'TeamDefinition'
+);
+const teamProgressConverter = createZodConverter<TeamProgress>(TeamProgressSchema, 'TeamProgress');
+const submissionConverter = createZodConverter<Submission>(SubmissionSchema, 'Submission');
 
 // Global Collection & Document Reference Helpers
 export const appRegistryDocRef = () =>
@@ -202,7 +221,9 @@ export const eventMembersCollectionRef = (eventId: string = 'default') =>
   collection(db, 'events', eventId, 'members').withConverter(eventMemberConverter);
 
 export const eventMemberDocRef = (eventId: string = 'default', uidOrDiscordId: string) =>
-  doc(db, 'events', eventId, 'members', makeUserUid(uidOrDiscordId)).withConverter(eventMemberConverter);
+  doc(db, 'events', eventId, 'members', makeUserUid(uidOrDiscordId)).withConverter(
+    eventMemberConverter
+  );
 
 export const teamsCollectionRef = (eventId: string = 'default') =>
   collection(db, 'events', eventId, 'teams').withConverter(teamDefinitionConverter);

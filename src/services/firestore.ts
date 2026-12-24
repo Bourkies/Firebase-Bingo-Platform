@@ -3,7 +3,6 @@ import {
   getDocs,
   setDoc,
   updateDoc,
-  deleteDoc,
   runTransaction,
   writeBatch,
   onSnapshot,
@@ -48,7 +47,6 @@ import type {
   SaveBoardParams,
 } from '../domain/boardEditor';
 import {
-  buildLegacyUserStub,
   buildNewTeam,
   buildPreJoinUserStub,
   createRosterService,
@@ -87,7 +85,7 @@ const log = createLogger('Firestore');
 // App Registry & Multi-Event Management
 // ============================================================================
 
-export async function getAppRegistry(): Promise<AppRegistryConfig | null> {
+async function getAppRegistry(): Promise<AppRegistryConfig | null> {
   const snap = await getDoc(appRegistryDocRef());
   return snap.exists() ? snap.data() : null;
 }
@@ -251,22 +249,18 @@ export async function createEvent(params: {
   return meta;
 }
 
-export async function deleteEventMeta(eventId: string): Promise<void> {
-  await deleteDoc(eventMetaDocRef(eventId));
-}
-
 // ============================================================================
 // Users & Display Name Hierarchy
 // ============================================================================
 
-export async function getUserProfile(discordIdOrUid: string): Promise<UserProfile | null> {
+async function getUserProfile(discordIdOrUid: string): Promise<UserProfile | null> {
   const ref = userDocRef(discordIdOrUid);
   const snap = await getDoc(ref);
   log.debug(`getUserProfile [${discordIdOrUid}] exists:`, snap.exists());
   return snap.exists() ? snap.data() : null;
 }
 
-export async function saveUserProfile(profile: UserProfile): Promise<void> {
+async function saveUserProfile(profile: UserProfile): Promise<void> {
   const ref = userDocRef(profile.uid || profile.discordId);
   const resolved = profile.isLegacyAccount
     ? profile.displayName
@@ -281,12 +275,6 @@ export async function saveUserProfile(profile: UserProfile): Promise<void> {
     { merge: true }
   );
   log.info(`saveUserProfile [${profile.uid}] saved.`);
-}
-
-export async function getAllUsers(): Promise<UserProfile[]> {
-  const snap = await getDocs(usersCollectionRef());
-  log.debug(`getAllUsers count:`, snap.docs.length);
-  return snap.docs.map((d) => d.data());
 }
 
 export function subscribeUsers(
@@ -347,18 +335,6 @@ export async function preRegisterUser(params: {
 }
 
 /**
- * Create an unclaimable legacy user account stub (uid = legacy_<slug>).
- */
-export async function ensureLegacyUserStub(rawName: string, eventId: string): Promise<UserProfile> {
-  const stub = buildLegacyUserStub({ rawName, eventId });
-  const existing = await getUserProfile(stub.uid);
-  if (existing) return existing;
-
-  await setDoc(userDocRef(stub.uid), stub);
-  return stub;
-}
-
-/**
  * Update site-wide user profile fields (`isSiteAdmin`, `privilegedViewMode`).
  * Cross-event member & team roster synchronization runs server-side via Cloud Functions.
  */
@@ -375,11 +351,6 @@ export async function updateUserSiteProfile(
 // ============================================================================
 // Event Members & Team Roster Sync
 // ============================================================================
-
-export async function getEventMember(eventId: string, uid: string): Promise<EventMember | null> {
-  const snap = await getDoc(eventMemberDocRef(eventId, uid));
-  return snap.exists() ? snap.data() : null;
-}
 
 export function subscribeEventMember(
   eventId: string,
@@ -429,7 +400,7 @@ export async function saveEventMember(eventId: string, member: EventMember): Pro
   );
 }
 
-export const firestoreRosterAdapter: RosterStoreAdapter = {
+const firestoreRosterAdapter: RosterStoreAdapter = {
   async preRegisterAndAssignMember(params) {
     const cleanId = extractDiscordId(params.discordId);
     const uid = makeUserUid(cleanId);
@@ -739,7 +710,7 @@ export const firestoreRosterAdapter: RosterStoreAdapter = {
   },
 };
 
-export const rosterService = createRosterService(firestoreRosterAdapter);
+const rosterService = createRosterService(firestoreRosterAdapter);
 export const preRegisterAndAssignMember = rosterService.preRegisterAndAssignMember;
 export const assignUserToTeam = rosterService.assignUserToTeam;
 export const removeUserFromTeam = rosterService.removeUserFromTeam;
@@ -753,41 +724,10 @@ export const deleteTeam = rosterService.deleteTeam;
 // Event Config & Packed Tiles
 // ============================================================================
 
-export async function getEventConfig(eventId: string = 'default'): Promise<EventConfig | null> {
+async function getEventConfig(eventId: string = 'default'): Promise<EventConfig | null> {
   const snap = await getDoc(eventConfigDocRef(eventId));
   log.debug(`getEventConfig [${eventId}] exists:`, snap.exists());
   return snap.exists() ? snap.data() : null;
-}
-
-export async function saveEventConfig(
-  config: EventConfig,
-  eventId: string = 'default'
-): Promise<void> {
-  log.info(`saveEventConfig [${eventId}]:`, config.pageTitle);
-  await setDoc(
-    eventConfigDocRef(eventId),
-    {
-      ...config,
-      id: eventId,
-      updatedAt: Date.now(),
-    },
-    { merge: true }
-  );
-  // Keep EventMeta title/start/end synced if event meta doc exists
-  try {
-    const metaSnap = await getDoc(eventMetaDocRef(eventId));
-    if (metaSnap.exists()) {
-      await updateDoc(eventMetaDocRef(eventId), {
-        title: config.pageTitle,
-        organizationName: config.organizationName,
-        startTime: config.startTime ?? null,
-        endTime: config.endTime ?? null,
-        updatedAt: Date.now(),
-      });
-    }
-  } catch {
-    // Non-fatal if meta doc hasn't been created yet
-  }
 }
 
 export function subscribeEventConfig(
@@ -812,7 +752,7 @@ export function subscribeEventConfig(
   );
 }
 
-export async function getBoardTiles(eventId: string = 'default'): Promise<PackedTilesDoc | null> {
+async function getBoardTiles(eventId: string = 'default'): Promise<PackedTilesDoc | null> {
   const snap = await getDoc(boardTilesDocRef(eventId));
   log.debug(`getBoardTiles [${eventId}] exists:`, snap.exists());
   return snap.exists() ? snap.data() : null;
@@ -839,18 +779,6 @@ export function subscribeBoardTiles(
       onError?.(err);
     }
   );
-}
-
-export async function saveBoardTiles(
-  tilesDoc: PackedTilesDoc,
-  eventId: string = 'default'
-): Promise<void> {
-  log.info(`saveBoardTiles [${eventId}] tiles count: ${Object.keys(tilesDoc.tiles || {}).length}`);
-  await setDoc(boardTilesDocRef(eventId), {
-    ...tilesDoc,
-    eventId,
-    updatedAt: Date.now(),
-  });
 }
 
 const FIRESTORE_BATCH_LIMIT = 450;
@@ -937,7 +865,7 @@ export async function saveBoardAtomically(params: SaveBoardParams): Promise<void
   }
 }
 
-export async function importLegacySubmissionsBatch(
+async function importLegacySubmissionsBatch(
   params: ImportLegacySubmissionsParams
 ): Promise<LegacySubmissionsImportSummary> {
   const { eventId, result, ensureEventMeta } = params;
@@ -1015,24 +943,9 @@ export const firestoreBoardPersistence: BoardPersistenceAdapter = {
   importLegacySubmissions: importLegacySubmissionsBatch,
 };
 
-export function clearBrowserLocalStorage(): void {
-  if (typeof window !== 'undefined') {
-    localStorage.removeItem('fir_bingo_mock_persona');
-    localStorage.removeItem('BINGO_LOG_LEVEL');
-  }
-}
-
 // ============================================================================
 // Teams & Progress
 // ============================================================================
-
-export async function getTeam(
-  teamId: string,
-  eventId: string = 'default'
-): Promise<TeamDefinition | null> {
-  const snap = await getDoc(teamDocRef(eventId, teamId));
-  return snap.exists() ? snap.data() : null;
-}
 
 export async function saveTeam(
   team: TeamDefinition,
@@ -1048,43 +961,8 @@ export async function saveTeam(
   );
 }
 
-export async function getTeamProgress(
-  teamId: string,
-  eventId: string = 'default'
-): Promise<TeamProgress | null> {
-  const snap = await getDoc(teamProgressDocRef(eventId, teamId));
-  return snap.exists() ? snap.data() : null;
-}
-
-export function subscribeTeamProgress(
-  teamId: string,
-  eventId: string = 'default',
-  onUpdate: (progress: TeamProgress) => void,
-  onError?: (err: Error) => void
-): Unsubscribe {
-  return onSnapshot(
-    teamProgressDocRef(eventId, teamId),
-    (snap) => {
-      useConnectionStore.getState().recordSync();
-      if (snap.exists()) {
-        onUpdate(snap.data());
-      }
-    },
-    (err) => {
-      log.error(`Error listening to progress for team [${teamId}]:`, err);
-      onError?.(err);
-    }
-  );
-}
-
-export async function getTeams(eventId: string = 'default'): Promise<TeamDefinition[]> {
+async function getTeams(eventId: string = 'default'): Promise<TeamDefinition[]> {
   const snap = await getDocs(teamsCollectionRef(eventId));
-  return snap.docs.map((d) => d.data());
-}
-export const getAllTeams = getTeams;
-
-export async function getAllTeamProgress(eventId: string = 'default'): Promise<TeamProgress[]> {
-  const snap = await getDocs(teamProgressCollectionRef(eventId));
   return snap.docs.map((d) => d.data());
 }
 
@@ -1105,7 +983,6 @@ export function subscribeTeams(
     }
   );
 }
-export const subscribeAllTeams = subscribeTeams;
 
 /**
  * Subscribe directly to `events/{eventId}/progress` collection so any tile submission
@@ -1129,18 +1006,11 @@ export function subscribeAllTeamProgress(
   );
 }
 
-export async function saveTeamProgress(
-  progress: TeamProgress,
-  eventId: string = 'default'
-): Promise<void> {
-  await setDoc(teamProgressDocRef(eventId, progress.teamId), progress);
-}
-
 // ============================================================================
 // Full v1 Submissions Workflow & Progress Aggregation
 // ============================================================================
 
-export async function getTeamTileSubmission(
+async function getTeamTileSubmission(
   eventId: string,
   teamId: string,
   tileId: string
@@ -1186,33 +1056,6 @@ export function subscribeTeamTileSubmission(
   );
 }
 
-export function subscribeTeamSubmissions(
-  teamId: string,
-  eventId: string = 'default',
-  onUpdate: (submissions: Submission[]) => void,
-  onError?: (err: Error) => void
-): Unsubscribe {
-  const q = query(
-    submissionsCollectionRef(eventId),
-    where('teamId', '==', teamId),
-    where('isArchived', '==', false),
-    orderBy('submittedAt', 'desc'),
-    limit(150)
-  );
-
-  return onSnapshot(
-    q,
-    (snap) => {
-      useConnectionStore.getState().recordSync();
-      onUpdate(snap.docs.map((d) => d.data()));
-    },
-    (err) => {
-      log.error(`Error listening to submissions for team [${teamId}]:`, err);
-      onError?.(err);
-    }
-  );
-}
-
 export function subscribeReviewQueue(
   eventId: string = 'default',
   onUpdate: (submissions: Submission[]) => void,
@@ -1238,7 +1081,7 @@ export function subscribeReviewQueue(
   );
 }
 
-export interface SaveTeamSubmissionParams {
+interface SaveTeamSubmissionParams {
   eventId: string;
   tileId: string;
   tileName: string;
@@ -1315,7 +1158,7 @@ export async function saveTeamSubmission(params: SaveTeamSubmissionParams): Prom
   return saved;
 }
 
-export interface ModerateSubmissionParams {
+interface ModerateSubmissionParams {
   submissionId: string;
   eventId: string;
   reviewer: SubmissionReviewer;
@@ -1374,7 +1217,7 @@ export async function moderateSubmission(params: ModerateSubmissionParams): Prom
  * Rebuilds `events/{eventId}/progress/{teamId}` deterministically from all active submissions
  * for that team, creating the progress doc if it doesn't exist yet.
  */
-export async function syncTeamProgressFromSubmissions(
+async function syncTeamProgressFromSubmissions(
   eventId: string,
   teamId: string
 ): Promise<TeamProgress> {

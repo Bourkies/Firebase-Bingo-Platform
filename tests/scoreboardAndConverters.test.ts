@@ -1,5 +1,10 @@
 import { describe, it, expect } from 'vitest';
-import { packedTilesDocConverter } from '../src/services/converters';
+import {
+  FirestoreSchemaError,
+  createZodConverter,
+  packedTilesDocConverter,
+} from '../src/services/converters';
+import { TeamDefinitionSchema } from '../src/types';
 import { computeSubmissionDiffs } from '../src/domain/submission';
 
 describe('Converters & Submission Diffs', () => {
@@ -76,5 +81,47 @@ describe('Converters & Submission Diffs', () => {
       { field: 'Players', from: 'PlayerA', to: 'PlayerA, PlayerB' },
       { field: 'AdminFeedback', from: '(none)', to: 'Include timestamp' },
     ]);
+  });
+
+  it('throws FirestoreSchemaError on invalid createZodConverter writes and reads', () => {
+    const teamConverter = createZodConverter(TeamDefinitionSchema, 'TeamDefinition');
+
+    expect(() =>
+      teamConverter.toFirestore({
+        id: '',
+        name: 'Broken Team',
+      } as unknown as Parameters<typeof teamConverter.toFirestore>[0])
+    ).toThrow(FirestoreSchemaError);
+
+    expect(() =>
+      teamConverter.fromFirestore({
+        id: 't1',
+        ref: { path: 'events/ev_1/teams/t1' },
+        data: () => ({ id: 't1', name: '' }),
+      } as Parameters<typeof teamConverter.fromFirestore>[0])
+    ).toThrow(FirestoreSchemaError);
+  });
+
+  it('throws FirestoreSchemaError on invalid packedTilesDocConverter writes and reads', () => {
+    expect(() =>
+      packedTilesDocConverter.toFirestore({
+        eventId: 'ev_1',
+        tiles: { bad: { points: 'not-a-number' } },
+      } as unknown as Parameters<typeof packedTilesDocConverter.toFirestore>[0])
+    ).toThrow(FirestoreSchemaError);
+
+    expect(() =>
+      packedTilesDocConverter.fromFirestore({
+        id: 'tiles',
+        ref: { path: 'events/ev_1/board/tiles' },
+        data: () => ({
+          eventId: 'ev_1',
+          tiles: { T1: { id: 'T1', points: 'corrupt' } },
+          tileOrder: ['T1'],
+          version: 2,
+          updatedAt: 1700000000000,
+        }),
+      } as Parameters<typeof packedTilesDocConverter.fromFirestore>[0])
+    ).toThrow(FirestoreSchemaError);
   });
 });
