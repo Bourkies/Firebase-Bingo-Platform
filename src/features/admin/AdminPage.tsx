@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import {
   ShieldAlert,
   CheckCircle,
@@ -16,6 +16,7 @@ import {
   Archive,
   Users,
   ArrowUpDown,
+  RefreshCw,
 } from 'lucide-react';
 import { useAuthStore } from '../../stores/authStore';
 import { useEventStore } from '../../stores/eventStore';
@@ -23,29 +24,28 @@ import { useTeamStore } from '../../stores/teamStore';
 import { useUIStore } from '../../stores/uiStore';
 import { isEventMod } from '../../types/user';
 import { subscribeReviewQueue, moderateSubmission } from '../../services/firestore';
+import {
+  MODERATION_FEEDBACK_PRESETS,
+  filterAndSortReviewQueue,
+  getSubmissionLastActorName,
+  getSubmissionLastEditedAt,
+  getSubmissionRevision,
+  isSelfTeamReview,
+  resolveContributors,
+  SubmissionConflictError,
+  type CompletionTimePolicy,
+  type ReviewSortColumn,
+  type ReviewSortDirection,
+} from '../../domain/submission';
 import { ModalDialog } from '../../components/ui/ModalDialog';
 import type { Submission, SubmissionStatus } from '../../types';
 import { createLogger } from '../../utils/logger';
 
 const log = createLogger('Admin');
 
-const PRESET_FEEDBACK_REASONS = [
-  'Missing in-game timestamp or chat log verification',
-  'Incorrect item / kill count / challenge criteria',
-  'Evidence image / link is broken or unreadable',
-  'Insufficient UI context (please include full client view)',
-  'Please verify contributing team members',
-];
-
-type SortColumn = 'status' | 'tileId' | 'tileName' | 'teamName' | 'submittedAt' | 'lastEdited';
-type SortDirection = 'ascending' | 'descending';
-
-const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
-
-function getLastEditedMs(sub: Submission): number {
-  if (!sub.history || sub.history.length === 0) return sub.submittedAt;
-  return sub.history.reduce((max, h) => (h.timestamp > max ? h.timestamp : max), sub.submittedAt);
-}
+const MINOR_FIX_PRESETS = MODERATION_FEEDBACK_PRESETS.filter((p) => p.category === 'minor_fix');
+const INCOMPLETE_PRESETS = MODERATION_FEEDBACK_PRESETS.filter((p) => p.category === 'incomplete');
+const DEFAULT_PRESET = MODERATION_FEEDBACK_PRESETS[0];
 
 function formatDateTime(ts: number | null | undefined, useUtc: boolean): string {
   if (!ts) return 'N/A';
@@ -75,17 +75,29 @@ export const AdminPage: React.FC = () => {
     verified: false,
   });
 
-  const [sortCol, setSortCol] = useState<SortColumn>('lastEdited');
-  const [sortDir, setSortDir] = useState<SortDirection>('descending');
+  const [sortCol, setSortCol] = useState<ReviewSortColumn>('lastEdited');
+  const [sortDir, setSortDir] = useState<ReviewSortDirection>('descending');
 
-  // Active review modal submission ID (live-synced with snapshot)
+  // Active review modal state (live-synced with dirty-guard)
   const [reviewSubId, setReviewSubId] = useState<string | null>(null);
   const [editedPlayerIds, setEditedPlayerIds] = useState<string[]>([]);
-  const [editedPlayerNames, setEditedPlayerNames] = useState<string[]>([]);
-  const [feedbackPreset, setFeedbackPreset] = useState<string>(PRESET_FEEDBACK_REASONS[0]);
+  const [feedbackPresetId, setFeedbackPresetId] = useState<string>(DEFAULT_PRESET.id);
+  const [completionTimePolicy, setCompletionTimePolicy] = useState<CompletionTimePolicy>(
+    DEFAULT_PRESET.defaultCompletionTimePolicy
+  );
   const [feedbackNotes, setFeedbackNotes] = useState<string>('');
   const [showNeedsActionForm, setShowNeedsActionForm] = useState<boolean>(false);
   const [actionInProgress, setActionInProgress] = useState<boolean>(false);
+
+  const [loadedRevision, setLoadedRevision] = useState<string>('none');
+  const [remoteConflict, setRemoteConflict] = useState<{
+    sub: Submission;
+    actorName: string;
+  } | null>(null);
+
+  const loadedSubIdRef = useRef<string | null>(null);
+  const loadedRevisionRef = useRef<string>('none');
+  const isDirtyRef = useRef<boolean>(false);
 
   // Lightbox State
   const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
@@ -107,53 +119,69 @@ export const AdminPage: React.FC = () => {
     [submissionsList, reviewSubId]
   );
 
-  // Sync player editor state when opening a submission
+  const applyReviewSubmission = useCallback((sub: Submission, resetFormToggle: boolean) => {
+    const rev = getSubmissionRevision(sub);
+    loadedSubIdRef.current = sub.id;
+    loadedRevisionRef.current = rev;
+    isDirtyRef.current = false;
+
+    setLoadedRevision(rev);
+    setRemoteConflict(null);
+    setEditedPlayerIds(sub.contributingPlayerIds || []);
+    setFeedbackNotes(sub.adminFeedback || '');
+    if (resetFormToggle) {
+      setFeedbackPresetId(DEFAULT_PRESET.id);
+      setCompletionTimePolicy(DEFAULT_PRESET.defaultCompletionTimePolicy);
+      setShowNeedsActionForm(false);
+    }
+  }, []);
+
+  // Hydrate or live-refresh active review modal without clobbering unsaved edits
   useEffect(() => {
-    if (!activeReviewSub) return;
-    setEditedPlayerIds(activeReviewSub.contributingPlayerIds || []);
-    setEditedPlayerNames(activeReviewSub.contributingPlayers || []);
-    setFeedbackNotes(activeReviewSub.adminFeedback || '');
-    setShowNeedsActionForm(false);
-  }, [activeReviewSub?.id]);
-
-  const filteredAndSorted = useMemo(() => {
-    const q = searchTerm.trim().toLowerCase();
-    const filtered = submissionsList.filter((sub) => {
-      if (!statusFilters[sub.status]) return false;
-      if (teamFilter !== 'all' && sub.teamId !== teamFilter) return false;
-      if (q) {
-        const tileName = (tiles[sub.tileId]?.name || sub.tileName || '').toLowerCase();
-        const teamName = (teams[sub.teamId]?.name || sub.teamName || '').toLowerCase();
-        const players = (sub.contributingPlayers || []).join(' ').toLowerCase();
-        const hay = `${sub.tileId} ${tileName} ${teamName} ${players} ${sub.submittedBy.displayName}`.toLowerCase();
-        if (!hay.includes(q)) return false;
+    if (!activeReviewSub) {
+      if (reviewSubId === null) {
+        loadedSubIdRef.current = null;
+        loadedRevisionRef.current = 'none';
+        isDirtyRef.current = false;
+        setRemoteConflict(null);
       }
-      return true;
-    });
+      return;
+    }
 
-    const factor = sortDir === 'ascending' ? 1 : -1;
-    return filtered.sort((a, b) => {
-      if (sortCol === 'submittedAt') return factor * (a.submittedAt - b.submittedAt);
-      if (sortCol === 'lastEdited') return factor * (getLastEditedMs(a) - getLastEditedMs(b));
-      const valA =
-        sortCol === 'tileName'
-          ? tiles[a.tileId]?.name || a.tileName || a.tileId
-          : sortCol === 'teamName'
-          ? teams[a.teamId]?.name || a.teamName || a.teamId
-          : sortCol === 'status'
-          ? a.status
-          : a.tileId;
-      const valB =
-        sortCol === 'tileName'
-          ? tiles[b.tileId]?.name || b.tileName || b.tileId
-          : sortCol === 'teamName'
-          ? teams[b.teamId]?.name || b.teamName || b.teamId
-          : sortCol === 'status'
-          ? b.status
-          : b.tileId;
-      return factor * collator.compare(valA, valB);
-    });
-  }, [submissionsList, statusFilters, teamFilter, searchTerm, tiles, teams, sortCol, sortDir]);
+    const incomingRev = getSubmissionRevision(activeReviewSub);
+    if (loadedSubIdRef.current !== activeReviewSub.id) {
+      applyReviewSubmission(activeReviewSub, true);
+      return;
+    }
+
+    if (incomingRev === loadedRevisionRef.current) {
+      return;
+    }
+
+    if (!isDirtyRef.current) {
+      applyReviewSubmission(activeReviewSub, false);
+    } else {
+      setRemoteConflict({
+        sub: activeReviewSub,
+        actorName: getSubmissionLastActorName(activeReviewSub),
+      });
+    }
+  }, [activeReviewSub, reviewSubId, applyReviewSubmission]);
+
+  const filteredAndSorted = useMemo(
+    () =>
+      filterAndSortReviewQueue({
+        submissions: submissionsList,
+        statusFilters,
+        teamFilter,
+        searchTerm,
+        tiles,
+        teams,
+        sortCol,
+        sortDir,
+      }),
+    [submissionsList, statusFilters, teamFilter, searchTerm, tiles, teams, sortCol, sortDir]
+  );
 
   if (!modAccess) {
     return (
@@ -169,7 +197,11 @@ export const AdminPage: React.FC = () => {
     );
   }
 
-  const handleSort = (col: SortColumn) => {
+  const markDirty = () => {
+    isDirtyRef.current = true;
+  };
+
+  const handleSort = (col: ReviewSortColumn) => {
     if (sortCol === col) {
       setSortDir((prev) => (prev === 'ascending' ? 'descending' : 'ascending'));
     } else {
@@ -178,24 +210,47 @@ export const AdminPage: React.FC = () => {
     }
   };
 
-  const toggleRosterContributor = (uid: string, displayName: string) => {
-    setEditedPlayerIds((prev) => {
-      if (prev.includes(uid)) {
-        setEditedPlayerNames((names) => names.filter((n) => n !== displayName));
-        return prev.filter((id) => id !== uid);
-      }
-      setEditedPlayerNames((names) => (names.includes(displayName) ? names : [...names, displayName]));
-      return [...prev, uid];
-    });
+  const toggleRosterContributor = (uid: string) => {
+    markDirty();
+    setEditedPlayerIds((prev) =>
+      prev.includes(uid) ? prev.filter((id) => id !== uid) : [...prev, uid]
+    );
   };
+
+  const handlePresetChange = (presetId: string) => {
+    markDirty();
+    setFeedbackPresetId(presetId);
+    const preset = MODERATION_FEEDBACK_PRESETS.find((p) => p.id === presetId);
+    if (preset) {
+      setCompletionTimePolicy(preset.defaultCompletionTimePolicy);
+    }
+  };
+
+  const handleLoadLatest = () => {
+    if (!remoteConflict) return;
+    applyReviewSubmission(remoteConflict.sub, false);
+  };
+
+  const activeTeamRoster = activeReviewSub ? teams[activeReviewSub.teamId]?.roster || [] : [];
+  const selectedPreset =
+    MODERATION_FEEDBACK_PRESETS.find((p) => p.id === feedbackPresetId) || DEFAULT_PRESET;
+  const selfTeamWarning = isSelfTeamReview(eventMember, activeReviewSub);
 
   const handleModerate = async (
     targetStatus?: SubmissionStatus,
-    options?: { archive?: boolean; feedback?: string | null }
+    options?: {
+      archive?: boolean;
+      feedback?: string | null;
+      completionTimePolicy?: CompletionTimePolicy;
+    }
   ) => {
     if (!activeReviewSub || !userProfile) return;
     setActionInProgress(true);
     try {
+      const { ids, names } = resolveContributors(editedPlayerIds, activeTeamRoster, {
+        existing: activeReviewSub,
+      });
+
       await moderateSubmission({
         submissionId: activeReviewSub.id,
         eventId,
@@ -206,9 +261,11 @@ export const AdminPage: React.FC = () => {
         },
         newStatus: targetStatus,
         feedback: options?.feedback,
-        contributingPlayerIds: editedPlayerIds,
-        contributingPlayers: editedPlayerNames,
+        completionTimePolicy: options?.completionTimePolicy,
+        contributingPlayerIds: ids,
+        contributingPlayers: names,
         archive: options?.archive,
+        expectedRevision: loadedRevision,
       });
 
       addToast({
@@ -218,19 +275,33 @@ export const AdminPage: React.FC = () => {
           ? `${activeReviewSub.tileId} archived.`
           : `${activeReviewSub.tileId} updated to ${targetStatus || activeReviewSub.status}.`,
       });
+      isDirtyRef.current = false;
+      setRemoteConflict(null);
       setReviewSubId(null);
-    } catch (err: any) {
-      addToast({
-        type: 'error',
-        title: 'Moderation Failed',
-        message: err?.message || 'Could not update submission.',
-      });
+    } catch (err: unknown) {
+      if (err instanceof SubmissionConflictError) {
+        if (err.latestSubmission) {
+          setRemoteConflict({
+            sub: err.latestSubmission,
+            actorName: err.actorName,
+          });
+        }
+        addToast({
+          type: 'error',
+          title: 'Conflict Detected',
+          message: err.message,
+        });
+      } else {
+        addToast({
+          type: 'error',
+          title: 'Moderation Failed',
+          message: err instanceof Error ? err.message : 'Could not update submission.',
+        });
+      }
     } finally {
       setActionInProgress(false);
     }
   };
-
-  const activeTeamRoster = activeReviewSub ? teams[activeReviewSub.teamId]?.roster || [] : [];
 
   return (
     <div style={{ padding: '1.5rem', maxWidth: '1450px', margin: '0 auto', width: '100%' }}>
@@ -283,7 +354,13 @@ export const AdminPage: React.FC = () => {
           <div style={{ position: 'relative', minWidth: '220px', flex: '1 1 220px', maxWidth: '320px' }}>
             <Search
               size={15}
-              style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)' }}
+              style={{
+                position: 'absolute',
+                left: '10px',
+                top: '50%',
+                transform: 'translateY(-50%)',
+                color: 'var(--text-muted)',
+              }}
             />
             <input
               type="search"
@@ -340,7 +417,9 @@ export const AdminPage: React.FC = () => {
                   gap: '6px',
                   padding: '4px 10px',
                   borderRadius: 'var(--radius-full)',
-                  backgroundColor: statusFilters[st.key] ? 'rgba(0, 210, 255, 0.1)' : 'var(--bg-surface-elevated)',
+                  backgroundColor: statusFilters[st.key]
+                    ? 'rgba(0, 210, 255, 0.1)'
+                    : 'var(--bg-surface-elevated)',
                   border: '1px solid var(--border-subtle)',
                   fontSize: '0.8rem',
                   cursor: 'pointer',
@@ -432,7 +511,7 @@ export const AdminPage: React.FC = () => {
                         {formatDateTime(sub.submittedAt, useUtc)}
                       </td>
                       <td style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
-                        {formatDateTime(getLastEditedMs(sub), useUtc)}
+                        {formatDateTime(getSubmissionLastEditedAt(sub), useUtc)}
                       </td>
                       <td style={{ fontSize: '0.82rem' }}>
                         {sub.contributingPlayers?.length ? sub.contributingPlayers.join(', ') : '—'}
@@ -468,18 +547,84 @@ export const AdminPage: React.FC = () => {
                 {activeReviewSub.status.replace('_', ' ')}
               </span>
               <span>
-                {activeReviewSub.tileId}: {tiles[activeReviewSub.tileId]?.name || activeReviewSub.tileName || activeReviewSub.tileId}
+                {activeReviewSub.tileId}:{' '}
+                {tiles[activeReviewSub.tileId]?.name || activeReviewSub.tileName || activeReviewSub.tileId}
               </span>
             </>
           }
           subtitle={
             <span>
-              Team: <strong>{teams[activeReviewSub.teamId]?.name || activeReviewSub.teamName || activeReviewSub.teamId}</strong> • Submitted by{' '}
-              <strong>{activeReviewSub.submittedBy.displayName}</strong>
+              Team:{' '}
+              <strong>
+                {teams[activeReviewSub.teamId]?.name || activeReviewSub.teamName || activeReviewSub.teamId}
+              </strong>{' '}
+              • Submitted by <strong>{activeReviewSub.submittedBy.displayName}</strong>
+              {activeReviewSub.completedAt && (
+                <>
+                  {' '}
+                  • Completed: <strong>{formatDateTime(activeReviewSub.completedAt, useUtc)}</strong>
+                </>
+              )}
             </span>
           }
         >
           <div style={{ display: 'flex', flexDirection: 'column', gap: '1.15rem' }}>
+            {selfTeamWarning && (
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '8px',
+                  padding: '10px 12px',
+                  borderRadius: '8px',
+                  backgroundColor: 'rgba(245, 158, 11, 0.14)',
+                  border: '1px solid #f59e0b',
+                  color: '#fbbf24',
+                  fontSize: '0.85rem',
+                }}
+              >
+                <AlertTriangle size={16} />
+                <span>
+                  <strong>Your Team&apos;s Submission:</strong> Avoid moderating your own team&apos;s
+                  submission when another moderator is available.
+                </span>
+              </div>
+            )}
+
+            {remoteConflict && (
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: '10px',
+                  flexWrap: 'wrap',
+                  padding: '10px 12px',
+                  borderRadius: '8px',
+                  backgroundColor: 'rgba(245, 158, 11, 0.16)',
+                  border: '1px solid #f59e0b',
+                  color: '#fbbf24',
+                  fontSize: '0.85rem',
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <AlertTriangle size={16} />
+                  <span>
+                    Updated by <strong>{remoteConflict.actorName}</strong> while this review was open.
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  style={{ padding: '4px 10px', fontSize: '0.78rem' }}
+                  onClick={handleLoadLatest}
+                >
+                  <RefreshCw size={13} />
+                  <span>Load Latest</span>
+                </button>
+              </div>
+            )}
+
             {/* Evidence List */}
             <div>
               <h3 style={{ fontSize: '0.92rem', marginBottom: '0.5rem' }}>Submitted Evidence</h3>
@@ -562,13 +707,13 @@ export const AdminPage: React.FC = () => {
               {activeTeamRoster.length > 0 ? (
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
                   {activeTeamRoster.map((m) => {
-                    const active = editedPlayerIds.includes(m.uid) || editedPlayerNames.includes(m.displayName);
+                    const active = editedPlayerIds.includes(m.uid);
                     return (
                       <button
                         key={m.uid}
                         type="button"
                         disabled={isArchived}
-                        onClick={() => toggleRosterContributor(m.uid, m.displayName)}
+                        onClick={() => toggleRosterContributor(m.uid)}
                         className={`btn ${active ? 'btn-primary' : 'btn-secondary'}`}
                         style={{ padding: '4px 10px', fontSize: '0.78rem', borderRadius: 'var(--radius-full)' }}
                       >
@@ -579,7 +724,9 @@ export const AdminPage: React.FC = () => {
                 </div>
               ) : (
                 <div style={{ fontSize: '0.84rem', color: 'var(--text-secondary)' }}>
-                  {editedPlayerNames.length > 0 ? editedPlayerNames.join(', ') : 'None'}
+                  {activeReviewSub.contributingPlayers?.length
+                    ? activeReviewSub.contributingPlayers.join(', ')
+                    : 'None'}
                 </div>
               )}
             </div>
@@ -602,21 +749,89 @@ export const AdminPage: React.FC = () => {
                 </strong>
                 <select
                   className="input"
-                  value={feedbackPreset}
-                  onChange={(e) => setFeedbackPreset(e.target.value)}
+                  value={feedbackPresetId}
+                  onChange={(e) => handlePresetChange(e.target.value)}
+                  aria-label="Feedback reason"
                 >
-                  {PRESET_FEEDBACK_REASONS.map((r) => (
-                    <option key={r} value={r}>
-                      {r}
-                    </option>
-                  ))}
+                  <optgroup label="Minor Fix — Keeps Completion Time">
+                    {MINOR_FIX_PRESETS.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.label}
+                      </option>
+                    ))}
+                  </optgroup>
+                  <optgroup label="Incomplete / Invalid — Resets Completion Time">
+                    {INCOMPLETE_PRESETS.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.label}
+                      </option>
+                    ))}
+                  </optgroup>
                 </select>
+
+                {/* Explicit overridable Completion Time policy toggle */}
+                <fieldset
+                  style={{
+                    border: '1px solid var(--border-subtle)',
+                    borderRadius: '6px',
+                    padding: '8px 10px',
+                    margin: 0,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '6px',
+                  }}
+                >
+                  <legend style={{ fontSize: '0.78rem', fontWeight: 600, padding: '0 4px', color: 'var(--text-secondary)' }}>
+                    Completion Time Policy
+                  </legend>
+                  <label style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', fontSize: '0.82rem', cursor: 'pointer' }}>
+                    <input
+                      type="radio"
+                      name="completionTimePolicy"
+                      value="keep"
+                      checked={completionTimePolicy === 'keep'}
+                      onChange={() => {
+                        markDirty();
+                        setCompletionTimePolicy('keep');
+                      }}
+                    />
+                    <span>
+                      Keep original Completion Time{' '}
+                      <span style={{ color: 'var(--text-muted)' }}>
+                        (
+                        {activeReviewSub.completedAt
+                          ? formatDateTime(activeReviewSub.completedAt, useUtc)
+                          : activeReviewSub.status === 'submitted' || activeReviewSub.status === 'verified'
+                            ? formatDateTime(activeReviewSub.submittedAt, useUtc)
+                            : 'none set'}
+                        )
+                      </span>
+                    </span>
+                  </label>
+                  <label style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', fontSize: '0.82rem', cursor: 'pointer' }}>
+                    <input
+                      type="radio"
+                      name="completionTimePolicy"
+                      value="reset"
+                      checked={completionTimePolicy === 'reset'}
+                      onChange={() => {
+                        markDirty();
+                        setCompletionTimePolicy('reset');
+                      }}
+                    />
+                    <span>Reset Completion Time (records new time when resubmitted)</span>
+                  </label>
+                </fieldset>
+
                 <textarea
                   className="input"
                   rows={2}
                   placeholder="Optional extra instructions for the team..."
                   value={feedbackNotes}
-                  onChange={(e) => setFeedbackNotes(e.target.value)}
+                  onChange={(e) => {
+                    markDirty();
+                    setFeedbackNotes(e.target.value);
+                  }}
                 />
                 <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
                   <button
@@ -633,9 +848,12 @@ export const AdminPage: React.FC = () => {
                     style={{ background: '#f59e0b', color: '#0f172a' }}
                     onClick={() => {
                       const full = feedbackNotes.trim()
-                        ? `${feedbackPreset}: ${feedbackNotes.trim()}`
-                        : feedbackPreset;
-                      handleModerate('needs_action', { feedback: full });
+                        ? `${selectedPreset.label}: ${feedbackNotes.trim()}`
+                        : selectedPreset.label;
+                      handleModerate('needs_action', {
+                        feedback: full,
+                        completionTimePolicy,
+                      });
                     }}
                   >
                     <Send size={14} />
@@ -749,7 +967,7 @@ export const AdminPage: React.FC = () => {
                       )}
                       {entry.notes && (
                         <div style={{ marginTop: '4px', fontStyle: 'italic', color: 'var(--text-muted)' }}>
-                          Note: "{entry.notes}"
+                          Note: &quot;{entry.notes}&quot;
                         </div>
                       )}
                     </div>

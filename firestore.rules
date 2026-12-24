@@ -87,10 +87,6 @@ rules_version = '2';
 // Document ID: {teamId}
 // Fields: TeamProgress (teamId, tileStates map, totalScore, completedTileCount, timestamps, tieBreakers, updatedAt)
 //
-// Subcollection: events/{eventId}/summary
-// Document ID: leaderboard (or {docId})
-// Fields: LeaderboardSummary (eventId, rankings list, mvpPlayers list, totalSubmissionsCount, updatedAt)
-//
 // Subcollection: events/{eventId}/submissions
 // Document ID: {subId}
 // Fields: Submission (id, eventId, tileId, teamId, submittedBy, evidence, status, history, etc.)
@@ -370,15 +366,6 @@ service cloud.firestore {
         isOptionalTimestampOrNumber(data, 'updatedAt');
     }
 
-    function isValidSummary(data) {
-      return data.keys().hasOnly(['eventId', 'rankings', 'mvpPlayers', 'totalSubmissionsCount', 'updatedAt']) &&
-        isOptionalString(data, 'eventId', 64) &&
-        data.get('rankings', []) is list && data.get('rankings', []).size() <= 200 &&
-        data.get('mvpPlayers', []) is list && data.get('mvpPlayers', []).size() <= 200 &&
-        data.get('totalSubmissionsCount', 0) is number && data.get('totalSubmissionsCount', 0) >= 0 &&
-        isOptionalTimestampOrNumber(data, 'updatedAt');
-    }
-
     function isValidSubmission(data, eventId, subId) {
       return data.keys().hasOnly([
           'id', 'eventId', 'tileId', 'tileName', 'teamId', 'teamName',
@@ -399,7 +386,7 @@ service cloud.firestore {
         data.get('evidence', []) is list && data.get('evidence', []).size() <= 20 &&
         isOptionalString(data, 'evidenceUrl', 1000) &&
         isOptionalString(data, 'notes', 2000) &&
-        data.get('status', 'submitted') in ['partially_complete', 'submitted', 'needs_action', 'verified', 'approved', 'rejected'] &&
+        data.get('status', 'submitted') in ['partially_complete', 'submitted', 'needs_action', 'verified'] &&
         isOptionalString(data, 'adminFeedback', 2000) &&
         (!('reviewedBy' in data) || data.reviewedBy == null || (data.reviewedBy is map && data.reviewedBy.size() <= 10)) &&
         isOptionalTimestampOrNumber(data, 'reviewedAt') &&
@@ -407,6 +394,56 @@ service cloud.firestore {
         isOptionalTimestampOrNumber(data, 'completedAt') &&
         isOptionalBool(data, 'isArchived') &&
         data.get('history', []) is list && data.get('history', []).size() <= 100;
+    }
+
+    function isValidMemberSubmissionCreate(eventId, data) {
+      let targetStatus = data.get('status', 'submitted');
+      let completedAt = data.get('completedAt', null);
+      return isEventTeamMember(eventId, data.get('teamId', '')) &&
+        targetStatus in ['partially_complete', 'submitted'] &&
+        data.get('isArchived', false) == false &&
+        data.get('adminFeedback', null) == null &&
+        data.get('reviewedBy', null) == null &&
+        data.get('reviewedAt', null) == null &&
+        (
+          (targetStatus == 'partially_complete' && completedAt == null) ||
+          (targetStatus == 'submitted' && (completedAt is number || completedAt is timestamp))
+        );
+    }
+
+    function isValidMemberSubmissionUpdate(eventId, prev, next) {
+      let prevStatus = prev.get('status', '');
+      let nextStatus = next.get('status', '');
+      let prevCompletedAt = prev.get('completedAt', null);
+      let nextCompletedAt = next.get('completedAt', null);
+      let prevFeedback = prev.get('adminFeedback', null);
+      let nextFeedback = next.get('adminFeedback', null);
+      return isEventTeamMember(eventId, prev.get('teamId', '')) &&
+        prev.get('isArchived', false) == false &&
+        prevStatus != 'verified' &&
+        nextStatus in ['partially_complete', 'submitted'] &&
+        areImmutableFieldsUnchanged([
+          'id', 'eventId', 'tileId', 'teamId', 'submittedBy',
+          'submittedAt', 'reviewedBy', 'reviewedAt', 'isArchived'
+        ]) &&
+        (nextFeedback == prevFeedback || (nextStatus == 'submitted' && nextFeedback == null)) &&
+        (
+          (
+            nextStatus == 'partially_complete' &&
+            (
+              (prevStatus == 'submitted' && nextCompletedAt == null) ||
+              (prevStatus != 'submitted' && nextCompletedAt == prevCompletedAt)
+            )
+          ) ||
+          (
+            nextStatus == 'submitted' &&
+            (
+              (prevCompletedAt != null && nextCompletedAt == prevCompletedAt) ||
+              (prevCompletedAt == null && (nextCompletedAt is number || nextCompletedAt is timestamp))
+            )
+          )
+        ) &&
+        next.get('history', []).size() >= prev.get('history', []).size();
     }
 
     // ===============================================================
@@ -590,18 +627,6 @@ service cloud.firestore {
         allow delete: if isSiteAdmin() || (!isEventArchived(eventId) && isEventAdmin(eventId));
       }
 
-      // Leaderboard Summary (`events/{eventId}/summary/{docId}`)
-      match /summary/{docId} {
-        allow read: if isEventMod(eventId) || (!isSetupMode(eventId) && !isPrivateBoard(eventId));
-        allow create, update: if isValidSummary(request.resource.data) && (
-          isSiteAdmin() ||
-          (!isEventArchived(eventId) && (isEventMod(eventId) || isEventMember(eventId)))
-        );
-        allow delete: if isSiteAdmin() || (
-          !isEventArchived(eventId) && (isEventMod(eventId) || isEventMember(eventId))
-        );
-      }
-
       // Submissions (`events/{eventId}/submissions/{subId}`)
       match /submissions/{subId} {
         allow read: if isEventMod(eventId) ||
@@ -612,10 +637,7 @@ service cloud.firestore {
           (
             !isEventArchived(eventId) && (
               isEventMod(eventId) ||
-              (
-                isEventTeamMember(eventId, request.resource.data.get('teamId', '')) &&
-                request.resource.data.get('status', 'submitted') in ['partially_complete', 'submitted']
-              )
+              isValidMemberSubmissionCreate(eventId, request.resource.data)
             )
           )
         );
@@ -625,16 +647,7 @@ service cloud.firestore {
           (
             !isEventArchived(eventId) && (
               isEventMod(eventId) ||
-              (
-                isEventTeamMember(eventId, resource.data.get('teamId', '')) &&
-                resource.data.get('teamId', '') == request.resource.data.get('teamId', '') &&
-                resource.data.get('status', '') != 'verified' &&
-                request.resource.data.get('status', 'submitted') in ['partially_complete', 'submitted'] &&
-                areImmutableFieldsUnchanged([
-                  'id', 'eventId', 'tileId', 'teamId', 'submittedBy', 'submittedAt',
-                  'reviewedBy', 'reviewedAt', 'completedAt', 'adminFeedback', 'isArchived'
-                ])
-              )
+              isValidMemberSubmissionUpdate(eventId, resource.data, request.resource.data)
             )
           )
         );

@@ -4,6 +4,7 @@ import {
   setDoc,
   updateDoc,
   deleteDoc,
+  runTransaction,
   onSnapshot,
   query,
   where,
@@ -11,6 +12,7 @@ import {
   limit,
   type Unsubscribe,
 } from 'firebase/firestore';
+import { db } from './firebase';
 import {
   appRegistryDocRef,
   eventsCollectionRef,
@@ -30,6 +32,14 @@ import {
 } from './converters';
 import { buildTeamProgress } from '../domain/scoring';
 import {
+  prepareTeamSubmission,
+  prepareModerationAction,
+  getSubmissionRevision,
+  getSubmissionLastActorName,
+  SubmissionConflictError,
+  type CompletionTimePolicy,
+} from '../domain/submission';
+import {
   makeUserUid,
   extractDiscordId,
   makeLegacyAccountUid,
@@ -48,7 +58,6 @@ import {
   type EvidenceItem,
   type Submission,
   type SubmissionStatus,
-  type SubmissionChange,
   type SubmissionReviewer,
 } from '../types';
 import { createLogger } from '../utils/logger';
@@ -903,6 +912,35 @@ export async function getTeamTileSubmission(
   return snap.empty ? null : snap.docs[0].data();
 }
 
+export function subscribeTeamTileSubmission(
+  eventId: string,
+  teamId: string,
+  tileId: string,
+  onUpdate: (submission: Submission | null) => void,
+  onError?: (err: Error) => void
+): Unsubscribe {
+  const q = query(
+    submissionsCollectionRef(eventId),
+    where('teamId', '==', teamId),
+    where('tileId', '==', tileId),
+    where('isArchived', '==', false),
+    orderBy('submittedAt', 'desc'),
+    limit(1)
+  );
+
+  return onSnapshot(
+    q,
+    (snap) => {
+      useConnectionStore.getState().recordSync();
+      onUpdate(snap.empty ? null : snap.docs[0].data());
+    },
+    (err) => {
+      log.error(`Error listening to submission for [${teamId}/${tileId}]:`, err);
+      onError?.(err);
+    }
+  );
+}
+
 export function subscribeTeamSubmissions(
   teamId: string,
   eventId: string = 'default',
@@ -955,102 +993,6 @@ export function subscribeReviewQueue(
   );
 }
 
-const formatEvidenceSummary = (items: EvidenceItem[]): string => {
-  if (!items || items.length === 0) return 'None';
-  return items
-    .map((ev, i) => `${ev.label || `Evidence ${i + 1}`}: ${ev.url || '(empty)'}`)
-    .join('; ');
-};
-
-export function computeSubmissionDiffs(
-  prev: Partial<Submission> | null,
-  next: {
-    status?: SubmissionStatus;
-    contributingPlayers?: string[];
-    notes?: string | null;
-    evidence?: EvidenceItem[];
-    adminFeedback?: string | null;
-    isArchived?: boolean;
-  }
-): SubmissionChange[] {
-  const diffs: SubmissionChange[] = [];
-  if (!prev) {
-    diffs.push({ field: 'Status', from: 'N/A', to: next.status || 'submitted' });
-    if (next.contributingPlayers?.length) {
-      diffs.push({
-        field: 'Players',
-        from: 'N/A',
-        to: next.contributingPlayers.join(', '),
-      });
-    }
-    if (next.evidence?.length) {
-      diffs.push({
-        field: 'Evidence',
-        from: 'N/A',
-        to: formatEvidenceSummary(next.evidence),
-      });
-    }
-    if (next.notes) {
-      diffs.push({ field: 'Notes', from: 'N/A', to: next.notes });
-    }
-    return diffs;
-  }
-
-  if (next.status !== undefined && next.status !== prev.status) {
-    diffs.push({
-      field: 'Status',
-      from: String(prev.status || ''),
-      to: String(next.status),
-    });
-  }
-
-  if (next.contributingPlayers !== undefined) {
-    const oldP = (prev.contributingPlayers || []).join(', ') || 'None';
-    const newP = next.contributingPlayers.join(', ') || 'None';
-    if (oldP !== newP) {
-      diffs.push({ field: 'Players', from: oldP, to: newP });
-    }
-  }
-
-  if (next.notes !== undefined) {
-    const oldN = prev.notes || '';
-    const newN = next.notes || '';
-    if (oldN !== newN) {
-      diffs.push({ field: 'Notes', from: oldN || '(empty)', to: newN || '(empty)' });
-    }
-  }
-
-  if (next.evidence !== undefined) {
-    const oldE = formatEvidenceSummary(prev.evidence || []);
-    const newE = formatEvidenceSummary(next.evidence);
-    if (oldE !== newE) {
-      diffs.push({ field: 'Evidence', from: oldE, to: newE });
-    }
-  }
-
-  if (next.adminFeedback !== undefined) {
-    const oldF = prev.adminFeedback || '';
-    const newF = next.adminFeedback || '';
-    if (oldF !== newF) {
-      diffs.push({
-        field: 'AdminFeedback',
-        from: oldF || '(none)',
-        to: newF || '(cleared)',
-      });
-    }
-  }
-
-  if (next.isArchived !== undefined && next.isArchived !== prev.isArchived) {
-    diffs.push({
-      field: 'Archived',
-      from: String(Boolean(prev.isArchived)),
-      to: String(Boolean(next.isArchived)),
-    });
-  }
-
-  return diffs;
-}
-
 export interface SaveTeamSubmissionParams {
   eventId: string;
   tileId: string;
@@ -1065,86 +1007,67 @@ export interface SaveTeamSubmissionParams {
   targetStatus: 'partially_complete' | 'submitted';
   actionLabel?: string;
   existingSubmission?: Submission | null;
+  existingSubmissionId?: string | null;
+  expectedRevision?: string;
 }
 
 export async function saveTeamSubmission(params: SaveTeamSubmissionParams): Promise<Submission> {
   const now = Date.now();
-  const existing =
-    params.existingSubmission ??
-    (await getTeamTileSubmission(params.eventId, params.teamId, params.tileId));
+  let targetDocId = params.existingSubmissionId ?? params.existingSubmission?.id ?? null;
 
-  const subId = existing?.id || `${params.teamId}_${params.tileId}_${now.toString(36)}`;
-  const cleanEvidence = params.evidence.filter((ev) => ev.url.trim() || ev.label.trim());
-  const primaryUrl = cleanEvidence.find((ev) => ev.url.trim())?.url.trim() || null;
+  if (!targetDocId) {
+    const found = await getTeamTileSubmission(params.eventId, params.teamId, params.tileId);
+    if (found) {
+      if (
+        params.expectedRevision !== undefined &&
+        params.expectedRevision !== getSubmissionRevision(found)
+      ) {
+        throw new SubmissionConflictError(found, getSubmissionLastActorName(found));
+      }
+      targetDocId = found.id;
+    }
+  }
 
-  const isCompleting = params.targetStatus === 'submitted';
-  const completedAt = isCompleting ? existing?.completedAt || now : null;
+  const saved = await runTransaction(db, async (tx) => {
+    let liveSub: Submission | null = null;
 
-  const changes = computeSubmissionDiffs(existing, {
-    status: params.targetStatus,
-    contributingPlayers: params.contributingPlayers,
-    notes: params.notes,
-    evidence: cleanEvidence,
-    adminFeedback: existing?.status === 'needs_action' && isCompleting ? null : existing?.adminFeedback,
+    if (targetDocId) {
+      const snap = await tx.get(submissionDocRef(params.eventId, targetDocId));
+      liveSub = snap.exists() ? snap.data() : null;
+    }
+
+    if (
+      params.expectedRevision !== undefined &&
+      getSubmissionRevision(liveSub) !== params.expectedRevision
+    ) {
+      throw new SubmissionConflictError(liveSub, getSubmissionLastActorName(liveSub));
+    }
+
+    const nextSubmission = prepareTeamSubmission({
+      eventId: params.eventId,
+      tileId: params.tileId,
+      tileName: params.tileName,
+      teamId: params.teamId,
+      teamName: params.teamName,
+      actor: params.actor,
+      contributingPlayerIds: params.contributingPlayerIds,
+      contributingPlayers: params.contributingPlayers,
+      evidence: params.evidence,
+      notes: params.notes,
+      targetStatus: params.targetStatus,
+      actionLabel: params.actionLabel,
+      existing: liveSub,
+      now,
+    });
+
+    tx.set(submissionDocRef(params.eventId, nextSubmission.id), nextSubmission);
+    return nextSubmission;
   });
 
-  const action =
-    params.actionLabel ||
-    (!existing
-      ? isCompleting
-        ? 'Create Submission'
-        : 'Create Draft'
-      : existing.status === 'needs_action' && isCompleting
-        ? 'Resubmit After Feedback'
-        : existing.status === 'submitted' && !isCompleting
-          ? 'Revert to Draft'
-          : existing.status === 'partially_complete' && isCompleting
-            ? 'Submit Draft'
-            : 'Update Submission');
-
-  const historyEntry = {
-    timestamp: now,
-    action,
-    actorId: params.actor.uid || params.actor.discordId,
-    actorName: params.actor.displayName,
-    notes: params.notes || undefined,
-    changes,
-  };
-
-  const fullSubmission: Submission = {
-    id: subId,
-    eventId: params.eventId,
-    tileId: params.tileId,
-    tileName: params.tileName,
-    teamId: params.teamId,
-    teamName: params.teamName,
-    submittedBy: existing?.submittedBy || {
-      uid: params.actor.uid,
-      discordId: params.actor.discordId,
-      displayName: params.actor.displayName,
-      avatarUrl: params.actor.avatarUrl ?? null,
-    },
-    contributingPlayerIds: params.contributingPlayerIds,
-    contributingPlayers: params.contributingPlayers,
-    evidence: cleanEvidence,
-    evidenceUrl: primaryUrl,
-    notes: params.notes,
-    status: params.targetStatus,
-    adminFeedback:
-      existing?.status === 'needs_action' && isCompleting ? null : existing?.adminFeedback ?? null,
-    reviewedBy: existing?.reviewedBy ?? null,
-    reviewedAt: existing?.reviewedAt ?? null,
-    submittedAt: existing?.submittedAt || now,
-    completedAt,
-    isArchived: false,
-    history: [...(existing?.history || []), historyEntry],
-  };
-
-  await setDoc(submissionDocRef(params.eventId, subId), fullSubmission);
   await syncTeamProgressFromSubmissions(params.eventId, params.teamId);
 
-  log.info(`Saved team submission [${subId}] status=${params.targetStatus}`);
-  return fullSubmission;
+  log.info(`Saved team submission [${saved.id}] status=${params.targetStatus}`);
+  return saved;
 }
 
 export interface ModerateSubmissionParams {
@@ -1153,123 +1076,54 @@ export interface ModerateSubmissionParams {
   reviewer: SubmissionReviewer;
   newStatus?: SubmissionStatus;
   feedback?: string | null;
+  completionTimePolicy?: CompletionTimePolicy;
   contributingPlayerIds?: string[];
   contributingPlayers?: string[];
   archive?: boolean;
+  expectedRevision?: string;
 }
 
 export async function moderateSubmission(params: ModerateSubmissionParams): Promise<Submission> {
   const ref = submissionDocRef(params.eventId, params.submissionId);
-  const snap = await getDoc(ref);
-  if (!snap.exists()) {
-    throw new Error(`Submission ${params.submissionId} not found`);
-  }
-
-  const existing = snap.data();
   const now = Date.now();
-  const targetStatus = params.newStatus ?? existing.status;
-  const nextArchive = params.archive !== undefined ? params.archive : existing.isArchived;
-  const nextPlayers = params.contributingPlayers ?? existing.contributingPlayers;
-  const nextPlayerIds = params.contributingPlayerIds ?? existing.contributingPlayerIds;
-  const nextFeedback =
-    targetStatus === 'needs_action'
-      ? params.feedback ?? existing.adminFeedback ?? null
-      : targetStatus === 'verified'
-        ? null
-        : params.feedback !== undefined
-          ? params.feedback
-          : existing.adminFeedback ?? null;
 
-  let nextCompletedAt: number | null = existing.completedAt ?? existing.submittedAt ?? now;
-  if (targetStatus === 'partially_complete' || targetStatus === 'needs_action') {
-    nextCompletedAt = null;
-  } else if (targetStatus === 'verified' && !nextCompletedAt) {
-    nextCompletedAt = now;
-  }
+  const updated = await runTransaction(db, async (tx) => {
+    const snap = await tx.get(ref);
+    if (!snap.exists()) {
+      throw new Error(`Submission ${params.submissionId} not found`);
+    }
 
-  const changes = computeSubmissionDiffs(existing, {
-    status: targetStatus,
-    contributingPlayers: nextPlayers,
-    adminFeedback: nextFeedback,
-    isArchived: nextArchive,
+    const liveSub = snap.data();
+    if (
+      params.expectedRevision !== undefined &&
+      getSubmissionRevision(liveSub) !== params.expectedRevision
+    ) {
+      throw new SubmissionConflictError(liveSub, getSubmissionLastActorName(liveSub));
+    }
+
+    const next = prepareModerationAction({
+      existing: liveSub,
+      reviewer: params.reviewer,
+      newStatus: params.newStatus,
+      feedback: params.feedback,
+      completionTimePolicy: params.completionTimePolicy,
+      contributingPlayerIds: params.contributingPlayerIds,
+      contributingPlayers: params.contributingPlayers,
+      archive: params.archive,
+      now,
+    });
+
+    tx.set(ref, next);
+    return next;
   });
 
-  const actionName = nextArchive
-    ? 'Archive Submission'
-    : targetStatus !== existing.status
-      ? `Admin: ${targetStatus}`
-      : 'Admin Edit';
+  await syncTeamProgressFromSubmissions(params.eventId, updated.teamId);
 
-  const historyEntry = {
-    timestamp: now,
-    action: actionName,
-    actorId: params.reviewer.uid || params.reviewer.discordId,
-    actorName: params.reviewer.displayName,
-    notes: nextFeedback || undefined,
-    changes,
-  };
-
-  const updated: Submission = {
-    ...existing,
-    status: targetStatus,
-    adminFeedback: nextFeedback,
-    contributingPlayerIds: nextPlayerIds,
-    contributingPlayers: nextPlayers,
-    reviewedBy: params.reviewer,
-    reviewedAt: now,
-    completedAt: nextCompletedAt,
-    isArchived: nextArchive,
-    history: [...(existing.history || []), historyEntry],
-  };
-
-  await setDoc(ref, updated);
-  await syncTeamProgressFromSubmissions(params.eventId, existing.teamId);
-
-  log.info(`Moderated submission [${params.submissionId}] -> ${targetStatus} (archived=${nextArchive})`);
+  log.info(
+    `Moderated submission [${params.submissionId}] -> ${updated.status} (archived=${updated.isArchived})`
+  );
   return updated;
 }
-
-/**
- * Legacy-compatible wrapper for reviewSubmission
- */
-export async function reviewSubmission(
-  submissionId: string,
-  eventId: string = 'default',
-  newStatus: SubmissionStatus,
-  reviewer: SubmissionReviewer,
-  feedback?: string
-): Promise<void> {
-  await moderateSubmission({
-    submissionId,
-    eventId,
-    newStatus,
-    reviewer,
-    feedback: feedback ?? null,
-  });
-}
-
-/**
- * Legacy-compatible wrapper for createSubmission / submitTile
- */
-export async function createSubmission(
-  submission: Omit<Submission, 'id' | 'submittedAt' | 'history'> & { id?: string }
-): Promise<string> {
-  const saved = await saveTeamSubmission({
-    eventId: submission.eventId || 'default',
-    tileId: submission.tileId,
-    tileName: submission.tileName || submission.tileId,
-    teamId: submission.teamId,
-    teamName: submission.teamName || submission.teamId,
-    actor: submission.submittedBy,
-    contributingPlayerIds: submission.contributingPlayerIds || [],
-    contributingPlayers: submission.contributingPlayers || [],
-    evidence: submission.evidence || [],
-    notes: submission.notes ?? null,
-    targetStatus: submission.status === 'partially_complete' ? 'partially_complete' : 'submitted',
-  });
-  return saved.id;
-}
-export const submitTile = createSubmission;
 
 /**
  * Rebuilds `events/{eventId}/progress/{teamId}` deterministically from all active submissions

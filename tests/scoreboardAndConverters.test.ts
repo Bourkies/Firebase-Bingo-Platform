@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { packedTilesDocConverter } from '../src/services/converters';
-import { computeSubmissionDiffs } from '../src/services/firestore';
+import { computeSubmissionDiffs } from '../src/domain/submission';
 
 describe('Converters & Submission Diffs', () => {
   it('serializes and deserializes PackedTilesDoc polygonPoints & prerequisites cleanly', () => {

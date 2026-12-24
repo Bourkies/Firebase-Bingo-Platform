@@ -9,7 +9,7 @@ A tile on a team's board whose current status counts toward points under the eve
 _Avoid_: completed tile (when referring specifically to point-earning tiles), approved tile
 
 **Completion Time**:
-The timestamp when a team completed a tile—distinct from submission creation and moderator verification—preserved across minor fixes and reset only if the tile was not actually completed or reverted to draft.
+The timestamp when a team completed a tile—distinct from submission creation and moderator verification—preserved across minor-fix feedback (even if saved as a draft while fixing), and reset only when a moderator marks the tile incomplete/reset or when a submission is voluntarily or moderator-reverted from `submitted` to draft.
 _Avoid_: verified time, review time
 
 **Team Progress**:

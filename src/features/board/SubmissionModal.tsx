@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
   Send,
   Save,
@@ -13,6 +13,7 @@ import {
   RotateCcw,
   WifiOff,
   Archive,
+  RefreshCw,
 } from 'lucide-react';
 import type { EvidenceItem, Submission, TileDefinition, TileProgressStatus } from '../../types';
 import { isEventMod } from '../../types/user';
@@ -21,7 +22,16 @@ import { useTeamStore } from '../../stores/teamStore';
 import { useEventStore } from '../../stores/eventStore';
 import { useConnectionStore } from '../../stores/connectionStore';
 import { useUIStore } from '../../stores/uiStore';
-import { getTeamTileSubmission, saveTeamSubmission } from '../../services/firestore';
+import { subscribeTeamTileSubmission, saveTeamSubmission } from '../../services/firestore';
+import {
+  canEditTeamSubmission,
+  getSubmissionLastActorName,
+  getSubmissionRevision,
+  isPreviewableImageUrl,
+  resolveContributors,
+  SubmissionConflictError,
+  validateSubmissionEvidence,
+} from '../../domain/submission';
 import { ModalDialog } from '../../components/ui/ModalDialog';
 import { createLogger } from '../../utils/logger';
 
@@ -40,17 +50,6 @@ const makeEmptyEvidence = (index: number): EvidenceItem => ({
   label: '',
   url: '',
 });
-
-const isPreviewableImageUrl = (url: string): boolean => {
-  if (!url) return false;
-  return Boolean(
-    url.match(/\.(jpeg|jpg|gif|png|webp)($|\?)/i) ||
-      url.includes('imgur.com') ||
-      url.includes('gyazo.com') ||
-      url.includes('discordapp.com') ||
-      url.includes('postimg.cc')
-  );
-};
 
 export const SubmissionModal: React.FC<SubmissionModalProps> = ({
   tile,
@@ -71,12 +70,6 @@ export const SubmissionModal: React.FC<SubmissionModalProps> = ({
   const isOffline = !isOnline || !isDbConnected;
   const isMod = isEventMod(userProfile, eventMember);
   const isMyTeam = Boolean(userProfile && eventMember?.teamId === teamId);
-  const canEditTeamSubmission =
-    !isArchived &&
-    !isOffline &&
-    status !== 'verified' &&
-    Boolean(userProfile) &&
-    (isMyTeam || (isMod && privilegedViewMode === 'god_view'));
 
   const currentTeam = teams[teamId] || null;
   const currentProgress = teamProgress[teamId] || null;
@@ -90,136 +83,191 @@ export const SubmissionModal: React.FC<SubmissionModalProps> = ({
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // Load full active submission document from Firestore when opened
+  const [loadedRevision, setLoadedRevision] = useState<string>('none');
+  const [remoteConflict, setRemoteConflict] = useState<{
+    sub: Submission | null;
+    actorName: string;
+  } | null>(null);
+
+  const isDirtyRef = useRef(false);
+  const loadedRevisionRef = useRef('none');
+  const hasHydratedRef = useRef(false);
+  const tileStateRef = useRef(tileState);
+  tileStateRef.current = tileState;
+
+  const effectiveStatus: TileProgressStatus = existingSub?.status ?? status;
+  const allowEdit = canEditTeamSubmission({
+    isArchived,
+    isOffline,
+    status: effectiveStatus,
+    isAuthenticated: Boolean(userProfile),
+    isMyTeam,
+    isMod,
+    isGodView: privilegedViewMode === 'god_view',
+  });
+
+  const applySubmissionToForm = useCallback(
+    (sub: Submission | null, fallbackToTileState: boolean = false) => {
+      setExistingSub(sub);
+      const rev = getSubmissionRevision(sub);
+      setLoadedRevision(rev);
+      loadedRevisionRef.current = rev;
+      isDirtyRef.current = false;
+      setRemoteConflict(null);
+      setError(null);
+
+      const stateFallback = fallbackToTileState ? tileStateRef.current : null;
+
+      if (sub) {
+        setEvidenceItems(
+          sub.evidence && sub.evidence.length > 0
+            ? sub.evidence
+            : sub.evidenceUrl
+              ? [{ id: 'ev_1', label: 'Evidence 1', url: sub.evidenceUrl }]
+              : [makeEmptyEvidence(1)]
+        );
+        setSelectedPlayerIds(
+          sub.contributingPlayerIds && sub.contributingPlayerIds.length > 0
+            ? sub.contributingPlayerIds
+            : []
+        );
+        setNotes(sub.notes || '');
+      } else if (stateFallback) {
+        setEvidenceItems(
+          stateFallback.evidence && stateFallback.evidence.length > 0
+            ? stateFallback.evidence
+            : stateFallback.evidenceUrl
+              ? [{ id: 'ev_1', label: 'Evidence 1', url: stateFallback.evidenceUrl }]
+              : [makeEmptyEvidence(1)]
+        );
+        setSelectedPlayerIds(stateFallback.playerIds || []);
+        setNotes('');
+      } else {
+        setEvidenceItems([makeEmptyEvidence(1)]);
+        setSelectedPlayerIds(userProfile && isMyTeam ? [userProfile.uid] : []);
+        setNotes('');
+      }
+    },
+    [userProfile, isMyTeam]
+  );
+
+  // Live 1-doc subscription while modal is open
   useEffect(() => {
     if (!isOpen || !tile || !teamId) return;
     let active = true;
+    hasHydratedRef.current = false;
     setLoadingSub(true);
     setError(null);
+    setRemoteConflict(null);
+    isDirtyRef.current = false;
 
-    getTeamTileSubmission(eventId, teamId, tile.id)
-      .then((sub) => {
+    const unsubscribe = subscribeTeamTileSubmission(
+      eventId,
+      teamId,
+      tile.id,
+      (sub) => {
         if (!active) return;
-        setExistingSub(sub);
-        if (sub) {
-          setEvidenceItems(
-            sub.evidence && sub.evidence.length > 0
-              ? sub.evidence
-              : sub.evidenceUrl
-              ? [{ id: 'ev_1', label: 'Evidence 1', url: sub.evidenceUrl }]
-              : [makeEmptyEvidence(1)]
-          );
-          setSelectedPlayerIds(
-            sub.contributingPlayerIds && sub.contributingPlayerIds.length > 0
-              ? sub.contributingPlayerIds
-              : []
-          );
-          setNotes(sub.notes || '');
-        } else if (tileState) {
-          setEvidenceItems(
-            tileState.evidence && tileState.evidence.length > 0
-              ? tileState.evidence
-              : tileState.evidenceUrl
-              ? [{ id: 'ev_1', label: 'Evidence 1', url: tileState.evidenceUrl }]
-              : [makeEmptyEvidence(1)]
-          );
-          setSelectedPlayerIds(tileState.playerIds || []);
-          setNotes('');
-        } else {
-          setEvidenceItems([makeEmptyEvidence(1)]);
-          setSelectedPlayerIds(userProfile && isMyTeam ? [userProfile.uid] : []);
-          setNotes('');
+        const incomingRev = getSubmissionRevision(sub);
+
+        if (!hasHydratedRef.current) {
+          hasHydratedRef.current = true;
+          applySubmissionToForm(sub, true);
+          setLoadingSub(false);
+          return;
         }
-      })
-      .catch((err) => {
+
+        if (incomingRev === loadedRevisionRef.current) {
+          return;
+        }
+
+        if (!isDirtyRef.current) {
+          applySubmissionToForm(sub, false);
+        } else {
+          setRemoteConflict({
+            sub,
+            actorName: getSubmissionLastActorName(sub),
+          });
+        }
+      },
+      (err) => {
         if (!active) return;
-        log.warn('Could not load existing tile submission:', err);
-        setEvidenceItems([makeEmptyEvidence(1)]);
-        setSelectedPlayerIds(userProfile && isMyTeam ? [userProfile.uid] : []);
-      })
-      .finally(() => {
-        if (active) setLoadingSub(false);
-      });
+        log.warn('Could not subscribe to tile submission:', err);
+        if (!hasHydratedRef.current) {
+          hasHydratedRef.current = true;
+          applySubmissionToForm(null, true);
+          setLoadingSub(false);
+        }
+      }
+    );
 
     return () => {
       active = false;
+      unsubscribe();
     };
-  }, [isOpen, eventId, teamId, tile?.id]);
+  }, [isOpen, eventId, teamId, tile?.id, applySubmissionToForm]);
 
   if (!isOpen || !tile) return null;
 
   const roster = currentTeam?.roster || [];
 
+  const markDirty = () => {
+    isDirtyRef.current = true;
+  };
+
   const togglePlayerId = (uid: string) => {
+    markDirty();
     setSelectedPlayerIds((prev) =>
       prev.includes(uid) ? prev.filter((id) => id !== uid) : [...prev, uid]
     );
   };
 
   const handleAddEvidence = () => {
+    markDirty();
     setEvidenceItems((prev) => [...prev, makeEmptyEvidence(prev.length + 1)]);
   };
 
   const handleUpdateEvidence = (id: string, field: 'label' | 'url', value: string) => {
+    markDirty();
     setEvidenceItems((prev) =>
       prev.map((item) => (item.id === id ? { ...item, [field]: value } : item))
     );
   };
 
   const handleRemoveEvidence = (id: string) => {
+    markDirty();
     setEvidenceItems((prev) =>
       prev.length <= 1 ? [makeEmptyEvidence(1)] : prev.filter((item) => item.id !== id)
     );
   };
 
-  const resolveContributors = (): { ids: string[]; names: string[] } => {
-    const names: string[] = [];
-    const ids: string[] = [];
-    selectedPlayerIds.forEach((uid) => {
-      const rosterMatch = roster.find((r) => r.uid === uid);
-      if (rosterMatch) {
-        ids.push(rosterMatch.uid);
-        names.push(rosterMatch.displayName);
-      } else if (userProfile && userProfile.uid === uid) {
-        ids.push(userProfile.uid);
-        names.push(userProfile.displayName);
-      }
-    });
-    // Preserve any legacy/existing player names if roster had no IDs
-    if (names.length === 0 && existingSub?.contributingPlayers?.length) {
-      return { ids, names: existingSub.contributingPlayers };
-    }
-    return { ids, names };
+  const handleLoadLatest = () => {
+    if (!remoteConflict) return;
+    applySubmissionToForm(remoteConflict.sub, false);
   };
 
-  const handleSave = async (targetStatus: 'partially_complete' | 'submitted', actionLabel?: string) => {
+  const handleSave = async (
+    targetStatus: 'partially_complete' | 'submitted',
+    actionLabel?: string
+  ) => {
     setError(null);
     if (!userProfile) {
       setError('Please sign in with Discord before submitting.');
       return;
     }
 
-    const nonEmptyEvidence = evidenceItems.filter((e) => e.url.trim() || e.label.trim());
-
-    if (targetStatus === 'submitted') {
-      const validUrls = nonEmptyEvidence.filter((e) => e.url.trim().length > 0);
-      if (validUrls.length === 0) {
-        setError('Please provide at least one evidence URL before submitting for verification.');
-        return;
-      }
-      for (const item of validUrls) {
-        try {
-          new URL(item.url.trim());
-        } catch {
-          setError(`Invalid URL format: "${item.url}". Must start with http:// or https://`);
-          return;
-        }
-      }
+    const validation = validateSubmissionEvidence(evidenceItems, targetStatus);
+    if (!validation.ok) {
+      setError(validation.error);
+      return;
     }
 
     setIsSaving(true);
     try {
-      const { ids, names } = resolveContributors();
+      const { ids, names } = resolveContributors(selectedPlayerIds, roster, {
+        actor: { uid: userProfile.uid, displayName: userProfile.displayName },
+        existing: existingSub,
+      });
+
       const saved = await saveTeamSubmission({
         eventId,
         tileId: tile.id,
@@ -234,18 +282,15 @@ export const SubmissionModal: React.FC<SubmissionModalProps> = ({
         },
         contributingPlayerIds: ids,
         contributingPlayers: names,
-        evidence: nonEmptyEvidence.map((e) => ({
-          id: e.id,
-          label: e.label.trim(),
-          url: e.url.trim(),
-        })),
+        evidence: validation.evidence,
         notes: notes.trim() || null,
         targetStatus,
         actionLabel,
-        existingSubmission: existingSub,
+        existingSubmissionId: existingSub?.id ?? null,
+        expectedRevision: loadedRevision,
       });
 
-      setExistingSub(saved);
+      applySubmissionToForm(saved, false);
       addToast({
         type: 'success',
         title: targetStatus === 'submitted' ? 'Evidence Submitted' : 'Draft Saved',
@@ -255,16 +300,27 @@ export const SubmissionModal: React.FC<SubmissionModalProps> = ({
             : `${tile.id} saved as draft (Partially Complete).`,
       });
       onClose();
-    } catch (err: any) {
-      log.error('Submission save failed:', err);
-      setError(err?.message || 'Failed to save submission.');
+    } catch (err: unknown) {
+      if (err instanceof SubmissionConflictError) {
+        setRemoteConflict({
+          sub: err.latestSubmission,
+          actorName: err.actorName,
+        });
+        setError(err.message);
+      } else {
+        log.error('Submission save failed:', err);
+        setError(err instanceof Error ? err.message : 'Failed to save submission.');
+      }
     } finally {
       setIsSaving(false);
     }
   };
 
-  const isAlreadyVerified = status === 'verified';
-  const isNeedsAction = status === 'needs_action';
+  const isAlreadyVerified = effectiveStatus === 'verified';
+  const isNeedsAction = effectiveStatus === 'needs_action';
+  const activeFeedback = existingSub?.adminFeedback || tileState?.adminFeedback || null;
+  const showFeedbackBanner = isNeedsAction || Boolean(activeFeedback);
+  const preservedCompletedAt = existingSub?.completedAt ?? null;
 
   return (
     <ModalDialog
@@ -273,7 +329,9 @@ export const SubmissionModal: React.FC<SubmissionModalProps> = ({
       maxWidth="680px"
       title={
         <>
-          <span className={`badge badge-${status.replace('_', '-')}`}>{status.replace('_', ' ')}</span>
+          <span className={`badge badge-${effectiveStatus.replace('_', '-')}`}>
+            {effectiveStatus.replace('_', ' ')}
+          </span>
           <span>
             {tile.id}: {tile.name}
           </span>
@@ -283,7 +341,10 @@ export const SubmissionModal: React.FC<SubmissionModalProps> = ({
       subtitle={
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
           <span>
-            Team: <strong style={{ color: currentTeam?.color || 'var(--text-primary)' }}>{currentTeam?.name || teamId}</strong>
+            Team:{' '}
+            <strong style={{ color: currentTeam?.color || 'var(--text-primary)' }}>
+              {currentTeam?.name || teamId}
+            </strong>
           </span>
           {tile.tier && <span>• Tier: {tile.tier}</span>}
           {tile.wikiUrl && (
@@ -305,6 +366,40 @@ export const SubmissionModal: React.FC<SubmissionModalProps> = ({
           <p style={{ color: 'var(--text-secondary)', fontSize: '0.92rem', margin: 0 }}>
             {tile.description}
           </p>
+        )}
+
+        {remoteConflict && (
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: '10px',
+              flexWrap: 'wrap',
+              padding: '10px 12px',
+              borderRadius: '8px',
+              backgroundColor: 'rgba(245, 158, 11, 0.16)',
+              border: '1px solid #f59e0b',
+              color: '#fbbf24',
+              fontSize: '0.85rem',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <AlertTriangle size={16} />
+              <span>
+                Updated by <strong>{remoteConflict.actorName}</strong> while you were editing.
+              </span>
+            </div>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              style={{ padding: '4px 10px', fontSize: '0.78rem' }}
+              onClick={handleLoadLatest}
+            >
+              <RefreshCw size={13} />
+              <span>Load Latest</span>
+            </button>
+          </div>
         )}
 
         {isOffline && (
@@ -345,7 +440,7 @@ export const SubmissionModal: React.FC<SubmissionModalProps> = ({
           </div>
         )}
 
-        {isNeedsAction && (
+        {showFeedbackBanner && (
           <div
             style={{
               padding: '12px 14px',
@@ -355,14 +450,31 @@ export const SubmissionModal: React.FC<SubmissionModalProps> = ({
               color: '#fca5a5',
             }}
           >
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontWeight: 700, marginBottom: '4px' }}>
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: '8px',
+                fontWeight: 700,
+                marginBottom: '4px',
+              }}
+            >
               <AlertTriangle size={18} />
               <span>Moderator Feedback — Action Required</span>
             </div>
             <div style={{ color: 'var(--text-primary)', fontSize: '0.88rem' }}>
-              {existingSub?.adminFeedback ||
-                tileState?.adminFeedback ||
-                'Moderator requested changes before verifying this tile.'}
+              {activeFeedback || 'Moderator requested changes before verifying this tile.'}
+            </div>
+            <div
+              style={{
+                marginTop: '8px',
+                fontSize: '0.78rem',
+                color: preservedCompletedAt ? '#34d399' : '#fbbf24',
+              }}
+            >
+              {preservedCompletedAt
+                ? `Original Completion Time preserved (${new Date(preservedCompletedAt).toLocaleString()}).`
+                : 'Completion Time was reset — submitting again will record a new Completion Time.'}
             </div>
           </div>
         )}
@@ -426,10 +538,12 @@ export const SubmissionModal: React.FC<SubmissionModalProps> = ({
                   marginBottom: '8px',
                 }}
               >
-                <label style={{ fontSize: '0.85rem', fontWeight: 600, color: 'var(--text-secondary)' }}>
+                <label
+                  style={{ fontSize: '0.85rem', fontWeight: 600, color: 'var(--text-secondary)' }}
+                >
                   {config.evidenceFieldLabel || 'Evidence Links:'}
                 </label>
-                {canEditTeamSubmission && (
+                {allowEdit && (
                   <button
                     type="button"
                     className="btn btn-secondary"
@@ -456,13 +570,15 @@ export const SubmissionModal: React.FC<SubmissionModalProps> = ({
                       gap: '8px',
                     }}
                   >
-                    <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
+                    <div
+                      style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}
+                    >
                       <input
                         type="text"
                         className="input"
                         placeholder={`Label (e.g. Drop #${idx + 1})`}
                         value={ev.label}
-                        disabled={!canEditTeamSubmission}
+                        disabled={!allowEdit}
                         onChange={(e) => handleUpdateEvidence(ev.id, 'label', e.target.value)}
                         style={{ flex: '1 1 160px' }}
                       />
@@ -471,11 +587,11 @@ export const SubmissionModal: React.FC<SubmissionModalProps> = ({
                         className="input"
                         placeholder="https://imgur.com/... or Discord link"
                         value={ev.url}
-                        disabled={!canEditTeamSubmission}
+                        disabled={!allowEdit}
                         onChange={(e) => handleUpdateEvidence(ev.id, 'url', e.target.value)}
                         style={{ flex: '2 1 260px' }}
                       />
-                      {canEditTeamSubmission && (
+                      {allowEdit && (
                         <button
                           type="button"
                           className="btn btn-secondary btn-icon"
@@ -525,7 +641,8 @@ export const SubmissionModal: React.FC<SubmissionModalProps> = ({
 
               {roster.length === 0 ? (
                 <div style={{ fontSize: '0.82rem', color: 'var(--text-muted)' }}>
-                  No roster members assigned to this team yet. Admins or captains can assign players in Captains / Users & Roles.
+                  No roster members assigned to this team yet. Admins or captains can assign players
+                  in Captains / Users & Roles.
                   {existingSub?.contributingPlayers?.length ? (
                     <div style={{ marginTop: '4px', color: 'var(--text-secondary)' }}>
                       Recorded players: {existingSub.contributingPlayers.join(', ')}
@@ -540,7 +657,7 @@ export const SubmissionModal: React.FC<SubmissionModalProps> = ({
                       <button
                         key={member.uid}
                         type="button"
-                        disabled={!canEditTeamSubmission}
+                        disabled={!allowEdit}
                         onClick={() => togglePlayerId(member.uid)}
                         className={`btn ${checked ? 'btn-primary' : 'btn-secondary'}`}
                         style={{
@@ -571,7 +688,12 @@ export const SubmissionModal: React.FC<SubmissionModalProps> = ({
             <div>
               <label
                 htmlFor="submission-notes"
-                style={{ display: 'block', fontSize: '0.85rem', color: 'var(--text-secondary)', marginBottom: '6px' }}
+                style={{
+                  display: 'block',
+                  fontSize: '0.85rem',
+                  color: 'var(--text-secondary)',
+                  marginBottom: '6px',
+                }}
               >
                 Notes (Optional)
               </label>
@@ -579,22 +701,34 @@ export const SubmissionModal: React.FC<SubmissionModalProps> = ({
                 id="submission-notes"
                 className="input"
                 rows={3}
-                disabled={!canEditTeamSubmission}
+                disabled={!allowEdit}
                 placeholder="Drop details, KC, timestamps, or comments..."
                 value={notes}
-                onChange={(e) => setNotes(e.target.value)}
+                onChange={(e) => {
+                  markDirty();
+                  setNotes(e.target.value);
+                }}
               />
             </div>
 
             {/* Action Buttons */}
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px', flexWrap: 'wrap', paddingTop: '0.5rem' }}>
+            <div
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                gap: '10px',
+                flexWrap: 'wrap',
+                paddingTop: '0.5rem',
+              }}
+            >
               <button type="button" className="btn btn-secondary" onClick={onClose}>
                 Close
               </button>
 
-              {canEditTeamSubmission && (
+              {allowEdit && (
                 <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-                  {status === 'submitted' ? (
+                  {effectiveStatus === 'submitted' ? (
                     <button
                       type="button"
                       className="btn btn-secondary"
@@ -627,10 +761,10 @@ export const SubmissionModal: React.FC<SubmissionModalProps> = ({
                       {isSaving
                         ? 'Saving...'
                         : isNeedsAction
-                        ? 'Resubmit for Verification'
-                        : status === 'submitted'
-                        ? 'Update Submission'
-                        : 'Submit for Verification'}
+                          ? 'Resubmit for Verification'
+                          : effectiveStatus === 'submitted'
+                            ? 'Update Submission'
+                            : 'Submit for Verification'}
                     </span>
                   </button>
                 </div>
