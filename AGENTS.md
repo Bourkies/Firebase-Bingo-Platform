@@ -41,6 +41,7 @@ Firebase-Bingo-Platform/
 │   │   ├── ui/                 # Buttons, inputs, modals, toast, persona switcher, dev log dock
 │   │   ├── board/              # Virtual resolution canvas, SVG tile renderer, zoom controls
 │   │   └── layout/             # Navbar, connection ribbon, footer, page shells
+│   ├── domain/                 # Pure in-process domain modules (scoring & progress engine)
 │   ├── features/               # Feature-specific pages & modules
 │   │   ├── board/              # Board view, submission modal, tile info dialog
 │   │   ├── scoreboard/         # Leaderboard table, tie-breaker display, points graph, MVPs
@@ -57,6 +58,8 @@ Firebase-Bingo-Platform/
 │   ├── main.tsx                # App entrypoint
 │   └── index.css               # Design tokens, CSS custom properties, base reset
 ├── tests/                      # Automated Vitest test suites & Firestore rule tests
+├── docs/adr/                   # Architecture Decision Records
+├── GLOSSARY.md                 # Shared domain terminology
 ├── AGENTS.md                   # This instruction file
 ├── PROJECT_STATUS.md           # Active phase & task tracking matrix
 ├── README.md                   # Getting started & deployment documentation
@@ -72,7 +75,7 @@ Firebase-Bingo-Platform/
 ### Rule 1: Zero-Waste Firestore Read/Write Pattern
 To avoid high Firestore read costs during live events:
 1. **Never read individual tile documents for public spectators.** All board tile positions and metadata must be bundled in `events/{eventId}/board/tiles` (1 read per board load).
-2. **Never query the submissions collection on public pages.** Public scoreboards must read the cached team progress map in `events/{eventId}/progress/{teamId}` or the aggregated `events/{eventId}/summary/leaderboard` document.
+2. **Never query the submissions collection on public pages.** Public scoreboards must read the cached team progress map in `events/{eventId}/progress/{teamId}` (per [`docs/adr/0001-per-team-progress-read-model.md`](./docs/adr/0001-per-team-progress-read-model.md)). Do not maintain a separate `summary/leaderboard` document on the submission hot path.
 3. **Always Clean Up Listeners on Component Unmount.** Any component attaching an `onSnapshot` listener must return an unsubscribe function inside `useEffect`.
 4. **Offline Caching:** Always initialize Firestore with `persistentLocalCache({ tabManager: persistentMultipleTabManager() })`.
 

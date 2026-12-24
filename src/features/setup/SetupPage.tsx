@@ -44,7 +44,6 @@ import {
   saveTeam,
   saveTeamProgress,
   saveEventMember,
-  syncLeaderboardSummary,
 } from '../../services/firestore';
 import { submissionDocRef, userDocRef } from '../../services/converters';
 import {
@@ -983,7 +982,7 @@ export const SetupPage: React.FC = () => {
         config.scoreOnVerifiedOnly
       );
 
-      // Persist legacy users (unclaimable legacy_*), teams, members, submissions, progress, and summary
+      // Persist legacy users (unclaimable legacy_*), teams, members, submissions, and progress
       for (const u of Object.values(result.legacyUsers)) {
         await setDoc(userDocRef(u.uid), u, { merge: true });
       }
@@ -999,7 +998,6 @@ export const SetupPage: React.FC = () => {
       for (const p of Object.values(result.teamProgress)) {
         await saveTeamProgress(p, eventId);
       }
-      await syncLeaderboardSummary(eventId);
       setLegacySubsText('');
       setLegacySubsFileName('');
       addToast({

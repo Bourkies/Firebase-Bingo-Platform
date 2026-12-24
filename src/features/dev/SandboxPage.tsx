@@ -455,7 +455,7 @@ export const SandboxPage: React.FC = () => {
       addToast({
         type: 'success',
         title: 'Recalculated',
-        message: `Rebuilt all team progress & leaderboard summary for [${eventId}].`,
+        message: `Rebuilt all team progress for [${eventId}].`,
       });
     } catch (err: any) {
       addToast({ type: 'error', title: 'Error', message: err?.message });

@@ -17,6 +17,7 @@ import {
 } from '../types';
 import { parsePrerequisites } from './prerequisites';
 import { normalizeShapeName } from './styles';
+import { buildTeamProgress } from '../domain/scoring';
 import { createLogger } from './logger';
 
 const log = createLogger('Migration');
@@ -754,81 +755,23 @@ export function convertLegacySubmissionsToModern2(
     };
 
     submissions.push(sub);
-
-    if (isArchived) return;
-
-    if (!teamProgressMap[teamId]) {
-      teamProgressMap[teamId] = {
-        teamId,
-        tileStates: {},
-        totalScore: 0,
-        completedTileCount: 0,
-        lastSubmissionTime: null,
-        lastVerificationTime: null,
-        lastCompletionTime: null,
-        tieBreakers: {
-          totalCompletionTimeMs: 0,
-          hardTilesCompleted: 0,
-          mvpPlayerId: null,
-          firstToFinalTileTime: null,
-        },
-        updatedAt: now,
-      };
-    }
-
-    const prog = teamProgressMap[teamId];
-    const tilePoints = tile?.points ?? 1;
-    const isScored = scoreOnVerifiedOnly
-      ? status === 'verified'
-      : status === 'verified' || status === 'submitted';
-
-    prog.tileStates[tileId] = {
-      status,
-      timestamp: submittedAt,
-      completedAt,
-      verifiedAt: isVerified ? completedAt || submittedAt : null,
-      verifiedBy: isVerified ? 'Legacy Admin' : null,
-      playerIds,
-      players,
-      pointsAwarded: isScored ? tilePoints : 0,
-      evidence,
-      evidenceUrl: primaryUrl,
-      submissionId: subId,
-      adminFeedback: sub.adminFeedback ?? null,
-    };
-
-    prog.lastSubmissionTime = Math.max(prog.lastSubmissionTime || 0, submittedAt);
-    if (isVerified) {
-      prog.lastVerificationTime = Math.max(prog.lastVerificationTime || 0, completedAt || submittedAt);
-    }
   });
 
-  // Recalculate totals accurately per team
-  Object.values(teamProgressMap).forEach((prog) => {
-    let totalScore = 0;
-    let completedCount = 0;
-    let lastComp: number | null = null;
-    let hardCount = 0;
-
-    Object.entries(prog.tileStates).forEach(([tid, ts]) => {
-      if (ts.pointsAwarded > 0) {
-        totalScore += ts.pointsAwarded;
-        completedCount += 1;
-        const compTs = ts.verifiedAt || ts.completedAt || ts.timestamp;
-        if (compTs && (!lastComp || compTs > lastComp)) {
-          lastComp = compTs;
-        }
-        const t = tilesMap[tid];
-        if (t?.tier === 'hard' || t?.tier === 'elite' || t?.tier === 'master') {
-          hardCount += 1;
-        }
-      }
+  // Build each team's cached progress deterministically through the shared scoring engine
+  const activeTeamIds = new Set<string>();
+  submissions.forEach((sub) => {
+    if (!sub.isArchived) {
+      activeTeamIds.add(sub.teamId);
+    }
+  });
+  activeTeamIds.forEach((teamId) => {
+    teamProgressMap[teamId] = buildTeamProgress({
+      teamId,
+      submissions,
+      tiles: tilesMap,
+      rules: { scoreOnVerifiedOnly },
+      updatedAt: now,
     });
-
-    prog.totalScore = totalScore;
-    prog.completedTileCount = completedCount;
-    prog.lastCompletionTime = lastComp;
-    prog.tieBreakers.hardTilesCompleted = hardCount;
   });
 
   log.info(

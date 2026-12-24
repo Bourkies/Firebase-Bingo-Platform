@@ -81,32 +81,3 @@ export const EventConfigSchema = z.object({
   updatedAt: z.number().default(() => Date.now()),
 });
 export type EventConfig = z.infer<typeof EventConfigSchema>;
-
-export const LeaderboardRankingEntrySchema = z.object({
-  teamId: z.string(),
-  teamName: z.string(),
-  color: z.string(),
-  score: z.number(),
-  completedCount: z.number(),
-  rank: z.number(),
-  lastUpdate: z.number(),
-});
-export type LeaderboardRankingEntry = z.infer<typeof LeaderboardRankingEntrySchema>;
-
-export const LeaderboardMvpPlayerSchema = z.object({
-  discordId: z.string(),
-  displayName: z.string(),
-  teamId: z.string(),
-  teamName: z.string().optional().nullable(),
-  completionsCount: z.number(),
-});
-export type LeaderboardMvpPlayer = z.infer<typeof LeaderboardMvpPlayerSchema>;
-
-export const LeaderboardSummarySchema = z.object({
-  eventId: z.string().default('default'),
-  rankings: z.array(LeaderboardRankingEntrySchema).default([]),
-  mvpPlayers: z.array(LeaderboardMvpPlayerSchema).default([]),
-  totalSubmissionsCount: z.number().default(0),
-  updatedAt: z.number().default(() => Date.now()),
-});
-export type LeaderboardSummary = z.infer<typeof LeaderboardSummarySchema>;

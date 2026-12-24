@@ -170,3 +170,8 @@
    * Terminal 2: `npm run dev` (automatically connects to local emulators and enables the Dev Persona Switcher + Dev Sandbox Seeder).
 3. **Production Deployment Notes:**
    * Configure `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET`, `DISCORD_REDIRECT_URI`, optional `DISCORD_GUILD_ID`, and initial `ADMIN_DISCORD_IDS` in Cloud Functions environment config, plus `VITE_DISCORD_CLIENT_ID` in `.env` before deploying.
+4. **Architecture Deepening (Candidate 1 Complete — 2026-12-24):**
+   * Consolidated all scoring, tie-breaker, chart series, `uid`-keyed MVP Credit, and activity feed derivation into [`src/domain/scoring.ts`](./src/domain/scoring.ts), wired through `firestore.ts`, `ScoreboardPage.tsx`, and `legacyMigration.ts`.
+   * Added [`GLOSSARY.md`](./GLOSSARY.md) and [`docs/adr/0001-per-team-progress-read-model.md`](./docs/adr/0001-per-team-progress-read-model.md).
+   * Dropped `events/{eventId}/summary/leaderboard` writes, readers, converter, and schema (`2 + 2T` session reads total across Board + Scoreboard via `progress/{teamId}`).
+   * Next architecture candidates remaining from the review: #2 Submission & Moderation Workflow (including two-category `needs_action` keep/reset Completion Time and `firestore.rules` immutability fix), #3 Board Editor Engine, #4 Event Access Policy, #5 Identity & Roster Synchronization, #6 Canonical Status & Tile Style Resolution, #7 Auth Session Seam & Dead Pass-Through Pruning.

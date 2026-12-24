@@ -27,8 +27,8 @@ import {
   teamProgressDocRef,
   submissionsCollectionRef,
   submissionDocRef,
-  leaderboardSummaryDocRef,
 } from './converters';
+import { buildTeamProgress } from '../domain/scoring';
 import {
   makeUserUid,
   extractDiscordId,
@@ -45,13 +45,11 @@ import {
   type TeamDefinition,
   type TeamRosterMember,
   type TeamProgress,
-  type TileProgressState,
   type EvidenceItem,
   type Submission,
   type SubmissionStatus,
   type SubmissionChange,
   type SubmissionReviewer,
-  type LeaderboardSummary,
 } from '../types';
 import { createLogger } from '../utils/logger';
 import { useConnectionStore } from '../stores/connectionStore';
@@ -885,37 +883,6 @@ export async function saveTeamProgress(
 }
 
 // ============================================================================
-// Leaderboard Summary
-// ============================================================================
-
-export async function getLeaderboardSummary(
-  eventId: string = 'default'
-): Promise<LeaderboardSummary | null> {
-  const snap = await getDoc(leaderboardSummaryDocRef(eventId));
-  return snap.exists() ? snap.data() : null;
-}
-
-export function subscribeLeaderboardSummary(
-  eventId: string = 'default',
-  onUpdate: (summary: LeaderboardSummary) => void,
-  onError?: (err: Error) => void
-): Unsubscribe {
-  return onSnapshot(
-    leaderboardSummaryDocRef(eventId),
-    (snap) => {
-      useConnectionStore.getState().recordSync();
-      if (snap.exists()) {
-        onUpdate(snap.data());
-      }
-    },
-    (err) => {
-      log.error('Error listening to leaderboard summary:', err);
-      onError?.(err);
-    }
-  );
-}
-
-// ============================================================================
 // Full v1 Submissions Workflow & Progress Aggregation
 // ============================================================================
 
@@ -1175,7 +1142,6 @@ export async function saveTeamSubmission(params: SaveTeamSubmissionParams): Prom
 
   await setDoc(submissionDocRef(params.eventId, subId), fullSubmission);
   await syncTeamProgressFromSubmissions(params.eventId, params.teamId);
-  await syncLeaderboardSummary(params.eventId);
 
   log.info(`Saved team submission [${subId}] status=${params.targetStatus}`);
   return fullSubmission;
@@ -1258,7 +1224,6 @@ export async function moderateSubmission(params: ModerateSubmissionParams): Prom
 
   await setDoc(ref, updated);
   await syncTeamProgressFromSubmissions(params.eventId, existing.teamId);
-  await syncLeaderboardSummary(params.eventId);
 
   log.info(`Moderated submission [${params.submissionId}] -> ${targetStatus} (archived=${nextArchive})`);
   return updated;
@@ -1326,198 +1291,26 @@ export async function syncTeamProgressFromSubmissions(
     getEventConfig(eventId),
   ]);
 
-  const tilesMap = tilesDoc?.tiles || {};
-  const scoreOnVerifiedOnly = config?.scoreOnVerifiedOnly ?? true;
-
-  // Keep latest active submission per tileId
-  const latestByTile: Record<string, Submission> = {};
-  subsSnap.docs.forEach((d) => {
-    const sub = d.data();
-    const prev = latestByTile[sub.tileId];
-    if (!prev || sub.submittedAt >= prev.submittedAt) {
-      latestByTile[sub.tileId] = sub;
-    }
-  });
-
-  const tileStates: Record<string, TileProgressState> = {};
-  let totalScore = 0;
-  let completedTileCount = 0;
-  let lastSubmissionTime: number | null = null;
-  let lastVerificationTime: number | null = null;
-  let lastCompletionTime: number | null = null;
-  let hardTilesCompleted = 0;
-
-  Object.entries(latestByTile).forEach(([tileId, sub]) => {
-    const tile = tilesMap[tileId];
-    const points = tile?.points ?? 1;
-    const isScored = scoreOnVerifiedOnly
-      ? sub.status === 'verified'
-      : sub.status === 'verified' || sub.status === 'submitted';
-
-    const verifiedAt =
-      sub.status === 'verified' ? sub.reviewedAt || sub.completedAt || sub.submittedAt : null;
-    const completedAt =
-      sub.status === 'verified' || sub.status === 'submitted'
-        ? sub.completedAt || sub.submittedAt
-        : null;
-
-    tileStates[tileId] = {
-      status: sub.status,
-      timestamp: sub.submittedAt,
-      completedAt,
-      verifiedAt,
-      verifiedBy: sub.status === 'verified' ? sub.reviewedBy?.displayName || 'Mod' : null,
-      playerIds: sub.contributingPlayerIds || [],
-      players: sub.contributingPlayers || [],
-      pointsAwarded: isScored ? points : 0,
-      evidence: sub.evidence || [],
-      evidenceUrl: sub.evidenceUrl || sub.evidence?.[0]?.url || null,
-      submissionId: sub.id,
-      adminFeedback: sub.adminFeedback || null,
-    };
-
-    if (!lastSubmissionTime || sub.submittedAt > lastSubmissionTime) {
-      lastSubmissionTime = sub.submittedAt;
-    }
-    if (verifiedAt && (!lastVerificationTime || verifiedAt > lastVerificationTime)) {
-      lastVerificationTime = verifiedAt;
-    }
-    if (isScored) {
-      totalScore += points;
-      completedTileCount += 1;
-      const compTs = scoreOnVerifiedOnly ? verifiedAt || completedAt : completedAt;
-      if (compTs && (!lastCompletionTime || compTs > lastCompletionTime)) {
-        lastCompletionTime = compTs;
-      }
-      if (tile?.tier === 'hard' || tile?.tier === 'elite' || tile?.tier === 'master') {
-        hardTilesCompleted += 1;
-      }
-    }
-  });
-
-  const progress: TeamProgress = {
+  const progress = buildTeamProgress({
     teamId,
-    tileStates,
-    totalScore,
-    completedTileCount,
-    lastSubmissionTime,
-    lastVerificationTime,
-    lastCompletionTime,
-    tieBreakers: {
-      totalCompletionTimeMs: 0,
-      hardTilesCompleted,
-      mvpPlayerId: null,
-      firstToFinalTileTime: null,
+    submissions: subsSnap.docs.map((d) => d.data()),
+    tiles: tilesDoc?.tiles || {},
+    rules: {
+      scoreOnVerifiedOnly: config?.scoreOnVerifiedOnly ?? true,
     },
-    updatedAt: Date.now(),
-  };
+  });
 
   await setDoc(teamProgressDocRef(eventId, teamId), progress);
   return progress;
 }
 
 /**
- * Recompute `events/{eventId}/summary/leaderboard` from teams and progress docs.
- */
-export async function syncLeaderboardSummary(eventId: string): Promise<LeaderboardSummary> {
-  const [teams, progresses] = await Promise.all([
-    getTeams(eventId),
-    getAllTeamProgress(eventId),
-  ]);
-
-  const progressMap = new Map(progresses.map((p) => [p.teamId, p]));
-
-  const entries = teams
-    .map((team) => {
-      const prog = progressMap.get(team.id);
-      return {
-        teamId: team.id,
-        teamName: team.name,
-        color: team.color,
-        score: prog?.totalScore ?? 0,
-        completedCount: prog?.completedTileCount ?? 0,
-        lastCompletionTime: prog?.lastCompletionTime ?? prog?.lastVerificationTime ?? 0,
-        lastUpdate: prog?.updatedAt ?? team.updatedAt,
-      };
-    })
-    .sort((a, b) => {
-      if (b.score !== a.score) return b.score - a.score;
-      if (a.lastCompletionTime === 0 && b.lastCompletionTime === 0) {
-        return b.completedCount - a.completedCount;
-      }
-      if (a.lastCompletionTime === 0) return 1;
-      if (b.lastCompletionTime === 0) return -1;
-      if (a.lastCompletionTime !== b.lastCompletionTime) {
-        return a.lastCompletionTime - b.lastCompletionTime;
-      }
-      return b.completedCount - a.completedCount;
-    })
-    .map((e, idx) => ({
-      teamId: e.teamId,
-      teamName: e.teamName,
-      color: e.color,
-      score: e.score,
-      completedCount: e.completedCount,
-      rank: idx + 1,
-      lastUpdate: e.lastUpdate,
-    }));
-
-  const playerCounts: Record<string, { displayName: string; teamId: string; teamName: string; count: number }> = {};
-  teams.forEach((team) => {
-    const prog = progressMap.get(team.id);
-    if (!prog) return;
-    Object.values(prog.tileStates).forEach((ts) => {
-      if (ts.pointsAwarded > 0) {
-        (ts.players || []).forEach((name) => {
-          const key = `${team.id}::${name}`;
-          if (!playerCounts[key]) {
-            playerCounts[key] = {
-              displayName: name,
-              teamId: team.id,
-              teamName: team.name,
-              count: 0,
-            };
-          }
-          playerCounts[key].count += 1;
-        });
-      }
-    });
-  });
-
-  const mvpPlayers = Object.entries(playerCounts)
-    .sort((a, b) => b[1].count - a[1].count)
-    .slice(0, 10)
-    .map(([key, val]) => ({
-      discordId: key,
-      displayName: val.displayName,
-      teamId: val.teamId,
-      teamName: val.teamName,
-      completionsCount: val.count,
-    }));
-
-  const summary: LeaderboardSummary = {
-    eventId,
-    rankings: entries,
-    mvpPlayers,
-    totalSubmissionsCount: progresses.reduce(
-      (acc, p) => acc + Object.keys(p.tileStates || {}).length,
-      0
-    ),
-    updatedAt: Date.now(),
-  };
-
-  await setDoc(leaderboardSummaryDocRef(eventId), summary);
-  return summary;
-}
-
-/**
- * Recalculate all teams' progress docs and leaderboard summary for an event.
+ * Recalculate all teams' progress docs for an event.
  */
 export async function recalculateAllEventProgress(eventId: string): Promise<void> {
   const teams = await getTeams(eventId);
   for (const team of teams) {
     await syncTeamProgressFromSubmissions(eventId, team.id);
   }
-  await syncLeaderboardSummary(eventId);
-  log.info(`Recalculated progress & leaderboard for [${teams.length}] teams in [${eventId}]`);
+  log.info(`Recalculated progress for [${teams.length}] teams in [${eventId}]`);
 }

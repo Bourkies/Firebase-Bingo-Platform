@@ -15,7 +15,6 @@ import {
   TeamProgressSchema,
   SubmissionSchema,
   EventConfigSchema,
-  LeaderboardSummarySchema,
 } from '../src/types';
 
 describe('Zod Schema Validation & Multi-Event RBAC Tests', () => {
@@ -224,7 +223,7 @@ describe('Zod Schema Validation & Multi-Event RBAC Tests', () => {
     });
   });
 
-  describe('EventConfigSchema & LeaderboardSummarySchema', () => {
+  describe('EventConfigSchema', () => {
     it('validates event config defaults and unlockOnVerifiedOnly', () => {
       const config = EventConfigSchema.parse({
         pageTitle: 'Summer Bingo 2026',
@@ -234,24 +233,6 @@ describe('Zod Schema Validation & Multi-Event RBAC Tests', () => {
 
       expect(config.boardVisibility).toBe('private');
       expect(config.unlockOnVerifiedOnly).toBe(true);
-    });
-
-    it('validates LeaderboardSummarySchema', () => {
-      const summary = LeaderboardSummarySchema.parse({
-        eventId: 'event_2026',
-        rankings: [
-          {
-            teamId: 'team_01',
-            teamName: 'Team Alpha',
-            color: '#ef4444',
-            score: 150,
-            completedCount: 12,
-            rank: 1,
-            lastUpdate: Date.now(),
-          },
-        ],
-      });
-      expect(summary.rankings[0].rank).toBe(1);
     });
   });
 });

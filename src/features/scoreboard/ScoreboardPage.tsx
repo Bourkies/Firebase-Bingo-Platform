@@ -13,11 +13,7 @@ import { useEventStore } from '../../stores/eventStore';
 import { useTeamStore } from '../../stores/teamStore';
 import { useAuthStore } from '../../stores/authStore';
 import { isEventMod } from '../../types/user';
-import {
-  calculateScoreboardData,
-  buildScoreChartSeries,
-  calculateTeamMvps,
-} from '../../utils/scoreboard';
+import { buildScoreboard } from '../../domain/scoring';
 
 export const ScoreboardPage: React.FC = () => {
   const { config, tiles } = useEventStore();
@@ -42,18 +38,6 @@ export const ScoreboardPage: React.FC = () => {
   const totalTilesCount = Object.keys(tiles).length || 1;
   const scoreOnVerifiedOnly = config.scoreOnVerifiedOnly !== false;
 
-  const rankedTeams = useMemo(
-    () => calculateScoreboardData(teams, teamProgress, tiles, scoreOnVerifiedOnly),
-    [teams, teamProgress, tiles, scoreOnVerifiedOnly]
-  );
-
-  const visibleRankedTeams = useMemo(() => {
-    if (isPrivateBoard && !isAdminGodView) {
-      return userTeamId ? rankedTeams.filter((r) => r.team.id === userTeamId) : [];
-    }
-    return rankedTeams;
-  }, [rankedTeams, isPrivateBoard, isAdminGodView, userTeamId]);
-
   const visibleTeamsRecord = useMemo(() => {
     if (isPrivateBoard && !isAdminGodView) {
       return userTeamId && teams[userTeamId] ? { [userTeamId]: teams[userTeamId] } : {};
@@ -61,10 +45,22 @@ export const ScoreboardPage: React.FC = () => {
     return teams;
   }, [teams, isPrivateBoard, isAdminGodView, userTeamId]);
 
-  const chartSeries = useMemo(
-    () => buildScoreChartSeries(visibleTeamsRecord, teamProgress, tiles, scoreOnVerifiedOnly),
-    [visibleTeamsRecord, teamProgress, tiles, scoreOnVerifiedOnly]
+  const scoreboard = useMemo(
+    () =>
+      buildScoreboard({
+        teams: visibleTeamsRecord,
+        teamProgress,
+        tiles,
+        rules: { scoreOnVerifiedOnly },
+        filterTeamId: selectedFilterTeam !== 'all' ? selectedFilterTeam : null,
+      }),
+    [visibleTeamsRecord, teamProgress, tiles, scoreOnVerifiedOnly, selectedFilterTeam]
   );
+
+  const visibleRankedTeams = scoreboard.standings;
+  const chartSeries = scoreboard.chartSeries;
+  const teamMvps = scoreboard.teamMvps;
+  const activityFeed = scoreboard.activityFeed;
 
   const chartTeamIds = useMemo(() => {
     if (selectedFilterTeam && selectedFilterTeam !== 'all') {
@@ -72,54 +68,6 @@ export const ScoreboardPage: React.FC = () => {
     }
     return visibleRankedTeams.map((r) => r.team.id);
   }, [selectedFilterTeam, visibleTeamsRecord, visibleRankedTeams]);
-
-  const teamMvps = useMemo(() => {
-    const targetRanked =
-      selectedFilterTeam && selectedFilterTeam !== 'all'
-        ? visibleRankedTeams.filter((r) => r.team.id === selectedFilterTeam)
-        : visibleRankedTeams;
-    return calculateTeamMvps(targetRanked, teamProgress, tiles, scoreOnVerifiedOnly);
-  }, [selectedFilterTeam, visibleRankedTeams, teamProgress, tiles, scoreOnVerifiedOnly]);
-
-  const activityFeed = useMemo(() => {
-    const feed: Array<{
-      teamId: string;
-      teamName: string;
-      teamColor: string;
-      tileId: string;
-      tileName: string;
-      status: string;
-      timestamp: number;
-      players: string[];
-      evidenceUrl?: string | null;
-    }> = [];
-
-    Object.values(visibleTeamsRecord).forEach((team) => {
-      if (selectedFilterTeam !== 'all' && team.id !== selectedFilterTeam) return;
-      const progress = teamProgress[team.id];
-      if (!progress) return;
-      Object.entries(progress.tileStates || {}).forEach(([tileId, state]) => {
-        const isScored = scoreOnVerifiedOnly
-          ? state.status === 'verified'
-          : state.status === 'verified' || state.status === 'submitted';
-        if (!isScored) return;
-
-        feed.push({
-          teamId: team.id,
-          teamName: team.name,
-          teamColor: team.color,
-          tileId,
-          tileName: tiles[tileId]?.name || tileId,
-          status: state.status,
-          timestamp: state.completedAt || state.verifiedAt || state.timestamp || 0,
-          players: state.players || [],
-          evidenceUrl: state.evidenceUrl || state.evidence?.[0]?.url || null,
-        });
-      });
-    });
-
-    return feed.sort((a, b) => b.timestamp - a.timestamp).slice(0, 25);
-  }, [visibleTeamsRecord, selectedFilterTeam, teamProgress, tiles, scoreOnVerifiedOnly]);
 
   // Setup / Disabled / Censored Guards
   if ((config.enableOverviewPage === false || config.setupModeEnabled || isCensored) && !modUser) {

@@ -28,8 +28,6 @@ import {
   type TeamProgress,
   SubmissionSchema,
   type Submission,
-  LeaderboardSummarySchema,
-  type LeaderboardSummary,
 } from '../types';
 
 /**
@@ -176,7 +174,6 @@ export const packedTilesDocConverter: FirestoreDataConverter<PackedTilesDoc> = {
 export const teamDefinitionConverter = createZodConverter<TeamDefinition>(TeamDefinitionSchema);
 export const teamProgressConverter = createZodConverter<TeamProgress>(TeamProgressSchema);
 export const submissionConverter = createZodConverter<Submission>(SubmissionSchema);
-export const leaderboardSummaryConverter = createZodConverter<LeaderboardSummary>(LeaderboardSummarySchema);
 
 // Global Collection & Document Reference Helpers
 export const appRegistryDocRef = () =>
@@ -224,6 +221,3 @@ export const submissionsCollectionRef = (eventId: string = 'default') =>
 
 export const submissionDocRef = (eventId: string = 'default', subId: string) =>
   doc(db, 'events', eventId, 'submissions', subId).withConverter(submissionConverter);
-
-export const leaderboardSummaryDocRef = (eventId: string = 'default') =>
-  doc(db, 'events', eventId, 'summary', 'leaderboard').withConverter(leaderboardSummaryConverter);
