@@ -19,7 +19,7 @@ import {
 import { useEventStore } from '../../stores/eventStore';
 import { useAuthStore } from '../../stores/authStore';
 import { useUIStore } from '../../stores/uiStore';
-import { isSiteAdmin, isEventAdmin } from '../../types/user';
+import { useEventAccessPolicy } from '../../hooks/useEventAccessPolicy';
 import { VirtualCanvas } from '../../components/board/VirtualCanvas';
 import { SvgTile, type TileLabelMode } from '../../components/board/SvgTile';
 import { createEvent, saveEventMeta, setActiveEventId } from '../../services/firestore';
@@ -42,14 +42,15 @@ export const SetupPage: React.FC = () => {
     isLoaded,
     switchEvent,
   } = useEventStore();
-  const { userProfile, eventMember } = useAuthStore();
+  const { userProfile } = useAuthStore();
   const addToast = useUIStore((s) => s.addToast);
+  const policy = useEventAccessPolicy();
 
-  const siteAdmin = isSiteAdmin(userProfile);
-  const adminAccess = isEventAdmin(userProfile, eventMember);
+  const siteAdmin = policy.isSiteAdmin;
+  const adminAccess = policy.designer.canAccess;
   const eventMeta = events.find((e) => e.id === eventId);
-  const isArchived = eventMeta?.status === 'archived';
-  const isReadOnly = isArchived;
+  const isArchived = policy.isArchived;
+  const isReadOnly = policy.designer.isReadOnly;
 
   const [activeTab, setActiveTab] = useState<'rules' | 'tiles' | 'styles' | 'export'>('rules');
   const [previewStatus, setPreviewStatus] = useState<TileProgressStatus | 'default'>('default');
@@ -116,7 +117,7 @@ export const SetupPage: React.FC = () => {
   }
 
   const handleCreateEvent = async (newId: string, newTitle: string) => {
-    if (!siteAdmin || !newId.trim()) return;
+    if (!policy.designer.canManageEvents || !newId.trim()) return;
     try {
       const created = await createEvent({
         id: newId,
@@ -141,7 +142,7 @@ export const SetupPage: React.FC = () => {
   };
 
   const handleEventStatusChange = async (status: EventStatus) => {
-    if (!eventMeta) return;
+    if (!eventMeta || !policy.designer.canManageEvents) return;
     await saveEventMeta({ ...eventMeta, status });
     addToast({
       type: 'success',
@@ -151,6 +152,7 @@ export const SetupPage: React.FC = () => {
   };
 
   const handleSetDefaultEvent = async () => {
+    if (!policy.designer.canManageEvents) return;
     await setActiveEventId(eventId, draftConfig.pageTitle);
     addToast({
       type: 'success',
@@ -304,7 +306,8 @@ export const SetupPage: React.FC = () => {
               defaultSiteEventId={defaultSiteEventId}
               eventMeta={eventMeta}
               config={draftConfig}
-              siteAdmin={siteAdmin}
+              showMultiEventManager={policy.designer.showMultiEventManager}
+              canManageEvents={policy.designer.canManageEvents}
               isReadOnly={isReadOnly}
               imageDims={imageDims}
               onDispatch={dispatch}

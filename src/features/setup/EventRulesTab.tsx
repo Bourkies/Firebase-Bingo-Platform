@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { CalendarPlus, Archive, Plus, Image as ImageIcon } from 'lucide-react';
 import type { BoardEditorCommand } from '../../domain/boardEditor';
-import type { EventConfig, EventMeta, EventStatus } from '../../types';
+import type { AdminPrivateViewPolicy, EventConfig, EventMeta, EventStatus } from '../../types';
 
 function toDateTimeLocalString(ts: number | null | undefined): string {
   if (!ts) return '';
@@ -17,7 +17,8 @@ interface EventRulesTabProps {
   defaultSiteEventId: string;
   eventMeta?: EventMeta;
   config: EventConfig;
-  siteAdmin: boolean;
+  showMultiEventManager: boolean;
+  canManageEvents: boolean;
   isReadOnly: boolean;
   imageDims: { width: number; height: number } | null;
   onDispatch: (command: BoardEditorCommand) => void;
@@ -31,7 +32,8 @@ export const EventRulesTab: React.FC<EventRulesTabProps> = ({
   defaultSiteEventId,
   eventMeta,
   config,
-  siteAdmin,
+  showMultiEventManager,
+  canManageEvents,
   isReadOnly,
   imageDims,
   onDispatch,
@@ -58,7 +60,7 @@ export const EventRulesTab: React.FC<EventRulesTabProps> = ({
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-      {siteAdmin && (
+      {showMultiEventManager && (
         <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
           <h2 style={{ fontSize: '1.05rem', margin: 0, display: 'flex', alignItems: 'center', gap: '6px' }}>
             <CalendarPlus size={16} color="var(--accent-primary)" />
@@ -68,6 +70,7 @@ export const EventRulesTab: React.FC<EventRulesTabProps> = ({
             <select
               className="input"
               style={{ flex: 1, minWidth: '140px' }}
+              disabled={!canManageEvents}
               value={eventMeta?.status || 'active'}
               onChange={(e) => void onEventStatusChange(e.target.value as EventStatus)}
             >
@@ -78,7 +81,7 @@ export const EventRulesTab: React.FC<EventRulesTabProps> = ({
             <button
               type="button"
               className="btn btn-secondary"
-              disabled={defaultSiteEventId === eventId}
+              disabled={!canManageEvents || defaultSiteEventId === eventId}
               onClick={() => void onSetDefaultEvent()}
             >
               <Archive size={14} />
@@ -89,6 +92,7 @@ export const EventRulesTab: React.FC<EventRulesTabProps> = ({
             <input
               type="text"
               className="input"
+              disabled={!canManageEvents}
               placeholder="New event ID (e.g. summer_2026)"
               value={newEventId}
               onChange={(e) => setNewEventId(e.target.value)}
@@ -97,12 +101,13 @@ export const EventRulesTab: React.FC<EventRulesTabProps> = ({
             <input
               type="text"
               className="input"
+              disabled={!canManageEvents}
               placeholder="Event Title"
               value={newEventTitle}
               onChange={(e) => setNewEventTitle(e.target.value)}
               style={{ flex: '1 1 150px' }}
             />
-            <button type="submit" className="btn btn-primary" disabled={isCreatingEvent}>
+            <button type="submit" className="btn btn-primary" disabled={!canManageEvents || isCreatingEvent}>
               <Plus size={14} />
               <span>Create</span>
             </button>
@@ -282,6 +287,38 @@ export const EventRulesTab: React.FC<EventRulesTabProps> = ({
             <option value="private">Private (Teams only see own progress)</option>
           </select>
         </div>
+
+        {config.boardVisibility === 'private' && (
+          <div>
+            <label
+              htmlFor="admin-private-view-policy"
+              style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-secondary)', marginBottom: '4px' }}
+            >
+              Admin Private Board View Policy
+            </label>
+            <select
+              id="admin-private-view-policy"
+              className="input"
+              disabled={isReadOnly}
+              value={config.adminPrivateViewPolicy || 'allow_toggle'}
+              onChange={(e) =>
+                onDispatch({
+                  type: 'update_config',
+                  partial: {
+                    adminPrivateViewPolicy: e.target.value as AdminPrivateViewPolicy,
+                  },
+                })
+              }
+            >
+              <option value="allow_toggle">Allow Toggle (Fair Play ↔ God View)</option>
+              <option value="force_own_team_if_player">Force Own Team If Admin Is Playing</option>
+              <option value="all_teams">Always Show All Teams To Admins</option>
+            </select>
+            <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)', marginTop: '4px' }}>
+              Applies to Event Admins &amp; Site Admins only. Event Mods always view only their own team on private boards.
+            </div>
+          </div>
+        )}
 
         <div>
           <label style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-secondary)', marginBottom: '4px' }}>

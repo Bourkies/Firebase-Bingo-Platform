@@ -1,6 +1,5 @@
 import { describe, it, expect } from 'vitest';
 import {
-  canEditTeamSubmission,
   cleanEvidenceItems,
   computeSubmissionDiffs,
   filterAndSortReviewQueue,
@@ -475,30 +474,7 @@ describe('Submission & Moderation Workflow Domain Module', () => {
       expect(getSubmissionRevision(edited)).toBe(`${sub.id}:2:2500`);
     });
 
-    it('checks team edit permissions and self-team review warnings', () => {
-      expect(
-        canEditTeamSubmission({
-          isArchived: false,
-          isOffline: false,
-          status: 'submitted',
-          isAuthenticated: true,
-          isMyTeam: true,
-          isMod: false,
-          isGodView: false,
-        })
-      ).toBe(true);
-      expect(
-        canEditTeamSubmission({
-          isArchived: false,
-          isOffline: false,
-          status: 'verified',
-          isAuthenticated: true,
-          isMyTeam: true,
-          isMod: true,
-          isGodView: true,
-        })
-      ).toBe(false);
-
+    it('detects self-team review warnings', () => {
       expect(isSelfTeamReview({ teamId: 'team_a' }, { teamId: 'team_a' })).toBe(true);
       expect(isSelfTeamReview({ teamId: 'team_a' }, { teamId: 'team_b' })).toBe(false);
       expect(isSelfTeamReview({ teamId: null }, { teamId: 'team_a' })).toBe(false);

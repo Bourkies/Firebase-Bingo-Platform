@@ -7,7 +7,6 @@ import type {
   TeamDefinition,
   TeamRosterMember,
   TileDefinition,
-  TileProgressStatus,
 } from '../types';
 
 export type CompletionTimePolicy = 'keep' | 'reset';
@@ -246,25 +245,6 @@ export function resolveContributors(
   }
 
   return { ids, names };
-}
-
-export function canEditTeamSubmission(params: {
-  isArchived: boolean;
-  isOffline: boolean;
-  status: TileProgressStatus;
-  isAuthenticated: boolean;
-  isMyTeam: boolean;
-  isMod: boolean;
-  isGodView: boolean;
-}): boolean {
-  const { isArchived, isOffline, status, isAuthenticated, isMyTeam, isMod, isGodView } = params;
-  return (
-    !isArchived &&
-    !isOffline &&
-    status !== 'verified' &&
-    isAuthenticated &&
-    (isMyTeam || (isMod && isGodView))
-  );
 }
 
 export function isSelfTeamReview(

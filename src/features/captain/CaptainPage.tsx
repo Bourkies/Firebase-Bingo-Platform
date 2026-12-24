@@ -14,9 +14,8 @@ import { useTeamStore } from '../../stores/teamStore';
 import { useAuthStore } from '../../stores/authStore';
 import { useEventStore } from '../../stores/eventStore';
 import { useUIStore } from '../../stores/uiStore';
+import { useEventAccessPolicy } from '../../hooks/useEventAccessPolicy';
 import {
-  isEventAdmin,
-  isEventCaptain,
   isValidDiscordSnowflake,
   type UserProfile,
 } from '../../types/user';
@@ -30,15 +29,17 @@ import {
 import type { TeamDefinition } from '../../types';
 
 export const CaptainPage: React.FC = () => {
-  const { userProfile, eventMember } = useAuthStore();
-  const { eventId, events } = useEventStore();
+  const { eventMember } = useAuthStore();
+  const { eventId } = useEventStore();
   const { teams, selectedTeamId, setSelectedTeamId } = useTeamStore();
   const addToast = useUIStore((s) => s.addToast);
+  const policy = useEventAccessPolicy();
 
-  const eventAdmin = isEventAdmin(userProfile, eventMember);
-  const captainAccess = isEventCaptain(userProfile, eventMember);
-  const eventMeta = events.find((e) => e.id === eventId);
-  const isArchived = eventMeta?.status === 'archived';
+  const eventAdmin = policy.captainHub.canManageAllTeams;
+  const captainAccess = policy.captainHub.canAccess;
+  const isArchived = policy.isArchived;
+  const isOffline = policy.isOffline;
+  const canMutateRoster = policy.captainHub.canMutateRoster;
 
   const [allUsers, setAllUsers] = useState<UserProfile[]>([]);
   const [selectedExistingUid, setSelectedExistingUid] = useState('');
@@ -95,7 +96,7 @@ export const CaptainPage: React.FC = () => {
 
   const handleSaveTeamDetails = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!activeTeam || isArchived) return;
+    if (!activeTeam || !canMutateRoster) return;
     setIsSavingTeam(true);
     try {
       await saveTeam(
@@ -117,7 +118,7 @@ export const CaptainPage: React.FC = () => {
 
   const handleCreateTeam = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!eventAdmin || isArchived) return;
+    if (!policy.captainHub.canCreateTeam) return;
     const cleanId = (newTeamId || newTeamName)
       .trim()
       .toLowerCase()
@@ -144,14 +145,14 @@ export const CaptainPage: React.FC = () => {
   };
 
   const handleDeleteTeam = async () => {
-    if (!activeTeam || !eventAdmin || isArchived) return;
+    if (!activeTeam || !policy.captainHub.canDeleteTeam) return;
     if (!confirm(`Delete team "${activeTeam.name}" and unassign all its members?`)) return;
     await deleteTeam(eventId, activeTeam.id);
     addToast({ type: 'info', title: 'Team Deleted', message: `Removed "${activeTeam.name}".` });
   };
 
   const handleAddExistingUser = async () => {
-    if (!activeTeam || !selectedExistingUid || isArchived) return;
+    if (!activeTeam || !selectedExistingUid || !canMutateRoster) return;
     const u = allUsers.find((usr) => usr.uid === selectedExistingUid);
     if (!u) return;
     await assignUserToTeam(eventId, u, activeTeam.id, false);
@@ -161,7 +162,7 @@ export const CaptainPage: React.FC = () => {
 
   const handlePreRegisterIntoTeam = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!activeTeam || isArchived) return;
+    if (!activeTeam || !canMutateRoster) return;
     const cleanId = preDiscordId.trim();
     if (!isValidDiscordSnowflake(cleanId)) {
       addToast({ type: 'error', title: 'Invalid Snowflake', message: 'Discord ID must be 17–20 digits.' });
@@ -179,7 +180,7 @@ export const CaptainPage: React.FC = () => {
   };
 
   const handleRemoveFromTeam = async (uid: string, displayName: string) => {
-    if (!activeTeam || isArchived) return;
+    if (!activeTeam || !canMutateRoster) return;
     const u = allUsers.find((usr) => usr.uid === uid) || {
       uid,
       discordId: uid.replace(/^discord_/, ''),
@@ -207,7 +208,7 @@ export const CaptainPage: React.FC = () => {
   };
 
   const handleMakeCaptain = async (uid: string, displayName: string) => {
-    if (!activeTeam || !eventAdmin || isArchived) return;
+    if (!activeTeam || !policy.captainHub.canPromoteCaptain) return;
     const u = allUsers.find((usr) => usr.uid === uid);
     if (!u) return;
     await assignUserToTeam(eventId, u, activeTeam.id, true);
@@ -237,6 +238,7 @@ export const CaptainPage: React.FC = () => {
             <h1 style={{ fontSize: '1.45rem', margin: 0 }}>Captain & Team Management</h1>
             <span className="badge badge-unlocked">{eventAdmin ? 'Admin' : 'Captain'}</span>
             {isArchived && <span className="badge badge-locked">Read-Only</span>}
+            {isOffline && <span className="badge badge-needs-action">Offline (Read-Only)</span>}
           </div>
           <p style={{ color: 'var(--text-secondary)', margin: 0, fontSize: '0.88rem' }}>
             Manage team branding, assign Discord members, and designate captains for this event.
@@ -263,7 +265,7 @@ export const CaptainPage: React.FC = () => {
       </div>
 
       {/* Admin: Create Team */}
-      {eventAdmin && !isArchived && (
+      {policy.captainHub.canCreateTeam && (
         <div className="card" style={{ marginBottom: '1.25rem' }}>
           <h2 style={{ fontSize: '1.05rem', marginBottom: '0.75rem', display: 'flex', alignItems: 'center', gap: '6px' }}>
             <Plus size={16} color="var(--accent-primary)" />
@@ -323,7 +325,7 @@ export const CaptainPage: React.FC = () => {
               <input
                 type="text"
                 className="input"
-                disabled={isArchived}
+                disabled={!canMutateRoster}
                 value={editName}
                 onChange={(e) => setEditName(e.target.value)}
               />
@@ -336,7 +338,7 @@ export const CaptainPage: React.FC = () => {
               <input
                 type="url"
                 className="input"
-                disabled={isArchived}
+                disabled={!canMutateRoster}
                 placeholder="https://..."
                 value={editAvatar}
                 onChange={(e) => setEditAvatar(e.target.value)}
@@ -350,7 +352,7 @@ export const CaptainPage: React.FC = () => {
               <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
                 <input
                   type="color"
-                  disabled={isArchived}
+                  disabled={!canMutateRoster}
                   value={editColor}
                   onChange={(e) => setEditColor(e.target.value)}
                   style={{ width: '48px', height: '36px', border: 'none', borderRadius: '6px', cursor: 'pointer' }}
@@ -375,13 +377,13 @@ export const CaptainPage: React.FC = () => {
               </span>
             </div>
 
-            {!isArchived && (
+            {canMutateRoster && (
               <div style={{ display: 'flex', gap: '8px', justifyContent: 'space-between', marginTop: 'auto' }}>
                 <button type="submit" className="btn btn-primary" disabled={isSavingTeam}>
                   <Save size={15} />
                   <span>{isSavingTeam ? 'Saving...' : 'Save Team'}</span>
                 </button>
-                {eventAdmin && (
+                {policy.captainHub.canDeleteTeam && (
                   <button type="button" className="btn btn-danger" onClick={handleDeleteTeam}>
                     <Trash2 size={15} />
                     <span>Delete Team</span>
@@ -398,7 +400,7 @@ export const CaptainPage: React.FC = () => {
               <span>Roster ({activeTeam.roster.length})</span>
             </h2>
 
-            {!isArchived && (
+            {canMutateRoster && (
               <>
                 {/* Assign Existing Registered User */}
                 <div style={{ display: 'flex', gap: '8px' }}>
@@ -458,9 +460,7 @@ export const CaptainPage: React.FC = () => {
                 </div>
               ) : (
                 activeTeam.roster.map((member) => {
-                  const canRemove =
-                    !isArchived &&
-                    (eventAdmin || (!member.isCaptain && !member.isLegacyAccount));
+                  const canRemove = policy.captainHub.canRemoveMember(member);
                   return (
                     <div
                       key={member.uid}
@@ -492,7 +492,7 @@ export const CaptainPage: React.FC = () => {
                       </div>
 
                       <div style={{ display: 'flex', gap: '4px' }}>
-                        {eventAdmin && !member.isCaptain && !member.isLegacyAccount && !isArchived && (
+                        {policy.captainHub.canPromoteCaptain && !member.isCaptain && !member.isLegacyAccount && (
                           <button
                             type="button"
                             className="btn btn-secondary btn-icon"

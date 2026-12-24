@@ -129,7 +129,7 @@ export const DEV_PERSONAS: Record<MockPersonaKey, DevPersonaConfig> = {
       displayName: 'Mod Gielinor',
       avatarIndex: 2,
       isSiteAdmin: false,
-      privilegedViewMode: 'god_view',
+      privilegedViewMode: 'competitor',
     }),
   },
   captain_zamorak: {

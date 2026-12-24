@@ -3,13 +3,8 @@ import { useUIStore } from '@/stores/uiStore';
 import { useAuthStore, DEV_PERSONAS } from '@/stores/authStore';
 import { useConnectionStore } from '@/stores/connectionStore';
 import { useEventStore } from '@/stores/eventStore';
-import {
-  isSiteAdmin,
-  isEventAdmin,
-  isEventMod,
-  isEventCaptain,
-  resolveDisplayNameWithSource,
-} from '@/types/user';
+import { useEventAccessPolicy } from '@/hooks/useEventAccessPolicy';
+import { resolveDisplayNameWithSource } from '@/types/user';
 import type { AppRoute, ThemeMode } from '@/types/ui';
 import { MockUserSwitcher } from '@/components/ui/MockUserSwitcher';
 import { ModalDialog } from '@/components/ui/ModalDialog';
@@ -42,14 +37,14 @@ export const Navbar: React.FC = () => {
   const addToast = useUIStore((state) => state.addToast);
 
   const userProfile = useAuthStore((state) => state.userProfile);
-  const eventMember = useAuthStore((state) => state.eventMember);
   const isMockAuth = useAuthStore((state) => state.isMockAuth);
   const mockPersonaKey = useAuthStore((state) => state.mockPersonaKey);
-  const privilegedViewMode = useAuthStore((state) => state.privilegedViewMode);
   const loginWithDiscord = useAuthStore((state) => state.loginWithDiscord);
   const logout = useAuthStore((state) => state.logout);
   const togglePrivilegedViewMode = useAuthStore((state) => state.togglePrivilegedViewMode);
   const updateDisplayName = useAuthStore((state) => state.updateDisplayName);
+
+  const policy = useEventAccessPolicy();
 
   const config = useEventStore((state) => state.config);
   const eventId = useEventStore((state) => state.eventId);
@@ -65,33 +60,30 @@ export const Navbar: React.FC = () => {
   const [nameInput, setNameInput] = useState('');
   const [isSavingName, setIsSavingName] = useState(false);
 
-  const siteAdmin = isSiteAdmin(userProfile);
-  const eventAdmin = isEventAdmin(userProfile, eventMember);
-  const eventMod = isEventMod(userProfile, eventMember);
-  const eventCaptain = isEventCaptain(userProfile, eventMember);
+  const visibleEvents = policy.nav.getVisibleEvents(events, eventId);
 
   const navItems: Array<{ id: AppRoute; label: string; icon: React.ReactNode; visible: boolean }> = [
-    { id: 'board', label: 'Board', icon: <LayoutGrid size={17} />, visible: true },
+    { id: 'board', label: 'Board', icon: <LayoutGrid size={17} />, visible: policy.nav.board },
     {
       id: 'overview',
       label: 'Scoreboard',
       icon: <Trophy size={17} />,
-      visible: config.showScoreboard !== false || eventMod,
+      visible: policy.nav.scoreboard,
     },
-    { id: 'admin', label: 'Review Queue', icon: <ShieldCheck size={17} />, visible: eventMod },
+    { id: 'admin', label: 'Review Queue', icon: <ShieldCheck size={17} />, visible: policy.nav.reviewQueue },
     {
       id: 'captain',
       label: 'Captains',
       icon: <Users size={17} />,
-      visible: eventCaptain || eventAdmin,
+      visible: policy.nav.captains,
     },
     {
       id: 'users',
       label: 'Users & Roles',
       icon: <UserCog size={17} />,
-      visible: siteAdmin || eventAdmin || eventCaptain,
+      visible: policy.nav.users,
     },
-    { id: 'setup', label: 'Designer', icon: <Palette size={17} />, visible: eventAdmin },
+    { id: 'setup', label: 'Designer', icon: <Palette size={17} />, visible: policy.nav.designer },
     {
       id: 'sandbox',
       label: 'Dev Sandbox',
@@ -128,15 +120,7 @@ export const Navbar: React.FC = () => {
     }
   };
 
-  const roleBadgeLabel = siteAdmin
-    ? 'Site Admin'
-    : eventAdmin
-    ? 'Event Admin'
-    : eventMod
-    ? 'Event Mod'
-    : eventCaptain
-    ? 'Captain'
-    : 'Player';
+  const roleBadgeLabel = policy.roleBadgeLabel;
 
   const openNameModal = () => {
     setIsProfileMenuOpen(false);
@@ -222,7 +206,7 @@ export const Navbar: React.FC = () => {
             </div>
           </div>
 
-          {events.length > 0 && (
+          {visibleEvents.length > 0 && (
             <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
               <Calendar size={14} color="var(--text-muted)" />
               <select
@@ -238,10 +222,10 @@ export const Navbar: React.FC = () => {
                   fontSize: '0.78rem',
                 }}
               >
-                {!events.some((ev) => ev.id === eventId) && (
+                {!visibleEvents.some((ev) => ev.id === eventId) && (
                   <option value={eventId}>{config.pageTitle || eventId}</option>
                 )}
-                {events.map((ev) => (
+                {visibleEvents.map((ev) => (
                   <option key={ev.id} value={ev.id}>
                     {ev.title} ({ev.status})
                   </option>
@@ -277,25 +261,35 @@ export const Navbar: React.FC = () => {
 
         {/* Right Controls */}
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.55rem' }}>
-          {eventMod && (
+          {policy.godView.showToggle && (
             <button
               onClick={togglePrivilegedViewMode}
+              disabled={!policy.godView.canToggle}
               className="btn btn-secondary"
               style={{
                 fontSize: '0.75rem',
                 padding: '0.35rem 0.65rem',
-                borderColor:
-                  privilegedViewMode === 'god_view' ? 'var(--accent-primary)' : 'var(--border-subtle)',
-                backgroundColor:
-                  privilegedViewMode === 'god_view' ? 'rgba(99, 102, 241, 0.15)' : 'transparent',
+                borderColor: policy.godView.isActive
+                  ? 'var(--accent-primary)'
+                  : 'var(--border-subtle)',
+                backgroundColor: policy.godView.isActive
+                  ? 'rgba(99, 102, 241, 0.15)'
+                  : 'transparent',
+                opacity: policy.godView.canToggle ? 1 : 0.7,
               }}
               title={
-                privilegedViewMode === 'god_view'
+                policy.godView.lockedReason ||
+                (policy.godView.isActive
                   ? 'God View Active (All tiles & teams visible)'
-                  : 'Playing Competitor View Active (Fair-play visibility)'
+                  : 'Playing Competitor View Active (Fair-play visibility)')
               }
             >
-              {privilegedViewMode === 'god_view' ? (
+              {policy.godView.isLockedByPrivatePolicy ? (
+                <>
+                  <Lock size={14} />
+                  <span>Fair Play (Locked)</span>
+                </>
+              ) : policy.godView.isActive ? (
                 <>
                   <Eye size={14} color="var(--accent-primary)" />
                   <span style={{ color: 'var(--accent-primary)', fontWeight: 600 }}>God View</span>
@@ -321,9 +315,8 @@ export const Navbar: React.FC = () => {
               fontWeight: 500,
               backgroundColor:
                 isOnline && isDbConnected ? 'rgba(16, 185, 129, 0.1)' : 'rgba(239, 68, 68, 0.1)',
-              border: `1px solid ${
-                isOnline && isDbConnected ? 'rgba(16, 185, 129, 0.25)' : 'rgba(239, 68, 68, 0.25)'
-              }`,
+              border: `1px solid ${isOnline && isDbConnected ? 'rgba(16, 185, 129, 0.25)' : 'rgba(239, 68, 68, 0.25)'
+                }`,
               color: isOnline && isDbConnected ? '#34d399' : '#f87171',
             }}
             title={

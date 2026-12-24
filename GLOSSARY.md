@@ -27,3 +27,11 @@ _Avoid_: player score, completion count
 **Board Document**:
 The bundled event configuration, tile definitions, and tile display order edited as one unit and persisted atomically per event.
 _Avoid_: board state, layout JSON
+
+**God View**:
+An Admin-only (`event_admin` / `site_admin`) view toggle on Board and Scoreboard that lifts `setupModeEnabled`, `censorTilesBeforeEvent`, and disabled Overview gates, allows inspecting locked tiles, and (unless overridden by `adminPrivateViewPolicy`) shows all teams on private boards. It never grants Event Mods elevated Board/Scoreboard access and never permits cross-team submission edits on the Board.
+_Avoid_: mod view, bypass mode
+
+**Fair-Play View**:
+The default competitor-equivalent view on Board and Scoreboard where Admins experience the same visibility, censorship, setup-mode, overview, and private-board team locks as a player on their own team, while retaining access to staff hubs (`Review Queue`, `Captains`, `Users & Roles`, `Designer`).
+_Avoid_: player mode, limited admin view

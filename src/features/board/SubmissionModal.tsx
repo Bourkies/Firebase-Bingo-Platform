@@ -16,15 +16,13 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import type { EvidenceItem, Submission, TileDefinition, TileProgressStatus } from '../../types';
-import { isEventMod } from '../../types/user';
 import { useAuthStore } from '../../stores/authStore';
 import { useTeamStore } from '../../stores/teamStore';
 import { useEventStore } from '../../stores/eventStore';
-import { useConnectionStore } from '../../stores/connectionStore';
 import { useUIStore } from '../../stores/uiStore';
+import { useEventAccessPolicy } from '../../hooks/useEventAccessPolicy';
 import { subscribeTeamTileSubmission, saveTeamSubmission } from '../../services/firestore';
 import {
-  canEditTeamSubmission,
   getSubmissionLastActorName,
   getSubmissionRevision,
   isPreviewableImageUrl,
@@ -58,18 +56,15 @@ export const SubmissionModal: React.FC<SubmissionModalProps> = ({
   isOpen,
   onClose,
 }) => {
-  const { userProfile, eventMember, privilegedViewMode } = useAuthStore();
-  const { eventId, events, config } = useEventStore();
+  const { userProfile } = useAuthStore();
+  const { eventId, config } = useEventStore();
   const { teams, teamProgress } = useTeamStore();
-  const isOnline = useConnectionStore((s) => s.isOnline);
-  const isDbConnected = useConnectionStore((s) => s.isDbConnected);
   const addToast = useUIStore((s) => s.addToast);
+  const policy = useEventAccessPolicy();
 
-  const eventMeta = events.find((e) => e.id === eventId);
-  const isArchived = eventMeta?.status === 'archived';
-  const isOffline = !isOnline || !isDbConnected;
-  const isMod = isEventMod(userProfile, eventMember);
-  const isMyTeam = Boolean(userProfile && eventMember?.teamId === teamId);
+  const isArchived = policy.isArchived;
+  const isOffline = policy.isOffline;
+  const isMyTeam = policy.submission.isOwnTeam(teamId);
 
   const currentTeam = teams[teamId] || null;
   const currentProgress = teamProgress[teamId] || null;
@@ -96,15 +91,7 @@ export const SubmissionModal: React.FC<SubmissionModalProps> = ({
   tileStateRef.current = tileState;
 
   const effectiveStatus: TileProgressStatus = existingSub?.status ?? status;
-  const allowEdit = canEditTeamSubmission({
-    isArchived,
-    isOffline,
-    status: effectiveStatus,
-    isAuthenticated: Boolean(userProfile),
-    isMyTeam,
-    isMod,
-    isGodView: privilegedViewMode === 'god_view',
-  });
+  const allowEdit = policy.submission.canEdit(teamId, effectiveStatus);
 
   const applySubmissionToForm = useCallback(
     (sub: Submission | null, fallbackToTileState: boolean = false) => {
@@ -439,6 +426,37 @@ export const SubmissionModal: React.FC<SubmissionModalProps> = ({
             <span>This event is archived and read-only.</span>
           </div>
         )}
+
+        {!allowEdit &&
+          policy.isAuthenticated &&
+          !isArchived &&
+          !isOffline &&
+          effectiveStatus !== 'verified' && (
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: '8px',
+                padding: '10px 12px',
+                borderRadius: '8px',
+                backgroundColor: 'rgba(100, 116, 139, 0.14)',
+                border: '1px solid var(--border-subtle)',
+                color: 'var(--text-secondary)',
+                fontSize: '0.84rem',
+              }}
+            >
+              <AlertCircle size={16} />
+              <span>
+                {policy.board.isBlockedBySetupMode
+                  ? 'Read-Only View: Board is in Setup Mode.'
+                  : policy.board.isCensored
+                    ? 'Read-Only View: Tile details are censored before the event starts.'
+                    : effectiveStatus === 'locked'
+                      ? 'Read-Only View: This tile is locked until its prerequisites are completed.'
+                      : 'Read-Only View: Only members of this team can submit or edit evidence from the board. Use Review Queue to moderate.'}
+              </span>
+            </div>
+          )}
 
         {showFeedbackBanner && (
           <div

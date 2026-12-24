@@ -9,14 +9,11 @@ import {
   ArrowUpDown,
   Save,
 } from 'lucide-react';
-import { useAuthStore } from '../../stores/authStore';
 import { useEventStore } from '../../stores/eventStore';
 import { useTeamStore } from '../../stores/teamStore';
 import { useUIStore } from '../../stores/uiStore';
+import { useEventAccessPolicy } from '../../hooks/useEventAccessPolicy';
 import {
-  isSiteAdmin,
-  isEventAdmin,
-  isEventCaptain,
   isValidDiscordSnowflake,
   resolveDisplayNameWithSource,
   type EventMember,
@@ -37,19 +34,17 @@ type SortCol = 'displayName' | 'status' | 'team' | 'role';
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
 
 export const UsersPage: React.FC = () => {
-  const { userProfile, eventMember } = useAuthStore();
-  const { eventId, events } = useEventStore();
+  const { eventId } = useEventStore();
   const { teams } = useTeamStore();
   const addToast = useUIStore((s) => s.addToast);
+  const policy = useEventAccessPolicy();
 
-  const siteAdmin = isSiteAdmin(userProfile);
-  const eventAdmin = isEventAdmin(userProfile, eventMember);
-  const captainAccess = isEventCaptain(userProfile, eventMember);
-  const hasAccess = siteAdmin || eventAdmin || captainAccess;
-
-  const eventMeta = events.find((e) => e.id === eventId);
-  const isArchived = eventMeta?.status === 'archived';
-  const myCaptainTeamId = !eventAdmin ? eventMember?.teamId ?? null : null;
+  const siteAdmin = policy.isSiteAdmin;
+  const eventAdmin = policy.isEventAdmin;
+  const hasAccess = policy.usersHub.canAccess;
+  const isArchived = policy.isArchived;
+  const isOffline = policy.isOffline;
+  const myCaptainTeamId = policy.usersHub.myCaptainTeamId;
 
   const [users, setUsers] = useState<UserProfile[]>([]);
   const [members, setMembers] = useState<EventMember[]>([]);
@@ -152,6 +147,7 @@ export const UsersPage: React.FC = () => {
 
   const handlePreRegister = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!policy.usersHub.canPreRegister) return;
     const cleanId = preDiscordId.trim();
     if (!isValidDiscordSnowflake(cleanId)) {
       addToast({
@@ -199,6 +195,7 @@ export const UsersPage: React.FC = () => {
   };
 
   const handleSaveAdminOverride = async (u: UserProfile) => {
+    if (!policy.usersHub.canManageSiteNameOverride) return;
     const draft = overrideDrafts[u.uid] ?? u.adminDisplayNameOverride ?? '';
     try {
       await updateUserSiteProfile(
@@ -224,6 +221,7 @@ export const UsersPage: React.FC = () => {
           <UserCog size={24} color="var(--accent-primary)" />
           <h1 style={{ fontSize: '1.45rem', margin: 0 }}>Users, Discord IDs & Event Roles</h1>
           {isArchived && <span className="badge badge-locked">Event Archived</span>}
+          {isOffline && <span className="badge badge-needs-action">Offline (Read-Only)</span>}
         </div>
         <p style={{ color: 'var(--text-secondary)', margin: 0, fontSize: '0.88rem' }}>
           Pre-register Discord members before first login, manage site-wide name overrides, and assign per-event Admins, Mods, Teams, and Captains.
@@ -231,7 +229,7 @@ export const UsersPage: React.FC = () => {
       </div>
 
       {/* Pre-Register Discord User Card */}
-      {!isArchived && (
+      {policy.usersHub.canPreRegister && (
         <div className="card" style={{ marginBottom: '1.25rem' }}>
           <h2 style={{ fontSize: '1.1rem', marginBottom: '0.75rem', display: 'flex', alignItems: 'center', gap: '8px' }}>
             <UserPlus size={18} color="var(--accent-primary)" />
@@ -268,7 +266,7 @@ export const UsersPage: React.FC = () => {
               />
             </div>
 
-            {eventAdmin && (
+            {policy.usersHub.canAssignEventRoleOnPreRegister && (
               <div>
                 <label style={{ display: 'block', fontSize: '0.76rem', color: 'var(--text-secondary)', marginBottom: '4px' }}>
                   Event Role
@@ -304,7 +302,7 @@ export const UsersPage: React.FC = () => {
               </select>
             </div>
 
-            {eventAdmin && (
+            {policy.usersHub.canAssignEventRoleOnPreRegister && (
               <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', paddingBottom: '8px', fontSize: '0.84rem' }}>
                 <input
                   type="checkbox"
@@ -406,15 +404,7 @@ export const UsersPage: React.FC = () => {
                 rows.map((u) => {
                   const m = memberByUid[u.uid];
                   const nameMeta = resolveDisplayNameWithSource(u);
-                  const canCaptainEditThisRow =
-                    !isArchived &&
-                    !u.isLegacyAccount &&
-                    (eventAdmin ||
-                      (captainAccess &&
-                        myCaptainTeamId &&
-                        (!m?.teamId || m.teamId === myCaptainTeamId) &&
-                        (m?.role || 'player') === 'player' &&
-                        !m?.isCaptain));
+                  const canCaptainEditThisRow = policy.usersHub.canEditTeamAssignment(u, m);
 
                   return (
                     <tr key={u.uid}>
@@ -452,8 +442,8 @@ export const UsersPage: React.FC = () => {
                           <input
                             type="checkbox"
                             checked={u.isSiteAdmin}
-                            disabled={u.isLegacyAccount || u.uid === userProfile?.uid}
-                            title={u.uid === userProfile?.uid ? 'Cannot remove your own Site Admin status' : 'Toggle Site Admin'}
+                            disabled={!policy.usersHub.canToggleSiteAdmin(u)}
+                            title={u.uid === policy.uid ? 'Cannot remove your own Site Admin status' : 'Toggle Site Admin'}
                             onChange={async (e) => {
                               await updateUserSiteProfile(u.uid, { isSiteAdmin: e.target.checked }, eventId);
                             }}
@@ -464,7 +454,7 @@ export const UsersPage: React.FC = () => {
                         <select
                           className="input"
                           style={{ width: 'auto', padding: '4px 8px', fontSize: '0.8rem' }}
-                          disabled={!eventAdmin || isArchived || u.isLegacyAccount}
+                          disabled={!policy.usersHub.canEditEventRole(u)}
                           value={m?.role || 'player'}
                           onChange={async (e) => {
                             await updateEventMemberRole(eventId, u, e.target.value as EventRole);
@@ -508,7 +498,7 @@ export const UsersPage: React.FC = () => {
                         <input
                           type="checkbox"
                           checked={Boolean(m?.isCaptain)}
-                          disabled={!eventAdmin || isArchived || !m?.teamId || u.isLegacyAccount}
+                          disabled={!policy.usersHub.canToggleCaptain(u, m)}
                           onChange={async (e) => {
                             if (!m?.teamId) return;
                             await assignUserToTeam(eventId, u, m.teamId, e.target.checked);
@@ -521,6 +511,7 @@ export const UsersPage: React.FC = () => {
                             <input
                               type="text"
                               className="input"
+                              disabled={!policy.usersHub.canManageSiteNameOverride}
                               style={{ width: '130px', padding: '4px 8px', fontSize: '0.78rem' }}
                               placeholder="Admin override"
                               value={overrideDrafts[u.uid] ?? u.adminDisplayNameOverride ?? ''}
@@ -531,6 +522,7 @@ export const UsersPage: React.FC = () => {
                             <button
                               type="button"
                               className="btn btn-secondary btn-icon"
+                              disabled={!policy.usersHub.canManageSiteNameOverride}
                               style={{ padding: '4px' }}
                               title="Save Admin Name Override"
                               onClick={() => handleSaveAdminOverride(u)}
@@ -540,6 +532,7 @@ export const UsersPage: React.FC = () => {
                             <button
                               type="button"
                               className="btn btn-secondary btn-icon"
+                              disabled={!policy.usersHub.canManageSiteNameOverride}
                               style={{ padding: '4px', color: u.isNameLocked ? '#f59e0b' : 'var(--text-muted)' }}
                               title={u.isNameLocked ? 'Name Locked (Click to unlock)' : 'Lock Name Override'}
                               onClick={async () => {

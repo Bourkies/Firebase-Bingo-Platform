@@ -8,42 +8,42 @@ import {
   ExternalLink,
   Flame,
   Lock,
+  Eye,
+  AlertTriangle,
 } from 'lucide-react';
 import { useEventStore } from '../../stores/eventStore';
 import { useTeamStore } from '../../stores/teamStore';
 import { useAuthStore } from '../../stores/authStore';
-import { isEventMod } from '../../types/user';
+import { useEventAccessPolicy } from '../../hooks/useEventAccessPolicy';
 import { buildScoreboard } from '../../domain/scoring';
 
 export const ScoreboardPage: React.FC = () => {
   const { config, tiles } = useEventStore();
   const { teams, teamProgress } = useTeamStore();
-  const { userProfile, eventMember, privilegedViewMode } = useAuthStore();
+  const togglePrivilegedViewMode = useAuthStore((s) => s.togglePrivilegedViewMode);
+  const policy = useEventAccessPolicy();
 
-  const modUser = isEventMod(userProfile, eventMember);
-  const isAdminGodView = modUser && privilegedViewMode === 'god_view';
-  const isPrivateBoard = config.boardVisibility === 'private';
-  const isCensored = Boolean(config.censorTilesBeforeEvent && !isAdminGodView);
-  const userTeamId = eventMember?.teamId ?? null;
+  const isTeamLockedToOwn = policy.scoreboard.isTeamLockedToOwn;
+  const userTeamId = policy.userTeamId;
 
   const [selectedFilterTeam, setSelectedFilterTeam] = useState<string>('all');
   const [hoveredPointIdx, setHoveredPointIdx] = useState<number | null>(null);
 
   useEffect(() => {
-    if (isPrivateBoard && !isAdminGodView) {
+    if (isTeamLockedToOwn) {
       setSelectedFilterTeam(userTeamId || '');
+    } else {
+      setSelectedFilterTeam((prev) => prev || 'all');
     }
-  }, [isPrivateBoard, isAdminGodView, userTeamId]);
+  }, [isTeamLockedToOwn, userTeamId]);
 
   const totalTilesCount = Object.keys(tiles).length || 1;
   const scoreOnVerifiedOnly = config.scoreOnVerifiedOnly !== false;
 
-  const visibleTeamsRecord = useMemo(() => {
-    if (isPrivateBoard && !isAdminGodView) {
-      return userTeamId && teams[userTeamId] ? { [userTeamId]: teams[userTeamId] } : {};
-    }
-    return teams;
-  }, [teams, isPrivateBoard, isAdminGodView, userTeamId]);
+  const visibleTeamsRecord = useMemo(
+    () => policy.scoreboard.filterVisibleTeams(teams),
+    [policy, teams]
+  );
 
   const scoreboard = useMemo(
     () =>
@@ -69,20 +69,44 @@ export const ScoreboardPage: React.FC = () => {
     return visibleRankedTeams.map((r) => r.team.id);
   }, [selectedFilterTeam, visibleTeamsRecord, visibleRankedTeams]);
 
-  // Setup / Disabled / Censored Guards
-  if ((config.enableOverviewPage === false || config.setupModeEnabled || isCensored) && !modUser) {
+  // Setup / Censored / Disabled Guards (enforced in Fair-Play mode too)
+  if (policy.scoreboard.blockedReason !== null) {
+    const blockedTitle =
+      policy.scoreboard.blockedReason === 'setup_mode'
+        ? 'Event Under Preparation'
+        : policy.scoreboard.blockedReason === 'censored'
+          ? 'Event Not Started'
+          : 'Scoreboard Unavailable';
+    const blockedMessage =
+      policy.scoreboard.blockedReason === 'disabled'
+        ? 'The event administrator has disabled the overview page.'
+        : 'The scoreboard and activity feed are hidden until the event begins.';
     return (
       <div style={{ padding: '2rem 1.5rem', maxWidth: '800px', margin: '0 auto', width: '100%' }}>
-        <div className="card" style={{ textAlign: 'center', padding: '3rem 2rem' }}>
-          <Lock size={40} color="var(--warning)" style={{ marginBottom: '0.75rem' }} />
-          <h2 style={{ margin: '0 0 0.5rem 0' }}>
-            {isCensored || config.setupModeEnabled ? 'Event Not Started' : 'Scoreboard Unavailable'}
-          </h2>
-          <p style={{ color: 'var(--text-secondary)', margin: 0 }}>
-            {isCensored || config.setupModeEnabled
-              ? 'The scoreboard and activity feed are hidden until the event begins.'
-              : 'The event administrator has disabled the overview page.'}
-          </p>
+        <div
+          className="card"
+          style={{
+            textAlign: 'center',
+            padding: '3rem 2rem',
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            gap: '0.75rem',
+          }}
+        >
+          <Lock size={40} color="var(--warning)" />
+          <h2 style={{ margin: 0 }}>{blockedTitle}</h2>
+          <p style={{ color: 'var(--text-secondary)', margin: 0 }}>{blockedMessage}</p>
+          {policy.scoreboard.canBypassGatesWithGodView && (
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={togglePrivilegedViewMode}
+            >
+              <Eye size={16} />
+              <span>Switch to God View</span>
+            </button>
+          )}
         </div>
       </div>
     );
@@ -111,6 +135,27 @@ export const ScoreboardPage: React.FC = () => {
 
   return (
     <div style={{ padding: '1.5rem', maxWidth: '1450px', margin: '0 auto', width: '100%' }}>
+      {policy.scoreboard.showSetupModeWarning && (
+        <div
+          style={{
+            marginBottom: '1rem',
+            padding: '0.75rem 1rem',
+            borderRadius: 'var(--radius-sm)',
+            backgroundColor: 'rgba(245, 158, 11, 0.14)',
+            border: '1px solid #f59e0b',
+            color: '#fbbf24',
+            display: 'flex',
+            alignItems: 'center',
+            gap: '8px',
+            fontWeight: 700,
+            fontSize: '0.92rem',
+          }}
+        >
+          <AlertTriangle size={18} />
+          <span>SETUP MODE IS ON — Scoreboard is hidden from non-God-View users.</span>
+        </div>
+      )}
+
       {/* Header + Team Filter */}
       <div
         style={{
@@ -140,11 +185,11 @@ export const ScoreboardPage: React.FC = () => {
             id="overview-team-filter"
             className="input"
             style={{ width: 'auto', minWidth: '190px' }}
-            disabled={isPrivateBoard && !isAdminGodView}
+            disabled={isTeamLockedToOwn}
             value={selectedFilterTeam}
             onChange={(e) => setSelectedFilterTeam(e.target.value)}
           >
-            {!(isPrivateBoard && !isAdminGodView) && <option value="all">All Teams</option>}
+            {!isTeamLockedToOwn && <option value="all">All Teams</option>}
             {Object.values(visibleTeamsRecord).map((t) => (
               <option key={t.id} value={t.id}>
                 {t.name}
@@ -396,7 +441,7 @@ export const ScoreboardPage: React.FC = () => {
                           </span>
                         </div>
                         <div style={{ fontWeight: 600, fontSize: '0.9rem' }}>{item.tileName}</div>
-                        {userProfile && item.players.length > 0 && (
+                        {policy.scoreboard.canSeeContributorNames && item.players.length > 0 && (
                           <div style={{ fontSize: '0.76rem', color: 'var(--text-secondary)' }}>
                             {item.players.join(', ')}
                           </div>

@@ -12,7 +12,7 @@ import { useEventStore } from '../../stores/eventStore';
 import { useTeamStore } from '../../stores/teamStore';
 import { useAuthStore } from '../../stores/authStore';
 import { useUIStore } from '../../stores/uiStore';
-import { isEventMod, isEventAdmin } from '../../types/user';
+import { useEventAccessPolicy } from '../../hooks/useEventAccessPolicy';
 import { VirtualCanvas } from '../../components/board/VirtualCanvas';
 import { SvgTile } from '../../components/board/SvgTile';
 import { SubmissionModal } from './SubmissionModal';
@@ -32,8 +32,6 @@ function formatCountdown(ms: number): string {
 
 export const BoardPage: React.FC = () => {
   const {
-    eventId,
-    events,
     config,
     tiles,
     tileOrder,
@@ -41,14 +39,12 @@ export const BoardPage: React.FC = () => {
     setSelectedTileId,
   } = useEventStore();
   const { teams, teamProgress, selectedTeamId, setSelectedTeamId } = useTeamStore();
-  const { userProfile, eventMember, privilegedViewMode } = useAuthStore();
+  const togglePrivilegedViewMode = useAuthStore((s) => s.togglePrivilegedViewMode);
   const setCurrentRoute = useUIStore((s) => s.setCurrentRoute);
+  const policy = useEventAccessPolicy();
 
-  const eventMeta = events.find((e) => e.id === eventId);
-  const isArchived = eventMeta?.status === 'archived';
-  const modUser = isEventMod(userProfile, eventMember);
-  const adminUser = isEventAdmin(userProfile, eventMember);
-  const isAdminGodView = modUser && privilegedViewMode === 'god_view';
+  const isArchived = policy.isArchived;
+  const isAdminGodView = policy.godView.isActive;
 
   const [activeFilter, setActiveFilter] = useState<string>('all');
   const [hoveredTile, setHoveredTile] = useState<TileDefinition | null>(null);
@@ -62,12 +58,12 @@ export const BoardPage: React.FC = () => {
     return () => clearInterval(timer);
   }, [config.startTime, config.endTime]);
 
-  const userTeamId = eventMember?.teamId ?? null;
-  const isPrivateBoard = config.boardVisibility === 'private';
+  const userTeamId = policy.userTeamId;
+  const isTeamLockedToOwn = policy.board.isTeamLockedToOwn;
 
   // Enforce default/private team selection
   useEffect(() => {
-    if (isPrivateBoard && !isAdminGodView) {
+    if (isTeamLockedToOwn) {
       if (userTeamId && selectedTeamId !== userTeamId) {
         setSelectedTeamId(userTeamId);
       }
@@ -76,15 +72,18 @@ export const BoardPage: React.FC = () => {
     if (userTeamId && !selectedTeamId && teams[userTeamId]) {
       setSelectedTeamId(userTeamId);
     }
-  }, [isPrivateBoard, isAdminGodView, userTeamId, selectedTeamId, teams, setSelectedTeamId]);
+  }, [isTeamLockedToOwn, userTeamId, selectedTeamId, teams, setSelectedTeamId]);
 
-  const effectiveTeamId =
-    isPrivateBoard && !isAdminGodView ? userTeamId : selectedTeamId;
+  const effectiveTeamId = policy.board.resolveEffectiveTeamId(selectedTeamId);
+  const visibleTeams = useMemo(
+    () => policy.board.filterVisibleTeams(teams),
+    [policy, teams]
+  );
 
   const currentProgress = effectiveTeamId ? teamProgress[effectiveTeamId] : null;
   const teamTileStates = currentProgress?.tileStates || {};
 
-  const isCensored = Boolean(config.censorTilesBeforeEvent && !isAdminGodView);
+  const isCensored = policy.board.isCensored;
   const unlockOnVerifiedOnly = Boolean(config.unlockOnVerifiedOnly);
 
   const computedTiles = useMemo(() => {
@@ -110,8 +109,8 @@ export const BoardPage: React.FC = () => {
     return new Set(getDirectPrerequisiteIds(hoveredTile));
   }, [hoveredTile]);
 
-  // Setup mode gate for non-mods
-  if (config.setupModeEnabled && !modUser) {
+  // Setup mode gate for anyone not in effective God View
+  if (policy.board.isBlockedBySetupMode) {
     return (
       <div style={{ padding: '2rem 1.5rem', maxWidth: '800px', margin: '0 auto', width: '100%' }}>
         <div
@@ -143,6 +142,16 @@ export const BoardPage: React.FC = () => {
           <p style={{ color: 'var(--text-secondary)', maxWidth: '480px', margin: 0, lineHeight: 1.6 }}>
             The bingo board is currently in Setup Mode and being prepared by event organizers. Check back soon when the event goes live!
           </p>
+          {policy.board.canBypassGatesWithGodView && (
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={togglePrivilegedViewMode}
+            >
+              <Eye size={16} />
+              <span>Switch to God View</span>
+            </button>
+          )}
         </div>
       </div>
     );
@@ -166,11 +175,11 @@ export const BoardPage: React.FC = () => {
         >
           <h2 style={{ fontSize: '1.6rem', margin: 0 }}>No Board Layout Found</h2>
           <p style={{ color: 'var(--text-secondary)', maxWidth: '500px', margin: 0, lineHeight: 1.6 }}>
-            {adminUser
+            {policy.designer.canAccess
               ? 'This event does not have any board tiles yet. Open the Designer to import a legacy board CSV/JSON or place new tiles.'
               : 'No tiles have been published for this event yet.'}
           </p>
-          {adminUser && (
+          {policy.designer.canAccess && (
             <button className="btn btn-primary" onClick={() => setCurrentRoute('setup')}>
               Open Board Designer
             </button>
@@ -182,14 +191,13 @@ export const BoardPage: React.FC = () => {
 
   const handleTileClick = (tile: TileDefinition) => {
     setSelectedTileId(tile.id);
-    if (isCensored) return;
 
     const status = computeTileStatus(tile, {
       teamTileStates,
       unlockOnVerifiedOnly,
     });
 
-    if (status !== 'locked' || isAdminGodView) {
+    if (policy.board.canOpenTileModal(status)) {
       setSubmissionModalTile(tile);
     }
   };
@@ -218,8 +226,8 @@ export const BoardPage: React.FC = () => {
 
   return (
     <div style={{ padding: '1.25rem', maxWidth: '1600px', margin: '0 auto', width: '100%' }}>
-      {/* Mod Setup Mode Warning */}
-      {config.setupModeEnabled && modUser && (
+      {/* Admin Setup Mode Warning */}
+      {policy.board.showSetupModeWarning && (
         <div
           style={{
             marginBottom: '0.85rem',
@@ -236,7 +244,7 @@ export const BoardPage: React.FC = () => {
           }}
         >
           <AlertTriangle size={18} />
-          <span>SETUP MODE IS ON — Board is hidden from non-moderators.</span>
+          <span>SETUP MODE IS ON — Board is hidden from non-God-View users.</span>
         </div>
       )}
 
@@ -275,12 +283,27 @@ export const BoardPage: React.FC = () => {
             color: '#7dd3fc',
             display: 'flex',
             alignItems: 'center',
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
             gap: '8px',
             fontSize: '0.88rem',
           }}
         >
-          <Lock size={16} />
-          <span>Tile details are censored until the event begins. Submissions are paused.</span>
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+            <Lock size={16} />
+            <span>Tile details are censored until the event begins. Submissions are paused.</span>
+          </span>
+          {policy.board.canBypassGatesWithGodView && (
+            <button
+              type="button"
+              className="btn btn-secondary"
+              style={{ padding: '4px 10px', fontSize: '0.78rem' }}
+              onClick={togglePrivilegedViewMode}
+            >
+              <Eye size={14} />
+              <span>Switch to God View</span>
+            </button>
+          )}
         </div>
       )}
 
@@ -346,23 +369,21 @@ export const BoardPage: React.FC = () => {
               className="input"
               style={{ minWidth: '200px', padding: '6px 12px', width: 'auto' }}
               value={effectiveTeamId || ''}
-              disabled={isPrivateBoard && !isAdminGodView}
+              disabled={isTeamLockedToOwn}
               onChange={(e) => setSelectedTeamId(e.target.value)}
             >
-              {isPrivateBoard && !isAdminGodView && !userTeamId && (
+              {isTeamLockedToOwn && !userTeamId && (
                 <option value="">No Team Assigned (Private Board)</option>
               )}
-              {Object.values(teams)
-                .filter((t) => !isPrivateBoard || isAdminGodView || t.id === userTeamId)
-                .map((team) => {
-                  const isMine = team.id === userTeamId;
-                  return (
-                    <option key={team.id} value={team.id}>
-                      {team.name}
-                      {isMine ? ' (Your Team)' : ''} ({teamProgress[team.id]?.totalScore || 0} pts)
-                    </option>
-                  );
-                })}
+              {Object.values(visibleTeams).map((team) => {
+                const isMine = team.id === userTeamId;
+                return (
+                  <option key={team.id} value={team.id}>
+                    {team.name}
+                    {isMine ? ' (Your Team)' : ''} ({teamProgress[team.id]?.totalScore || 0} pts)
+                  </option>
+                );
+              })}
             </select>
           </div>
 
@@ -406,7 +427,7 @@ export const BoardPage: React.FC = () => {
             isSelected={selectedTileId === tile.id}
             isPrereqHighlighted={hoveredPrereqIds.has(tile.id)}
             isCensored={isCensored}
-            allowLockedClick={isAdminGodView}
+            allowLockedClick={policy.board.canClickLockedTiles}
             onClick={handleTileClick}
             onMouseEnter={(_, t) => setHoveredTile(t)}
             onMouseLeave={() => setHoveredTile(null)}
@@ -463,7 +484,6 @@ export const BoardPage: React.FC = () => {
           status={computeTileStatus(submissionModalTile, {
             teamTileStates,
             unlockOnVerifiedOnly,
-            isAdminGodView,
           })}
           isOpen={Boolean(submissionModalTile)}
           onClose={() => setSubmissionModalTile(null)}

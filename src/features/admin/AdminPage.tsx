@@ -4,7 +4,6 @@ import {
   CheckCircle,
   AlertTriangle,
   ExternalLink,
-  Eye,
   History,
   ZoomIn,
   ZoomOut,
@@ -22,7 +21,7 @@ import { useAuthStore } from '../../stores/authStore';
 import { useEventStore } from '../../stores/eventStore';
 import { useTeamStore } from '../../stores/teamStore';
 import { useUIStore } from '../../stores/uiStore';
-import { isEventMod } from '../../types/user';
+import { useEventAccessPolicy } from '../../hooks/useEventAccessPolicy';
 import { subscribeReviewQueue, moderateSubmission } from '../../services/firestore';
 import {
   MODERATION_FEEDBACK_PRESETS,
@@ -54,15 +53,16 @@ function formatDateTime(ts: number | null | undefined, useUtc: boolean): string 
 }
 
 export const AdminPage: React.FC = () => {
-  const { userProfile, eventMember, privilegedViewMode, togglePrivilegedViewMode } = useAuthStore();
-  const { eventId, events, tiles } = useEventStore();
+  const { userProfile, eventMember } = useAuthStore();
+  const { eventId, tiles } = useEventStore();
   const { teams } = useTeamStore();
   const addToast = useUIStore((s) => s.addToast);
+  const policy = useEventAccessPolicy();
 
-  const modAccess = isEventMod(userProfile, eventMember);
-  const eventMeta = events.find((e) => e.id === eventId);
-  const isArchived = eventMeta?.status === 'archived';
-  const isAdminGodView = privilegedViewMode === 'god_view';
+  const modAccess = policy.reviewQueue.canAccess;
+  const canModerate = policy.reviewQueue.canModerate;
+  const isArchived = policy.isArchived;
+  const isOffline = policy.isOffline;
 
   const [submissionsList, setSubmissionsList] = useState<Submission[]>([]);
   const [teamFilter, setTeamFilter] = useState<string>('all');
@@ -244,7 +244,7 @@ export const AdminPage: React.FC = () => {
       completionTimePolicy?: CompletionTimePolicy;
     }
   ) => {
-    if (!activeReviewSub || !userProfile) return;
+    if (!activeReviewSub || !userProfile || !canModerate) return;
     setActionInProgress(true);
     try {
       const { ids, names } = resolveContributors(editedPlayerIds, activeTeamRoster, {
@@ -322,20 +322,12 @@ export const AdminPage: React.FC = () => {
             <h1 style={{ fontSize: '1.45rem', margin: 0 }}>Moderation & Review Hub</h1>
             <span className="badge badge-unlocked">Mod Queue</span>
             {isArchived && <span className="badge badge-locked">Archived (Read-Only)</span>}
+            {isOffline && <span className="badge badge-needs-action">Offline (Read-Only)</span>}
           </div>
           <p style={{ color: 'var(--text-secondary)', margin: 0, fontSize: '0.88rem' }}>
             Review multi-link evidence, edit contributing players, issue feedback, and inspect structured audit diffs.
           </p>
         </div>
-
-        <button
-          type="button"
-          className={`btn ${isAdminGodView ? 'btn-primary' : 'btn-secondary'}`}
-          onClick={togglePrivilegedViewMode}
-        >
-          <Eye size={16} />
-          <span>{isAdminGodView ? 'God-View ON' : 'Competitor View'}</span>
-        </button>
       </div>
 
       {/* Filter Bar */}
@@ -712,7 +704,7 @@ export const AdminPage: React.FC = () => {
                       <button
                         key={m.uid}
                         type="button"
-                        disabled={isArchived}
+                        disabled={!canModerate}
                         onClick={() => toggleRosterContributor(m.uid)}
                         className={`btn ${active ? 'btn-primary' : 'btn-secondary'}`}
                         style={{ padding: '4px 10px', fontSize: '0.78rem', borderRadius: 'var(--radius-full)' }}
@@ -732,7 +724,7 @@ export const AdminPage: React.FC = () => {
             </div>
 
             {/* Needs Action Feedback Form */}
-            {showNeedsActionForm && !isArchived && (
+            {showNeedsActionForm && canModerate && (
               <div
                 style={{
                   padding: '12px',
@@ -864,7 +856,7 @@ export const AdminPage: React.FC = () => {
             )}
 
             {/* Moderation Actions */}
-            {!isArchived && (
+            {canModerate && (
               <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', justifyContent: 'space-between' }}>
                 <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
                   <button
