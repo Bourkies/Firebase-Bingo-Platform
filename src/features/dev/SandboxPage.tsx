@@ -1,5 +1,4 @@
 import React, { useState } from 'react';
-import { setDoc } from 'firebase/firestore';
 import { useUIStore } from '@/stores/uiStore';
 import { useAuthStore, DEV_PERSONAS, type MockPersonaKey } from '@/stores/authStore';
 import { useEventStore, DEFAULT_BASE_CONFIG } from '@/stores/eventStore';
@@ -7,14 +6,13 @@ import { useTeamStore } from '@/stores/teamStore';
 import {
   saveEventMeta,
   setActiveEventId,
-  saveEventConfig,
-  saveBoardTiles,
+  saveBoardAtomically,
+  seedSubmissionsBatch,
   saveTeam,
   saveEventMember,
   preRegisterUser,
   recalculateAllEventProgress,
 } from '@/services/firestore';
-import { submissionDocRef } from '@/services/converters';
 import { resolveDisplayNameWithSource, type EventRole } from '@/types/user';
 import type { Submission, TeamDefinition, TileDefinition, TileShape } from '@/types';
 import { Database, RefreshCw, UserCheck, Sparkles, Check, Calculator, UserPlus } from 'lucide-react';
@@ -72,25 +70,22 @@ export const SandboxPage: React.FC = () => {
       });
       await setActiveEventId(seedEventId, 'OSRS Clan Bingo');
 
-      await saveEventConfig(
-        {
-          ...DEFAULT_BASE_CONFIG,
-          id: seedEventId,
-          pageTitle: 'Gielinor Championship 2026',
-          boardTitle: 'Championship Hex & Polygon Board',
-          organizationName: 'AU OSRS Community',
-          boardVisibility: 'public',
-          setupModeEnabled: false,
-          censorTilesBeforeEvent: false,
-          scoreOnVerifiedOnly: true,
-          unlockOnVerifiedOnly: false,
-          enableOverviewPage: true,
-          startTime: now - 86400000 * 3,
-          endTime: now + 86400000 * 7,
-          welcomeMessage: 'Submit RuneLite drop screenshots with chat timestamp visible!',
-        },
-        seedEventId
-      );
+      const seedConfig = {
+        ...DEFAULT_BASE_CONFIG,
+        id: seedEventId,
+        pageTitle: 'Gielinor Championship 2026',
+        boardTitle: 'Championship Hex & Polygon Board',
+        organizationName: 'AU OSRS Community',
+        boardVisibility: 'public' as const,
+        setupModeEnabled: false,
+        censorTilesBeforeEvent: false,
+        scoreOnVerifiedOnly: true,
+        unlockOnVerifiedOnly: false,
+        enableOverviewPage: true,
+        startTime: now - 86400000 * 3,
+        endTime: now + 86400000 * 7,
+        welcomeMessage: 'Submit RuneLite drop screenshots with chat timestamp visible!',
+      };
 
       // Build 16 varied polygon tiles with DNF prerequisites
       const shapes: TileShape[] = ['hexagon', 'hexagon', 'diamond', 'triangle', 'rectangle', 'circle'];
@@ -145,16 +140,15 @@ export const SandboxPage: React.FC = () => {
         seededOrder.push(id);
       });
 
-      await saveBoardTiles(
-        {
-          eventId: seedEventId,
+      await saveBoardAtomically({
+        eventId: seedEventId,
+        document: {
+          config: seedConfig,
           tiles: seededTiles,
           tileOrder: seededOrder,
-          version: 2,
-          updatedAt: now,
         },
-        seedEventId
-      );
+        updatedAt: now,
+      });
 
       // Seed 8 real Discord users (including 2 pre-registered hasLoggedIn: false users!)
       const zamCapt = await preRegisterUser({
@@ -425,9 +419,7 @@ export const SandboxPage: React.FC = () => {
         },
       ];
 
-      for (const sub of sampleSubs) {
-        await setDoc(submissionDocRef(seedEventId, sub.id), sub);
-      }
+      await seedSubmissionsBatch(seedEventId, sampleSubs);
 
       await recalculateAllEventProgress(seedEventId);
       switchEvent(seedEventId);

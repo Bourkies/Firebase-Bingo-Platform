@@ -45,123 +45,6 @@ export const DEFAULT_BASE_CONFIG: EventConfig = {
   updatedAt: Date.now(),
 };
 
-export const STARTER_TEMPLATE_TILES: Record<string, TileDefinition> = {
-  tile_1: {
-    id: 'tile_1',
-    docId: 'tile_1',
-    name: 'Barrows Gloves',
-    description: 'Obtain a pair of Barrows Gloves or complete Recipe for Disaster.',
-    points: 3,
-    shape: 'hexagon',
-    polygonPoints: [],
-    bounds: { x: 300, y: 350, width: 280, height: 240 },
-    rotation: 0,
-    prerequisites: [],
-    overrides: null,
-    iconUrl: null,
-    wikiUrl: 'https://oldschool.runescape.wiki/w/Barrows_gloves',
-    tier: 'medium',
-    category: 'questing',
-    isCensored: false,
-    customStyles: null,
-  },
-  tile_2: {
-    id: 'tile_2',
-    docId: 'tile_2',
-    name: 'Fire Cape',
-    description: 'Defeat TzTok-Jad in the TzHaar Fight Cave.',
-    points: 2,
-    shape: 'hexagon',
-    polygonPoints: [],
-    bounds: { x: 620, y: 350, width: 280, height: 240 },
-    rotation: 0,
-    prerequisites: [['tile_1']],
-    overrides: null,
-    iconUrl: null,
-    wikiUrl: 'https://oldschool.runescape.wiki/w/Fire_cape',
-    tier: 'medium',
-    category: 'bossing',
-    isCensored: false,
-    customStyles: null,
-  },
-  tile_3: {
-    id: 'tile_3',
-    docId: 'tile_3',
-    name: 'Zulrah Unique',
-    description: 'Obtain any unique drop from Zulrah (Blowpipe, Magic Fang, Serpentine Visage, Onyx).',
-    points: 4,
-    shape: 'hexagon',
-    polygonPoints: [],
-    bounds: { x: 940, y: 350, width: 280, height: 240 },
-    rotation: 0,
-    prerequisites: [['tile_1']],
-    overrides: null,
-    iconUrl: null,
-    wikiUrl: 'https://oldschool.runescape.wiki/w/Zulrah',
-    tier: 'hard',
-    category: 'bossing',
-    isCensored: false,
-    customStyles: null,
-  },
-  tile_4: {
-    id: 'tile_4',
-    docId: 'tile_4',
-    name: 'Bandos Tassets',
-    description: 'Obtain Bandos Tassets from General Graardor or his bodyguards.',
-    points: 5,
-    shape: 'hexagon',
-    polygonPoints: [],
-    bounds: { x: 1260, y: 350, width: 280, height: 240 },
-    rotation: 0,
-    prerequisites: [['tile_2', 'tile_3']],
-    overrides: null,
-    iconUrl: null,
-    wikiUrl: 'https://oldschool.runescape.wiki/w/Bandos_tassets',
-    tier: 'hard',
-    category: 'gwd',
-    isCensored: false,
-    customStyles: null,
-  },
-  tile_5: {
-    id: 'tile_5',
-    docId: 'tile_5',
-    name: 'Infernal Cape',
-    description: 'Complete the Inferno and obtain the Infernal Cape.',
-    points: 15,
-    shape: 'triangle',
-    polygonPoints: [],
-    bounds: { x: 1580, y: 350, width: 280, height: 240 },
-    rotation: 0,
-    prerequisites: [['tile_4']],
-    overrides: null,
-    iconUrl: null,
-    wikiUrl: 'https://oldschool.runescape.wiki/w/Infernal_cape',
-    tier: 'elite',
-    category: 'endgame',
-    isCensored: false,
-    customStyles: null,
-  },
-  tile_6: {
-    id: 'tile_6',
-    docId: 'tile_6',
-    name: 'Torva Platebody',
-    description: 'Obtain a Torva Platebody from Nex.',
-    points: 10,
-    shape: 'rectangle',
-    polygonPoints: [],
-    bounds: { x: 940, y: 640, width: 280, height: 240 },
-    rotation: 0,
-    prerequisites: [['tile_3']],
-    overrides: null,
-    iconUrl: null,
-    wikiUrl: 'https://oldschool.runescape.wiki/w/Torva_platebody',
-    tier: 'elite',
-    category: 'nex',
-    isCensored: false,
-    customStyles: null,
-  },
-};
-
 interface EventState {
   eventId: string;
   defaultSiteEventId: string;
@@ -182,8 +65,6 @@ interface EventState {
   loadEventData: (eventId?: string) => Promise<void>;
   subscribeEventRegistry: () => () => void;
   subscribeToEvent: (eventId?: string) => () => void;
-  updateLocalConfig: (partial: Partial<EventConfig>) => void;
-  loadStarterTemplate: () => void;
 }
 
 export const useEventStore = create<EventState>((set, get) => ({
@@ -215,21 +96,6 @@ export const useEventStore = create<EventState>((set, get) => ({
   },
 
   setSelectedTileId: (selectedTileId) => set({ selectedTileId }),
-
-  updateLocalConfig: (partial) => {
-    set((state) => ({ config: { ...state.config, ...partial } }));
-  },
-
-  loadStarterTemplate: () => {
-    log.info('Loaded starter template with 6 tiles');
-    set({
-      tiles: { ...STARTER_TEMPLATE_TILES },
-      tileOrder: Object.keys(STARTER_TEMPLATE_TILES),
-      selectedTileId: 'tile_1',
-      isInitialized: true,
-      isLoaded: true,
-    });
-  },
 
   loadEventData: async (eventId = 'default') => {
     set({ isLoading: true, error: null });

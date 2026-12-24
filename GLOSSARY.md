@@ -23,3 +23,7 @@ _Avoid_: rank entry, leaderboard row
 **MVP Credit**:
 A player's share of points (`tile points / contributors`) and count of **Scored Tiles** on a team, tracked by player identity rather than display name.
 _Avoid_: player score, completion count
+
+**Board Document**:
+The bundled event configuration, tile definitions, and tile display order edited as one unit and persisted atomically per event.
+_Avoid_: board state, layout JSON

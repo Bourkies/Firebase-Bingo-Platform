@@ -5,12 +5,14 @@ import {
   updateDoc,
   deleteDoc,
   runTransaction,
+  writeBatch,
   onSnapshot,
   query,
   where,
   orderBy,
   limit,
   type Unsubscribe,
+  type WriteBatch,
 } from 'firebase/firestore';
 import { db } from './firebase';
 import {
@@ -39,6 +41,12 @@ import {
   SubmissionConflictError,
   type CompletionTimePolicy,
 } from '../domain/submission';
+import type {
+  BoardPersistenceAdapter,
+  ImportLegacySubmissionsParams,
+  LegacySubmissionsImportSummary,
+  SaveBoardParams,
+} from '../domain/boardEditor';
 import {
   makeUserUid,
   extractDiscordId,
@@ -198,17 +206,15 @@ export async function createEvent(params: {
     updatedAt: now,
   };
 
-  await saveEventConfig(initialConfig, cleanId);
-  await saveBoardTiles(
-    {
-      eventId: cleanId,
+  await saveBoardAtomically({
+    eventId: cleanId,
+    document: {
+      config: initialConfig,
       tiles: {},
       tileOrder: [],
-      version: 2,
-      updatedAt: now,
     },
-    cleanId
-  );
+    updatedAt: now,
+  });
 
   if (params.creatorProfile) {
     await saveEventMember(cleanId, {
@@ -754,6 +760,168 @@ export async function saveBoardTiles(
     updatedAt: Date.now(),
   });
 }
+
+const FIRESTORE_BATCH_LIMIT = 450;
+
+async function commitInChunks(
+  ops: Array<(batch: WriteBatch) => void>,
+  chunkSize: number = FIRESTORE_BATCH_LIMIT
+): Promise<void> {
+  for (let i = 0; i < ops.length; i += chunkSize) {
+    const batch = writeBatch(db);
+    const slice = ops.slice(i, i + chunkSize);
+    for (const op of slice) {
+      op(batch);
+    }
+    await batch.commit();
+  }
+}
+
+export async function saveBoardAtomically(params: SaveBoardParams): Promise<void> {
+  const { eventId, document, ensureEventMeta } = params;
+  const now = params.updatedAt ?? Date.now();
+  const { config, tiles, tileOrder } = document;
+
+  log.info(
+    `saveBoardAtomically [${eventId}] "${config.pageTitle}" (${tileOrder.length} tiles)`
+  );
+
+  let metaExists = false;
+  try {
+    const metaSnap = await getDoc(eventMetaDocRef(eventId));
+    metaExists = metaSnap.exists();
+  } catch (err) {
+    log.warn(`Could not check EventMeta for [${eventId}] before atomic save:`, err);
+  }
+
+  const batch = writeBatch(db);
+  batch.set(
+    eventConfigDocRef(eventId),
+    {
+      ...config,
+      id: eventId,
+      updatedAt: now,
+    },
+    { merge: true }
+  );
+  batch.set(boardTilesDocRef(eventId), {
+    eventId,
+    tiles,
+    tileOrder,
+    version: 2,
+    updatedAt: now,
+  });
+
+  if (metaExists) {
+    batch.update(eventMetaDocRef(eventId), {
+      title: config.pageTitle,
+      organizationName: config.organizationName,
+      startTime: config.startTime ?? null,
+      endTime: config.endTime ?? null,
+      updatedAt: now,
+    });
+  } else if (ensureEventMeta) {
+    batch.set(
+      eventMetaDocRef(eventId),
+      {
+        id: eventId,
+        title: config.pageTitle || eventId,
+        organizationName: config.organizationName || 'Community Platform',
+        status: 'active',
+        isLegacyImport: false,
+        startTime: config.startTime ?? null,
+        endTime: config.endTime ?? null,
+        createdAt: config.createdAt || now,
+        updatedAt: now,
+      },
+      { merge: true }
+    );
+  }
+
+  await batch.commit();
+
+  if (!metaExists && ensureEventMeta?.setAsDefaultIfEmpty) {
+    await setActiveEventId(eventId, config.pageTitle || 'OSRS Clan Bingo');
+  }
+}
+
+export async function importLegacySubmissionsBatch(
+  params: ImportLegacySubmissionsParams
+): Promise<LegacySubmissionsImportSummary> {
+  const { eventId, result, ensureEventMeta } = params;
+  const now = Date.now();
+
+  if (ensureEventMeta) {
+    const metaSnap = await getDoc(eventMetaDocRef(eventId));
+    if (!metaSnap.exists()) {
+      await saveEventMeta({
+        id: eventId,
+        title: ensureEventMeta.config.pageTitle || eventId,
+        organizationName: ensureEventMeta.config.organizationName || 'Community Platform',
+        status: 'active',
+        isLegacyImport: false,
+        startTime: ensureEventMeta.config.startTime ?? null,
+        endTime: ensureEventMeta.config.endTime ?? null,
+        createdAt: ensureEventMeta.config.createdAt || now,
+        updatedAt: now,
+      });
+      if (ensureEventMeta.setAsDefaultIfEmpty) {
+        await setActiveEventId(eventId, ensureEventMeta.config.pageTitle || 'OSRS Clan Bingo');
+      }
+    }
+  }
+
+  const ops: Array<(batch: WriteBatch) => void> = [];
+
+  for (const u of Object.values(result.legacyUsers)) {
+    ops.push((batch) => batch.set(userDocRef(u.uid), u, { merge: true }));
+  }
+  for (const t of Object.values(result.teams)) {
+    ops.push((batch) => batch.set(teamDocRef(eventId, t.id), { ...t, updatedAt: now }, { merge: true }));
+  }
+  for (const m of Object.values(result.eventMembers)) {
+    ops.push((batch) =>
+      batch.set(eventMemberDocRef(eventId, m.uid), { ...m, updatedAt: now }, { merge: true })
+    );
+  }
+  for (const s of result.submissions) {
+    ops.push((batch) => batch.set(submissionDocRef(eventId, s.id), s));
+  }
+  for (const p of Object.values(result.teamProgress)) {
+    ops.push((batch) =>
+      batch.set(teamProgressDocRef(eventId, p.teamId), { ...p, updatedAt: now })
+    );
+  }
+
+  await commitInChunks(ops);
+
+  const summary: LegacySubmissionsImportSummary = {
+    submissionCount: result.submissions.length,
+    teamCount: Object.keys(result.teams).length,
+    legacyUserCount: Object.keys(result.legacyUsers).length,
+    memberCount: Object.keys(result.eventMembers).length,
+    progressCount: Object.keys(result.teamProgress).length,
+  };
+  log.info(
+    `importLegacySubmissionsBatch [${eventId}]: ${summary.submissionCount} subs, ${summary.teamCount} teams, ${summary.legacyUserCount} legacy users`
+  );
+  return summary;
+}
+
+export async function seedSubmissionsBatch(
+  eventId: string,
+  submissions: Submission[]
+): Promise<void> {
+  const ops = submissions.map(
+    (sub) => (batch: WriteBatch) => batch.set(submissionDocRef(eventId, sub.id), sub)
+  );
+  await commitInChunks(ops);
+}
+
+export const firestoreBoardPersistence: BoardPersistenceAdapter = {
+  saveBoard: saveBoardAtomically,
+  importLegacySubmissions: importLegacySubmissionsBatch,
+};
 
 export function clearBrowserLocalStorage(): void {
   if (typeof window !== 'undefined') {
