@@ -19,17 +19,12 @@ rules_version = '2';
 //   - isLegacyAccount: bool (optional)
 //   - hasLoggedIn: bool (optional)
 //   - isSiteAdmin: bool (optional, site-admin privileged)
-//   - preJoinName: string | null (optional, <= 100 chars)
 //   - discordUsername: string | null (optional, <= 100 chars)
 //   - discordDisplayName: string | null (optional, <= 100 chars)
-//   - discordGuildNickname: string | null (optional, <= 100 chars)
-//   - userDisplayNameOverride: string | null (optional, <= 100 chars)
-//   - adminDisplayNameOverride: string | null (optional, <= 100 chars)
+//   - discordGuildProfiles: map | null (optional, <= 50 entries)
 //   - displayName: string (optional, <= 100 chars)
 //   - username: string (optional, <= 100 chars)
 //   - avatarUrl: string | null (optional, <= 500 chars)
-//   - isNameLocked: bool (optional)
-//   - hasSetDisplayName: bool (optional)
 //   - privilegedViewMode: string (optional, 'competitor' | 'god_view')
 //   - createdForEventId: string | null (optional, <= 64 chars)
 //   - createdAt: number | timestamp (optional, immutable)
@@ -50,7 +45,7 @@ rules_version = '2';
 //
 // Subcollection: events/{eventId}/config
 // Document ID: main (or {docId})
-// Fields: EventConfig (boardVisibility, setupModeEnabled, theme, styles, etc.)
+// Fields: EventConfig (boardVisibility, setupModeEnabled, discordGuildId, displayNamePreference, theme, styles, etc.)
 //
 // Subcollection: events/{eventId}/board
 // Document ID: tiles (or {docId})
@@ -66,6 +61,8 @@ rules_version = '2';
 //   - teamId: string | null (optional, <= 64 chars)
 //   - isCaptain: bool (optional)
 //   - displayName: string (optional, <= 100 chars)
+//   - adminName: string | null (optional, <= 100 chars)
+//   - forceAdminName: bool (optional)
 //   - avatarUrl: string | null (optional, <= 500 chars)
 //   - updatedAt: number | timestamp (optional)
 //
@@ -75,9 +72,12 @@ rules_version = '2';
 //   - id: string (optional, matches teamId)
 //   - name: string (required, 1..80 chars)
 //   - color: string (optional, <= 32 chars)
+//   - primaryColor: string | null (optional, <= 32 chars)
+//   - secondaryColor: string | null (optional, <= 32 chars)
 //   - captainId: string | null (optional, <= 64 chars)
 //   - captainName: string | null (optional, <= 100 chars)
-//   - avatarUrl: string | null (optional, <= 500 chars)
+//   - iconUrl: string | null (optional, <= 500 chars)
+//   - bannerUrl: string | null (optional, <= 500 chars)
 //   - members: list (optional, <= 100 items)
 //   - roster: list (optional, <= 100 items)
 //   - createdAt: number | timestamp (optional, immutable)
@@ -173,11 +173,6 @@ service cloud.firestore {
       );
     }
 
-    function isAnyCaptainInEvent(eventId) {
-      return isEventMember(eventId) &&
-        getEventMember(eventId).get('isCaptain', false) == true;
-    }
-
     function isEventCaptainOfTeam(eventId, teamId) {
       return isEventAdmin(eventId) || (
         teamId is string &&
@@ -220,9 +215,8 @@ service cloud.firestore {
     function isValidUser(data, userId) {
       return data.keys().hasOnly([
           'uid', 'discordId', 'isLegacyAccount', 'hasLoggedIn', 'isSiteAdmin',
-          'preJoinName', 'discordUsername', 'discordDisplayName', 'discordGuildNickname',
-          'userDisplayNameOverride', 'adminDisplayNameOverride', 'displayName', 'username',
-          'avatarUrl', 'isNameLocked', 'hasSetDisplayName', 'privilegedViewMode',
+          'discordUsername', 'discordDisplayName', 'discordGuildProfiles',
+          'displayName', 'username', 'avatarUrl', 'privilegedViewMode',
           'createdForEventId', 'createdAt', 'updatedAt'
         ]) &&
         (!('uid' in data) || data.uid == null || (data.uid is string && data.uid == userId && data.uid.size() <= 64)) &&
@@ -230,17 +224,12 @@ service cloud.firestore {
         isOptionalBool(data, 'isLegacyAccount') &&
         isOptionalBool(data, 'hasLoggedIn') &&
         isOptionalBool(data, 'isSiteAdmin') &&
-        isOptionalString(data, 'preJoinName', 100) &&
         isOptionalString(data, 'discordUsername', 100) &&
         isOptionalString(data, 'discordDisplayName', 100) &&
-        isOptionalString(data, 'discordGuildNickname', 100) &&
-        isOptionalString(data, 'userDisplayNameOverride', 100) &&
-        isOptionalString(data, 'adminDisplayNameOverride', 100) &&
+        (!('discordGuildProfiles' in data) || data.discordGuildProfiles == null || (data.discordGuildProfiles is map && data.discordGuildProfiles.size() <= 50)) &&
         isOptionalString(data, 'displayName', 100) &&
         isOptionalString(data, 'username', 100) &&
         isOptionalString(data, 'avatarUrl', 500) &&
-        isOptionalBool(data, 'isNameLocked') &&
-        isOptionalBool(data, 'hasSetDisplayName') &&
         (!('privilegedViewMode' in data) || data.privilegedViewMode == null || data.privilegedViewMode in ['competitor', 'god_view']) &&
         isOptionalString(data, 'createdForEventId', 64) &&
         isOptionalTimestampOrNumber(data, 'createdAt') &&
@@ -271,7 +260,7 @@ service cloud.firestore {
           'enableOverviewPage', 'adminPrivateViewPolicy', 'wikiApiUrl',
           'startTime', 'endTime', 'showTileNames', 'showScoreboard', 'maxPageWidth',
           'welcomeMessage', 'evidenceFieldLabel', 'loadFirstTeamByDefault',
-          'promptForDisplayNameOnLogin', 'color', 'statusStyles', 'themeOverrides',
+          'discordGuildId', 'displayNamePreference', 'color', 'statusStyles', 'themeOverrides',
           'createdAt', 'updatedAt'
         ]) &&
         isOptionalString(data, 'id', 64) &&
@@ -299,7 +288,8 @@ service cloud.firestore {
         isOptionalString(data, 'welcomeMessage', 2000) &&
         isOptionalString(data, 'evidenceFieldLabel', 100) &&
         isOptionalBool(data, 'loadFirstTeamByDefault') &&
-        isOptionalBool(data, 'promptForDisplayNameOnLogin') &&
+        isOptionalString(data, 'discordGuildId', 64) &&
+        (!('displayNamePreference' in data) || data.displayNamePreference == null || data.displayNamePreference in ['discord', 'admin']) &&
         isOptionalString(data, 'color', 32) &&
         (!('statusStyles' in data) || data.statusStyles == null || (data.statusStyles is map && data.statusStyles.size() <= 20)) &&
         (!('themeOverrides' in data) || data.themeOverrides == null || (data.themeOverrides is map && data.themeOverrides.size() <= 50)) &&
@@ -319,7 +309,7 @@ service cloud.firestore {
     function isValidEventMember(data, eventId, memberUid) {
       return data.keys().hasOnly([
           'uid', 'discordId', 'eventId', 'role', 'teamId',
-          'isCaptain', 'displayName', 'avatarUrl', 'updatedAt'
+          'isCaptain', 'displayName', 'adminName', 'forceAdminName', 'avatarUrl', 'updatedAt'
         ]) &&
         data.get('uid', memberUid) == memberUid &&
         data.discordId is string && data.discordId.size() >= 1 && data.discordId.size() <= 64 &&
@@ -328,21 +318,27 @@ service cloud.firestore {
         isOptionalString(data, 'teamId', 64) &&
         isOptionalBool(data, 'isCaptain') &&
         isOptionalString(data, 'displayName', 100) &&
+        isOptionalString(data, 'adminName', 100) &&
+        isOptionalBool(data, 'forceAdminName') &&
         isOptionalString(data, 'avatarUrl', 500) &&
         isOptionalTimestampOrNumber(data, 'updatedAt');
     }
 
     function isValidTeam(data, teamId) {
       return data.keys().hasOnly([
-          'id', 'name', 'color', 'captainId', 'captainName',
-          'avatarUrl', 'members', 'roster', 'createdAt', 'updatedAt'
+          'id', 'name', 'color', 'primaryColor', 'secondaryColor',
+          'captainId', 'captainName', 'iconUrl', 'bannerUrl',
+          'members', 'roster', 'createdAt', 'updatedAt'
         ]) &&
         data.get('id', teamId) == teamId &&
         data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
         isOptionalString(data, 'color', 32) &&
+        isOptionalString(data, 'primaryColor', 32) &&
+        isOptionalString(data, 'secondaryColor', 32) &&
         isOptionalString(data, 'captainId', 64) &&
         isOptionalString(data, 'captainName', 100) &&
-        isOptionalString(data, 'avatarUrl', 500) &&
+        isOptionalString(data, 'iconUrl', 500) &&
+        isOptionalString(data, 'bannerUrl', 500) &&
         data.get('members', []) is list && data.get('members', []).size() <= 100 &&
         data.get('roster', []) is list && data.get('roster', []).size() <= 100 &&
         isOptionalTimestampOrNumber(data, 'createdAt') &&
@@ -477,10 +473,7 @@ service cloud.firestore {
           request.resource.data.get('createdForEventId', '') is string &&
           request.resource.data.createdForEventId != '' &&
           !request.resource.data.createdForEventId.matches('.*/.*') &&
-          (
-            isEventAdmin(request.resource.data.createdForEventId) ||
-            isAnyCaptainInEvent(request.resource.data.createdForEventId)
-          )
+          isEventAdmin(request.resource.data.createdForEventId)
         )
       );
 
@@ -489,19 +482,9 @@ service cloud.firestore {
         (
           isOwner(userId) &&
           request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-            'userDisplayNameOverride',
-            'displayName',
-            'hasSetDisplayName',
             'privilegedViewMode',
             'updatedAt'
-          ]) &&
-          (
-            resource.data.get('isNameLocked', false) == false ||
-            !request.resource.data.diff(resource.data).affectedKeys().hasAny([
-              'userDisplayNameOverride',
-              'displayName'
-            ])
-          )
+          ])
         )
       );
 
@@ -552,45 +535,16 @@ service cloud.firestore {
 
       // Event Membership & Roles (`events/{eventId}/members/{memberUid}`)
       match /members/{memberUid} {
-        allow read: if isEventMod(eventId) ||
-          isOwner(memberUid) ||
-          isAnyCaptainInEvent(eventId);
+        allow read: if isEventMod(eventId) || isOwner(memberUid);
 
         allow create: if isValidEventMember(request.resource.data, eventId, memberUid) && (
           isSiteAdmin() ||
-          (!isEventArchived(eventId) && isEventAdmin(eventId)) ||
-          (
-            !isEventArchived(eventId) &&
-            isEventMember(eventId) &&
-            getEventMember(eventId).get('isCaptain', false) == true &&
-            getEventMember(eventId).get('teamId', null) != null &&
-            request.resource.data.get('role', 'player') == 'player' &&
-            request.resource.data.get('isCaptain', false) == false &&
-            (
-              request.resource.data.get('teamId', null) == getEventMember(eventId).get('teamId', null) ||
-              request.resource.data.get('teamId', null) == null
-            )
-          )
+          (!isEventArchived(eventId) && isEventAdmin(eventId))
         );
 
         allow update: if isValidEventMember(request.resource.data, eventId, memberUid) && (
           isSiteAdmin() ||
-          (!isEventArchived(eventId) && isEventAdmin(eventId)) ||
-          (
-            !isEventArchived(eventId) &&
-            isEventMember(eventId) &&
-            getEventMember(eventId).get('isCaptain', false) == true &&
-            getEventMember(eventId).get('teamId', null) != null &&
-            resource.data.get('role', 'player') == 'player' &&
-            resource.data.get('isCaptain', false) == false &&
-            resource.data.get('teamId', null) == getEventMember(eventId).get('teamId', null) &&
-            request.resource.data.get('role', 'player') == 'player' &&
-            request.resource.data.get('isCaptain', false) == false &&
-            (
-              request.resource.data.get('teamId', null) == getEventMember(eventId).get('teamId', null) ||
-              request.resource.data.get('teamId', null) == null
-            )
-          )
+          (!isEventArchived(eventId) && isEventAdmin(eventId))
         );
 
         allow delete: if isSiteAdmin() || (!isEventArchived(eventId) && isEventAdmin(eventId));
@@ -607,8 +561,15 @@ service cloud.firestore {
           isSiteAdmin() ||
           (
             !isEventArchived(eventId) &&
-            isEventCaptainOfTeam(eventId, teamId) &&
+            isEventAdmin(eventId) &&
             areImmutableFieldsUnchanged(['id', 'createdAt'])
+          ) ||
+          (
+            !isEventArchived(eventId) &&
+            isEventCaptainOfTeam(eventId, teamId) &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'name', 'color', 'primaryColor', 'secondaryColor', 'iconUrl', 'bannerUrl', 'updatedAt'
+            ])
           )
         );
         allow delete: if isSiteAdmin() || (!isEventArchived(eventId) && isEventAdmin(eventId));
