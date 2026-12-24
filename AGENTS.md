@@ -139,7 +139,18 @@ npm run typecheck
 
 Every AI agent starting a new turn or session **MUST** follow this protocol:
 
-1. **Check Status:** Read [`PROJECT_STATUS.md`](./PROJECT_STATUS.md) to understand the currently active phase and unfinished tasks.
+1. **Check Context:** Read [`PROJECT_STATUS.md`](./PROJECT_STATUS.md), [`GLOSSARY.md`](./GLOSSARY.md), and [`docs/adr/`](./docs/adr/) to understand active work, canonical domain terms, and settled architectural trade-offs (do not re-litigate existing ADRs).
 2. **Consult Schema:** Ensure all new Firestore reads/writes adhere to the optimized data contracts defined in `src/types/`.
 3. **Execute & Test:** Build modular, clean code; write unit tests where appropriate.
 4. **Update Status:** Before ending your session, update [`PROJECT_STATUS.md`](./PROJECT_STATUS.md) by checking off completed tasks and adding notes for the next agent session.
+
+### Preferred Skills & Workflows
+
+| Situation | Skill / Subagent |
+| :--- | :--- |
+| **Architecture & new modules** | `codebase-design` (deep modules, minimal seams) |
+| **New domain terms or trade-offs** | `domain-modeling` (update `GLOSSARY.md` / `docs/adr/` inline) |
+| **Unsettled requirements / edge cases** | `grilling` before writing code |
+| **Pure domain modules & bug fixes** | `tdd` |
+| **Any `firestore.rules` edit** | `firestore-rules-author` subagent |
+| **HTML/CSS/DOM work** | `modern-web-guidance` |
