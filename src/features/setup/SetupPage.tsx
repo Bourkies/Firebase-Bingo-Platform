@@ -74,14 +74,12 @@ export const SetupPage: React.FC = () => {
   const {
     state: editorState,
     syncStatus,
-    isImportingBoard,
-    isImportingSubs,
+    isImporting,
     dispatch,
     saveNow,
     acceptRemote,
     dismissRemote,
-    importBoard,
-    importLegacySubmissions,
+    importUnified,
     exportBoard,
     startTileDrag,
     startTileResize,
@@ -343,21 +341,11 @@ export const SetupPage: React.FC = () => {
           {activeTab === 'export' && (
             <ImportExportTab
               isReadOnly={isReadOnly}
-              isImportingBoard={isImportingBoard}
-              isImportingSubs={isImportingSubs}
+              isImporting={isImporting}
               importWarnings={editorState.lastImportWarnings}
               onLoadStarterTemplate={() => dispatch({ type: 'load_starter_template' })}
               onExportBoard={exportBoard}
-              onImportBoard={importBoard}
-              onImportLegacySubmissions={importLegacySubmissions}
-              onFileLoaded={(fileName) =>
-                addToast({
-                  type: 'info',
-                  title: 'File Loaded Into Form',
-                  message: `"${fileName}" is ready — click the import button below to apply and save.`,
-                  duration: 3500,
-                })
-              }
+              onImportUnified={importUnified}
               onFileError={(fileName) =>
                 addToast({
                   type: 'error',

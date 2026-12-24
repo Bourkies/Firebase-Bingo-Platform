@@ -6,6 +6,15 @@ import {
   convertLegacySubmissionsToModern2,
   parseCSV,
 } from '../src/utils/legacyMigration';
+import { packedTilesDocConverter } from '../src/services/converters';
+import {
+  EventConfigSchema,
+  EventMemberSchema,
+  SubmissionSchema,
+  TeamDefinitionSchema,
+  TeamProgressSchema,
+  UserProfileSchema,
+} from '../src/types';
 
 const legacyExampleDir = path.resolve(
   __dirname,
@@ -131,5 +140,78 @@ describe('Legacy Migration Utilities & Real Export Datasets', () => {
     expect(Number.isNaN(res.config.startTime)).toBe(false);
     expect(Number.isNaN(res.config.endTime)).toBe(false);
     expect(Number.isNaN(res.config.createdAt)).toBe(false);
+  });
+
+  it('rejects board config JSON and tiles CSV pasted into submissions import, and vice versa', () => {
+    const configJson = fs.readFileSync(
+      path.join(legacyExampleDir, 'bingo-config-export_chicken.json'),
+      'utf8'
+    );
+    const auTilesCsv = fs.readFileSync(
+      path.join(legacyExampleDir, 'bingo-tiles-export_AU_25.csv'),
+      'utf8'
+    );
+    const chickenSubsCsv = fs.readFileSync(
+      path.join(legacyExampleDir, 'bingo-submissions-export_chicken.csv'),
+      'utf8'
+    );
+
+    expect(() => convertLegacySubmissionsToModern2(configJson, 'ev_1')).toThrow(
+      /Board\/Config JSON/i
+    );
+    expect(() => convertLegacySubmissionsToModern2(auTilesCsv, 'ev_1')).toThrow(
+      /Legacy Tiles CSV\/JSON/i
+    );
+    expect(() => convertLegacyBoardToModern2(chickenSubsCsv, { eventId: 'ev_1' })).toThrow(
+      /Legacy Submissions file/i
+    );
+  });
+
+  it('produces outputs that pass strict Zod schemas and packedTilesDocConverter validation', () => {
+    const configJson = fs.readFileSync(
+      path.join(legacyExampleDir, 'bingo-config-export_chicken.json'),
+      'utf8'
+    );
+    const chickenTilesCsv = fs.readFileSync(
+      path.join(legacyExampleDir, 'bingo-tiles-export_chicken.csv'),
+      'utf8'
+    );
+    const chickenSubsCsv = fs.readFileSync(
+      path.join(legacyExampleDir, 'bingo-submissions-export_chicken.csv'),
+      'utf8'
+    );
+
+    const configResult = convertLegacyBoardToModern2(configJson, { eventId: 'chicken_strict' });
+    expect(() => EventConfigSchema.parse(configResult.config)).not.toThrow();
+
+    const tilesResult = convertLegacyBoardToModern2(chickenTilesCsv, {
+      existingConfig: configResult.config,
+      eventId: 'chicken_strict',
+    });
+    expect(() => EventConfigSchema.parse(tilesResult.config)).not.toThrow();
+    expect(() => packedTilesDocConverter.toFirestore(tilesResult.packedTiles)).not.toThrow();
+
+    const subsResult = convertLegacySubmissionsToModern2(
+      chickenSubsCsv,
+      'chicken_strict',
+      tilesResult.packedTiles.tiles,
+      tilesResult.config.scoreOnVerifiedOnly
+    );
+
+    for (const user of Object.values(subsResult.legacyUsers)) {
+      expect(() => UserProfileSchema.parse(user)).not.toThrow();
+    }
+    for (const team of Object.values(subsResult.teams)) {
+      expect(() => TeamDefinitionSchema.parse(team)).not.toThrow();
+    }
+    for (const member of Object.values(subsResult.eventMembers)) {
+      expect(() => EventMemberSchema.parse(member)).not.toThrow();
+    }
+    for (const sub of subsResult.submissions) {
+      expect(() => SubmissionSchema.parse(sub)).not.toThrow();
+    }
+    for (const progress of Object.values(subsResult.teamProgress)) {
+      expect(() => TeamProgressSchema.parse(progress)).not.toThrow();
+    }
   });
 });

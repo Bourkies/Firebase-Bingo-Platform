@@ -6,10 +6,13 @@ import {
   dismissRemoteBoard,
   markBoardSaved,
   applyBoardCommand,
+  classifyImportPayload,
+  orderImportItems,
   serializeBoardExport,
   type BoardDocument,
   type BoardEditorCommand,
   type BoardEditorState,
+  type BoardImportWarning,
   type BoardPersistenceAdapter,
 } from '../../domain/boardEditor';
 import { convertLegacySubmissionsToModern2 } from '../../utils/legacyMigration';
@@ -68,8 +71,7 @@ export function useBoardEditor(options: UseBoardEditorOptions) {
   const [syncStatus, setSyncStatus] = useState<EditorSyncStatus>(
     isDbConnected ? 'saved' : 'offline'
   );
-  const [isImportingBoard, setIsImportingBoard] = useState(false);
-  const [isImportingSubs, setIsImportingSubs] = useState(false);
+  const [isImporting, setIsImporting] = useState(false);
 
   const stateRef = useRef<BoardEditorState>(state);
   const autoSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -362,101 +364,164 @@ export function useBoardEditor(options: UseBoardEditorOptions) {
     commitState(dismissRemoteBoard(stateRef.current));
   }, [commitState]);
 
-  const importBoard = useCallback(
-    async (rawInput: string): Promise<boolean> => {
+  const importUnified = useCallback(
+    async (items: Array<{ name: string; rawInput: string }>): Promise<boolean> => {
       if (isReadOnly) return false;
-      if (!rawInput.trim()) {
+      const nonEmpty = items.filter((item) => item.rawInput.trim().length > 0);
+      if (nonEmpty.length === 0) {
         addToast({
           type: 'warning',
           title: 'No Import Data Provided',
-          message: 'Choose a JSON or CSV file or paste its contents before importing.',
+          message: 'Choose one or more JSON/CSV files or paste contents before importing.',
         });
         return false;
       }
 
-      setIsImportingBoard(true);
-      try {
-        const res = dispatch({ type: 'import_board', rawInput }, { skipAutoSave: true });
-        if (!res.ok) return false;
+      const classified = orderImportItems(
+        nonEmpty.map((item) => classifyImportPayload(item.rawInput, item.name))
+      );
 
-        if (!metaRef.current.isDbConnected) {
-          setSyncStatus('offline');
-          addToast({
-            type: 'warning',
-            title: 'Imported to Local Draft',
-            message: 'Offline — changes will sync when Firebase reconnects.',
-          });
-          return true;
-        }
-
-        const saved = await performSave(res.state.eventId, res.state.document);
-        if (!saved) return false;
-
-        const warnCount = res.warnings?.length ?? 0;
+      const invalid = classified.find((item) => item.kind === 'unknown');
+      if (invalid) {
         addToast({
-          type: warnCount > 0 ? 'warning' : 'success',
-          title: 'Board Imported & Saved',
-          message:
-            warnCount > 0
-              ? `Imported ${res.state.document.tileOrder.length} tiles into "${res.state.eventId}" with ${warnCount} prerequisite warning(s).`
-              : `Imported ${res.state.document.tileOrder.length} tiles into "${res.state.eventId}".`,
+          type: 'error',
+          title: `Unrecognized File: ${invalid.name}`,
+          message: invalid.error || 'Format not recognized.',
         });
-        return true;
-      } finally {
-        setIsImportingBoard(false);
+        return false;
       }
-    },
-    [addToast, dispatch, isReadOnly, performSave]
-  );
 
-  const importLegacySubmissions = useCallback(
-    async (rawInput: string): Promise<boolean> => {
-      if (isReadOnly) return false;
-      if (!rawInput.trim()) {
+      const boardItems = classified.filter((item) => item.kind !== 'legacy_1_0_submissions');
+      const submissionItems = classified.filter((item) => item.kind === 'legacy_1_0_submissions');
+
+      if (boardItems.length === 0 && !metaRef.current.isDbConnected) {
         addToast({
           type: 'warning',
-          title: 'No Submissions Provided',
-          message: 'Choose a Legacy Submissions CSV/JSON file (or paste contents) first.',
+          title: 'Offline',
+          message: 'Importing submissions requires an active Firebase connection.',
         });
         return false;
       }
 
-      setIsImportingSubs(true);
+      setIsImporting(true);
       try {
-        const current = stateRef.current;
-        const parsed = convertLegacySubmissionsToModern2(
-          rawInput,
-          current.eventId,
-          current.document.tiles,
-          current.document.config.scoreOnVerifiedOnly
-        );
-        const ensureMeta = getEnsureMetaOption(current.eventId);
-        const summary = await persistence.importLegacySubmissions({
-          eventId: current.eventId,
-          result: parsed,
-          ensureEventMeta: ensureMeta
-            ? { config: current.document.config, setAsDefaultIfEmpty: ensureMeta.setAsDefaultIfEmpty }
-            : undefined,
-        });
+        let anyBoardConfigImported = false;
+        let anyBoardTilesImported = false;
+        const warnings: BoardImportWarning[] = [];
+
+        for (const item of boardItems) {
+          const res = dispatch({ type: 'import_board', rawInput: item.rawInput }, { skipAutoSave: true });
+          if (!res.ok) return false;
+          if (item.kind === 'legacy_1_0_config') anyBoardConfigImported = true;
+          if (item.kind === 'legacy_1_0_tiles') anyBoardTilesImported = true;
+          if (item.kind === 'modern_2_0_board') {
+            anyBoardConfigImported = true;
+            anyBoardTilesImported = true;
+          }
+          if (res.warnings && res.warnings.length > 0) {
+            warnings.push(...res.warnings);
+          }
+        }
+
+        if (boardItems.length > 0 && warnings.length > 0) {
+          commitState({ ...stateRef.current, lastImportWarnings: warnings });
+        }
+
+        if (boardItems.length > 0) {
+          if (!metaRef.current.isDbConnected) {
+            setSyncStatus('offline');
+            addToast({
+              type: 'warning',
+              title: 'Board Imported to Local Draft',
+              message:
+                submissionItems.length > 0
+                  ? 'Offline — board saved to local draft; reconnect to import submissions.'
+                  : 'Offline — changes will sync when Firebase reconnects.',
+            });
+            return submissionItems.length === 0;
+          }
+
+          const saved = await performSave(stateRef.current.eventId, stateRef.current.document);
+          if (!saved) return false;
+        }
+
+        let totalSubs = 0;
+        let totalTeams = 0;
+        let totalLegacyUsers = 0;
+
+        for (const item of submissionItems) {
+          const current = stateRef.current;
+          const parsed = convertLegacySubmissionsToModern2(
+            item.rawInput,
+            current.eventId,
+            current.document.tiles,
+            current.document.config.scoreOnVerifiedOnly
+          );
+          const ensureMeta = getEnsureMetaOption(current.eventId);
+          const summary = await persistence.importLegacySubmissions({
+            eventId: current.eventId,
+            result: parsed,
+            ensureEventMeta: ensureMeta
+              ? {
+                  config: current.document.config,
+                  setAsDefaultIfEmpty: ensureMeta.setAsDefaultIfEmpty,
+                }
+              : undefined,
+          });
+          totalSubs += summary.submissionCount;
+          totalTeams = Math.max(totalTeams, summary.teamCount);
+          totalLegacyUsers += summary.legacyUserCount;
+        }
+
+        let recalculated = false;
+        if (
+          anyBoardTilesImported &&
+          submissionItems.length === 0 &&
+          metaRef.current.isDbConnected &&
+          persistence.recalculateEventProgress
+        ) {
+          await persistence.recalculateEventProgress(stateRef.current.eventId);
+          recalculated = true;
+        }
+
+        const summaryParts: string[] = [];
+        if (anyBoardConfigImported) {
+          summaryParts.push(`config "${stateRef.current.document.config.pageTitle}"`);
+        }
+        if (anyBoardTilesImported) {
+          summaryParts.push(`${stateRef.current.document.tileOrder.length} tiles`);
+        }
+        if (submissionItems.length > 0) {
+          summaryParts.push(
+            `${totalSubs} submissions (${totalTeams} teams, ${totalLegacyUsers} legacy players)`
+          );
+        }
+        if (recalculated) {
+          summaryParts.push('team scores recalculated');
+        }
+        if (warnings.length > 0) {
+          summaryParts.push(`${warnings.length} prerequisite warning(s)`);
+        }
+
         addToast({
-          type: 'success',
-          title: 'Legacy Submissions Imported',
-          message: `Imported ${summary.submissionCount} submissions, ${summary.teamCount} teams, and ${summary.legacyUserCount} historical player stubs.`,
+          type: warnings.length > 0 ? 'warning' : 'success',
+          title: 'Import Complete',
+          message: `Imported ${summaryParts.join(', ')} into "${stateRef.current.eventId}".`,
         });
         return true;
       } catch (err) {
-        log.error('Legacy submissions import failed:', err);
+        log.error('Unified import failed:', err);
         addToast({
           type: 'error',
           title: 'Import Failed',
-          message: err instanceof Error ? err.message : 'Error importing submissions.',
+          message: err instanceof Error ? err.message : 'Error importing files.',
         });
         return false;
       } finally {
-        setIsImportingSubs(false);
+        setIsImporting(false);
       }
     },
-    [addToast, getEnsureMetaOption, isReadOnly, persistence]
+    [addToast, commitState, dispatch, getEnsureMetaOption, isReadOnly, performSave, persistence]
   );
 
   const exportBoard = useCallback(() => {
@@ -546,14 +611,12 @@ export function useBoardEditor(options: UseBoardEditorOptions) {
   return {
     state,
     syncStatus,
-    isImportingBoard,
-    isImportingSubs,
+    isImporting,
     dispatch,
     saveNow,
     acceptRemote,
     dismissRemote,
-    importBoard,
-    importLegacySubmissions,
+    importUnified,
     exportBoard,
     startTileDrag,
     startTileResize,

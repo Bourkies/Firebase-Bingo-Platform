@@ -159,10 +159,103 @@ export interface LegacyBoardConvertOptions {
   eventId?: string;
 }
 
+const BOARD_CONFIG_OBJECT_KEYS = [
+  'config',
+  'globalConfig',
+  'styles',
+  'tiles',
+  'tileOrder',
+  'pageTitle',
+  'boardTitle',
+];
+
+const TILE_SPECIFIC_KEYS = new Set([
+  'tileid',
+  'left (%)',
+  'top (%)',
+  'width (%)',
+  'height (%)',
+  'overrides (json)',
+  'prerequisites',
+]);
+
+const TILE_BOARD_KEYS = new Set([...TILE_SPECIFIC_KEYS, 'bounds', 'points']);
+
+const SUBMISSION_ONLY_KEYS = new Set([
+  'team',
+  'teamid',
+  'evidence',
+  'evidenceurl',
+  'playernames',
+  'additionalplayernames',
+  'contributingplayers',
+  'adminfeedback',
+  'submissionid',
+  'completiontimestamp',
+]);
+
+const RECOGNIZED_SUBMISSION_KEYS = new Set([
+  'team',
+  'teamid',
+  'docid',
+  'submissionid',
+  'playernames',
+  'additionalplayernames',
+  'contributingplayers',
+  'evidence',
+  'evidenceurl',
+  'status',
+  'timestamp',
+  'submittedat',
+  'isverified',
+]);
+
+function collectNormalizedKeys(rows: unknown[]): Set<string> {
+  const keys = new Set<string>();
+  const sample = rows.slice(0, 5);
+  for (const row of sample) {
+    if (row && typeof row === 'object' && !Array.isArray(row)) {
+      for (const key of Object.keys(row as Record<string, unknown>)) {
+        keys.add(key.trim().toLowerCase());
+      }
+    }
+  }
+  return keys;
+}
+
+export function isBoardConfigObject(obj: Record<string, unknown>): boolean {
+  return BOARD_CONFIG_OBJECT_KEYS.some((key) => key in obj);
+}
+
+export function classifyTabularRows(rows: unknown[]): 'tiles' | 'submissions' | 'unknown' {
+  if (rows.length === 0) return 'unknown';
+  const keys = collectNormalizedKeys(rows);
+  if (hasAnyKey(keys, SUBMISSION_ONLY_KEYS) && !hasAnyKey(keys, TILE_BOARD_KEYS)) {
+    return 'submissions';
+  }
+  if (hasAnyKey(keys, TILE_SPECIFIC_KEYS) && !hasAnyKey(keys, SUBMISSION_ONLY_KEYS)) {
+    return 'tiles';
+  }
+  if (hasAnyKey(keys, RECOGNIZED_SUBMISSION_KEYS)) {
+    return 'submissions';
+  }
+  if (hasAnyKey(keys, TILE_BOARD_KEYS)) {
+    return 'tiles';
+  }
+  return 'unknown';
+}
+
 /**
  * Converts a legacy 1.0 JSON or CSV board export into modern 2.0 schemas.
  * Supports importing config JSON and tiles CSV separately or together.
  */
+function hasAnyKey(keys: Set<string>, candidates: Set<string>): boolean {
+  for (const candidate of candidates) {
+    if (keys.has(candidate)) return true;
+  }
+  return false;
+}
+
 export function convertLegacyBoardToModern2(
   rawInput: string | Record<string, any>,
   options: LegacyBoardConvertOptions = {}
@@ -199,6 +292,23 @@ export function convertLegacyBoardToModern2(
     }
   } else {
     legacyData = rawInput;
+  }
+
+  const candidateBoardRows: unknown[] | null = isCsv
+    ? Array.isArray(legacyData?.tiles)
+      ? legacyData.tiles
+      : null
+    : Array.isArray(legacyData)
+      ? legacyData
+      : null;
+
+  if (candidateBoardRows && candidateBoardRows.length > 0) {
+    const rowKeys = collectNormalizedKeys(candidateBoardRows);
+    if (hasAnyKey(rowKeys, SUBMISSION_ONLY_KEYS) && !hasAnyKey(rowKeys, TILE_BOARD_KEYS)) {
+      throw new Error(
+        'This looks like a Legacy Submissions file, not a Board Tiles export. Import it in the "Legacy 1.0 Submissions Import" section below.'
+      );
+    }
   }
 
   const base = options.existingConfig;
@@ -516,18 +626,73 @@ export function convertLegacySubmissionsToModern2(
   let legacySubmissions: any[] = [];
   if (typeof rawInput === 'string') {
     const trimmed = rawInput.trim();
-    if (trimmed.startsWith('[')) {
+    if (!trimmed) {
+      throw new Error('No submissions data provided.');
+    }
+
+    if (trimmed.startsWith('{')) {
+      let parsedObj: unknown;
       try {
-        legacySubmissions = JSON.parse(trimmed);
-      } catch (err: any) {
+        parsedObj = JSON.parse(trimmed);
+      } catch (err: unknown) {
+        log.error('Failed to parse submissions JSON object:', err);
+        throw new Error(
+          `Invalid JSON syntax: ${err instanceof Error ? err.message : String(err)}`
+        );
+      }
+
+      if (
+        parsedObj &&
+        typeof parsedObj === 'object' &&
+        !Array.isArray(parsedObj) &&
+        BOARD_CONFIG_OBJECT_KEYS.some((key) => key in (parsedObj as Record<string, unknown>))
+      ) {
+        throw new Error(
+          'This looks like a Board/Config JSON file, not a Legacy Submissions export. Import it in the "Board & Config Import / Export" section above.'
+        );
+      }
+
+      throw new Error(
+        'Legacy Submissions JSON must be an array of submission objects (starting with "["), not a JSON object.'
+      );
+    }
+
+    if (trimmed.startsWith('[')) {
+      let parsedArray: unknown;
+      try {
+        parsedArray = JSON.parse(trimmed);
+      } catch (err: unknown) {
         log.error('Failed to parse submissions JSON:', err);
         throw err;
       }
+      if (!Array.isArray(parsedArray) || parsedArray.length === 0) {
+        throw new Error('Submissions JSON array is empty or invalid.');
+      }
+      legacySubmissions = parsedArray;
     } else {
       legacySubmissions = parseCSV(trimmed);
+      if (legacySubmissions.length === 0) {
+        throw new Error('Submissions CSV is empty or has no data rows.');
+      }
     }
   } else {
     legacySubmissions = rawInput;
+  }
+
+  if (!Array.isArray(legacySubmissions) || legacySubmissions.length === 0) {
+    throw new Error('Submissions input is empty or invalid.');
+  }
+
+  const subKeys = collectNormalizedKeys(legacySubmissions);
+  if (hasAnyKey(subKeys, TILE_SPECIFIC_KEYS) && !hasAnyKey(subKeys, SUBMISSION_ONLY_KEYS)) {
+    throw new Error(
+      'This looks like a Legacy Tiles CSV/JSON file, not a Submissions export. Import it in the "Board & Config Import / Export" section above.'
+    );
+  }
+  if (!hasAnyKey(subKeys, RECOGNIZED_SUBMISSION_KEYS)) {
+    throw new Error(
+      'Unrecognized submissions format. Expected columns such as Team, id/tileId, Status, PlayerNames, or Evidence.'
+    );
   }
 
   const submissions: Submission[] = [];

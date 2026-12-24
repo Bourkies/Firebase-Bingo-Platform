@@ -941,6 +941,7 @@ export async function seedSubmissionsBatch(
 export const firestoreBoardPersistence: BoardPersistenceAdapter = {
   saveBoard: saveBoardAtomically,
   importLegacySubmissions: importLegacySubmissionsBatch,
+  recalculateEventProgress: recalculateAllEventProgress,
 };
 
 // ============================================================================

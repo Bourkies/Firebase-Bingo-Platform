@@ -15,10 +15,13 @@ import {
   type UserProfile,
 } from '../types';
 import {
+  classifyTabularRows,
   convertLegacyBoardToModern2,
+  parseCSV,
   rescaleTilesToVirtualHeight,
   type LegacySubmissionsResult,
 } from '../utils/legacyMigration';
+import { buildTeamProgress } from './scoring';
 import {
   CANONICAL_TILE_STATUSES,
   NUMERIC_STYLE_KEYS,
@@ -225,6 +228,7 @@ export interface BoardPersistenceAdapter {
   importLegacySubmissions(
     params: ImportLegacySubmissionsParams
   ): Promise<LegacySubmissionsImportSummary>;
+  recalculateEventProgress?: (eventId: string) => Promise<void>;
 }
 
 export class BoardEditorValidationError extends Error {
@@ -846,6 +850,209 @@ export function importBoardPayload(
     tileCount: nextOrder.length,
     warnings,
   };
+}
+
+export type DetectedImportKind =
+  | 'modern_2_0_board'
+  | 'legacy_1_0_config'
+  | 'legacy_1_0_tiles'
+  | 'legacy_1_0_submissions'
+  | 'unknown';
+
+export interface ClassifiedImportItem {
+  name: string;
+  rawInput: string;
+  kind: DetectedImportKind;
+  label: string;
+  detail: string;
+  error?: string;
+}
+
+const IMPORT_KIND_PRIORITY: Record<DetectedImportKind, number> = {
+  modern_2_0_board: 0,
+  legacy_1_0_config: 1,
+  legacy_1_0_tiles: 2,
+  legacy_1_0_submissions: 3,
+  unknown: 4,
+};
+
+export function classifyImportPayload(
+  rawInput: string,
+  name: string = 'Pasted Input'
+): ClassifiedImportItem {
+  const trimmed = rawInput.trim();
+  if (!trimmed) {
+    return {
+      name,
+      rawInput,
+      kind: 'unknown',
+      label: 'Empty Input',
+      detail: '',
+      error: 'Input is empty.',
+    };
+  }
+
+  if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(trimmed);
+    } catch (err) {
+      return {
+        name,
+        rawInput,
+        kind: 'unknown',
+        label: 'Invalid JSON',
+        detail: '',
+        error: err instanceof Error ? err.message : 'Unable to parse JSON.',
+      };
+    }
+
+    if (Array.isArray(parsed)) {
+      const rowKind = classifyTabularRows(parsed);
+      if (rowKind === 'submissions') {
+        return {
+          name,
+          rawInput,
+          kind: 'legacy_1_0_submissions',
+          label: 'Legacy 1.0 Submissions JSON',
+          detail: `${parsed.length} rows`,
+        };
+      }
+      if (rowKind === 'tiles') {
+        return {
+          name,
+          rawInput,
+          kind: 'legacy_1_0_tiles',
+          label: 'Legacy 1.0 Tiles JSON',
+          detail: `${parsed.length} tiles`,
+        };
+      }
+      return {
+        name,
+        rawInput,
+        kind: 'unknown',
+        label: 'Unrecognized JSON Array',
+        detail: '',
+        error: 'Array items do not match tile or submission columns.',
+      };
+    }
+
+    if (isPlainObject(parsed)) {
+      if (isLegacyJsonPayload(parsed)) {
+        const parts: string[] = [];
+        const rawConfig = isPlainObject(parsed.config)
+          ? parsed.config
+          : isPlainObject(parsed.globalConfig)
+            ? parsed.globalConfig
+            : null;
+        if (rawConfig && typeof rawConfig.pageTitle === 'string' && rawConfig.pageTitle.trim()) {
+          parts.push(`"${rawConfig.pageTitle.trim()}"`);
+        }
+        if (isPlainObject(parsed.styles)) {
+          parts.push(`${Object.keys(parsed.styles).length} styles`);
+        }
+        const tileCount = Array.isArray(parsed.tiles)
+          ? parsed.tiles.length
+          : isPlainObject(parsed.tiles)
+            ? Object.keys(parsed.tiles).length
+            : 0;
+        if (tileCount > 0) {
+          parts.push(`${tileCount} tiles`);
+        }
+        return {
+          name,
+          rawInput,
+          kind: 'legacy_1_0_config',
+          label: 'Legacy 1.0 Config JSON',
+          detail: parts.length > 0 ? parts.join(' · ') : 'config / styles',
+        };
+      }
+
+      if (
+        isPlainObject(parsed.tiles) ||
+        Array.isArray(parsed.tileOrder) ||
+        isPlainObject(parsed.config)
+      ) {
+        const parts: string[] = [];
+        if (isPlainObject(parsed.config)) {
+          parts.push('config');
+        }
+        if (isPlainObject(parsed.tiles)) {
+          parts.push(`${Object.keys(parsed.tiles).length} tiles`);
+        }
+        return {
+          name,
+          rawInput,
+          kind: 'modern_2_0_board',
+          label: 'Modern 2.0 Board JSON',
+          detail: parts.length > 0 ? parts.join(' · ') : 'board export',
+        };
+      }
+    }
+
+    return {
+      name,
+      rawInput,
+      kind: 'unknown',
+      label: 'Unrecognized JSON',
+      detail: '',
+      error: 'Expected 2.0 Board JSON (config/tiles) or Legacy 1.0 Config JSON (config/styles).',
+    };
+  }
+
+  let rows: Record<string, string>[];
+  try {
+    rows = parseCSV(trimmed);
+  } catch (err) {
+    return {
+      name,
+      rawInput,
+      kind: 'unknown',
+      label: 'Invalid CSV',
+      detail: '',
+      error: err instanceof Error ? err.message : 'Unable to parse CSV.',
+    };
+  }
+
+  const csvKind = classifyTabularRows(rows);
+  if (csvKind === 'submissions') {
+    return {
+      name,
+      rawInput,
+      kind: 'legacy_1_0_submissions',
+      label: 'Legacy 1.0 Submissions CSV',
+      detail: `${rows.length} rows`,
+    };
+  }
+  if (csvKind === 'tiles') {
+    return {
+      name,
+      rawInput,
+      kind: 'legacy_1_0_tiles',
+      label: 'Legacy 1.0 Tiles CSV',
+      detail: `${rows.length} tiles`,
+    };
+  }
+
+  return {
+    name,
+    rawInput,
+    kind: 'unknown',
+    label: 'Unrecognized CSV',
+    detail: '',
+    error:
+      'CSV headers do not match Legacy Tiles (TileID, Left (%), ...) or Legacy Submissions (Team, PlayerNames, Evidence, ...).',
+  };
+}
+
+export function orderImportItems<T extends { kind: DetectedImportKind }>(items: T[]): T[] {
+  return items
+    .map((item, index) => ({ item, index }))
+    .sort((a, b) => {
+      const diff = IMPORT_KIND_PRIORITY[a.item.kind] - IMPORT_KIND_PRIORITY[b.item.kind];
+      return diff !== 0 ? diff : a.index - b.index;
+    })
+    .map((entry) => entry.item);
 }
 
 export function serializeBoardExport(doc: BoardDocument): string {
@@ -1556,6 +1763,7 @@ export interface InMemoryBoardPersistenceState {
   eventMembers: Record<string, Record<string, EventMember>>;
   teamProgress: Record<string, Record<string, TeamProgress>>;
   saveCount: number;
+  recalculateCount: number;
 }
 
 export function createInMemoryBoardPersistence(): BoardPersistenceAdapter & {
@@ -1571,6 +1779,7 @@ export function createInMemoryBoardPersistence(): BoardPersistenceAdapter & {
     eventMembers: {},
     teamProgress: {},
     saveCount: 0,
+    recalculateCount: 0,
   };
 
   const upsertMeta = (
@@ -1660,6 +1869,32 @@ export function createInMemoryBoardPersistence(): BoardPersistenceAdapter & {
         memberCount: Object.keys(result.eventMembers).length,
         progressCount: Object.keys(result.teamProgress).length,
       };
+    },
+
+    async recalculateEventProgress(eventId: string): Promise<void> {
+      const board = store.savedBoards[eventId];
+      const submissions = store.importedSubmissions[eventId] || [];
+      const tiles = board?.tiles || {};
+      const rules = {
+        scoreOnVerifiedOnly: board?.config.scoreOnVerifiedOnly ?? true,
+      };
+      const teamIds = new Set<string>(Object.keys(store.teams[eventId] || {}));
+      for (const sub of submissions) {
+        if (!sub.isArchived) {
+          teamIds.add(sub.teamId);
+        }
+      }
+      const nextProgress: Record<string, TeamProgress> = {};
+      for (const teamId of teamIds) {
+        nextProgress[teamId] = buildTeamProgress({
+          teamId,
+          submissions,
+          tiles,
+          rules,
+        });
+      }
+      store.teamProgress[eventId] = nextProgress;
+      store.recalculateCount++;
     },
   };
 }

@@ -1,82 +1,116 @@
-import React, { useState } from 'react';
-import { Sparkles, Download, Upload, FileCode, AlertTriangle } from 'lucide-react';
-import type { BoardImportWarning } from '../../domain/boardEditor';
+import React, { useMemo, useState } from 'react';
+import { Sparkles, Download, Upload, AlertTriangle, X, CheckCircle2 } from 'lucide-react';
+import {
+  classifyImportPayload,
+  orderImportItems,
+  type BoardImportWarning,
+  type ClassifiedImportItem,
+} from '../../domain/boardEditor';
 
 interface ImportExportTabProps {
   isReadOnly: boolean;
-  isImportingBoard: boolean;
-  isImportingSubs: boolean;
+  isImporting: boolean;
   importWarnings: BoardImportWarning[];
   onLoadStarterTemplate: () => void;
   onExportBoard: () => void;
-  onImportBoard: (rawInput: string) => Promise<boolean>;
-  onImportLegacySubmissions: (rawInput: string) => Promise<boolean>;
-  onFileLoaded: (fileName: string) => void;
+  onImportUnified: (items: Array<{ name: string; rawInput: string }>) => Promise<boolean>;
   onFileError: (fileName: string) => void;
 }
 
+const readFileAsText = (file: File): Promise<string> =>
+  new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(reader.error || new Error('File read error'));
+    reader.readAsText(file);
+  });
+
 export const ImportExportTab: React.FC<ImportExportTabProps> = ({
   isReadOnly,
-  isImportingBoard,
-  isImportingSubs,
+  isImporting,
   importWarnings,
   onLoadStarterTemplate,
   onExportBoard,
-  onImportBoard,
-  onImportLegacySubmissions,
-  onFileLoaded,
+  onImportUnified,
   onFileError,
 }) => {
-  const [boardInputText, setBoardInputText] = useState('');
-  const [boardFileName, setBoardFileName] = useState('');
-  const [legacySubsText, setLegacySubsText] = useState('');
-  const [legacySubsFileName, setLegacySubsFileName] = useState('');
+  const [queuedFiles, setQueuedFiles] = useState<ClassifiedImportItem[]>([]);
+  const [pasteText, setPasteText] = useState('');
 
-  const readFileIntoSetter = (
-    e: React.ChangeEvent<HTMLInputElement>,
-    setter: (v: string) => void,
-    setFileName: (name: string) => void
-  ) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      setter(String(reader.result || ''));
-      setFileName(`${file.name} (${Math.max(1, Math.round(file.size / 1024))} KB)`);
-      onFileLoaded(file.name);
-    };
-    reader.onerror = () => {
-      onFileError(file.name);
-    };
-    reader.readAsText(file);
+  const pastePreview = useMemo(() => {
+    if (!pasteText.trim()) return null;
+    return classifyImportPayload(pasteText, 'Pasted Input');
+  }, [pasteText]);
+
+  const orderedQueue = useMemo(() => orderImportItems(queuedFiles), [queuedFiles]);
+
+  const allPending = useMemo(() => {
+    const items = [...orderedQueue];
+    if (pastePreview) items.push(pastePreview);
+    return orderImportItems(items);
+  }, [orderedQueue, pastePreview]);
+
+  const hasInvalidItem = allPending.some((item) => item.kind === 'unknown');
+
+  const handleFilesSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files || []);
     e.target.value = '';
+    if (files.length === 0) return;
+
+    const loaded: ClassifiedImportItem[] = [];
+    for (const file of files) {
+      try {
+        const text = await readFileAsText(file);
+        loaded.push(classifyImportPayload(text, file.name));
+      } catch {
+        onFileError(file.name);
+      }
+    }
+
+    if (loaded.length === 0) return;
+    setQueuedFiles((prev) => {
+      const byName = new Map(prev.map((item) => [item.name, item]));
+      for (const item of loaded) {
+        byName.set(item.name, item);
+      }
+      return Array.from(byName.values());
+    });
   };
 
-  const handleBoardImportClick = async () => {
-    const ok = await onImportBoard(boardInputText);
+  const handleRemoveQueuedFile = (name: string) => {
+    setQueuedFiles((prev) => prev.filter((item) => item.name !== name));
+  };
+
+  const handleImportClick = async () => {
+    const payload = allPending.map((item) => ({
+      name: item.name,
+      rawInput: item.rawInput,
+    }));
+    const ok = await onImportUnified(payload);
     if (ok) {
-      setBoardInputText('');
-      setBoardFileName('');
+      setQueuedFiles([]);
+      setPasteText('');
     }
   };
 
-  const handleSubsImportClick = async () => {
-    const ok = await onImportLegacySubmissions(legacySubsText);
-    if (ok) {
-      setLegacySubsText('');
-      setLegacySubsFileName('');
-    }
-  };
+  const buttonLabel = isImporting
+    ? 'Importing & Saving...'
+    : allPending.length > 1
+      ? `Import & Save (${allPending.length} items)`
+      : 'Import & Save';
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
       <div className="card">
         <h2 style={{ fontSize: '1.05rem', marginBottom: '0.35rem' }}>
-          Board & Config Import / Export
+          Unified Import / Export
         </h2>
         <p style={{ fontSize: '0.76rem', color: 'var(--text-secondary)', marginBottom: '0.75rem' }}>
-          Auto-detects <strong>2.0 JSON</strong> (full or partial, Zod-validated),{' '}
-          <strong>Legacy 1.0 Config JSON</strong>, and <strong>Legacy 1.0 Tiles CSV</strong>.
+          Drop or paste any combination of <strong>2.0 Board JSON</strong>,{' '}
+          <strong>Legacy 1.0 Config JSON</strong>, <strong>Legacy 1.0 Tiles CSV</strong>, and{' '}
+          <strong>Legacy 1.0 Submissions CSV / JSON</strong>. Files are auto-detected and always
+          applied in order: <strong>Config → Tiles → Submissions</strong>. Importing tiles after
+          existing submissions automatically recalculates team scores.
         </p>
 
         <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginBottom: '0.75rem' }}>
@@ -98,33 +132,128 @@ export const ImportExportTab: React.FC<ImportExportTabProps> = ({
         <input
           type="file"
           accept=".json,.csv"
-          disabled={isReadOnly}
-          style={{ marginBottom: '6px', fontSize: '0.8rem' }}
-          onChange={(e) => readFileIntoSetter(e, setBoardInputText, setBoardFileName)}
+          multiple
+          disabled={isReadOnly || isImporting}
+          style={{ marginBottom: '8px', fontSize: '0.8rem' }}
+          onChange={(e) => void handleFilesSelected(e)}
         />
-        {boardFileName && (
-          <div style={{ fontSize: '0.75rem', color: 'var(--success)', marginBottom: '6px' }}>
-            Loaded: {boardFileName} — click &quot;Import &amp; Save Board / Config&quot; below to apply.
+
+        {allPending.length > 0 && (
+          <div
+            style={{
+              marginBottom: '8px',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '5px',
+            }}
+          >
+            <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', fontWeight: 600 }}>
+              Execution Order ({allPending.length}):
+            </div>
+            {allPending.map((item, idx) => {
+              const isError = item.kind === 'unknown';
+              const isPasted = item.name === 'Pasted Input';
+              return (
+                <div
+                  key={`${item.name}_${idx}`}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: '8px',
+                    padding: '6px 8px',
+                    borderRadius: '6px',
+                    fontSize: '0.75rem',
+                    border: `1px solid ${
+                      isError ? 'rgba(239, 68, 68, 0.5)' : 'rgba(16, 185, 129, 0.35)'
+                    }`,
+                    backgroundColor: isError
+                      ? 'rgba(239, 68, 68, 0.1)'
+                      : 'rgba(16, 185, 129, 0.08)',
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px', minWidth: 0 }}>
+                    <span
+                      style={{
+                        fontWeight: 700,
+                        fontSize: '0.7rem',
+                        width: '18px',
+                        height: '18px',
+                        borderRadius: '50%',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        flexShrink: 0,
+                        backgroundColor: isError ? '#ef4444' : '#10b981',
+                        color: '#fff',
+                      }}
+                    >
+                      {idx + 1}
+                    </span>
+                    {isError ? (
+                      <AlertTriangle size={13} color="#ef4444" style={{ flexShrink: 0 }} />
+                    ) : (
+                      <CheckCircle2 size={13} color="#10b981" style={{ flexShrink: 0 }} />
+                    )}
+                    <div style={{ minWidth: 0 }}>
+                      <div style={{ fontWeight: 600, color: isError ? '#f87171' : 'var(--text-primary)' }}>
+                        {item.label}{' '}
+                        {item.detail && (
+                          <span style={{ fontWeight: 400, color: 'var(--text-muted)' }}>
+                            ({item.detail})
+                          </span>
+                        )}
+                      </div>
+                      <div
+                        style={{
+                          fontSize: '0.7rem',
+                          color: isError ? '#fca5a5' : 'var(--text-secondary)',
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
+                        {isError ? item.error : item.name}
+                      </div>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    aria-label={`Remove ${item.name}`}
+                    className="btn btn-ghost"
+                    style={{ padding: '2px 4px', flexShrink: 0 }}
+                    disabled={isImporting}
+                    onClick={() =>
+                      isPasted ? setPasteText('') : handleRemoveQueuedFile(item.name)
+                    }
+                  >
+                    <X size={13} />
+                  </button>
+                </div>
+              );
+            })}
           </div>
         )}
+
         <textarea
           className="input"
           rows={4}
-          disabled={isReadOnly}
-          placeholder="Paste 2.0 JSON, Legacy 1.0 config JSON, or Legacy 1.0 tiles CSV..."
-          value={boardInputText}
-          onChange={(e) => setBoardInputText(e.target.value)}
+          disabled={isReadOnly || isImporting}
+          placeholder="Or paste any 2.0 JSON, Legacy 1.0 config JSON, tiles CSV, or submissions CSV / JSON..."
+          value={pasteText}
+          onChange={(e) => setPasteText(e.target.value)}
           style={{ marginBottom: '8px', fontFamily: 'var(--font-mono)', fontSize: '0.75rem' }}
         />
+
         <button
           type="button"
           className="btn btn-primary"
           style={{ width: '100%' }}
-          disabled={isReadOnly || isImportingBoard}
-          onClick={() => void handleBoardImportClick()}
+          disabled={isReadOnly || isImporting || allPending.length === 0 || hasInvalidItem}
+          onClick={() => void handleImportClick()}
         >
           <Upload size={14} />
-          <span>{isImportingBoard ? 'Importing & Saving...' : 'Import & Save Board / Config'}</span>
+          <span>{buttonLabel}</span>
         </button>
 
         {importWarnings.length > 0 && (
@@ -163,47 +292,6 @@ export const ImportExportTab: React.FC<ImportExportTabProps> = ({
             </ul>
           </div>
         )}
-      </div>
-
-      <div className="card">
-        <h2 style={{ fontSize: '1.05rem', marginBottom: '0.35rem', display: 'flex', alignItems: 'center', gap: '6px' }}>
-          <FileCode size={16} color="#10b981" />
-          <span>Legacy 1.0 Submissions CSV / JSON</span>
-        </h2>
-        <p style={{ fontSize: '0.76rem', color: 'var(--text-secondary)', marginBottom: '0.5rem' }}>
-          Imports submissions, creates teams, and generates unclaimable <code>legacy_*</code> player stubs.
-        </p>
-        <input
-          type="file"
-          accept=".csv,.json"
-          disabled={isReadOnly}
-          style={{ marginBottom: '6px', fontSize: '0.8rem' }}
-          onChange={(e) => readFileIntoSetter(e, setLegacySubsText, setLegacySubsFileName)}
-        />
-        {legacySubsFileName && (
-          <div style={{ fontSize: '0.75rem', color: 'var(--success)', marginBottom: '6px' }}>
-            Loaded: {legacySubsFileName} — ready to import.
-          </div>
-        )}
-        <textarea
-          className="input"
-          rows={3}
-          disabled={isReadOnly}
-          placeholder="Paste legacy submissions CSV or JSON..."
-          value={legacySubsText}
-          onChange={(e) => setLegacySubsText(e.target.value)}
-          style={{ marginBottom: '8px', fontFamily: 'var(--font-mono)', fontSize: '0.75rem' }}
-        />
-        <button
-          type="button"
-          className="btn btn-primary"
-          style={{ width: '100%' }}
-          disabled={isReadOnly || isImportingSubs}
-          onClick={() => void handleSubsImportClick()}
-        >
-          <Upload size={14} />
-          <span>{isImportingSubs ? 'Importing...' : 'Import Legacy Submissions into Event'}</span>
-        </button>
       </div>
     </div>
   );

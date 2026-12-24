@@ -10,6 +10,8 @@ import {
   dismissRemoteBoard,
   markBoardSaved,
   applyBoardCommand,
+  classifyImportPayload,
+  orderImportItems,
   importBoardPayload,
   serializeBoardExport,
   computePrereqLines,
@@ -531,6 +533,95 @@ describe('Board Editor Engine', () => {
       });
       expect(summary.submissionCount).toBe(53);
       expect(adapter.store.importedSubmissions.spring_2026).toHaveLength(53);
+    });
+
+    it('recalculates team progress when tiles are saved after submissions were imported', async () => {
+      const adapter = createInMemoryBoardPersistence();
+      const chickenTilesCsv = fs.readFileSync(
+        path.join(legacyExampleDir, 'bingo-tiles-export_chicken.csv'),
+        'utf8'
+      );
+      const chickenSubsCsv = fs.readFileSync(
+        path.join(legacyExampleDir, 'bingo-submissions-export_chicken.csv'),
+        'utf8'
+      );
+
+      // Import submissions FIRST with empty tiles -> falls back to default 1pt per tile
+      const subsResult = convertLegacySubmissionsToModern2(
+        chickenSubsCsv,
+        'order_test',
+        {},
+        true
+      );
+      await adapter.importLegacySubmissions({
+        eventId: 'order_test',
+        result: subsResult,
+      });
+      const initialTotal = Object.values(adapter.store.teamProgress.order_test).reduce(
+        (sum, p) => sum + p.totalScore,
+        0
+      );
+
+      // Import tiles AFTER submissions, then recalculate with real tile point weights
+      const importedTiles = importBoardPayload(chickenTilesCsv, makeDoc(), 'order_test');
+      await adapter.saveBoard({
+        eventId: 'order_test',
+        document: importedTiles.document,
+      });
+      await adapter.recalculateEventProgress!('order_test');
+
+      expect(adapter.store.recalculateCount).toBe(1);
+      const expectedTotal = Object.values(
+        convertLegacySubmissionsToModern2(
+          chickenSubsCsv,
+          'order_test',
+          importedTiles.document.tiles,
+          true
+        ).teamProgress
+      ).reduce((sum, p) => sum + p.totalScore, 0);
+      const rebuiltTotal = Object.values(adapter.store.teamProgress.order_test).reduce(
+        (sum, p) => sum + p.totalScore,
+        0
+      );
+      expect(rebuiltTotal).toBe(expectedTotal);
+      expect(rebuiltTotal).not.toBe(initialTotal);
+    });
+  });
+
+  describe('Unified import classifier & ordering', () => {
+    it('classifies all supported formats, flags invalid input, and orders Config → Tiles → Submissions', () => {
+      const chickenConfig = fs.readFileSync(
+        path.join(legacyExampleDir, 'bingo-config-export_chicken.json'),
+        'utf8'
+      );
+      const auTilesCsv = fs.readFileSync(
+        path.join(legacyExampleDir, 'bingo-tiles-export_AU_25.csv'),
+        'utf8'
+      );
+      const chickenSubsCsv = fs.readFileSync(
+        path.join(legacyExampleDir, 'bingo-submissions-export_chicken.csv'),
+        'utf8'
+      );
+      const modern2 = serializeBoardExport(makeDoc({ T1: makeTile('T1') }));
+
+      const cfg = classifyImportPayload(chickenConfig, 'config.json');
+      const tiles = classifyImportPayload(auTilesCsv, 'tiles.csv');
+      const subs = classifyImportPayload(chickenSubsCsv, 'subs.csv');
+      const v2 = classifyImportPayload(modern2, 'board_2.0.json');
+      const bad = classifyImportPayload('foo,bar\n1,2', 'bad.csv');
+
+      expect(cfg.kind).toBe('legacy_1_0_config');
+      expect(tiles.kind).toBe('legacy_1_0_tiles');
+      expect(subs.kind).toBe('legacy_1_0_submissions');
+      expect(v2.kind).toBe('modern_2_0_board');
+      expect(bad.kind).toBe('unknown');
+
+      const ordered = orderImportItems([subs, tiles, cfg]);
+      expect(ordered.map((item) => item.kind)).toEqual([
+        'legacy_1_0_config',
+        'legacy_1_0_tiles',
+        'legacy_1_0_submissions',
+      ]);
     });
   });
 });
