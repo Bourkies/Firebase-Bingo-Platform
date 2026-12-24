@@ -1,15 +1,13 @@
 import { z } from 'zod';
+import {
+  CANONICAL_SUBMISSION_STATUSES,
+  normalizeSubmissionStatus,
+} from '../domain/tileStyle';
 import { EvidenceItemSchema } from './team';
 
 export const SubmissionStatusSchema = z.preprocess(
-  (val) => {
-    if (val === 'pending') return 'submitted';
-    if (val === 'approved') return 'verified';
-    if (val === 'rejected') return 'needs_action';
-    if (val === 'in_progress') return 'partially_complete';
-    return val;
-  },
-  z.enum(['partially_complete', 'submitted', 'needs_action', 'verified'])
+  (val) => normalizeSubmissionStatus(val) ?? val,
+  z.enum(CANONICAL_SUBMISSION_STATUSES)
 );
 export type SubmissionStatus = z.infer<typeof SubmissionStatusSchema>;
 

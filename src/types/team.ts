@@ -1,21 +1,10 @@
 import { z } from 'zod';
+import { UNASSIGNED_TEAM_COLOR } from '../domain/teamColors';
+import { CANONICAL_TILE_STATUSES, normalizeTileStatus } from '../domain/tileStyle';
 
 export const TileProgressStatusSchema = z.preprocess(
-  (val) => {
-    if (val === 'in_progress') return 'partially_complete';
-    if (val === 'rejected') return 'needs_action';
-    if (val === 'pending') return 'submitted';
-    if (val === 'approved') return 'verified';
-    return val;
-  },
-  z.enum([
-    'locked',
-    'unlocked',
-    'partially_complete',
-    'submitted',
-    'needs_action',
-    'verified',
-  ])
+  (val) => normalizeTileStatus(val) ?? val,
+  z.enum(CANONICAL_TILE_STATUSES)
 );
 export type TileProgressStatus = z.infer<typeof TileProgressStatusSchema>;
 
@@ -53,18 +42,26 @@ export const TeamRosterMemberSchema = z.object({
 });
 export type TeamRosterMember = z.infer<typeof TeamRosterMemberSchema>;
 
-export const TeamDefinitionSchema = z.object({
-  id: z.string().min(1, 'Team ID is required'),
-  name: z.string().min(1, 'Team name is required'),
-  color: z.string().default('#f59e0b'),
-  captainId: z.string().nullable().default(null),
-  captainName: z.string().optional().nullable(),
-  avatarUrl: z.string().optional().nullable(),
-  members: z.array(z.string()).default([]),
-  roster: z.array(TeamRosterMemberSchema).default([]),
-  createdAt: z.number().default(() => Date.now()),
-  updatedAt: z.number().default(() => Date.now()),
-});
+export const TeamDefinitionSchema = z
+  .object({
+    id: z.string().min(1, 'Team ID is required'),
+    name: z.string().min(1, 'Team name is required'),
+    primaryColor: z.string().nullable().default(null),
+    secondaryColor: z.string().nullable().default(null),
+    color: z.string().default(UNASSIGNED_TEAM_COLOR),
+    captainId: z.string().nullable().default(null),
+    captainName: z.string().optional().nullable(),
+    iconUrl: z.string().nullable().default(null),
+    bannerUrl: z.string().nullable().default(null),
+    members: z.array(z.string()).default([]),
+    roster: z.array(TeamRosterMemberSchema).default([]),
+    createdAt: z.number().default(() => Date.now()),
+    updatedAt: z.number().default(() => Date.now()),
+  })
+  .transform((data) => ({
+    ...data,
+    color: data.primaryColor || UNASSIGNED_TEAM_COLOR,
+  }));
 export type TeamDefinition = z.infer<typeof TeamDefinitionSchema>;
 
 export const TeamTieBreakersSchema = z.object({

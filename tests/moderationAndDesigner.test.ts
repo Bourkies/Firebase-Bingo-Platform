@@ -6,7 +6,7 @@ import {
   EventConfigSchema,
 } from '../src/types';
 import { arePrerequisitesMet } from '../src/utils/prerequisites';
-import { resolveTileStyle } from '../src/utils/styles';
+import { resolveTileStyle } from '../src/domain/tileStyle';
 import type { TileProgressState } from '../src/types';
 
 describe('Moderation, 3-Tier Styling & Designer Integration Tests', () => {

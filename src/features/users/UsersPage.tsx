@@ -13,9 +13,10 @@ import { useEventStore } from '../../stores/eventStore';
 import { useTeamStore } from '../../stores/teamStore';
 import { useUIStore } from '../../stores/uiStore';
 import { useEventAccessPolicy } from '../../hooks/useEventAccessPolicy';
+import { extractEventIdentityConfig } from '../../domain/roster';
 import {
   isValidDiscordSnowflake,
-  resolveDisplayNameWithSource,
+  resolveEventDisplayNameWithSource,
   type EventMember,
   type EventRole,
   type UserProfile,
@@ -23,9 +24,10 @@ import {
 import {
   subscribeUsers,
   subscribeEventMembers,
-  preRegisterUser,
+  preRegisterAndAssignMember,
   updateUserSiteProfile,
   updateEventMemberRole,
+  updateEventMemberIdentity,
   assignUserToTeam,
 } from '../../services/firestore';
 
@@ -34,17 +36,16 @@ type SortCol = 'displayName' | 'status' | 'team' | 'role';
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
 
 export const UsersPage: React.FC = () => {
-  const { eventId } = useEventStore();
+  const { eventId, config } = useEventStore();
   const { teams } = useTeamStore();
   const addToast = useUIStore((s) => s.addToast);
   const policy = useEventAccessPolicy();
 
   const siteAdmin = policy.isSiteAdmin;
-  const eventAdmin = policy.isEventAdmin;
   const hasAccess = policy.usersHub.canAccess;
   const isArchived = policy.isArchived;
   const isOffline = policy.isOffline;
-  const myCaptainTeamId = policy.usersHub.myCaptainTeamId;
+  const identityConfig = useMemo(() => extractEventIdentityConfig(config), [config]);
 
   const [users, setUsers] = useState<UserProfile[]>([]);
   const [members, setMembers] = useState<EventMember[]>([]);
@@ -55,14 +56,15 @@ export const UsersPage: React.FC = () => {
 
   // Pre-registration form
   const [preDiscordId, setPreDiscordId] = useState('');
-  const [preName, setPreName] = useState('');
+  const [preAdminName, setPreAdminName] = useState('');
+  const [preForceAdminName, setPreForceAdminName] = useState(false);
   const [preRole, setPreRole] = useState<EventRole>('player');
   const [preTeamId, setPreTeamId] = useState<string>('');
   const [preCaptain, setPreCaptain] = useState(false);
   const [isPreRegistering, setIsPreRegistering] = useState(false);
 
-  // Admin Override Inline Edit State
-  const [overrideDrafts, setOverrideDrafts] = useState<Record<string, string>>({});
+  // Per-event Admin Name Inline Edit State
+  const [adminNameDrafts, setAdminNameDrafts] = useState<Record<string, string>>({});
 
   useEffect(() => {
     if (!hasAccess) return;
@@ -73,12 +75,6 @@ export const UsersPage: React.FC = () => {
       unsubMembers();
     };
   }, [hasAccess, eventId]);
-
-  useEffect(() => {
-    if (myCaptainTeamId) {
-      setPreTeamId(myCaptainTeamId);
-    }
-  }, [myCaptainTeamId]);
 
   const memberByUid = useMemo(() => {
     const map: Record<string, EventMember> = {};
@@ -97,7 +93,7 @@ export const UsersPage: React.FC = () => {
         return false;
       }
       if (q) {
-        const hay = `${u.displayName} ${u.discordId} ${u.preJoinName || ''} ${u.discordUsername || ''} ${u.adminDisplayNameOverride || ''}`.toLowerCase();
+        const hay = `${m?.displayName || u.displayName} ${u.discordId} ${m?.adminName || ''} ${u.discordDisplayName || ''} ${u.discordUsername || ''}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -107,8 +103,8 @@ export const UsersPage: React.FC = () => {
     return filtered.sort((a, b) => {
       const ma = memberByUid[a.uid];
       const mb = memberByUid[b.uid];
-      let va = a.displayName;
-      let vb = b.displayName;
+      let va = ma?.displayName || a.displayName;
+      let vb = mb?.displayName || b.displayName;
       if (sortCol === 'team') {
         va = ma?.teamId ? teams[ma.teamId]?.name || ma.teamId : 'Unassigned';
         vb = mb?.teamId ? teams[mb.teamId]?.name || mb.teamId : 'Unassigned';
@@ -128,9 +124,9 @@ export const UsersPage: React.FC = () => {
       <div style={{ padding: '3rem 1.5rem', maxWidth: '800px', margin: '0 auto', textAlign: 'center' }}>
         <div className="card">
           <ShieldAlert size={48} color="var(--danger)" style={{ marginBottom: '1rem' }} />
-          <h2 style={{ fontSize: '1.5rem', marginBottom: '0.5rem' }}>Restricted Access</h2>
+          <h2 style={{ fontSize: '1.5rem', marginBottom: '0.5rem' }}>Admin Access Required</h2>
           <p style={{ color: 'var(--text-secondary)' }}>
-            Only Site Admins, Event Admins, or Team Captains can access Users & Roles management.
+            Only Site Admins and Event Admins can access Users &amp; Roles management.
           </p>
         </div>
       </div>
@@ -160,28 +156,25 @@ export const UsersPage: React.FC = () => {
 
     setIsPreRegistering(true);
     try {
-      const createdUser = await preRegisterUser({
+      const createdUser = await preRegisterAndAssignMember({
+        eventId,
         discordId: cleanId,
-        preJoinName: preName.trim() || null,
-        createdForEventId: eventId,
+        adminName: preAdminName.trim() || null,
+        forceAdminName: preForceAdminName,
+        role: preRole,
+        teamId: preTeamId || null,
+        isCaptain: Boolean(preTeamId && preCaptain),
+        eventConfig: identityConfig,
       });
 
-      if (eventAdmin && preRole !== 'player') {
-        await updateEventMemberRole(eventId, createdUser, preRole);
-      }
-
-      const targetTeam = myCaptainTeamId || preTeamId || null;
-      if (targetTeam) {
-        await assignUserToTeam(eventId, createdUser, targetTeam, eventAdmin ? preCaptain : false);
-      }
-
       setPreDiscordId('');
-      setPreName('');
+      setPreAdminName('');
+      setPreForceAdminName(false);
       setPreCaptain(false);
       addToast({
         type: 'success',
         title: 'User Pre-Registered',
-        message: `${createdUser.displayName} (${cleanId}) ready for event.`,
+        message: `${preAdminName.trim() || createdUser.displayName} (${cleanId}) ready for event.`,
       });
     } catch (err: any) {
       addToast({
@@ -194,19 +187,80 @@ export const UsersPage: React.FC = () => {
     }
   };
 
-  const handleSaveAdminOverride = async (u: UserProfile) => {
-    if (!policy.usersHub.canManageSiteNameOverride) return;
-    const draft = overrideDrafts[u.uid] ?? u.adminDisplayNameOverride ?? '';
+  const handleSaveAdminName = async (u: UserProfile, m?: EventMember) => {
+    if (!policy.usersHub.canEditMemberAdminName(u)) return;
+    const draft = (adminNameDrafts[u.uid] ?? m?.adminName ?? '').trim() || null;
     try {
-      await updateUserSiteProfile(
-        u.uid,
-        { adminDisplayNameOverride: draft.trim() || null },
-        eventId
-      );
+      if (!m) {
+        await preRegisterAndAssignMember({
+          eventId,
+          discordId: u.discordId,
+          adminName: draft,
+          forceAdminName: false,
+          role: 'player',
+          teamId: null,
+          isCaptain: false,
+          eventConfig: identityConfig,
+        });
+      } else {
+        await updateEventMemberIdentity({
+          eventId,
+          uid: u.uid,
+          adminName: draft,
+          eventConfig: identityConfig,
+        });
+      }
       addToast({
         type: 'success',
-        title: 'Name Override Saved',
-        message: `Updated site-wide name for ${u.discordId}.`,
+        title: 'Admin Name Saved',
+        message: draft
+          ? `Set event Admin Name for ${u.discordId} to "${draft}".`
+          : `Cleared event Admin Name for ${u.discordId}.`,
+      });
+    } catch (err: any) {
+      addToast({ type: 'error', title: 'Error', message: err?.message });
+    }
+  };
+
+  const handleToggleForceAdminName = async (u: UserProfile, m?: EventMember) => {
+    if (!policy.usersHub.canEditMemberAdminName(u)) return;
+    const nextForce = !Boolean(m?.forceAdminName);
+    const currentAdminName = (adminNameDrafts[u.uid] ?? m?.adminName ?? '').trim() || null;
+    if (nextForce && !currentAdminName) {
+      addToast({
+        type: 'warning',
+        title: 'Admin Name Required',
+        message: 'Enter an Admin Name before forcing it.',
+      });
+      return;
+    }
+    try {
+      if (!m) {
+        await preRegisterAndAssignMember({
+          eventId,
+          discordId: u.discordId,
+          adminName: currentAdminName,
+          forceAdminName: nextForce,
+          role: 'player',
+          teamId: null,
+          isCaptain: false,
+          eventConfig: identityConfig,
+        });
+      } else {
+        await updateEventMemberIdentity({
+          eventId,
+          uid: u.uid,
+          adminName: currentAdminName,
+          forceAdminName: nextForce,
+          eventConfig: identityConfig,
+        });
+      }
+      addToast({
+        type: 'info',
+        title: nextForce ? 'Admin Name Forced' : 'Admin Name Unforced',
+        message: nextForce
+          ? `Event will always display "${currentAdminName}" for this player.`
+          : 'Event now follows the global Display Name Priority setting.',
       });
     } catch (err: any) {
       addToast({ type: 'error', title: 'Error', message: err?.message });
@@ -219,12 +273,17 @@ export const UsersPage: React.FC = () => {
       <div className="card" style={{ marginBottom: '1.25rem' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', marginBottom: '0.25rem' }}>
           <UserCog size={24} color="var(--accent-primary)" />
-          <h1 style={{ fontSize: '1.45rem', margin: 0 }}>Users, Discord IDs & Event Roles</h1>
+          <h1 style={{ fontSize: '1.45rem', margin: 0 }}>Users, Discord IDs &amp; Event Roles</h1>
           {isArchived && <span className="badge badge-locked">Event Archived</span>}
           {isOffline && <span className="badge badge-needs-action">Offline (Read-Only)</span>}
         </div>
         <p style={{ color: 'var(--text-secondary)', margin: 0, fontSize: '0.88rem' }}>
-          Pre-register Discord members before first login, manage site-wide name overrides, and assign per-event Admins, Mods, Teams, and Captains.
+          Pre-register Discord members before first login, set per-event Admin Names &amp; Force Overrides, and assign roles, teams, and captains.
+          Current event priority:{' '}
+          <strong>
+            {config.displayNamePreference === 'admin' ? 'Admin Name first' : 'Discord Name first'}
+          </strong>
+          {config.discordGuildId ? ` (Guild ${config.discordGuildId})` : ' (Global Discord profile)'}.
         </p>
       </div>
 
@@ -237,7 +296,12 @@ export const UsersPage: React.FC = () => {
           </h2>
           <form
             onSubmit={handlePreRegister}
-            style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: '0.75rem', alignItems: 'end' }}
+            style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))',
+              gap: '0.75rem',
+              alignItems: 'end',
+            }}
           >
             <div>
               <label style={{ display: 'block', fontSize: '0.76rem', color: 'var(--text-secondary)', marginBottom: '4px' }}>
@@ -255,33 +319,31 @@ export const UsersPage: React.FC = () => {
 
             <div>
               <label style={{ display: 'block', fontSize: '0.76rem', color: 'var(--text-secondary)', marginBottom: '4px' }}>
-                Temp / Pre-Join Name (Optional)
+                Admin Name (Optional)
               </label>
               <input
                 type="text"
                 className="input"
-                placeholder="Updated when they log in"
-                value={preName}
-                onChange={(e) => setPreName(e.target.value)}
+                placeholder="Pre-join / roster name"
+                value={preAdminName}
+                onChange={(e) => setPreAdminName(e.target.value)}
               />
             </div>
 
-            {policy.usersHub.canAssignEventRoleOnPreRegister && (
-              <div>
-                <label style={{ display: 'block', fontSize: '0.76rem', color: 'var(--text-secondary)', marginBottom: '4px' }}>
-                  Event Role
-                </label>
-                <select
-                  className="input"
-                  value={preRole}
-                  onChange={(e) => setPreRole(e.target.value as EventRole)}
-                >
-                  <option value="player">Player</option>
-                  <option value="event_mod">Event Mod</option>
-                  <option value="event_admin">Event Admin</option>
-                </select>
-              </div>
-            )}
+            <div>
+              <label style={{ display: 'block', fontSize: '0.76rem', color: 'var(--text-secondary)', marginBottom: '4px' }}>
+                Event Role
+              </label>
+              <select
+                className="input"
+                value={preRole}
+                onChange={(e) => setPreRole(e.target.value as EventRole)}
+              >
+                <option value="player">Player</option>
+                <option value="event_mod">Event Mod</option>
+                <option value="event_admin">Event Admin</option>
+              </select>
+            </div>
 
             <div>
               <label style={{ display: 'block', fontSize: '0.76rem', color: 'var(--text-secondary)', marginBottom: '4px' }}>
@@ -289,8 +351,7 @@ export const UsersPage: React.FC = () => {
               </label>
               <select
                 className="input"
-                value={myCaptainTeamId || preTeamId}
-                disabled={Boolean(myCaptainTeamId)}
+                value={preTeamId}
                 onChange={(e) => setPreTeamId(e.target.value)}
               >
                 <option value="">Unassigned</option>
@@ -302,16 +363,25 @@ export const UsersPage: React.FC = () => {
               </select>
             </div>
 
-            {policy.usersHub.canAssignEventRoleOnPreRegister && (
-              <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', paddingBottom: '8px', fontSize: '0.84rem' }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', paddingBottom: '4px' }}>
+              <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '0.82rem' }}>
                 <input
                   type="checkbox"
                   checked={preCaptain}
+                  disabled={!preTeamId}
                   onChange={(e) => setPreCaptain(e.target.checked)}
                 />
                 <span>Team Captain</span>
               </label>
-            )}
+              <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '0.82rem' }}>
+                <input
+                  type="checkbox"
+                  checked={preForceAdminName}
+                  onChange={(e) => setPreForceAdminName(e.target.checked)}
+                />
+                <span>Force Admin Name</span>
+              </label>
+            </div>
 
             <button type="submit" className="btn btn-primary" disabled={isPreRegistering}>
               <UserPlus size={15} />
@@ -390,35 +460,50 @@ export const UsersPage: React.FC = () => {
                   </button>
                 </th>
                 <th scope="col">Captain</th>
-                {siteAdmin && <th scope="col">Admin Name Override & Lock</th>}
+                <th scope="col">Event Admin Name &amp; Force</th>
               </tr>
             </thead>
             <tbody>
               {rows.length === 0 ? (
                 <tr>
-                  <td colSpan={siteAdmin ? 8 : 6} style={{ textAlign: 'center', padding: '2rem', color: 'var(--text-muted)' }}>
+                  <td colSpan={siteAdmin ? 8 : 7} style={{ textAlign: 'center', padding: '2rem', color: 'var(--text-muted)' }}>
                     No users match your filters.
                   </td>
                 </tr>
               ) : (
                 rows.map((u) => {
                   const m = memberByUid[u.uid];
-                  const nameMeta = resolveDisplayNameWithSource(u);
-                  const canCaptainEditThisRow = policy.usersHub.canEditTeamAssignment(u, m);
+                  const nameMeta = u.isLegacyAccount
+                    ? { name: m?.displayName || u.displayName, source: 'admin_name' as const }
+                    : resolveEventDisplayNameWithSource({
+                        discordId: u.discordId,
+                        discordDisplayName: u.discordDisplayName,
+                        discordUsername: u.discordUsername,
+                        username: u.username,
+                        avatarUrl: u.avatarUrl,
+                        discordGuildProfiles: u.discordGuildProfiles,
+                        eventGuildId: config.discordGuildId,
+                        adminName: m?.adminName ?? null,
+                        forceAdminName: Boolean(m?.forceAdminName),
+                        preference: config.displayNamePreference ?? 'discord',
+                      });
+
+                  const canEditName = policy.usersHub.canEditMemberAdminName(u);
+                  const displayAvatar = m?.avatarUrl || u.avatarUrl;
 
                   return (
                     <tr key={u.uid}>
                       <td>
                         <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                          {u.avatarUrl ? (
+                          {displayAvatar ? (
                             <img
-                              src={u.avatarUrl}
+                              src={displayAvatar}
                               alt=""
                               style={{ width: '28px', height: '28px', borderRadius: '50%' }}
                             />
                           ) : null}
                           <div>
-                            <div style={{ fontWeight: 600 }}>{u.displayName}</div>
+                            <div style={{ fontWeight: 600 }}>{m?.displayName || nameMeta.name}</div>
                             <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
                               Source: {nameMeta.source.replace('_', ' ')}
                             </div>
@@ -443,9 +528,13 @@ export const UsersPage: React.FC = () => {
                             type="checkbox"
                             checked={u.isSiteAdmin}
                             disabled={!policy.usersHub.canToggleSiteAdmin(u)}
-                            title={u.uid === policy.uid ? 'Cannot remove your own Site Admin status' : 'Toggle Site Admin'}
+                            title={
+                              u.uid === policy.uid
+                                ? 'Cannot remove your own Site Admin status'
+                                : 'Toggle Site Admin'
+                            }
                             onChange={async (e) => {
-                              await updateUserSiteProfile(u.uid, { isSiteAdmin: e.target.checked }, eventId);
+                              await updateUserSiteProfile(u.uid, { isSiteAdmin: e.target.checked });
                             }}
                           />
                         </td>
@@ -457,8 +546,17 @@ export const UsersPage: React.FC = () => {
                           disabled={!policy.usersHub.canEditEventRole(u)}
                           value={m?.role || 'player'}
                           onChange={async (e) => {
-                            await updateEventMemberRole(eventId, u, e.target.value as EventRole);
-                            addToast({ type: 'success', title: 'Role Updated', message: `${u.displayName} → ${e.target.value}` });
+                            await updateEventMemberRole({
+                              eventId,
+                              user: u,
+                              role: e.target.value as EventRole,
+                              eventConfig: identityConfig,
+                            });
+                            addToast({
+                              type: 'success',
+                              title: 'Role Updated',
+                              message: `${m?.displayName || u.displayName} → ${e.target.value}`,
+                            });
                           }}
                         >
                           <option value="player">Player</option>
@@ -470,28 +568,32 @@ export const UsersPage: React.FC = () => {
                         <select
                           className="input"
                           style={{ width: 'auto', padding: '4px 8px', fontSize: '0.8rem' }}
-                          disabled={!canCaptainEditThisRow}
+                          disabled={!policy.usersHub.canEditTeamAssignment(u)}
                           value={m?.teamId || ''}
                           onChange={async (e) => {
                             const targetTeam = e.target.value || null;
-                            await assignUserToTeam(eventId, u, targetTeam, false);
+                            await assignUserToTeam({
+                              eventId,
+                              user: u,
+                              teamId: targetTeam,
+                              isCaptain: false,
+                              eventConfig: identityConfig,
+                            });
                             addToast({
                               type: 'success',
                               title: 'Team Updated',
                               message: targetTeam
-                                ? `${u.displayName} assigned to ${teams[targetTeam]?.name || targetTeam}.`
-                                : `${u.displayName} unassigned.`,
+                                ? `${m?.displayName || u.displayName} assigned to ${teams[targetTeam]?.name || targetTeam}.`
+                                : `${m?.displayName || u.displayName} unassigned.`,
                             });
                           }}
                         >
                           <option value="">Unassigned</option>
-                          {Object.values(teams)
-                            .filter((t) => eventAdmin || t.id === myCaptainTeamId)
-                            .map((t) => (
-                              <option key={t.id} value={t.id}>
-                                {t.name}
-                              </option>
-                            ))}
+                          {Object.values(teams).map((t) => (
+                            <option key={t.id} value={t.id}>
+                              {t.name}
+                            </option>
+                          ))}
                         </select>
                       </td>
                       <td>
@@ -501,49 +603,58 @@ export const UsersPage: React.FC = () => {
                           disabled={!policy.usersHub.canToggleCaptain(u, m)}
                           onChange={async (e) => {
                             if (!m?.teamId) return;
-                            await assignUserToTeam(eventId, u, m.teamId, e.target.checked);
+                            await assignUserToTeam({
+                              eventId,
+                              user: u,
+                              teamId: m.teamId,
+                              isCaptain: e.target.checked,
+                              eventConfig: identityConfig,
+                            });
                           }}
                         />
                       </td>
-                      {siteAdmin && (
-                        <td>
-                          <div style={{ display: 'flex', gap: '4px', alignItems: 'center' }}>
-                            <input
-                              type="text"
-                              className="input"
-                              disabled={!policy.usersHub.canManageSiteNameOverride}
-                              style={{ width: '130px', padding: '4px 8px', fontSize: '0.78rem' }}
-                              placeholder="Admin override"
-                              value={overrideDrafts[u.uid] ?? u.adminDisplayNameOverride ?? ''}
-                              onChange={(e) =>
-                                setOverrideDrafts((prev) => ({ ...prev, [u.uid]: e.target.value }))
-                              }
-                            />
-                            <button
-                              type="button"
-                              className="btn btn-secondary btn-icon"
-                              disabled={!policy.usersHub.canManageSiteNameOverride}
-                              style={{ padding: '4px' }}
-                              title="Save Admin Name Override"
-                              onClick={() => handleSaveAdminOverride(u)}
-                            >
-                              <Save size={14} />
-                            </button>
-                            <button
-                              type="button"
-                              className="btn btn-secondary btn-icon"
-                              disabled={!policy.usersHub.canManageSiteNameOverride}
-                              style={{ padding: '4px', color: u.isNameLocked ? '#f59e0b' : 'var(--text-muted)' }}
-                              title={u.isNameLocked ? 'Name Locked (Click to unlock)' : 'Lock Name Override'}
-                              onClick={async () => {
-                                await updateUserSiteProfile(u.uid, { isNameLocked: !u.isNameLocked }, eventId);
-                              }}
-                            >
-                              {u.isNameLocked ? <Lock size={14} /> : <Unlock size={14} />}
-                            </button>
-                          </div>
-                        </td>
-                      )}
+                      <td>
+                        <div style={{ display: 'flex', gap: '4px', alignItems: 'center' }}>
+                          <input
+                            type="text"
+                            className="input"
+                            disabled={!canEditName}
+                            style={{ width: '140px', padding: '4px 8px', fontSize: '0.78rem' }}
+                            placeholder="Event Admin Name"
+                            value={adminNameDrafts[u.uid] ?? m?.adminName ?? ''}
+                            onChange={(e) =>
+                              setAdminNameDrafts((prev) => ({ ...prev, [u.uid]: e.target.value }))
+                            }
+                          />
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-icon"
+                            disabled={!canEditName}
+                            style={{ padding: '4px' }}
+                            title="Save Event Admin Name"
+                            onClick={() => void handleSaveAdminName(u, m)}
+                          >
+                            <Save size={14} />
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-icon"
+                            disabled={!canEditName}
+                            style={{
+                              padding: '4px',
+                              color: m?.forceAdminName ? '#f59e0b' : 'var(--text-muted)',
+                            }}
+                            title={
+                              m?.forceAdminName
+                                ? 'Admin Name Forced (Click to unforce)'
+                                : 'Force Admin Name over Discord'
+                            }
+                            onClick={() => void handleToggleForceAdminName(u, m)}
+                          >
+                            {m?.forceAdminName ? <Lock size={14} /> : <Unlock size={14} />}
+                          </button>
+                        </div>
+                      </td>
                     </tr>
                   );
                 })

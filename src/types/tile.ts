@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { normalizeTileOverridesMap } from '../domain/tileStyle';
 
 export const TileShapeSchema = z.enum([
   'rectangle',
@@ -61,7 +62,10 @@ export const TileDefinitionSchema = z.object({
   bounds: TileBoundsSchema.default({ x: 0, y: 0, width: 100, height: 100 }),
   rotation: z.number().default(0),
   prerequisites: TilePrerequisitesSchema,
-  overrides: z.record(z.any()).optional().nullable(),
+  overrides: z.preprocess(
+    (val) => (val === null || val === undefined ? val : normalizeTileOverridesMap(val)),
+    z.record(z.record(z.unknown())).optional().nullable()
+  ),
   iconUrl: z.string().optional().nullable(),
   wikiUrl: z.string().optional().nullable(),
   tier: z.string().optional().nullable(),

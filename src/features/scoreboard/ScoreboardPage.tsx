@@ -16,6 +16,8 @@ import { useTeamStore } from '../../stores/teamStore';
 import { useAuthStore } from '../../stores/authStore';
 import { useEventAccessPolicy } from '../../hooks/useEventAccessPolicy';
 import { buildScoreboard } from '../../domain/scoring';
+import { resolveTeamColors } from '../../domain/teamColors';
+import { TeamColorSwatch, TeamIcon } from '../../components/ui/TeamSwatch';
 
 export const ScoreboardPage: React.FC = () => {
   const { config, tiles } = useEventStore();
@@ -220,6 +222,7 @@ export const ScoreboardPage: React.FC = () => {
             }}
           >
             {visibleRankedTeams.slice(0, 3).map((entry, idx) => {
+              const tc = resolveTeamColors(entry.team);
               const icons = [
                 <Trophy key="1" size={22} color="#fbbf24" />,
                 <Medal key="2" size={22} color="#94a3b8" />,
@@ -230,7 +233,10 @@ export const ScoreboardPage: React.FC = () => {
                 <div
                   key={entry.team.id}
                   className="card rune-glow"
-                  style={{ borderLeft: `5px solid ${entry.team.color}` }}
+                  style={{
+                    borderLeft: `6px solid ${tc.primary}`,
+                    borderTop: tc.isSolid ? undefined : `2px solid ${tc.secondary}`,
+                  }}
                 >
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem' }}>
                     <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontWeight: 700 }}>
@@ -241,7 +247,10 @@ export const ScoreboardPage: React.FC = () => {
                       {entry.score} PTS
                     </span>
                   </div>
-                  <h3 style={{ margin: '0 0 0.35rem 0', fontSize: '1.2rem' }}>{entry.team.name}</h3>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '0.35rem' }}>
+                    <TeamIcon team={entry.team} size={26} />
+                    <h3 style={{ margin: 0, fontSize: '1.2rem' }}>{entry.team.name}</h3>
+                  </div>
                   <div style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', marginBottom: '0.75rem' }}>
                     Captain: {entry.team.captainName || 'None'} • {entry.team.roster.length || entry.team.members.length} Members
                   </div>
@@ -252,7 +261,15 @@ export const ScoreboardPage: React.FC = () => {
                     <span>{entry.completionPercentage}%</span>
                   </div>
                   <div style={{ height: '7px', borderRadius: '4px', backgroundColor: 'var(--bg-surface-elevated)', overflow: 'hidden' }}>
-                    <div style={{ width: `${entry.completionPercentage}%`, height: '100%', backgroundColor: entry.team.color }} />
+                    <div
+                      style={{
+                        width: `${entry.completionPercentage}%`,
+                        height: '100%',
+                        background: tc.isSolid
+                          ? tc.primary
+                          : `repeating-linear-gradient(135deg, ${tc.primary}, ${tc.primary} 10px, ${tc.secondary} 10px, ${tc.secondary} 16px)`,
+                      }}
+                    />
                   </div>
                 </div>
               );
@@ -267,12 +284,15 @@ export const ScoreboardPage: React.FC = () => {
                 <span>Points Over Time</span>
               </h2>
               <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap' }}>
-                {chartTeamIds.map((tid) => (
-                  <span key={tid} style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '0.78rem' }}>
-                    <span style={{ width: '10px', height: '10px', borderRadius: '50%', backgroundColor: teams[tid]?.color || '#fff' }} />
-                    <span>{teams[tid]?.name || tid}</span>
-                  </span>
-                ))}
+                {chartTeamIds.map((tid) => {
+                  const tc = resolveTeamColors(teams[tid]);
+                  return (
+                    <span key={tid} style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '0.78rem' }}>
+                      <TeamColorSwatch primary={tc.primary} secondary={tc.secondary} size={11} />
+                      <span>{teams[tid]?.name || tid}</span>
+                    </span>
+                  );
+                })}
               </div>
             </div>
 
@@ -305,9 +325,9 @@ export const ScoreboardPage: React.FC = () => {
                     {new Date(maxTs).toLocaleDateString()}
                   </text>
 
-                  {/* Stepped Lines per Team */}
+                  {/* Stepped Lines per Team (dashed trim overlay for two-tone teams) */}
                   {chartTeamIds.map((tid) => {
-                    const color = teams[tid]?.color || '#38bdf8';
+                    const tc = resolveTeamColors(teams[tid]);
                     const pts = chartSeries;
                     if (pts.length === 0) return null;
 
@@ -321,17 +341,26 @@ export const ScoreboardPage: React.FC = () => {
 
                     return (
                       <g key={tid}>
-                        <path d={d} fill="none" stroke={color} strokeWidth={2.5} />
+                        <path d={d} fill="none" stroke={tc.primary} strokeWidth={tc.isSolid ? 2.6 : 2.8} />
+                        {!tc.isSolid && (
+                          <path
+                            d={d}
+                            fill="none"
+                            stroke={tc.secondary}
+                            strokeWidth={2.8}
+                            strokeDasharray="10 10"
+                          />
+                        )}
                         {pts.map((p, idx) =>
                           p.activeTeamId === tid ? (
                             <circle
                               key={idx}
                               cx={toX(p.timestamp)}
                               cy={toY(p.scores[tid] || 0)}
-                              r={hoveredPointIdx === idx ? 6 : 4}
-                              fill={color}
-                              stroke="#0f172a"
-                              strokeWidth={1.5}
+                              r={hoveredPointIdx === idx ? 6 : 4.2}
+                              fill={tc.primary}
+                              stroke={tc.isSolid ? '#0f172a' : tc.secondary}
+                              strokeWidth={tc.isSolid ? 1.5 : 2}
                               style={{ cursor: 'pointer' }}
                               onMouseEnter={() => setHoveredPointIdx(idx)}
                               onMouseLeave={() => setHoveredPointIdx(null)}
@@ -385,7 +414,7 @@ export const ScoreboardPage: React.FC = () => {
                         <td style={{ fontWeight: 700 }}>#{idx + 1}</td>
                         <td>
                           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                            <span style={{ width: '10px', height: '10px', borderRadius: '50%', backgroundColor: entry.team.color }} />
+                            <TeamIcon team={entry.team} size={22} />
                             <strong>{entry.team.name}</strong>
                           </div>
                         </td>
@@ -426,6 +455,10 @@ export const ScoreboardPage: React.FC = () => {
                         borderRadius: '8px',
                         backgroundColor: 'var(--bg-surface-elevated)',
                         borderLeft: `4px solid ${item.teamColor}`,
+                        borderRight:
+                          item.teamSecondaryColor && item.teamSecondaryColor !== item.teamColor
+                            ? `3px solid ${item.teamSecondaryColor}`
+                            : undefined,
                         display: 'flex',
                         justifyContent: 'space-between',
                         alignItems: 'center',
@@ -434,6 +467,15 @@ export const ScoreboardPage: React.FC = () => {
                     >
                       <div style={{ minWidth: 0 }}>
                         <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                          <TeamIcon
+                            team={{
+                              name: item.teamName,
+                              primaryColor: item.teamColor,
+                              secondaryColor: item.teamSecondaryColor,
+                              iconUrl: item.teamIconUrl,
+                            }}
+                            size={18}
+                          />
                           <strong style={{ color: item.teamColor, fontSize: '0.85rem' }}>{item.teamName}</strong>
                           <span style={{ fontFamily: 'var(--font-mono)', fontSize: '0.78rem' }}>{item.tileId}</span>
                           <span className={`badge badge-${item.status.replace('_', '-')}`} style={{ fontSize: '0.68rem' }}>
@@ -485,12 +527,27 @@ export const ScoreboardPage: React.FC = () => {
                       borderRadius: '8px',
                       backgroundColor: 'var(--bg-surface-elevated)',
                       borderLeft: `4px solid ${m.teamColor}`,
+                      borderTop:
+                        m.teamSecondaryColor && m.teamSecondaryColor !== m.teamColor
+                          ? `2px solid ${m.teamSecondaryColor}`
+                          : undefined,
                       display: 'flex',
                       flexDirection: 'column',
                       gap: '6px',
                     }}
                   >
-                    <strong style={{ color: m.teamColor }}>{m.teamName}</strong>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                      <TeamIcon
+                        team={{
+                          name: m.teamName,
+                          primaryColor: m.teamColor,
+                          secondaryColor: m.teamSecondaryColor,
+                          iconUrl: m.teamIconUrl,
+                        }}
+                        size={20}
+                      />
+                      <strong style={{ color: m.teamColor }}>{m.teamName}</strong>
+                    </div>
                     <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.84rem' }}>
                       <span style={{ color: 'var(--text-muted)' }}>Most Points</span>
                       <strong>

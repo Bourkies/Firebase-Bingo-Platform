@@ -36,6 +36,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.devSignInAsPersona = void 0;
 const https_1 = require("firebase-functions/v2/https");
 const admin = __importStar(require("firebase-admin"));
+const identity_1 = require("./shared/identity");
 const auth_1 = require("./auth");
 /**
  * Emulator-ONLY Callable Function to mint real Firebase Custom Tokens for local testing.
@@ -61,18 +62,15 @@ exports.devSignInAsPersona = (0, https_1.onCall)(async (request) => {
     const now = Date.now();
     const simulateLogin = data.simulateDiscordLogin !== false;
     const hasLoggedIn = simulateLogin ? true : Boolean(existing.hasLoggedIn);
-    const preJoinName = data.preJoinName !== undefined ? data.preJoinName : existing.preJoinName ?? null;
     const discordUsername = data.discordUsername !== undefined
         ? data.discordUsername
         : existing.discordUsername ?? (simulateLogin ? `User_${cleanDiscordId.slice(-4)}` : null);
     const discordDisplayName = data.discordDisplayName !== undefined
         ? data.discordDisplayName
-        : existing.discordDisplayName ?? (simulateLogin ? preJoinName || discordUsername : null);
-    const discordGuildNickname = data.discordGuildNickname !== undefined
-        ? data.discordGuildNickname
-        : existing.discordGuildNickname ?? null;
-    const userDisplayNameOverride = existing.userDisplayNameOverride ?? null;
-    const adminDisplayNameOverride = existing.adminDisplayNameOverride ?? null;
+        : existing.discordDisplayName ?? (simulateLogin ? discordUsername : null);
+    const discordGuildProfiles = data.discordGuildProfiles !== undefined
+        ? data.discordGuildProfiles
+        : existing.discordGuildProfiles || {};
     const isSiteAdmin = typeof data.isSiteAdmin === 'boolean'
         ? data.isSiteAdmin
         : Boolean(existing.isSiteAdmin);
@@ -80,13 +78,9 @@ exports.devSignInAsPersona = (0, https_1.onCall)(async (request) => {
         ? data.avatarUrl
         : existing.avatarUrl ??
             `https://cdn.discordapp.com/embed/avatars/${parseInt(cleanDiscordId.slice(-2) || '0', 10) % 5}.png`;
-    const displayName = (0, auth_1.resolveDisplayName)({
+    const displayName = (0, identity_1.resolveGlobalDisplayName)({
         discordId: cleanDiscordId,
-        adminDisplayNameOverride,
-        userDisplayNameOverride,
-        discordGuildNickname,
         discordDisplayName,
-        preJoinName,
         discordUsername,
     });
     const privilegedViewMode = data.privilegedViewMode ||
@@ -97,22 +91,18 @@ exports.devSignInAsPersona = (0, https_1.onCall)(async (request) => {
         isLegacyAccount: false,
         hasLoggedIn,
         isSiteAdmin,
-        preJoinName,
         discordUsername,
         discordDisplayName,
-        discordGuildNickname,
-        userDisplayNameOverride,
-        adminDisplayNameOverride,
+        discordGuildProfiles,
         username: discordUsername || '',
         displayName,
         avatarUrl,
-        isNameLocked: Boolean(existing.isNameLocked),
-        hasSetDisplayName: existing.hasSetDisplayName !== undefined ? Boolean(existing.hasSetDisplayName) : true,
         privilegedViewMode,
+        createdForEventId: typeof existing.createdForEventId === 'string' ? existing.createdForEventId : null,
         createdAt: typeof existing.createdAt === 'number' ? existing.createdAt : now,
         updatedAt: now,
     };
-    await userRef.set(profilePayload, { merge: true });
+    await userRef.set(profilePayload);
     // Optionally upsert event membership for this persona in the active event
     if (data.eventId && (data.eventRole || data.teamId !== undefined || data.forceUpdateMember)) {
         const memberRef = db
@@ -122,7 +112,38 @@ exports.devSignInAsPersona = (0, https_1.onCall)(async (request) => {
             .doc(uid);
         const memberSnap = await memberRef.get();
         if (!memberSnap.exists || data.forceUpdateMember) {
+            const cfgSnap = await db
+                .collection('events')
+                .doc(data.eventId)
+                .collection('config')
+                .doc('main')
+                .get();
+            const cfg = cfgSnap.exists ? cfgSnap.data() || {} : {};
             const existingMember = memberSnap.exists ? memberSnap.data() || {} : {};
+            const adminName = data.adminName !== undefined ? data.adminName : existingMember.adminName ?? null;
+            const forceAdminName = data.forceAdminName !== undefined
+                ? Boolean(data.forceAdminName)
+                : Boolean(existingMember.forceAdminName);
+            const eventGuildId = typeof cfg.discordGuildId === 'string' && cfg.discordGuildId.trim()
+                ? cfg.discordGuildId.trim()
+                : null;
+            const preference = cfg.displayNamePreference === 'admin' ? 'admin' : 'discord';
+            const eventDisplayName = (0, identity_1.resolveEventDisplayName)({
+                discordId: cleanDiscordId,
+                discordDisplayName,
+                discordUsername,
+                avatarUrl,
+                discordGuildProfiles,
+                eventGuildId,
+                adminName,
+                forceAdminName,
+                preference,
+            });
+            const eventAvatarUrl = (0, identity_1.resolveEventAvatarUrl)({
+                avatarUrl,
+                discordGuildProfiles,
+                eventGuildId,
+            });
             await memberRef.set({
                 uid,
                 discordId: cleanDiscordId,
@@ -132,13 +153,15 @@ exports.devSignInAsPersona = (0, https_1.onCall)(async (request) => {
                 isCaptain: typeof data.isCaptain === 'boolean'
                     ? data.isCaptain
                     : Boolean(existingMember.isCaptain),
-                displayName,
-                avatarUrl,
+                adminName,
+                forceAdminName,
+                displayName: eventDisplayName,
+                avatarUrl: eventAvatarUrl,
                 updatedAt: now,
             }, { merge: true });
         }
     }
-    await (0, auth_1.syncMemberRosterSnapshots)(db, uid, displayName, avatarUrl, hasLoggedIn);
+    await (0, auth_1.syncUserAcrossNonArchivedEvents)(db, uid, profilePayload);
     const customToken = await admin.auth().createCustomToken(uid, {
         discordId: cleanDiscordId,
         isSiteAdmin,

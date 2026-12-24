@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import type { TileDefinition, TileProgressStatus, EventConfig } from '../../types';
 import { generatePolygonPoints } from '../../utils/geometry';
-import { resolveTileStyle } from '../../utils/styles';
+import { resolveTileStyle } from '../../domain/tileStyle';
 import { createLogger } from '../../utils/logger';
 
 const log = createLogger('Board');
@@ -63,24 +63,24 @@ export const SvgTile: React.FC<SvgTileProps> = ({
   const strokeColor = isSelected
     ? '#38bdf8'
     : isPrereqHighlighted
-    ? '#fbbf24'
-    : isHovered
-    ? resolved.hoverStrokeColor
-    : resolved.strokeColor;
+      ? '#fbbf24'
+      : isHovered
+        ? resolved.hoverStrokeColor
+        : resolved.strokeColor;
 
   const strokeWidth = isSelected
     ? Math.max(4, resolved.strokeWidth)
     : isPrereqHighlighted
-    ? 4
-    : isHovered
-    ? resolved.hoverStrokeWidth
-    : resolved.strokeWidth;
+      ? 4
+      : isHovered
+        ? resolved.hoverStrokeWidth
+        : resolved.strokeWidth;
 
   const filterId = isSelected
     ? 'url(#selected-glow)'
     : isPrereqHighlighted
-    ? 'url(#prereq-glow)'
-    : undefined;
+      ? 'url(#prereq-glow)'
+      : undefined;
 
   const polygonPointsStr = generatePolygonPoints(effectiveShape, width, height, polygonPoints);
 
@@ -88,8 +88,8 @@ export const SvgTile: React.FC<SvgTileProps> = ({
     labelDisplayMode !== undefined
       ? labelDisplayMode
       : (eventConfig?.showTileNames ?? true)
-      ? 'name'
-      : 'none';
+        ? 'name'
+        : 'none';
 
   let renderedLabel = '';
   if (isCensored) {
@@ -127,8 +127,8 @@ export const SvgTile: React.FC<SvgTileProps> = ({
         cursor: isEditable
           ? 'move'
           : status === 'locked' && !allowLockedClick
-          ? 'not-allowed'
-          : 'pointer',
+            ? 'not-allowed'
+            : 'pointer',
       }}
       onClick={handleClick}
       onPointerDown={(e) => {

@@ -77,13 +77,11 @@ describe('AuthStore & Multi-Event Persona System', () => {
     expect(useAuthStore.getState().privilegedViewMode).toBe('god_view');
   });
 
-  it('updates userDisplayNameOverride and respects name lock', async () => {
+  it('refreshes Discord profile safely without modifying locked user fields', async () => {
     await useAuthStore.getState().setMockPersona('player_zamorak', 'ev_test');
-    await useAuthStore.getState().updateDisplayName('NewDisplayNameRS', 'ev_test');
-
+    await expect(useAuthStore.getState().refreshDiscordProfile('ev_test')).resolves.toBeUndefined();
     const state = useAuthStore.getState();
-    expect(state.userProfile?.userDisplayNameOverride).toBe('NewDisplayNameRS');
-    expect(state.userProfile?.displayName).toBe('NewDisplayNameRS');
-    expect(state.userProfile?.hasSetDisplayName).toBe(true);
+    expect(state.userProfile?.displayName).toBe('BloodMage');
+    expect(state.userProfile?.discordGuildProfiles).toEqual({});
   });
 });

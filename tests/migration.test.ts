@@ -74,8 +74,10 @@ describe('Legacy Migration Utilities & Real Export Datasets', () => {
     });
     // 118 file lines collapse to 105 real tiles due to multiline quoted Overrides (JSON)
     expect(packedTiles.tileOrder.length).toBe(105);
-    expect(packedTiles.tiles['Test!']?.overrides?.Unlocked?.shape).toBe('Diamond');
-    expect(packedTiles.tiles['Test!']?.overrides?.Locked?.borderColor).toBe('#ff0000');
+    expect(packedTiles.tiles['Test!']?.overrides?.unlocked?.shape).toBe('diamond');
+    expect(packedTiles.tiles['Test!']?.overrides?.locked?.borderColor).toBe('#ff0000');
+    expect(packedTiles.tiles['Test!']?.overrides?.locked?.stampRotation).toBe(201);
+    expect(packedTiles.tiles['Test tile']?.overrides?.locked?.opacity).toBe(0.35);
     expect(packedTiles.tiles['T1']?.prerequisites).toEqual([
       ['S1', 'S2', 'PP0'],
       ['S1', 'S3', 'PP0'],

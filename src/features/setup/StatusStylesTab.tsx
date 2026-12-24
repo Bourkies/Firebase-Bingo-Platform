@@ -1,10 +1,12 @@
 import React, { useState } from 'react';
 import { SvgTile } from '../../components/board/SvgTile';
+import { type BoardEditorCommand } from '../../domain/boardEditor';
 import {
-  CANONICAL_STYLE_STATUSES,
-  type BoardEditorCommand,
-} from '../../domain/boardEditor';
-import { DEFAULT_STATUS_STYLES, normalizeShapeName } from '../../utils/styles';
+  STYLE_EDITOR_STATUS_ORDER,
+  TILE_STATUS_META,
+  getStatusStyleDefinition,
+  normalizeShapeName,
+} from '../../domain/tileStyle';
 import type {
   EventConfig,
   StatusStyleDefinition,
@@ -27,22 +29,10 @@ export const StatusStylesTab: React.FC<StatusStylesTabProps> = ({
 }) => {
   const [activeStyleStatus, setActiveStyleStatus] = useState<TileProgressStatus>('verified');
 
-  const currentStatusStyles = config.statusStyles || {};
-  const activeStyleDef: StatusStyleDefinition =
-    currentStatusStyles[activeStyleStatus] ||
-    DEFAULT_STATUS_STYLES[activeStyleStatus] || {
-      color: '#000000',
-      opacity: 0.4,
-      borderColor: 'transparent',
-      borderWidth: 0,
-      hoverBorderColor: '#00b8d4',
-      hoverBorderWidth: 4,
-      stampImageUrl: null,
-      stampScale: 1,
-      stampRotation: 0,
-      stampPosition: 'center',
-      useStampByDefault: false,
-    };
+  const activeStyleDef: StatusStyleDefinition = getStatusStyleDefinition(
+    activeStyleStatus,
+    config
+  );
 
   const updateStyle = (updates: Partial<StatusStyleDefinition>) => {
     onDispatch({
@@ -57,15 +47,15 @@ export const StatusStylesTab: React.FC<StatusStylesTabProps> = ({
       <h2 style={{ fontSize: '1.1rem', margin: 0 }}>Level 1: Global Tile Status Styles</h2>
 
       <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
-        {CANONICAL_STYLE_STATUSES.map((st) => (
+        {STYLE_EDITOR_STATUS_ORDER.map((st) => (
           <button
             key={st}
             type="button"
             className={`btn ${activeStyleStatus === st ? 'btn-primary' : 'btn-secondary'}`}
-            style={{ padding: '4px 10px', fontSize: '0.76rem', textTransform: 'capitalize' }}
+            style={{ padding: '4px 10px', fontSize: '0.76rem' }}
             onClick={() => setActiveStyleStatus(st)}
           >
-            {st.replace('_', ' ')}
+            {TILE_STATUS_META[st].shortLabel}
           </button>
         ))}
       </div>

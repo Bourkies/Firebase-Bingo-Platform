@@ -659,8 +659,8 @@ export const SubmissionModal: React.FC<SubmissionModalProps> = ({
 
               {roster.length === 0 ? (
                 <div style={{ fontSize: '0.82rem', color: 'var(--text-muted)' }}>
-                  No roster members assigned to this team yet. Admins or captains can assign players
-                  in Captains / Users & Roles.
+                  No roster members assigned to this team yet. Admins can assign players
+                  in Teams / Users & Roles.
                   {existingSub?.contributingPlayers?.length ? (
                     <div style={{ marginTop: '4px', color: 'var(--text-secondary)' }}>
                       Recorded players: {existingSub.contributingPlayers.join(', ')}

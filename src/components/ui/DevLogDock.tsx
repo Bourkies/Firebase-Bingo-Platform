@@ -22,7 +22,6 @@ import { useEventStore } from '@/stores/eventStore';
 import { useAuthStore } from '@/stores/authStore';
 import { useConnectionStore } from '@/stores/connectionStore';
 import { isUsingEmulators } from '@/services/firebase';
-import { resolveDisplayNameWithSource } from '@/types/user';
 
 type LevelFilter = 'ALL' | 'WARN' | 'ERROR';
 
@@ -90,7 +89,7 @@ export const DevLogDock: React.FC = () => {
 
   const buildContext = (): DevSessionContext => {
     const userSummary = userProfile
-      ? `${resolveDisplayNameWithSource(userProfile).name} (${userProfile.uid}, siteAdmin=${Boolean(
+      ? `${eventMember?.displayName || userProfile.displayName} (${userProfile.uid}, siteAdmin=${Boolean(
           userProfile.isSiteAdmin
         )}, eventRole=${eventMember?.role || 'none'}, team=${eventMember?.teamId || 'none'})`
       : 'Spectator (signed out)';

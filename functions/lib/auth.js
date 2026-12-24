@@ -34,80 +34,250 @@ var __importStar = (this && this.__importStar) || (function () {
 })();
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.exchangeDiscordCode = void 0;
-exports.resolveDisplayName = resolveDisplayName;
-exports.syncMemberRosterSnapshots = syncMemberRosterSnapshots;
+exports.syncUserAcrossNonArchivedEvents = syncUserAcrossNonArchivedEvents;
+exports.syncEventMemberNames = syncEventMemberNames;
 const https_1 = require("firebase-functions/v2/https");
 const admin = __importStar(require("firebase-admin"));
-const DISCORD_SNOWFLAKE_REGEX = /^\d{17,20}$/;
+const identity_1 = require("./shared/identity");
+const FIRESTORE_BATCH_LIMIT = 450;
 const cleanStr = (val) => {
     if (typeof val !== 'string')
         return null;
     const trimmed = val.trim();
     return trimmed.length > 0 ? trimmed : null;
 };
-/**
- * Resolves effective display name matching src/types/user.ts identically:
- * adminDisplayNameOverride > userDisplayNameOverride > discordGuildNickname > discordDisplayName > preJoinName > discordUsername > User #<last4>
- */
-function resolveDisplayName(p) {
-    return (cleanStr(p.adminDisplayNameOverride) ||
-        cleanStr(p.userDisplayNameOverride) ||
-        cleanStr(p.discordGuildNickname) ||
-        cleanStr(p.discordDisplayName) ||
-        cleanStr(p.preJoinName) ||
-        cleanStr(p.discordUsername) ||
-        `User #${(p.discordId || '0000').slice(-4)}`);
+async function commitInChunks(db, ops) {
+    for (let i = 0; i < ops.length; i += FIRESTORE_BATCH_LIMIT) {
+        const batch = db.batch();
+        const slice = ops.slice(i, i + FIRESTORE_BATCH_LIMIT);
+        for (const op of slice) {
+            op(batch);
+        }
+        await batch.commit();
+    }
 }
 /**
- * Propagate refreshed displayName, avatarUrl, and hasLoggedIn into all event member docs
- * and their team's roster array.
+ * Collect distinct Discord guild IDs across all non-archived (`draft` / `active`) events,
+ * plus the optional server fallback `DISCORD_GUILD_ID` env var.
  */
-async function syncMemberRosterSnapshots(db, uid, displayName, avatarUrl, hasLoggedIn) {
+async function collectActiveGuildIds(db) {
+    const guildIds = new Set();
+    const envGuildId = cleanStr(process.env.DISCORD_GUILD_ID);
+    if (envGuildId && identity_1.DISCORD_SNOWFLAKE_REGEX.test(envGuildId)) {
+        guildIds.add(envGuildId);
+    }
+    const eventsSnap = await db
+        .collection('events')
+        .where('status', 'in', ['draft', 'active'])
+        .get();
+    const configSnaps = await Promise.all(eventsSnap.docs.map((evDoc) => db.collection('events').doc(evDoc.id).collection('config').doc('main').get()));
+    for (const cfgSnap of configSnaps) {
+        if (!cfgSnap.exists)
+            continue;
+        const gid = cleanStr(cfgSnap.data()?.discordGuildId);
+        if (gid && identity_1.DISCORD_SNOWFLAKE_REGEX.test(gid)) {
+            guildIds.add(gid);
+        }
+    }
+    return Array.from(guildIds);
+}
+/**
+ * Fan out a user's updated Discord profile / guild profiles / hasLoggedIn flag into all
+ * non-archived (`draft` / `active`) event member docs and their team rosters.
+ * Skips archived events so historical rosters remain immutable.
+ */
+async function syncUserAcrossNonArchivedEvents(db, uid, userProfile) {
     const membersSnap = await db.collectionGroup('members').where('uid', '==', uid).get();
     if (membersSnap.empty)
         return;
+    const metaCache = new Map();
+    const configCache = new Map();
+    const envFallbackGuildId = cleanStr(process.env.DISCORD_GUILD_ID);
+    const now = Date.now();
+    const ops = [];
     for (const memberDoc of membersSnap.docs) {
-        const memberData = memberDoc.data();
-        await memberDoc.ref.update({
-            displayName,
-            avatarUrl,
-            updatedAt: Date.now(),
-        });
-        const eventId = memberData.eventId;
-        const teamId = memberData.teamId;
-        if (eventId && teamId) {
+        const memberData = memberDoc.data() || {};
+        const eventId = cleanStr(memberData.eventId);
+        if (!eventId)
+            continue;
+        if (!metaCache.has(eventId)) {
+            const metaSnap = await db.collection('events').doc(eventId).get();
+            metaCache.set(eventId, metaSnap.exists ? { status: String(metaSnap.data()?.status || 'draft') } : null);
+        }
+        const meta = metaCache.get(eventId);
+        if (meta?.status === 'archived') {
+            continue;
+        }
+        if (!configCache.has(eventId)) {
+            const cfgSnap = await db
+                .collection('events')
+                .doc(eventId)
+                .collection('config')
+                .doc('main')
+                .get();
+            const cfg = cfgSnap.exists ? cfgSnap.data() || {} : {};
+            configCache.set(eventId, {
+                discordGuildId: cleanStr(cfg.discordGuildId) || envFallbackGuildId,
+                displayNamePreference: cfg.displayNamePreference === 'admin' ? 'admin' : 'discord',
+            });
+        }
+        const evCfg = configCache.get(eventId);
+        const nextDisplayName = userProfile.isLegacyAccount
+            ? cleanStr(memberData.adminName) || cleanStr(memberData.displayName) || uid
+            : (0, identity_1.resolveEventDisplayName)({
+                discordId: userProfile.discordId,
+                discordDisplayName: userProfile.discordDisplayName,
+                discordUsername: userProfile.discordUsername,
+                username: userProfile.username,
+                avatarUrl: userProfile.avatarUrl,
+                discordGuildProfiles: userProfile.discordGuildProfiles,
+                eventGuildId: evCfg.discordGuildId,
+                adminName: cleanStr(memberData.adminName),
+                forceAdminName: Boolean(memberData.forceAdminName),
+                preference: evCfg.displayNamePreference,
+            });
+        const nextAvatarUrl = userProfile.isLegacyAccount
+            ? null
+            : (0, identity_1.resolveEventAvatarUrl)({
+                avatarUrl: userProfile.avatarUrl,
+                discordGuildProfiles: userProfile.discordGuildProfiles,
+                eventGuildId: evCfg.discordGuildId,
+            });
+        if (memberData.displayName !== nextDisplayName ||
+            (memberData.avatarUrl ?? null) !== nextAvatarUrl) {
+            ops.push((batch) => batch.update(memberDoc.ref, {
+                displayName: nextDisplayName,
+                avatarUrl: nextAvatarUrl,
+                updatedAt: now,
+            }));
+        }
+        const teamId = cleanStr(memberData.teamId);
+        if (teamId) {
             const teamRef = db.collection('events').doc(eventId).collection('teams').doc(teamId);
             const teamSnap = await teamRef.get();
             if (teamSnap.exists) {
                 const teamData = teamSnap.data() || {};
-                const roster = Array.isArray(teamData.roster) ? teamData.roster : [];
-                let changed = false;
-                const nextRoster = roster.map((entry) => {
-                    if (entry && entry.uid === uid) {
-                        changed = true;
-                        return {
-                            ...entry,
-                            displayName,
-                            avatarUrl,
-                            hasLoggedIn,
-                        };
-                    }
-                    return entry;
+                const rosterResult = (0, identity_1.applyUserSnapshotToTeamRoster)({
+                    roster: Array.isArray(teamData.roster) ? teamData.roster : [],
+                    captainId: teamData.captainId ?? null,
+                    captainName: teamData.captainName ?? null,
+                }, uid, {
+                    displayName: nextDisplayName,
+                    avatarUrl: nextAvatarUrl,
+                    hasLoggedIn: Boolean(userProfile.hasLoggedIn),
                 });
-                if (changed) {
-                    const nextMembers = nextRoster.map((r) => r.displayName).filter(Boolean);
-                    const teamUpdate = {
-                        roster: nextRoster,
-                        members: nextMembers,
-                        updatedAt: Date.now(),
-                    };
-                    if (teamData.captainId === uid) {
-                        teamUpdate.captainName = displayName;
-                    }
-                    await teamRef.update(teamUpdate);
+                if (rosterResult.changed) {
+                    ops.push((batch) => batch.update(teamRef, {
+                        roster: rosterResult.nextRoster,
+                        members: rosterResult.nextMembers,
+                        captainName: rosterResult.nextCaptainName,
+                        updatedAt: now,
+                    }));
                 }
             }
         }
+    }
+    if (ops.length > 0) {
+        await commitInChunks(db, ops);
+    }
+}
+/**
+ * Re-resolves every member's displayName and avatarUrl for a single non-archived event
+ * after an Event Admin changes `displayNamePreference` or `discordGuildId`.
+ */
+async function syncEventMemberNames(db, eventId, configData) {
+    const metaSnap = await db.collection('events').doc(eventId).get();
+    if (metaSnap.exists && metaSnap.data()?.status === 'archived') {
+        return;
+    }
+    const membersSnap = await db.collection('events').doc(eventId).collection('members').get();
+    if (membersSnap.empty)
+        return;
+    const envFallbackGuildId = cleanStr(process.env.DISCORD_GUILD_ID);
+    const eventGuildId = cleanStr(typeof configData.discordGuildId === 'string' ? configData.discordGuildId : null) ||
+        envFallbackGuildId;
+    const preference = configData.displayNamePreference === 'admin' ? 'admin' : 'discord';
+    const userRefs = membersSnap.docs.map((d) => db.collection('users').doc(d.id));
+    const userSnaps = await db.getAll(...userRefs);
+    const usersByUid = new Map();
+    for (const uSnap of userSnaps) {
+        if (uSnap.exists) {
+            usersByUid.set(uSnap.id, uSnap.data());
+        }
+    }
+    const teamsSnap = await db.collection('events').doc(eventId).collection('teams').get();
+    const teamDocsById = new Map();
+    for (const tDoc of teamsSnap.docs) {
+        const tData = tDoc.data() || {};
+        teamDocsById.set(tDoc.id, {
+            ref: tDoc.ref,
+            roster: Array.isArray(tData.roster) ? tData.roster : [],
+            captainId: cleanStr(tData.captainId),
+            captainName: cleanStr(tData.captainName),
+            dirty: false,
+        });
+    }
+    const now = Date.now();
+    const ops = [];
+    for (const memberDoc of membersSnap.docs) {
+        const memberData = memberDoc.data() || {};
+        const uid = memberDoc.id;
+        const user = usersByUid.get(uid);
+        if (!user || user.isLegacyAccount)
+            continue;
+        const nextDisplayName = (0, identity_1.resolveEventDisplayName)({
+            discordId: user.discordId || memberData.discordId,
+            discordDisplayName: user.discordDisplayName,
+            discordUsername: user.discordUsername,
+            username: user.username,
+            avatarUrl: user.avatarUrl,
+            discordGuildProfiles: user.discordGuildProfiles,
+            eventGuildId,
+            adminName: cleanStr(memberData.adminName),
+            forceAdminName: Boolean(memberData.forceAdminName),
+            preference,
+        });
+        const nextAvatarUrl = (0, identity_1.resolveEventAvatarUrl)({
+            avatarUrl: user.avatarUrl,
+            discordGuildProfiles: user.discordGuildProfiles,
+            eventGuildId,
+        });
+        if (memberData.displayName !== nextDisplayName ||
+            (memberData.avatarUrl ?? null) !== nextAvatarUrl) {
+            ops.push((batch) => batch.update(memberDoc.ref, {
+                displayName: nextDisplayName,
+                avatarUrl: nextAvatarUrl,
+                updatedAt: now,
+            }));
+        }
+        const teamId = cleanStr(memberData.teamId);
+        if (teamId && teamDocsById.has(teamId)) {
+            const teamState = teamDocsById.get(teamId);
+            const result = (0, identity_1.applyUserSnapshotToTeamRoster)(teamState, uid, {
+                displayName: nextDisplayName,
+                avatarUrl: nextAvatarUrl,
+                hasLoggedIn: Boolean(user.hasLoggedIn),
+            });
+            if (result.changed) {
+                teamState.roster = result.nextRoster;
+                teamState.captainName = result.nextCaptainName;
+                teamState.dirty = true;
+            }
+        }
+    }
+    for (const teamState of teamDocsById.values()) {
+        if (!teamState.dirty)
+            continue;
+        const nextMembers = teamState.roster.map((r) => r.displayName).filter(Boolean);
+        ops.push((batch) => batch.update(teamState.ref, {
+            roster: teamState.roster,
+            members: nextMembers,
+            captainName: teamState.captainName,
+            updatedAt: now,
+        }));
+    }
+    if (ops.length > 0) {
+        await commitInChunks(db, ops);
     }
 }
 /**
@@ -151,7 +321,7 @@ exports.exchangeDiscordCode = (0, https_1.onCall)(async (request) => {
             throw new https_1.HttpsError('unauthenticated', `Discord token exchange failed: ${errText}`);
         }
         const tokenData = (await tokenRes.json());
-        // 2. Fetch User Profile from Discord API
+        // 2. Fetch Global User Profile from Discord API
         const userRes = await fetch('https://discord.com/api/users/@me', {
             headers: {
                 Authorization: `Bearer ${tokenData.access_token}`,
@@ -163,37 +333,12 @@ exports.exchangeDiscordCode = (0, https_1.onCall)(async (request) => {
             throw new https_1.HttpsError('internal', `Failed to fetch Discord user profile: ${errText}`);
         }
         const discordUser = (await userRes.json());
-        if (!DISCORD_SNOWFLAKE_REGEX.test(discordUser.id)) {
+        if (!identity_1.DISCORD_SNOWFLAKE_REGEX.test(discordUser.id)) {
             throw new https_1.HttpsError('invalid-argument', 'Invalid Discord snowflake returned by Discord API.');
         }
-        // 3. Optional Guild Nickname / Guild Avatar Lookup
-        let guildNickname = null;
-        let guildAvatarHash = null;
-        const guildId = cleanStr(process.env.DISCORD_GUILD_ID);
-        if (guildId) {
-            try {
-                const guildRes = await fetch(`https://discord.com/api/users/@me/guilds/${guildId}/member`, {
-                    headers: {
-                        Authorization: `Bearer ${tokenData.access_token}`,
-                    },
-                });
-                if (guildRes.ok) {
-                    const memberData = (await guildRes.json());
-                    guildNickname = cleanStr(memberData.nick);
-                    guildAvatarHash = cleanStr(memberData.avatar);
-                }
-            }
-            catch (guildErr) {
-                console.warn('Optional Discord guild member lookup skipped:', guildErr);
-            }
-        }
-        // 4. Format Avatar URL (prefer guild avatar if present, fallback to global Discord avatar)
+        // 3. Global Avatar URL
         let avatarUrl = null;
-        if (guildId && guildAvatarHash) {
-            const ext = guildAvatarHash.startsWith('a_') ? 'gif' : 'png';
-            avatarUrl = `https://cdn.discordapp.com/guilds/${guildId}/users/${discordUser.id}/avatars/${guildAvatarHash}.${ext}?size=128`;
-        }
-        else if (discordUser.avatar) {
+        if (discordUser.avatar) {
             const ext = discordUser.avatar.startsWith('a_') ? 'gif' : 'png';
             avatarUrl = `https://cdn.discordapp.com/avatars/${discordUser.id}/${discordUser.avatar}.${ext}?size=128`;
         }
@@ -201,10 +346,34 @@ exports.exchangeDiscordCode = (0, https_1.onCall)(async (request) => {
             const index = parseInt(discordUser.discriminator || '0', 10) % 5;
             avatarUrl = `https://cdn.discordapp.com/embed/avatars/${index}.png`;
         }
+        // 4. Fetch Guild-Specific Nicknames & Avatars across all active/draft events
+        const db = admin.firestore();
+        const activeGuildIds = await collectActiveGuildIds(db);
+        const discordGuildProfiles = {};
+        await Promise.all(activeGuildIds.map(async (guildId) => {
+            try {
+                const guildRes = await fetch(`https://discord.com/api/users/@me/guilds/${guildId}/member`, {
+                    headers: {
+                        Authorization: `Bearer ${tokenData.access_token}`,
+                    },
+                });
+                if (!guildRes.ok)
+                    return;
+                const memberData = (await guildRes.json());
+                const nickname = cleanStr(memberData.nick);
+                const guildAvatarHash = cleanStr(memberData.avatar);
+                const guildAvatarUrl = guildAvatarHash
+                    ? `https://cdn.discordapp.com/guilds/${guildId}/users/${discordUser.id}/avatars/${guildAvatarHash}.${guildAvatarHash.startsWith('a_') ? 'gif' : 'png'}?size=128`
+                    : null;
+                discordGuildProfiles[guildId] = { nickname, avatarUrl: guildAvatarUrl };
+            }
+            catch (guildErr) {
+                console.warn(`Optional Discord guild member lookup skipped for [${guildId}]:`, guildErr);
+            }
+        }));
         const discordDisplayName = cleanStr(discordUser.global_name) || discordUser.username;
         const uid = `discord_${discordUser.id}`;
-        // 5. Firestore User Profile Management (preserve pre-registered fields & overrides)
-        const db = admin.firestore();
+        // 5. Firestore User Profile Management (preserve site admin & view mode)
         const userRef = db.collection('users').doc(uid);
         const userDoc = await userRef.get();
         const now = Date.now();
@@ -214,19 +383,10 @@ exports.exchangeDiscordCode = (0, https_1.onCall)(async (request) => {
             .filter(Boolean);
         const existing = userDoc.exists ? userDoc.data() || {} : {};
         const isSiteAdmin = Boolean(existing.isSiteAdmin) || adminIds.includes(discordUser.id);
-        const preJoinName = cleanStr(existing.preJoinName);
-        const userDisplayNameOverride = cleanStr(existing.userDisplayNameOverride);
-        const adminDisplayNameOverride = cleanStr(existing.adminDisplayNameOverride);
-        const isNameLocked = Boolean(existing.isNameLocked);
-        const hasSetDisplayName = Boolean(existing.hasSetDisplayName);
         const privilegedViewMode = existing.privilegedViewMode === 'god_view' ? 'god_view' : 'competitor';
-        const resolvedName = resolveDisplayName({
+        const resolvedName = (0, identity_1.resolveGlobalDisplayName)({
             discordId: discordUser.id,
-            adminDisplayNameOverride,
-            userDisplayNameOverride,
-            discordGuildNickname: guildNickname,
             discordDisplayName,
-            preJoinName,
             discordUsername: discordUser.username,
         });
         const profilePayload = {
@@ -235,24 +395,20 @@ exports.exchangeDiscordCode = (0, https_1.onCall)(async (request) => {
             isLegacyAccount: false,
             hasLoggedIn: true,
             isSiteAdmin,
-            preJoinName,
             discordUsername: discordUser.username,
             discordDisplayName,
-            discordGuildNickname: guildNickname,
-            userDisplayNameOverride,
-            adminDisplayNameOverride,
+            discordGuildProfiles,
             username: discordUser.username,
             displayName: resolvedName,
             avatarUrl,
-            isNameLocked,
-            hasSetDisplayName,
             privilegedViewMode,
+            createdForEventId: cleanStr(existing.createdForEventId),
             createdAt: typeof existing.createdAt === 'number' ? existing.createdAt : now,
             updatedAt: now,
         };
-        await userRef.set(profilePayload, { merge: true });
-        // Propagate updated displayName/avatar to event members and team rosters
-        await syncMemberRosterSnapshots(db, uid, resolvedName, avatarUrl, true);
+        await userRef.set(profilePayload);
+        // Propagate updated profile across all non-archived events
+        await syncUserAcrossNonArchivedEvents(db, uid, profilePayload);
         // 6. Mint Firebase Custom Token
         const customToken = await admin.auth().createCustomToken(uid, {
             discordId: discordUser.id,

@@ -15,8 +15,15 @@ import { useUIStore } from '../../stores/uiStore';
 import { useEventAccessPolicy } from '../../hooks/useEventAccessPolicy';
 import { VirtualCanvas } from '../../components/board/VirtualCanvas';
 import { SvgTile } from '../../components/board/SvgTile';
+import { TeamIcon } from '../../components/ui/TeamSwatch';
+import { resolveTeamColors } from '../../domain/teamColors';
 import { SubmissionModal } from './SubmissionModal';
 import { computeTileStatus, getDirectPrerequisiteIds } from '../../utils/prerequisites';
+import {
+  BOARD_FILTER_STATUS_ORDER,
+  CANONICAL_TILE_STATUSES,
+  TILE_STATUS_META,
+} from '../../domain/tileStyle';
 import type { TileDefinition } from '../../types';
 
 function formatCountdown(ms: number): string {
@@ -50,6 +57,7 @@ export const BoardPage: React.FC = () => {
   const [hoveredTile, setHoveredTile] = useState<TileDefinition | null>(null);
   const [submissionModalTile, setSubmissionModalTile] = useState<TileDefinition | null>(null);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  const [bannerFailed, setBannerFailed] = useState(false);
 
   // Tick countdown clock once per second when startTime/endTime is active
   useEffect(() => {
@@ -75,10 +83,16 @@ export const BoardPage: React.FC = () => {
   }, [isTeamLockedToOwn, userTeamId, selectedTeamId, teams, setSelectedTeamId]);
 
   const effectiveTeamId = policy.board.resolveEffectiveTeamId(selectedTeamId);
+  const activeTeam = effectiveTeamId ? teams[effectiveTeamId] ?? null : null;
+  const activeTeamColors = resolveTeamColors(activeTeam);
   const visibleTeams = useMemo(
     () => policy.board.filterVisibleTeams(teams),
     [policy, teams]
   );
+
+  useEffect(() => {
+    setBannerFailed(false);
+  }, [activeTeam?.id, activeTeam?.bannerUrl]);
 
   const currentProgress = effectiveTeamId ? teamProgress[effectiveTeamId] : null;
   const teamTileStates = currentProgress?.tileStates || {};
@@ -307,6 +321,55 @@ export const BoardPage: React.FC = () => {
         </div>
       )}
 
+      {/* Team Banner (Optional) */}
+      {activeTeam?.bannerUrl && !bannerFailed && (
+        <div
+          style={{
+            marginBottom: '1rem',
+            borderRadius: 'var(--radius-md)',
+            overflow: 'hidden',
+            border: `2px solid ${activeTeamColors.primary}`,
+            boxShadow: activeTeamColors.isSolid
+              ? 'none'
+              : `0 0 0 2px ${activeTeamColors.secondary}`,
+            position: 'relative',
+            maxHeight: '180px',
+            backgroundColor: 'var(--bg-surface)',
+          }}
+        >
+          <img
+            src={activeTeam.bannerUrl}
+            alt={`${activeTeam.name} banner`}
+            onError={() => setBannerFailed(true)}
+            style={{ width: '100%', height: '160px', objectFit: 'cover', display: 'block' }}
+          />
+          <div
+            style={{
+              position: 'absolute',
+              inset: 0,
+              background:
+                'linear-gradient(to top, rgba(15, 23, 42, 0.85) 0%, rgba(15, 23, 42, 0.1) 60%)',
+              display: 'flex',
+              alignItems: 'flex-end',
+              padding: '0.85rem 1rem',
+              gap: '0.65rem',
+            }}
+          >
+            <TeamIcon team={activeTeam} size={32} />
+            <div>
+              <div style={{ fontWeight: 700, fontSize: '1.1rem', color: '#f8fafc', lineHeight: 1.2 }}>
+                {activeTeam.name}
+              </div>
+              {activeTeam.captainName && (
+                <div style={{ fontSize: '0.76rem', color: 'rgba(248, 250, 252, 0.8)' }}>
+                  Captain: {activeTeam.captainName}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Board Controls & Team Selector Bar */}
       <div
         className="card"
@@ -364,6 +427,7 @@ export const BoardPage: React.FC = () => {
               <Users size={14} />
               <span>Team:</span>
             </label>
+            <TeamIcon team={activeTeam} size={22} />
             <select
               id="team-selector"
               className="input"
@@ -391,12 +455,10 @@ export const BoardPage: React.FC = () => {
           <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
             {[
               { id: 'all', label: 'All' },
-              { id: 'unlocked', label: 'Unlocked' },
-              { id: 'partially_complete', label: 'Drafts' },
-              { id: 'submitted', label: 'Submitted' },
-              { id: 'needs_action', label: 'Needs Action' },
-              { id: 'verified', label: 'Verified' },
-              { id: 'locked', label: 'Locked' },
+              ...BOARD_FILTER_STATUS_ORDER.map((st) => ({
+                id: st,
+                label: TILE_STATUS_META[st].filterLabel,
+              })),
             ].map((f) => (
               <button
                 key={f.id}
@@ -452,12 +514,11 @@ export const BoardPage: React.FC = () => {
           <span style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', fontWeight: 600 }}>
             Legend:
           </span>
-          <span className="badge badge-locked">Locked</span>
-          <span className="badge badge-unlocked">Unlocked</span>
-          <span className="badge badge-partially-complete">Draft</span>
-          <span className="badge badge-submitted">Submitted</span>
-          <span className="badge badge-needs-action">Needs Action</span>
-          <span className="badge badge-verified">Verified</span>
+          {CANONICAL_TILE_STATUSES.map((st) => (
+            <span key={st} className={`badge ${TILE_STATUS_META[st].badgeClass}`}>
+              {TILE_STATUS_META[st].shortLabel}
+            </span>
+          ))}
         </div>
 
         {hoveredTile && (

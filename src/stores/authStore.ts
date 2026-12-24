@@ -9,13 +9,13 @@ import {
 } from '@/services/firestore';
 import {
   initiateDiscordLogin,
+  refreshDiscordProfileRedirect,
   handleDiscordAuthCode,
   devSignInWithEmulator,
   logoutFirebaseAuth,
   type DevSignInPayload,
 } from '@/services/auth';
 import {
-  resolveDisplayName,
   type UserProfile,
   type EventMember,
   type EventRole,
@@ -60,17 +60,12 @@ const makePresetProfile = (opts: {
   isLegacyAccount: false,
   hasLoggedIn: true,
   isSiteAdmin: Boolean(opts.isSiteAdmin),
-  preJoinName: null,
   discordUsername: opts.username,
   discordDisplayName: opts.displayName,
-  discordGuildNickname: null,
-  userDisplayNameOverride: null,
-  adminDisplayNameOverride: null,
+  discordGuildProfiles: {},
   username: opts.username,
   displayName: opts.displayName,
   avatarUrl: `https://cdn.discordapp.com/embed/avatars/${opts.avatarIndex}.png`,
-  isNameLocked: false,
-  hasSetDisplayName: true,
   privilegedViewMode: opts.privilegedViewMode || 'competitor',
   createdForEventId: null,
   createdAt: 1700000000000,
@@ -232,7 +227,7 @@ interface AuthState {
   setMockPersona: (personaKey: MockPersonaKey, activeEventId?: string) => Promise<void>;
   signInAsCustomDevUser: (payload: DevSignInPayload) => Promise<UserProfile>;
   togglePrivilegedViewMode: () => Promise<void>;
-  updateDisplayName: (displayName: string, activeEventId?: string) => Promise<void>;
+  refreshDiscordProfile: (activeEventId?: string) => Promise<void>;
   clearError: () => void;
 }
 
@@ -317,17 +312,12 @@ export const useAuthStore = create<AuthState>((set, get) => ({
               isLegacyAccount: false,
               hasLoggedIn: true,
               isSiteAdmin: false,
-              preJoinName: null,
               discordUsername: user.displayName || null,
               discordDisplayName: user.displayName || null,
-              discordGuildNickname: null,
-              userDisplayNameOverride: null,
-              adminDisplayNameOverride: null,
+              discordGuildProfiles: {},
               username: user.displayName || 'User',
               displayName: user.displayName || `User #${discordId.slice(-4)}`,
               avatarUrl: user.photoURL,
-              isNameLocked: false,
-              hasSetDisplayName: false,
               privilegedViewMode: 'competitor',
               createdForEventId: null,
               createdAt: Date.now(),
@@ -471,6 +461,8 @@ export const useAuthStore = create<AuthState>((set, get) => ({
           role: persona.eventRole || 'player',
           teamId: persona.teamId ?? null,
           isCaptain: Boolean(persona.isCaptain),
+          adminName: null,
+          forceAdminName: false,
           displayName: persona.profile.displayName,
           avatarUrl: persona.profile.avatarUrl,
           updatedAt: Date.now(),
@@ -557,42 +549,28 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     }
   },
 
-  updateDisplayName: async (newDisplayName, activeEventId) => {
+  refreshDiscordProfile: async (activeEventId) => {
     const { userProfile } = get();
     if (!userProfile) return;
-    if (userProfile.isNameLocked) {
-      throw new Error('Your display name has been locked by an administrator.');
+
+    if (isTestEnv()) {
+      return;
     }
 
-    const trimmed = newDisplayName.trim();
-    const nextOverride = trimmed.length > 0 ? trimmed : null;
-    const nextResolved = resolveDisplayName({
-      ...userProfile,
-      userDisplayNameOverride: nextOverride,
-    });
-
-    log.info(`Updating user display name override from "${userProfile.displayName}" to "${nextResolved}"`);
-
-    const optimistic: UserProfile = {
-      ...userProfile,
-      userDisplayNameOverride: nextOverride,
-      displayName: nextResolved,
-      hasSetDisplayName: true,
-      updatedAt: Date.now(),
-    };
-    set({ userProfile: optimistic });
-
-    if (!isTestEnv()) {
-      const saved = await updateUserSiteProfile(
-        userProfile.uid,
-        {
-          userDisplayNameOverride: nextOverride,
-          hasSetDisplayName: true,
-        },
-        activeEventId
-      );
-      set({ userProfile: saved });
+    if (import.meta.env.DEV && isUsingEmulators) {
+      log.info(`Refreshing Discord profile via emulator for [${userProfile.discordId}]`);
+      const refreshed = await devSignInWithEmulator({
+        discordId: userProfile.discordId,
+        simulateDiscordLogin: true,
+        eventId: activeEventId,
+        forceUpdateMember: false,
+      });
+      set({ userProfile: refreshed });
+      return;
     }
+
+    log.info('Redirecting to Discord OAuth to refresh global & server profile...');
+    refreshDiscordProfileRedirect();
   },
 
   clearError: () => set({ error: null }),

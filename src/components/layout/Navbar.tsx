@@ -4,10 +4,8 @@ import { useAuthStore, DEV_PERSONAS } from '@/stores/authStore';
 import { useConnectionStore } from '@/stores/connectionStore';
 import { useEventStore } from '@/stores/eventStore';
 import { useEventAccessPolicy } from '@/hooks/useEventAccessPolicy';
-import { resolveDisplayNameWithSource } from '@/types/user';
 import type { AppRoute, ThemeMode } from '@/types/ui';
 import { MockUserSwitcher } from '@/components/ui/MockUserSwitcher';
-import { ModalDialog } from '@/components/ui/ModalDialog';
 import {
   LayoutGrid,
   Trophy,
@@ -25,8 +23,8 @@ import {
   EyeOff,
   User,
   Calendar,
-  Edit3,
   Lock,
+  RefreshCw,
 } from 'lucide-react';
 
 export const Navbar: React.FC = () => {
@@ -37,12 +35,13 @@ export const Navbar: React.FC = () => {
   const addToast = useUIStore((state) => state.addToast);
 
   const userProfile = useAuthStore((state) => state.userProfile);
+  const eventMember = useAuthStore((state) => state.eventMember);
   const isMockAuth = useAuthStore((state) => state.isMockAuth);
   const mockPersonaKey = useAuthStore((state) => state.mockPersonaKey);
   const loginWithDiscord = useAuthStore((state) => state.loginWithDiscord);
   const logout = useAuthStore((state) => state.logout);
   const togglePrivilegedViewMode = useAuthStore((state) => state.togglePrivilegedViewMode);
-  const updateDisplayName = useAuthStore((state) => state.updateDisplayName);
+  const refreshDiscordProfile = useAuthStore((state) => state.refreshDiscordProfile);
 
   const policy = useEventAccessPolicy();
 
@@ -56,9 +55,8 @@ export const Navbar: React.FC = () => {
 
   const [isMockModalOpen, setIsMockModalOpen] = useState(false);
   const [isProfileMenuOpen, setIsProfileMenuOpen] = useState(false);
-  const [isNameModalOpen, setIsNameModalOpen] = useState(false);
-  const [nameInput, setNameInput] = useState('');
-  const [isSavingName, setIsSavingName] = useState(false);
+  const [isRefreshingProfile, setIsRefreshingProfile] = useState(false);
+  const [avatarFailed, setAvatarFailed] = useState(false);
 
   const visibleEvents = policy.nav.getVisibleEvents(events, eventId);
 
@@ -72,10 +70,10 @@ export const Navbar: React.FC = () => {
     },
     { id: 'admin', label: 'Review Queue', icon: <ShieldCheck size={17} />, visible: policy.nav.reviewQueue },
     {
-      id: 'captain',
-      label: 'Captains',
+      id: 'teams',
+      label: 'Teams',
       icon: <Users size={17} />,
-      visible: policy.nav.captains,
+      visible: policy.nav.teams,
     },
     {
       id: 'users',
@@ -122,37 +120,30 @@ export const Navbar: React.FC = () => {
 
   const roleBadgeLabel = policy.roleBadgeLabel;
 
-  const openNameModal = () => {
-    setIsProfileMenuOpen(false);
-    setNameInput(userProfile?.userDisplayNameOverride || '');
-    setIsNameModalOpen(true);
-  };
+  const activeDisplayName = eventMember?.displayName || userProfile?.displayName || '';
+  const activeAvatarUrl = eventMember?.avatarUrl || userProfile?.avatarUrl || null;
 
-  const handleSaveNameOverride = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setIsSavingName(true);
+  const handleRefreshProfile = async () => {
+    if (policy.isOffline) return;
+    setIsRefreshingProfile(true);
     try {
-      await updateDisplayName(nameInput, eventId);
+      await refreshDiscordProfile(eventId);
       addToast({
         type: 'success',
-        title: 'Display Name Updated',
-        message: nameInput.trim()
-          ? `Display name override set to "${nameInput.trim()}".`
-          : 'User display name override cleared.',
+        title: 'Discord Profile Refreshed',
+        message: 'Synced latest Discord profile & server nicknames.',
       });
-      setIsNameModalOpen(false);
+      setIsProfileMenuOpen(false);
     } catch (err: any) {
       addToast({
         type: 'error',
-        title: 'Update Failed',
-        message: err?.message || 'Unable to update display name.',
+        title: 'Refresh Failed',
+        message: err?.message || 'Unable to refresh Discord profile.',
       });
     } finally {
-      setIsSavingName(false);
+      setIsRefreshingProfile(false);
     }
   };
-
-  const nameInfo = userProfile ? resolveDisplayNameWithSource(userProfile) : null;
 
   return (
     <>
@@ -386,10 +377,11 @@ export const Navbar: React.FC = () => {
                   textAlign: 'left',
                 }}
               >
-                {userProfile.avatarUrl ? (
+                {activeAvatarUrl && !avatarFailed ? (
                   <img
-                    src={userProfile.avatarUrl}
-                    alt={userProfile.displayName}
+                    src={activeAvatarUrl}
+                    alt={activeDisplayName}
+                    onError={() => setAvatarFailed(true)}
                     style={{ width: '26px', height: '26px', borderRadius: '50%', objectFit: 'cover' }}
                   />
                 ) : (
@@ -411,7 +403,7 @@ export const Navbar: React.FC = () => {
                 )}
                 <div style={{ display: 'flex', flexDirection: 'column' }}>
                   <span style={{ fontSize: '0.8rem', fontWeight: 600, lineHeight: 1.1 }}>
-                    {userProfile.displayName}
+                    {activeDisplayName}
                   </span>
                   <span style={{ fontSize: '0.65rem', color: 'var(--text-muted)' }}>
                     {roleBadgeLabel}
@@ -426,7 +418,7 @@ export const Navbar: React.FC = () => {
                     position: 'absolute',
                     top: 'calc(100% + 8px)',
                     right: 0,
-                    width: '230px',
+                    width: '240px',
                     padding: '0.5rem',
                     borderRadius: 'var(--radius-md)',
                     boxShadow: 'var(--shadow-lg)',
@@ -443,7 +435,7 @@ export const Navbar: React.FC = () => {
                     }}
                   >
                     <div style={{ fontSize: '0.85rem', fontWeight: 600 }}>
-                      {userProfile.displayName}
+                      {activeDisplayName}
                     </div>
                     <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>
                       Discord ID: {userProfile.discordId}
@@ -452,7 +444,8 @@ export const Navbar: React.FC = () => {
 
                   <button
                     type="button"
-                    onClick={openNameModal}
+                    onClick={() => void handleRefreshProfile()}
+                    disabled={policy.isOffline || isRefreshingProfile}
                     className="btn btn-ghost"
                     style={{
                       width: '100%',
@@ -461,8 +454,8 @@ export const Navbar: React.FC = () => {
                       padding: '0.45rem 0.65rem',
                     }}
                   >
-                    <Edit3 size={14} />
-                    <span>Display Name Settings</span>
+                    <RefreshCw size={14} />
+                    <span>{isRefreshingProfile ? 'Refreshing...' : 'Refresh Discord Profile'}</span>
                   </button>
 
                   <button
@@ -510,116 +503,6 @@ export const Navbar: React.FC = () => {
 
       {import.meta.env.DEV && (
         <MockUserSwitcher isOpen={isMockModalOpen} onClose={() => setIsMockModalOpen(false)} />
-      )}
-
-      {/* User Display Name Hierarchy & Override Modal */}
-      {userProfile && (
-        <ModalDialog
-          isOpen={isNameModalOpen}
-          onClose={() => setIsNameModalOpen(false)}
-          maxWidth="500px"
-          title="Display Name & Hierarchy"
-          subtitle="Site-wide name resolution across all events."
-        >
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.9rem' }}>
-            <div
-              style={{
-                padding: '0.85rem',
-                borderRadius: 'var(--radius-sm)',
-                backgroundColor: 'var(--bg-surface-elevated)',
-                border: '1px solid var(--border-subtle)',
-                fontSize: '0.82rem',
-                display: 'flex',
-                flexDirection: 'column',
-                gap: '0.4rem',
-              }}
-            >
-              <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                <span style={{ color: 'var(--text-muted)' }}>Effective Name:</span>
-                <strong>
-                  {userProfile.displayName} ({nameInfo?.source.replace('_', ' ')})
-                </strong>
-              </div>
-              <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                <span style={{ color: 'var(--text-muted)' }}>4. Admin Override:</span>
-                <span>{userProfile.adminDisplayNameOverride || '—'}</span>
-              </div>
-              <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                <span style={{ color: 'var(--text-muted)' }}>3. User Override:</span>
-                <span>{userProfile.userDisplayNameOverride || '—'}</span>
-              </div>
-              <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                <span style={{ color: 'var(--text-muted)' }}>2. Discord Name:</span>
-                <span>
-                  {userProfile.discordGuildNickname ||
-                    userProfile.discordDisplayName ||
-                    userProfile.discordUsername ||
-                    '—'}
-                </span>
-              </div>
-              <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                <span style={{ color: 'var(--text-muted)' }}>1. Pre-Join Name:</span>
-                <span>{userProfile.preJoinName || '—'}</span>
-              </div>
-            </div>
-
-            {userProfile.isNameLocked ? (
-              <div
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '8px',
-                  padding: '0.75rem',
-                  borderRadius: 'var(--radius-sm)',
-                  backgroundColor: 'rgba(245, 158, 11, 0.12)',
-                  border: '1px solid rgba(245, 158, 11, 0.35)',
-                  color: '#fbbf24',
-                  fontSize: '0.85rem',
-                }}
-              >
-                <Lock size={16} />
-                <span>Your display name is locked by a Site Admin and cannot be changed.</span>
-              </div>
-            ) : (
-              <form onSubmit={handleSaveNameOverride} style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
-                <div>
-                  <label
-                    htmlFor="user-name-override-input"
-                    style={{
-                      display: 'block',
-                      fontSize: '0.82rem',
-                      color: 'var(--text-secondary)',
-                      marginBottom: '4px',
-                    }}
-                  >
-                    Your Custom Display Name / RSN Override (Leave empty to revert to Discord)
-                  </label>
-                  <input
-                    id="user-name-override-input"
-                    type="text"
-                    className="input"
-                    value={nameInput}
-                    onChange={(e) => setNameInput(e.target.value)}
-                    placeholder="e.g. IronBwana"
-                    autoFocus
-                  />
-                </div>
-                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
-                  <button
-                    type="button"
-                    className="btn btn-secondary"
-                    onClick={() => setIsNameModalOpen(false)}
-                  >
-                    Cancel
-                  </button>
-                  <button type="submit" className="btn btn-primary" disabled={isSavingName}>
-                    {isSavingName ? 'Saving...' : 'Save Name Override'}
-                  </button>
-                </div>
-              </form>
-            )}
-          </div>
-        </ModalDialog>
       )}
     </>
   );

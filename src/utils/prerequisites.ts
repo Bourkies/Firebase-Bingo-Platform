@@ -4,6 +4,7 @@ import type {
   TileProgressStatus,
   TilePrerequisites,
 } from '../types';
+import { isSubmissionStatus, normalizeTileStatus } from '../domain/tileStyle';
 
 export interface PrerequisiteContext {
   teamTileStates: Record<string, TileProgressState>;
@@ -32,10 +33,11 @@ export function arePrerequisitesMet(
       const state = teamTileStates[prereqId];
       if (!state) return false;
 
+      const canonical = normalizeTileStatus(state.status);
       if (unlockOnVerifiedOnly) {
-        return state.status === 'verified';
+        return canonical === 'verified';
       }
-      return state.status === 'verified' || state.status === 'submitted';
+      return canonical === 'verified' || canonical === 'submitted';
     });
   });
 }
@@ -56,12 +58,9 @@ export function computeTileStatus(
   const teamState = teamTileStates[tile.id];
 
   if (teamState) {
-    const rawStatus = teamState.status as string;
-    if (rawStatus === 'verified') return 'verified';
-    if (rawStatus === 'needs_action' || rawStatus === 'rejected') return 'needs_action';
-    if (rawStatus === 'submitted') return 'submitted';
-    if (rawStatus === 'partially_complete' || rawStatus === 'in_progress') {
-      return 'partially_complete';
+    const canonical = normalizeTileStatus(teamState.status);
+    if (isSubmissionStatus(canonical)) {
+      return canonical;
     }
   }
 

@@ -1,99 +1,42 @@
 import { z } from 'zod';
+import {
+  DISCORD_SNOWFLAKE_REGEX,
+  isValidDiscordSnowflake,
+  makeUserUid,
+  extractDiscordId,
+  makeLegacyAccountUid,
+  resolveEventDisplayNameWithSource,
+  resolveEventDisplayName,
+  resolveEventAvatarUrl,
+  resolveGlobalDisplayName,
+  applyUserSnapshotToTeamRoster,
+  type DisplayNamePreference,
+  type DisplayNameSource,
+  type DiscordGuildProfile,
+  type ResolveEventIdentityInput,
+} from '../domain/identity';
 
-export const DISCORD_SNOWFLAKE_REGEX = /^\d{17,20}$/;
-
-export function isValidDiscordSnowflake(id: string): boolean {
-  return DISCORD_SNOWFLAKE_REGEX.test(id.trim());
-}
-
-export function makeUserUid(discordIdOrUid: string): string {
-  const trimmed = discordIdOrUid.trim();
-  if (trimmed.startsWith('legacy_') || trimmed.startsWith('discord_')) {
-    return trimmed;
-  }
-  return `discord_${trimmed}`;
-}
-
-export function extractDiscordId(uidOrDiscordId: string): string {
-  const trimmed = uidOrDiscordId.trim();
-  if (trimmed.startsWith('discord_')) {
-    return trimmed.slice('discord_'.length);
-  }
-  return trimmed;
-}
-
-export function makeLegacyAccountUid(rawName: string): string {
-  const slug = rawName
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '_')
-    .replace(/^_+|_+$/g, '');
-  return `legacy_${slug || 'unknown'}`;
-}
-
-export type DisplayNameSource =
-  | 'admin_override'
-  | 'user_override'
-  | 'discord_guild'
-  | 'discord_display'
-  | 'pre_join'
-  | 'discord_username'
-  | 'fallback';
-
-export interface DisplayNameInput {
-  discordId?: string | null;
-  adminDisplayNameOverride?: string | null;
-  userDisplayNameOverride?: string | null;
-  discordGuildNickname?: string | null;
-  discordDisplayName?: string | null;
-  preJoinName?: string | null;
-  discordUsername?: string | null;
-  username?: string | null;
-  displayName?: string | null;
-}
-
-const cleanStr = (val?: string | null): string | null => {
-  if (typeof val !== 'string') return null;
-  const trimmed = val.trim();
-  return trimmed.length > 0 ? trimmed : null;
+export {
+  DISCORD_SNOWFLAKE_REGEX,
+  isValidDiscordSnowflake,
+  makeUserUid,
+  extractDiscordId,
+  makeLegacyAccountUid,
+  resolveEventDisplayNameWithSource,
+  resolveEventDisplayName,
+  resolveEventAvatarUrl,
+  resolveGlobalDisplayName,
+  applyUserSnapshotToTeamRoster,
+  type DisplayNamePreference,
+  type DisplayNameSource,
+  type DiscordGuildProfile,
+  type ResolveEventIdentityInput,
 };
 
-/**
- * Resolves effective display name using the site-wide hierarchy:
- * adminDisplayNameOverride > userDisplayNameOverride > discordGuildNickname > discordDisplayName > preJoinName > discordUsername > User #<last4>
- */
-export function resolveDisplayNameWithSource(p: DisplayNameInput): {
-  name: string;
-  source: DisplayNameSource;
-} {
-  const adminOverride = cleanStr(p.adminDisplayNameOverride);
-  if (adminOverride) return { name: adminOverride, source: 'admin_override' };
-
-  const userOverride = cleanStr(p.userDisplayNameOverride);
-  if (userOverride) return { name: userOverride, source: 'user_override' };
-
-  const guildNick = cleanStr(p.discordGuildNickname);
-  if (guildNick) return { name: guildNick, source: 'discord_guild' };
-
-  const discordDisplay = cleanStr(p.discordDisplayName);
-  if (discordDisplay) return { name: discordDisplay, source: 'discord_display' };
-
-  const preJoin = cleanStr(p.preJoinName);
-  if (preJoin) return { name: preJoin, source: 'pre_join' };
-
-  const discordUser = cleanStr(p.discordUsername) || cleanStr(p.username);
-  if (discordUser) return { name: discordUser, source: 'discord_username' };
-
-  const explicitDisplay = cleanStr(p.displayName);
-  if (explicitDisplay) return { name: explicitDisplay, source: 'fallback' };
-
-  const suffix = (p.discordId || '0000').slice(-4);
-  return { name: `User #${suffix}`, source: 'fallback' };
-}
-
-export function resolveDisplayName(p: DisplayNameInput): string {
-  return resolveDisplayNameWithSource(p).name;
-}
+export const DiscordGuildProfileSchema = z.object({
+  nickname: z.string().nullable().default(null),
+  avatarUrl: z.string().nullable().default(null),
+});
 
 export const PrivilegedViewModeSchema = z.enum(['competitor', 'god_view']);
 export type PrivilegedViewMode = z.infer<typeof PrivilegedViewModeSchema>;
@@ -105,27 +48,30 @@ export const UserProfileSchema = z
     isLegacyAccount: z.boolean().default(false),
     hasLoggedIn: z.boolean().default(false),
     isSiteAdmin: z.boolean().default(false),
-    preJoinName: z.string().nullable().default(null),
     discordUsername: z.string().nullable().default(null),
     discordDisplayName: z.string().nullable().default(null),
-    discordGuildNickname: z.string().nullable().default(null),
-    userDisplayNameOverride: z.string().nullable().default(null),
-    adminDisplayNameOverride: z.string().nullable().default(null),
+    discordGuildProfiles: z.record(DiscordGuildProfileSchema).default({}),
     username: z.string().default(''),
     displayName: z.string().default(''),
     avatarUrl: z.string().nullable().default(null),
-    isNameLocked: z.boolean().default(false),
-    hasSetDisplayName: z.boolean().default(false),
     privilegedViewMode: PrivilegedViewModeSchema.default('competitor'),
     createdForEventId: z.string().nullable().optional().default(null),
     createdAt: z.number().default(() => Date.now()),
     updatedAt: z.number().default(() => Date.now()),
   })
   .transform((data) => {
-    const uid = data.uid || (data.isLegacyAccount ? makeLegacyAccountUid(data.discordId) : makeUserUid(data.discordId));
-    const displayName = data.displayName && !cleanStr(data.adminDisplayNameOverride) && !cleanStr(data.userDisplayNameOverride) && !cleanStr(data.discordGuildNickname) && !cleanStr(data.discordDisplayName) && !cleanStr(data.preJoinName) && !cleanStr(data.discordUsername)
-      ? data.displayName
-      : resolveDisplayName(data);
+    const uid =
+      data.uid ||
+      (data.isLegacyAccount
+        ? makeLegacyAccountUid(data.discordId)
+        : makeUserUid(data.discordId));
+
+    const trimmedExisting = data.displayName?.trim() || '';
+    const displayName =
+      data.isLegacyAccount && trimmedExisting
+        ? trimmedExisting
+        : resolveGlobalDisplayName(data);
+
     return {
       ...data,
       uid,
@@ -146,6 +92,8 @@ export const EventMemberSchema = z.object({
   role: EventRoleSchema.default('player'),
   teamId: z.string().nullable().default(null),
   isCaptain: z.boolean().default(false),
+  adminName: z.string().nullable().default(null),
+  forceAdminName: z.boolean().default(false),
   displayName: z.string().default(''),
   avatarUrl: z.string().nullable().default(null),
   updatedAt: z.number().default(() => Date.now()),

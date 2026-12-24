@@ -1,7 +1,7 @@
 import { httpsCallable } from 'firebase/functions';
 import { signInWithCustomToken, signOut as fbSignOut } from 'firebase/auth';
 import { auth, functions, isUsingEmulators } from './firebase';
-import type { EventRole, PrivilegedViewMode, UserProfile } from '@/types/user';
+import type { DiscordGuildProfile, EventRole, PrivilegedViewMode, UserProfile } from '@/types/user';
 
 export interface ExchangeCodeResponse {
   customToken: string;
@@ -10,10 +10,9 @@ export interface ExchangeCodeResponse {
 
 export interface DevSignInPayload {
   discordId: string;
-  preJoinName?: string | null;
   discordDisplayName?: string | null;
-  discordGuildNickname?: string | null;
   discordUsername?: string | null;
+  discordGuildProfiles?: Record<string, DiscordGuildProfile>;
   avatarUrl?: string | null;
   isSiteAdmin?: boolean;
   privilegedViewMode?: PrivilegedViewMode;
@@ -22,13 +21,20 @@ export interface DevSignInPayload {
   eventRole?: EventRole;
   teamId?: string | null;
   isCaptain?: boolean;
+  adminName?: string | null;
+  forceAdminName?: boolean;
   forceUpdateMember?: boolean;
 }
 
 /**
- * Initiates the Discord OAuth2 authorization redirect
+ * Initiates the Discord OAuth2 authorization redirect.
+ * Always requests `identify guilds.members.read` so per-event `discordGuildId`
+ * lookups work dynamically without build-time env configuration.
  */
-export function initiateDiscordLogin(redirectUriOverride?: string): void {
+export function initiateDiscordLogin(
+  redirectUriOverride?: string,
+  options?: { prompt?: 'none' | 'consent' }
+): void {
   const clientId = import.meta.env.VITE_DISCORD_CLIENT_ID;
   const redirectUri =
     redirectUriOverride ||
@@ -39,18 +45,23 @@ export function initiateDiscordLogin(redirectUriOverride?: string): void {
     console.warn('VITE_DISCORD_CLIENT_ID is not configured in environment variables.');
   }
 
-  const hasGuildId = Boolean(import.meta.env.VITE_DISCORD_GUILD_ID);
-  const scope = hasGuildId ? 'identify guilds.members.read' : 'identify';
-
   const params = new URLSearchParams({
     client_id: clientId || 'dummy-client-id',
     redirect_uri: redirectUri,
     response_type: 'code',
-    scope,
-    prompt: 'consent',
+    scope: 'identify guilds.members.read',
+    prompt: options?.prompt ?? 'consent',
   });
 
   window.location.href = `https://discord.com/api/oauth2/authorize?${params.toString()}`;
+}
+
+/**
+ * Re-runs Discord OAuth silently (`prompt=none`) to refresh global and per-server
+ * nicknames & avatars without requiring the user to sign out first.
+ */
+export function refreshDiscordProfileRedirect(redirectUriOverride?: string): void {
+  initiateDiscordLogin(redirectUriOverride, { prompt: 'none' });
 }
 
 /**

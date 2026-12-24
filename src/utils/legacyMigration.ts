@@ -16,8 +16,15 @@ import {
   type UserProfile,
 } from '../types';
 import { parsePrerequisites } from './prerequisites';
-import { normalizeShapeName } from './styles';
+import {
+  getConfigDefaultShape,
+  normalizeShapeName,
+  normalizeStatusStylesMap,
+  normalizeTileOverridesMap,
+  resolveLegacySubmissionStatus,
+} from '../domain/tileStyle';
 import { buildTeamProgress } from '../domain/scoring';
+import { getLegacyAssignedColorPair } from '../domain/teamColors';
 import { createLogger } from './logger';
 
 const log = createLogger('Migration');
@@ -25,56 +32,8 @@ const log = createLogger('Migration');
 /**
  * Parses legacy 1.0 style objects into modern StatusStyleDefinition mappings
  */
-export function parseLegacyStyles(rawStyles: any): Record<string, StatusStyleDefinition> {
-  const result: Record<string, StatusStyleDefinition> = {};
-  if (!rawStyles || typeof rawStyles !== 'object') return result;
-
-  const STATUS_NAME_MAP: Record<string, string> = {
-    locked: 'locked',
-    unlocked: 'unlocked',
-    submitted: 'submitted',
-    verified: 'verified',
-    'requires action': 'needs_action',
-    requiresaction: 'needs_action',
-    'needs action': 'needs_action',
-    needsaction: 'needs_action',
-    'partially complete': 'partially_complete',
-    partiallycomplete: 'partially_complete',
-    'in progress': 'partially_complete',
-    in_progress: 'partially_complete',
-    rejected: 'needs_action',
-  };
-
-  const parseNum = (v: any, fallback: number): number => {
-    if (typeof v === 'number' && !isNaN(v)) return v;
-    if (typeof v === 'string') {
-      const parsed = parseFloat(v.replace(/px|deg|%/gi, '').trim());
-      return isNaN(parsed) ? fallback : parsed;
-    }
-    return fallback;
-  };
-
-  for (const [key, val] of Object.entries(rawStyles)) {
-    if (!val || typeof val !== 'object') continue;
-    const normalizedKey = STATUS_NAME_MAP[key.toLowerCase().trim()] || key.toLowerCase().trim();
-    const styleObj = val as Record<string, any>;
-
-    result[normalizedKey] = {
-      color: styleObj.color || '#000000',
-      opacity: parseNum(styleObj.opacity, 0.4),
-      borderColor: styleObj.borderColor || 'transparent',
-      borderWidth: parseNum(styleObj.borderWidth, 0),
-      hoverBorderColor: styleObj.hoverBorderColor || '#00b8d4',
-      hoverBorderWidth: parseNum(styleObj.hoverBorderWidth, 4),
-      stampImageUrl: styleObj.stampImageUrl || null,
-      stampScale: parseNum(styleObj.stampScale, 1),
-      stampRotation: parseNum(styleObj.stampRotation, 0),
-      stampPosition: styleObj.stampPosition || 'center',
-      useStampByDefault: Boolean(styleObj.useStampByDefault),
-      shape: styleObj.shape ? String(styleObj.shape).toLowerCase() : null,
-    };
-  }
-
+export function parseLegacyStyles(rawStyles: unknown): Record<string, StatusStyleDefinition> {
+  const result = normalizeStatusStylesMap(rawStyles) || {};
   log.debug(`parseLegacyStyles: Parsed ${Object.keys(result).length} status styles.`);
   return result;
 }
@@ -256,8 +215,8 @@ export function convertLegacyBoardToModern2(
   const parsedStyles = legacyData?.styles
     ? parseLegacyStyles(legacyData.styles)
     : rawConfig?.statusStyles
-    ? parseLegacyStyles(rawConfig.statusStyles)
-    : null;
+      ? parseLegacyStyles(rawConfig.statusStyles)
+      : null;
 
   const statusStyles = parsedStyles || base?.statusStyles || null;
 
@@ -276,8 +235,8 @@ export function convertLegacyBoardToModern2(
       rawConfig.boardVisibility === 'private'
         ? 'private'
         : rawConfig.boardVisibility === 'public'
-        ? 'public'
-        : base?.boardVisibility || 'public',
+          ? 'public'
+          : base?.boardVisibility || 'public',
     setupModeEnabled:
       rawConfig.setupModeEnabled !== undefined
         ? Boolean(rawConfig.setupModeEnabled)
@@ -330,10 +289,14 @@ export function convertLegacyBoardToModern2(
       rawConfig.loadFirstTeamByDefault !== undefined
         ? Boolean(rawConfig.loadFirstTeamByDefault)
         : base?.loadFirstTeamByDefault ?? false,
-    promptForDisplayNameOnLogin:
-      rawConfig.promptForDisplayNameOnLogin !== undefined
-        ? Boolean(rawConfig.promptForDisplayNameOnLogin)
-        : base?.promptForDisplayNameOnLogin ?? true,
+    discordGuildId:
+      rawConfig.discordGuildId !== undefined
+        ? rawConfig.discordGuildId || null
+        : base?.discordGuildId ?? null,
+    displayNamePreference:
+      rawConfig.displayNamePreference === 'admin'
+        ? 'admin'
+        : base?.displayNamePreference ?? 'discord',
     color: rawConfig.color || base?.color || '#a0a0a0',
     statusStyles,
     themeOverrides: rawConfig.themeOverrides || base?.themeOverrides || null,
@@ -342,18 +305,13 @@ export function convertLegacyBoardToModern2(
   };
 
   // Determine default shape from imported or existing statusStyles (e.g. Hexagon)
-  const inheritedShapeRaw =
-    statusStyles?.locked?.shape ||
-    statusStyles?.unlocked?.shape ||
-    statusStyles?.verified?.shape ||
-    null;
-  const defaultShape: TileShape = normalizeShapeName(inheritedShapeRaw, 'rectangle');
+  const defaultShape: TileShape = getConfigDefaultShape(config) || 'rectangle';
 
   const rawTilesList: any[] = Array.isArray(legacyData?.tiles)
     ? legacyData.tiles
     : Array.isArray(legacyData)
-    ? legacyData
-    : Object.values(legacyData?.tiles || {});
+      ? legacyData
+      : Object.values(legacyData?.tiles || {});
 
   const tilesRecord: Record<string, TileDefinition> = {};
   const tileOrder: string[] = [];
@@ -377,16 +335,16 @@ export function convertLegacyBoardToModern2(
       ? normalizeShapeName(String(rawShape), defaultShape)
       : defaultShape;
 
-    let overrides: Record<string, any> | null = null;
+    let overrides: Record<string, Record<string, unknown>> | null = null;
     const rawOverrides = getFieldCI(raw, ['Overrides (JSON)', 'overrides']);
     if (typeof rawOverrides === 'string' && rawOverrides.trim()) {
       try {
-        overrides = JSON.parse(rawOverrides);
+        overrides = normalizeTileOverridesMap(JSON.parse(rawOverrides));
       } catch {
         overrides = null;
       }
     } else if (rawOverrides && typeof rawOverrides === 'object') {
-      overrides = rawOverrides;
+      overrides = normalizeTileOverridesMap(rawOverrides);
     }
 
     const rawPoints = getFieldCI(raw, ['Points', 'points']);
@@ -518,10 +476,10 @@ function parseLegacyHistory(rawHistory: any, fallbackTs: number): SubmissionHist
     const ts = parseTimestampMs(entry?.timestamp, fallbackTs);
     const changes: SubmissionChange[] = Array.isArray(entry?.changes)
       ? entry.changes.map((c: any) => ({
-          field: String(c?.field || 'Update'),
-          from: String(c?.from ?? ''),
-          to: String(c?.to ?? ''),
-        }))
+        field: String(c?.field || 'Update'),
+        from: String(c?.from ?? ''),
+        to: String(c?.to ?? ''),
+      }))
       : [];
     return {
       timestamp: ts,
@@ -534,7 +492,7 @@ function parseLegacyHistory(rawHistory: any, fallbackTs: number): SubmissionHist
   });
 }
 
-const TEAM_PALETTE = ['#ef4444', '#3b82f6', '#10b981', '#f59e0b', '#a855f7', '#06b6d4', '#ec4899'];
+
 
 export interface LegacySubmissionsResult {
   submissions: Submission[];
@@ -588,17 +546,12 @@ export function convertLegacySubmissionsToModern2(
         isLegacyAccount: true,
         hasLoggedIn: false,
         isSiteAdmin: false,
-        preJoinName: playerName,
         discordUsername: null,
         discordDisplayName: null,
-        discordGuildNickname: null,
-        userDisplayNameOverride: null,
-        adminDisplayNameOverride: null,
+        discordGuildProfiles: {},
         username: '',
         displayName: playerName,
         avatarUrl: null,
-        isNameLocked: true,
-        hasSetDisplayName: true,
         privilegedViewMode: 'competitor',
         createdForEventId: eventId,
         createdAt: now,
@@ -614,6 +567,8 @@ export function convertLegacySubmissionsToModern2(
         role: 'player',
         teamId,
         isCaptain: false,
+        adminName: playerName,
+        forceAdminName: true,
         displayName: playerName,
         avatarUrl: null,
         updatedAt: now,
@@ -645,14 +600,17 @@ export function convertLegacySubmissionsToModern2(
     const tileId = String(raw.id || raw.tileId || 'unknown_tile').trim();
 
     if (!teamsMap[teamId]) {
-      const color = TEAM_PALETTE[Object.keys(teamsMap).length % TEAM_PALETTE.length];
+      const pair = getLegacyAssignedColorPair(Object.keys(teamsMap).length);
       teamsMap[teamId] = {
         id: teamId,
         name: raw.teamName ? String(raw.teamName) : teamId,
-        color,
+        primaryColor: pair.primaryColor,
+        secondaryColor: pair.secondaryColor,
+        color: pair.primaryColor,
         captainId: null,
         captainName: null,
-        avatarUrl: null,
+        iconUrl: null,
+        bannerUrl: null,
         members: [],
         roster: [],
         createdAt: now,
@@ -660,28 +618,8 @@ export function convertLegacySubmissionsToModern2(
       };
     }
 
-    const isVerified =
-      raw.AdminVerified === true ||
-      raw.AdminVerified === 'true' ||
-      raw.status === 'Verified' ||
-      raw.status === 'verified' ||
-      raw.status === 'approved';
-    const isNeedsAction =
-      raw.RequiresAction === true ||
-      raw.RequiresAction === 'true' ||
-      raw.status === 'needs_action' ||
-      raw.status === 'Requires Action' ||
-      raw.status === 'rejected';
-    const isComplete =
-      raw.IsComplete === true ||
-      raw.IsComplete === 'true' ||
-      raw.status === 'Submitted' ||
-      raw.status === 'submitted';
-
-    let status: Submission['status'] = 'partially_complete';
-    if (isVerified) status = 'verified';
-    else if (isNeedsAction) status = 'needs_action';
-    else if (isComplete) status = 'submitted';
+    const status = resolveLegacySubmissionStatus(raw);
+    const isVerified = status === 'verified';
 
     const submittedAt = parseTimestampMs(raw.Timestamp || raw.submittedAt, now);
     const completedAt =
@@ -692,12 +630,12 @@ export function convertLegacySubmissionsToModern2(
     const rawNamesStr = raw.PlayerNames ?? raw.AdditionalPlayerNames;
     const players: string[] = rawNamesStr
       ? String(rawNamesStr)
-          .split(/[,;]/)
-          .map((s) => s.trim())
-          .filter(Boolean)
+        .split(/[,;]/)
+        .map((s) => s.trim())
+        .filter(Boolean)
       : Array.isArray(raw.contributingPlayers)
-      ? raw.contributingPlayers.map((s: any) => String(s).trim()).filter(Boolean)
-      : [];
+        ? raw.contributingPlayers.map((s: any) => String(s).trim()).filter(Boolean)
+        : [];
 
     const playerIds = players.map((p) => ensureLegacyUserAndTeam(p, teamId));
     const evidence = parseLegacyEvidence(raw.Evidence ?? raw.evidence ?? raw.evidenceUrl);
@@ -708,15 +646,15 @@ export function convertLegacySubmissionsToModern2(
       parsedHistory.length > 0
         ? parsedHistory
         : [
-            {
-              timestamp: submittedAt,
-              action: 'Legacy Import',
-              actorId: 'legacy_import',
-              actorName: 'Legacy Import',
-              notes: 'Imported from legacy dataset',
-              changes: [],
-            },
-          ];
+          {
+            timestamp: submittedAt,
+            action: 'Legacy Import',
+            actorId: 'legacy_import',
+            actorName: 'Legacy Import',
+            notes: 'Imported from legacy dataset',
+            changes: [],
+          },
+        ];
 
     const submitterName = players[0] || history[0]?.actorName || 'Legacy Player';
     const submitterUid = playerIds[0] || makeLegacyAccountUid(submitterName);

@@ -83,7 +83,7 @@ export const MockUserSwitcher: React.FC<MockUserSwitcherProps> = ({ isOpen, onCl
       await signInAsCustomDevUser({
         discordId: u.discordId,
         discordDisplayName:
-          u.discordDisplayName || (simulateDiscordLogin ? `${u.preJoinName || 'DiscordUser'}_Live` : null),
+          u.discordDisplayName || (simulateDiscordLogin ? `${u.discordUsername || `Discord_${u.discordId.slice(-4)}`}_Live` : null),
         simulateDiscordLogin,
         eventId,
       });

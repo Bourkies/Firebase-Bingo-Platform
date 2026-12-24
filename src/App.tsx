@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect } from 'react';
 import { useUIStore } from '@/stores/uiStore';
 import { useAuthStore } from '@/stores/authStore';
 import { useEventStore } from '@/stores/eventStore';
@@ -8,8 +8,6 @@ import { Navbar } from '@/components/layout/Navbar';
 import { ConnectionRibbon } from '@/components/layout/ConnectionRibbon';
 import { Footer } from '@/components/layout/Footer';
 import { ToastContainer } from '@/components/ui/ToastContainer';
-import { ModalDialog } from '@/components/ui/ModalDialog';
-import { Sparkles, Check } from 'lucide-react';
 
 const DevLogDock = import.meta.env.DEV
   ? React.lazy(() =>
@@ -20,7 +18,7 @@ const DevLogDock = import.meta.env.DEV
 import { BoardPage } from '@/features/board/BoardPage';
 import { ScoreboardPage } from '@/features/scoreboard/ScoreboardPage';
 import { AdminPage } from '@/features/admin/AdminPage';
-import { CaptainPage } from '@/features/captain/CaptainPage';
+import { TeamsPage } from '@/features/teams/TeamsPage';
 import { UsersPage } from '@/features/users/UsersPage';
 import { SetupPage } from '@/features/setup/SetupPage';
 import { SandboxPage } from '@/features/dev/SandboxPage';
@@ -29,7 +27,7 @@ const VALID_ROUTES: AppRoute[] = [
   'board',
   'overview',
   'admin',
-  'captain',
+  'teams',
   'users',
   'setup',
   'sandbox',
@@ -45,7 +43,6 @@ export const App: React.FC = () => {
   const subscribeEventMembership = useAuthStore((state) => state.subscribeEventMembership);
   const handleOAuthCode = useAuthStore((state) => state.handleOAuthCode);
   const userProfile = useAuthStore((state) => state.userProfile);
-  const updateDisplayName = useAuthStore((state) => state.updateDisplayName);
 
   const activeEventId = useEventStore((state) => state.eventId);
   const config = useEventStore((state) => state.config);
@@ -53,9 +50,6 @@ export const App: React.FC = () => {
   const subscribeEventRegistry = useEventStore((state) => state.subscribeEventRegistry);
   const subscribeToEvent = useEventStore((state) => state.subscribeToEvent);
   const subscribeToTeams = useTeamStore((state) => state.subscribeToTeams);
-
-  const [rsnPromptInput, setRsnPromptInput] = useState('');
-  const [isSavingRsn, setIsSavingRsn] = useState(false);
 
   // Initialize Auth & Global Event Registry once at root
   useEffect(() => {
@@ -129,7 +123,8 @@ export const App: React.FC = () => {
       if (rawHash.startsWith('event/')) {
         const parts = rawHash.split('/');
         const targetEvent = parts[1];
-        const targetRoute = (parts[2] || 'board') as AppRoute;
+        const rawTargetRoute = parts[2] === 'captain' ? 'teams' : parts[2] || 'board';
+        const targetRoute = rawTargetRoute as AppRoute;
         if (targetEvent && targetEvent !== useEventStore.getState().eventId) {
           switchEvent(targetEvent);
         }
@@ -139,12 +134,13 @@ export const App: React.FC = () => {
         return;
       }
 
-      if (VALID_ROUTES.includes(rawHash as AppRoute)) {
-        if (rawHash === 'sandbox' && !import.meta.env.DEV) {
+      const normalizedHash = rawHash === 'captain' ? 'teams' : rawHash;
+      if (VALID_ROUTES.includes(normalizedHash as AppRoute)) {
+        if (normalizedHash === 'sandbox' && !import.meta.env.DEV) {
           setCurrentRoute('board');
           return;
         }
-        setCurrentRoute(rawHash as AppRoute);
+        setCurrentRoute(normalizedHash as AppRoute);
       } else {
         setCurrentRoute('board');
       }
@@ -155,50 +151,14 @@ export const App: React.FC = () => {
     return () => window.removeEventListener('hashchange', handleHashChange);
   }, [setCurrentRoute, switchEvent]);
 
-  // First-Login RSN / Display Name Prompt check
-  const shouldPromptForDisplayName = Boolean(
-    config.promptForDisplayNameOnLogin &&
-      userProfile &&
-      !userProfile.hasSetDisplayName &&
-      !userProfile.isNameLocked &&
-      !userProfile.isLegacyAccount
-  );
-
-  useEffect(() => {
-    if (shouldPromptForDisplayName && userProfile) {
-      setRsnPromptInput(userProfile.userDisplayNameOverride || userProfile.displayName || '');
-    }
-  }, [shouldPromptForDisplayName, userProfile]);
-
-  const handleSaveInitialRsn = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setIsSavingRsn(true);
-    try {
-      await updateDisplayName(rsnPromptInput.trim(), activeEventId);
-      addToast({
-        type: 'success',
-        title: 'Display Name Saved',
-        message: 'Your in-game RSN / display name has been updated.',
-      });
-    } catch (err: any) {
-      addToast({
-        type: 'error',
-        title: 'Could Not Save Name',
-        message: err?.message || 'Failed to save display name.',
-      });
-    } finally {
-      setIsSavingRsn(false);
-    }
-  };
-
   const renderActiveView = () => {
     switch (currentRoute) {
       case 'overview':
         return <ScoreboardPage />;
       case 'admin':
         return <AdminPage />;
-      case 'captain':
-        return <CaptainPage />;
+      case 'teams':
+        return <TeamsPage />;
       case 'users':
         return <UsersPage />;
       case 'setup':
@@ -226,54 +186,6 @@ export const App: React.FC = () => {
           <DevLogDock />
         </React.Suspense>
       )}
-
-      {/* First-Login RSN / Display Name Prompt */}
-      <ModalDialog
-        isOpen={shouldPromptForDisplayName}
-        onClose={() => {}}
-        dismissible={false}
-        showCloseButton={false}
-        maxWidth="480px"
-        title={
-          <>
-            <Sparkles size={20} color="var(--accent-primary)" />
-            <span>Welcome! Set Your Display Name / RSN</span>
-          </>
-        }
-        subtitle={
-          config.welcomeMessage ||
-          'Enter your RuneScape Name (RSN) so teammates and moderators can recognize your submissions.'
-        }
-      >
-        <form onSubmit={handleSaveInitialRsn} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-          <div>
-            <label
-              htmlFor="initial-rsn-input"
-              style={{ display: 'block', fontSize: '0.85rem', color: 'var(--text-secondary)', marginBottom: '6px' }}
-            >
-              In-Game Name / Display Name Override
-            </label>
-            <input
-              id="initial-rsn-input"
-              type="text"
-              className="input"
-              autoFocus
-              value={rsnPromptInput}
-              onChange={(e) => setRsnPromptInput(e.target.value)}
-              placeholder="e.g. IronBwana"
-            />
-            <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: '6px' }}>
-              Leave blank or keep your Discord name to use your Discord display name. You can update this anytime from your profile menu.
-            </div>
-          </div>
-          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
-            <button type="submit" className="btn btn-primary" disabled={isSavingRsn}>
-              <Check size={16} />
-              <span>{isSavingRsn ? 'Saving...' : 'Confirm Display Name'}</span>
-            </button>
-          </div>
-        </form>
-      </ModalDialog>
     </div>
   );
 };

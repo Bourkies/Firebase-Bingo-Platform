@@ -1,10 +1,22 @@
 import { z } from 'zod';
+import {
+  normalizeShapeName,
+  normalizeStatusStylesMap,
+  parseStyleBoolean,
+  parseStyleNumber,
+} from '../domain/tileStyle';
+import type { DisplayNamePreference } from './user';
 
 export const BoardVisibilitySchema = z.enum(['public', 'private']);
 export type BoardVisibility = z.infer<typeof BoardVisibilitySchema>;
 
 export const EventStatusSchema = z.enum(['draft', 'active', 'archived']);
 export type EventStatus = z.infer<typeof EventStatusSchema>;
+
+export const DisplayNamePreferenceSchema: z.ZodType<DisplayNamePreference> = z.enum([
+  'discord',
+  'admin',
+]);
 
 export const EventMetaSchema = z.object({
   id: z.string().min(1),
@@ -35,17 +47,25 @@ export type AdminPrivateViewPolicy = z.infer<typeof AdminPrivateViewPolicySchema
 
 export const StatusStyleDefinitionSchema = z.object({
   color: z.string().default('#000000'),
-  opacity: z.number().default(0.4),
+  opacity: z.preprocess((v) => parseStyleNumber(v) ?? v, z.number()).default(0.4),
   borderColor: z.string().default('transparent'),
-  borderWidth: z.number().default(0),
+  borderWidth: z.preprocess((v) => parseStyleNumber(v) ?? v, z.number()).default(0),
   hoverBorderColor: z.string().default('#00b8d4'),
-  hoverBorderWidth: z.number().default(4),
+  hoverBorderWidth: z.preprocess((v) => parseStyleNumber(v) ?? v, z.number()).default(4),
   stampImageUrl: z.string().optional().nullable(),
-  stampScale: z.number().default(1),
-  stampRotation: z.number().default(0),
+  stampScale: z.preprocess((v) => parseStyleNumber(v) ?? v, z.number()).default(1),
+  stampRotation: z.preprocess((v) => parseStyleNumber(v) ?? v, z.number()).default(0),
   stampPosition: z.string().default('center'),
-  useStampByDefault: z.boolean().default(false),
-  shape: z.string().optional().nullable(),
+  useStampByDefault: z
+    .preprocess((v) => parseStyleBoolean(v) ?? v, z.boolean())
+    .default(false),
+  shape: z
+    .preprocess(
+      (v) => (typeof v === 'string' && v.trim() ? normalizeShapeName(v, 'rectangle') : null),
+      z.string().optional().nullable()
+    )
+    .optional()
+    .nullable(),
 });
 export type StatusStyleDefinition = z.infer<typeof StatusStyleDefinitionSchema>;
 
@@ -64,6 +84,8 @@ export const EventConfigSchema = z.object({
   unlockOnVerifiedOnly: z.boolean().default(false),
   enableOverviewPage: z.boolean().default(true),
   adminPrivateViewPolicy: AdminPrivateViewPolicySchema.default('allow_toggle'),
+  discordGuildId: z.string().nullable().default(null),
+  displayNamePreference: DisplayNamePreferenceSchema.default('discord'),
   wikiApiUrl: z.string().default('https://oldschool.runescape.wiki/api.php'),
   startTime: z.number().nullable().default(null),
   endTime: z.number().nullable().default(null),
@@ -73,9 +95,12 @@ export const EventConfigSchema = z.object({
   welcomeMessage: z.string().optional().nullable(),
   evidenceFieldLabel: z.string().default('Evidence links:'),
   loadFirstTeamByDefault: z.boolean().default(false),
-  promptForDisplayNameOnLogin: z.boolean().default(true),
   color: z.string().default('#a0a0a0'),
-  statusStyles: z.record(StatusStyleDefinitionSchema).optional().nullable(),
+  statusStyles: z
+    .preprocess(
+      (val) => (val === null || val === undefined ? val : normalizeStatusStylesMap(val)),
+      z.record(StatusStyleDefinitionSchema).optional().nullable()
+    ),
   themeOverrides: z.record(z.string()).optional().nullable(),
   createdAt: z.number().default(() => Date.now()),
   updatedAt: z.number().default(() => Date.now()),

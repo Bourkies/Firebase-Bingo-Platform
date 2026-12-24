@@ -33,5 +33,13 @@ An Admin-only (`event_admin` / `site_admin`) view toggle on Board and Scoreboard
 _Avoid_: mod view, bypass mode
 
 **Fair-Play View**:
-The default competitor-equivalent view on Board and Scoreboard where Admins experience the same visibility, censorship, setup-mode, overview, and private-board team locks as a player on their own team, while retaining access to staff hubs (`Review Queue`, `Captains`, `Users & Roles`, `Designer`).
+The default competitor-equivalent view on Board and Scoreboard where Admins experience the same visibility, censorship, setup-mode, overview, and private-board team locks as a player on their own team, while retaining access to staff hubs (`Review Queue`, `Teams`, `Users & Roles`, `Designer`).
 _Avoid_: player mode, limited admin view
+
+**Admin Name**:
+An event-scoped name entered by an Event Admin for a member (`events/{eventId}/members/{uid}.adminName`). Acts as a pre-join placeholder under Discord-first priority, becomes the primary display name under Admin-first priority, or overrides Discord unconditionally when **Force Admin Name** (`forceAdminName`) is enabled.
+_Avoid_: pre-join name, admin override
+
+**Team Colorway**:
+A team's unique ordered `(primaryColor, secondaryColor)` pair selected from the 10-color platform palette (100 distinct combinations; matching primary and secondary yields a solid team). Unassigned teams render in neutral slate gray with a cycling trim color and do not reserve a colorway slot.
+_Avoid_: team hex, random team color

@@ -1,7 +1,13 @@
 import React, { useState } from 'react';
 import { CalendarPlus, Archive, Plus, Image as ImageIcon } from 'lucide-react';
 import type { BoardEditorCommand } from '../../domain/boardEditor';
-import type { AdminPrivateViewPolicy, EventConfig, EventMeta, EventStatus } from '../../types';
+import type {
+  AdminPrivateViewPolicy,
+  DisplayNamePreference,
+  EventConfig,
+  EventMeta,
+  EventStatus,
+} from '../../types';
 
 function toDateTimeLocalString(ts: number | null | undefined): string {
   if (!ts) return '';
@@ -356,6 +362,73 @@ export const EventRulesTab: React.FC<EventRulesTabProps> = ({
           />
         </div>
 
+        <div
+          style={{
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '10px',
+            padding: '12px',
+            backgroundColor: 'var(--bg-surface-elevated)',
+            borderRadius: '8px',
+            border: '1px solid var(--border-subtle)',
+          }}
+        >
+          <div style={{ fontSize: '0.86rem', fontWeight: 700 }}>Discord Server &amp; Player Names</div>
+          <div>
+            <label
+              htmlFor="event-discord-guild-id"
+              style={{ display: 'block', fontSize: '0.78rem', color: 'var(--text-secondary)', marginBottom: '4px' }}
+            >
+              Discord Server (Guild) ID (Optional)
+            </label>
+            <input
+              id="event-discord-guild-id"
+              type="text"
+              className="input"
+              disabled={isReadOnly}
+              placeholder="Optional 17–20 digit server ID"
+              value={config.discordGuildId || ''}
+              onChange={(e) =>
+                onDispatch({
+                  type: 'update_config',
+                  partial: { discordGuildId: e.target.value.trim() || null },
+                })
+              }
+            />
+            <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: '4px' }}>
+              Pulls each player&apos;s nickname &amp; avatar from this Discord server on login/refresh. Leave blank for global Discord profile or server default.
+            </div>
+          </div>
+          <div>
+            <label
+              htmlFor="event-display-name-preference"
+              style={{ display: 'block', fontSize: '0.78rem', color: 'var(--text-secondary)', marginBottom: '4px' }}
+            >
+              Display Name Priority
+            </label>
+            <select
+              id="event-display-name-preference"
+              className="input"
+              disabled={isReadOnly}
+              value={config.displayNamePreference || 'discord'}
+              onChange={(e) =>
+                onDispatch({
+                  type: 'update_config',
+                  partial: {
+                    displayNamePreference: e.target.value as DisplayNamePreference,
+                  },
+                })
+              }
+            >
+              <option value="discord">Discord Name first (Admin Name as pre-join fallback)</option>
+              <option value="admin">Admin Name first (Discord Name as fallback)</option>
+            </select>
+            <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: '4px' }}>
+              Per-player &quot;Force Admin Name&quot; toggles in Users &amp; Roles always take top priority.
+            </div>
+          </div>
+        </div>
+
         {/* Gameplay Toggles */}
         <div
           style={{
@@ -399,11 +472,6 @@ export const EventRulesTab: React.FC<EventRulesTabProps> = ({
                 key: 'showTileNames',
                 label: 'Show Tile Names by Default',
                 desc: 'Draws text labels on tiles',
-              },
-              {
-                key: 'promptForDisplayNameOnLogin',
-                label: 'Prompt for RSN on First Login',
-                desc: 'Asks new Discord users to set an optional RSN override',
               },
             ] as const
           ).map((item) => (

@@ -36,6 +36,7 @@ import {
   type ReviewSortColumn,
   type ReviewSortDirection,
 } from '../../domain/submission';
+import { REVIEW_QUEUE_STATUS_ORDER, TILE_STATUS_META } from '../../domain/tileStyle';
 import { ModalDialog } from '../../components/ui/ModalDialog';
 import type { Submission, SubmissionStatus } from '../../types';
 import { createLogger } from '../../utils/logger';
@@ -391,25 +392,18 @@ export const AdminPage: React.FC = () => {
 
         {/* Status Checkboxes */}
         <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap' }}>
-          {(
-            [
-              { key: 'submitted', label: 'Submitted' },
-              { key: 'needs_action', label: 'Needs Action' },
-              { key: 'partially_complete', label: 'Drafts' },
-              { key: 'verified', label: 'Verified' },
-            ] as const
-          ).map((st) => {
-            const count = submissionsList.filter((s) => s.status === st.key).length;
+          {REVIEW_QUEUE_STATUS_ORDER.map((key) => {
+            const count = submissionsList.filter((s) => s.status === key).length;
             return (
               <label
-                key={st.key}
+                key={key}
                 style={{
                   display: 'inline-flex',
                   alignItems: 'center',
                   gap: '6px',
                   padding: '4px 10px',
                   borderRadius: 'var(--radius-full)',
-                  backgroundColor: statusFilters[st.key]
+                  backgroundColor: statusFilters[key]
                     ? 'rgba(0, 210, 255, 0.1)'
                     : 'var(--bg-surface-elevated)',
                   border: '1px solid var(--border-subtle)',
@@ -419,13 +413,13 @@ export const AdminPage: React.FC = () => {
               >
                 <input
                   type="checkbox"
-                  checked={statusFilters[st.key]}
+                  checked={statusFilters[key]}
                   onChange={(e) =>
-                    setStatusFilters((prev) => ({ ...prev, [st.key]: e.target.checked }))
+                    setStatusFilters((prev) => ({ ...prev, [key]: e.target.checked }))
                   }
                 />
                 <span>
-                  {st.label} ({count})
+                  {TILE_STATUS_META[key].filterLabel} ({count})
                 </span>
               </label>
             );

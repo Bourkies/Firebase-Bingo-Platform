@@ -12,17 +12,12 @@ const makeProfile = (overrides: Partial<UserProfile> = {}): UserProfile => ({
   isLegacyAccount: false,
   hasLoggedIn: true,
   isSiteAdmin: false,
-  preJoinName: null,
   discordUsername: 'tester',
   discordDisplayName: 'Tester',
-  discordGuildNickname: null,
-  userDisplayNameOverride: null,
-  adminDisplayNameOverride: null,
+  discordGuildProfiles: {},
   username: 'tester',
   displayName: 'Tester',
   avatarUrl: null,
-  isNameLocked: false,
-  hasSetDisplayName: true,
   privilegedViewMode: 'competitor',
   createdForEventId: null,
   createdAt: 1000,
@@ -37,6 +32,8 @@ const makeMember = (overrides: Partial<EventMember> = {}): EventMember => ({
   role: 'player',
   teamId: 'team_a',
   isCaptain: false,
+  adminName: null,
+  forceAdminName: false,
   displayName: 'Tester',
   avatarUrl: null,
   updatedAt: 1000,
@@ -116,7 +113,7 @@ describe('Event Access Policy', () => {
         board: true,
         scoreboard: true,
         reviewQueue: false,
-        captains: false,
+        teams: false,
         users: false,
         designer: false,
       });
@@ -156,12 +153,12 @@ describe('Event Access Policy', () => {
       expect(p.submission.canEdit('team_a', 'locked')).toBe(false);
       expect(p.submission.canEdit('team_b', 'unlocked')).toBe(false);
       expect(p.nav.reviewQueue).toBe(false);
-      expect(p.nav.captains).toBe(false);
+      expect(p.nav.teams).toBe(false);
       expect(p.nav.users).toBe(false);
       expect(p.nav.designer).toBe(false);
     });
 
-    it('grants captains own-team roster management without admin controls', () => {
+    it('grants captains branding-only access on their own team without roster or Users & Roles powers', () => {
       const p = resolveEventAccessPolicy(
         baseInput({
           userProfile: makeProfile(),
@@ -169,44 +166,23 @@ describe('Event Access Policy', () => {
         })
       );
       expect(p.roleBadgeLabel).toBe('Captain');
-      expect(p.nav.captains).toBe(true);
-      expect(p.nav.users).toBe(true);
+      expect(p.nav.teams).toBe(true);
+      expect(p.nav.users).toBe(false);
       expect(p.nav.reviewQueue).toBe(false);
       expect(p.nav.designer).toBe(false);
-      expect(p.captainHub.canManageAllTeams).toBe(false);
-      expect(p.captainHub.myCaptainTeamId).toBe('team_a');
-      expect(p.captainHub.canCreateTeam).toBe(false);
-      expect(p.captainHub.canDeleteTeam).toBe(false);
-      expect(p.captainHub.canPromoteCaptain).toBe(false);
-      expect(p.captainHub.canMutateRoster).toBe(true);
-      expect(p.captainHub.canRemoveMember({ isCaptain: false, isLegacyAccount: false })).toBe(true);
-      expect(p.captainHub.canRemoveMember({ isCaptain: true, isLegacyAccount: false })).toBe(false);
-      expect(p.captainHub.canRemoveMember({ isCaptain: false, isLegacyAccount: true })).toBe(false);
-      expect(p.usersHub.canAssignEventRoleOnPreRegister).toBe(false);
-      expect(
-        p.usersHub.canEditTeamAssignment(
-          { isLegacyAccount: false },
-          { teamId: null, role: 'player', isCaptain: false }
-        )
-      ).toBe(true);
-      expect(
-        p.usersHub.canEditTeamAssignment(
-          { isLegacyAccount: false },
-          { teamId: 'team_a', role: 'player', isCaptain: false }
-        )
-      ).toBe(true);
-      expect(
-        p.usersHub.canEditTeamAssignment(
-          { isLegacyAccount: false },
-          { teamId: 'team_b', role: 'player', isCaptain: false }
-        )
-      ).toBe(false);
-      expect(
-        p.usersHub.canEditTeamAssignment(
-          { isLegacyAccount: false },
-          { teamId: 'team_a', role: 'event_mod', isCaptain: false }
-        )
-      ).toBe(false);
+      expect(p.teamsHub.canAccess).toBe(true);
+      expect(p.teamsHub.canManageAllTeams).toBe(false);
+      expect(p.teamsHub.myCaptainTeamId).toBe('team_a');
+      expect(p.teamsHub.canEditBranding).toBe(true);
+      expect(p.teamsHub.canCreateTeam).toBe(false);
+      expect(p.teamsHub.canDeleteTeam).toBe(false);
+      expect(p.teamsHub.canPromoteCaptain).toBe(false);
+      expect(p.teamsHub.canMutateRoster).toBe(false);
+      expect(p.teamsHub.canRemoveMember()).toBe(false);
+      expect(p.usersHub.canAccess).toBe(false);
+      expect(p.usersHub.canPreRegister).toBe(false);
+      expect(p.usersHub.canEditTeamAssignment({ isLegacyAccount: false })).toBe(false);
+      expect(p.usersHub.canEditMemberAdminName({ isLegacyAccount: false })).toBe(false);
     });
   });
 
@@ -243,9 +219,9 @@ describe('Event Access Policy', () => {
       expect(p.nav.reviewQueue).toBe(true);
       expect(p.reviewQueue).toEqual({ canAccess: true, canModerate: true });
 
-      // No Designer / Captains / Users
+      // No Designer / Teams / Users
       expect(p.nav.designer).toBe(false);
-      expect(p.nav.captains).toBe(false);
+      expect(p.nav.teams).toBe(false);
       expect(p.nav.users).toBe(false);
       expect(p.nav.scoreboard).toBe(false);
 
@@ -442,12 +418,14 @@ describe('Event Access Policy', () => {
       expect(p.isArchived).toBe(true);
       expect(p.submission.canEdit('team_a', 'unlocked')).toBe(false);
       expect(p.reviewQueue.canModerate).toBe(false);
-      expect(p.captainHub.canMutateRoster).toBe(false);
-      expect(p.captainHub.canCreateTeam).toBe(false);
-      expect(p.captainHub.canDeleteTeam).toBe(false);
+      expect(p.teamsHub.canMutateRoster).toBe(false);
+      expect(p.teamsHub.canEditBranding).toBe(false);
+      expect(p.teamsHub.canCreateTeam).toBe(false);
+      expect(p.teamsHub.canDeleteTeam).toBe(false);
       expect(p.usersHub.canPreRegister).toBe(false);
       expect(p.usersHub.canEditEventRole({ isLegacyAccount: false })).toBe(false);
-      expect(p.usersHub.canEditTeamAssignment({ isLegacyAccount: false }, null)).toBe(false);
+      expect(p.usersHub.canEditTeamAssignment({ isLegacyAccount: false })).toBe(false);
+      expect(p.usersHub.canEditMemberAdminName({ isLegacyAccount: false })).toBe(false);
       expect(
         p.usersHub.canToggleCaptain({ isLegacyAccount: false }, { teamId: 'team_a' })
       ).toBe(false);
@@ -456,7 +434,6 @@ describe('Event Access Policy', () => {
       // Preserved Site Admin controls
       expect(p.designer.showMultiEventManager).toBe(true);
       expect(p.designer.canManageEvents).toBe(true);
-      expect(p.usersHub.canManageSiteNameOverride).toBe(true);
       expect(
         p.usersHub.canToggleSiteAdmin({ uid: 'discord_other', isLegacyAccount: false })
       ).toBe(true);
@@ -483,10 +460,11 @@ describe('Event Access Policy', () => {
       expect(p.isOffline).toBe(true);
       expect(p.submission.canEdit('team_a', 'unlocked')).toBe(false);
       expect(p.reviewQueue.canModerate).toBe(false);
-      expect(p.captainHub.canMutateRoster).toBe(false);
-      expect(p.captainHub.canCreateTeam).toBe(false);
+      expect(p.teamsHub.canMutateRoster).toBe(false);
+      expect(p.teamsHub.canEditBranding).toBe(false);
+      expect(p.teamsHub.canCreateTeam).toBe(false);
       expect(p.usersHub.canPreRegister).toBe(false);
-      expect(p.usersHub.canManageSiteNameOverride).toBe(false);
+      expect(p.usersHub.canEditMemberAdminName({ isLegacyAccount: false })).toBe(false);
       expect(
         p.usersHub.canToggleSiteAdmin({ uid: 'discord_other', isLegacyAccount: false })
       ).toBe(false);

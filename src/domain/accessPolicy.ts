@@ -3,7 +3,6 @@ import type {
   EventConfig,
   EventMeta,
   EventStatus,
-  TeamRosterMember,
   TileProgressStatus,
 } from '../types';
 import {
@@ -74,7 +73,7 @@ export interface EventAccessPolicy {
     board: boolean;
     scoreboard: boolean;
     reviewQueue: boolean;
-    captains: boolean;
+    teams: boolean;
     users: boolean;
     designer: boolean;
     getVisibleEvents: (events: EventMeta[], currentEventId: string) => EventMeta[];
@@ -117,8 +116,9 @@ export interface EventAccessPolicy {
     canModerate: boolean;
   };
 
-  // Captain & Team Hub (CaptainPage)
-  captainHub: {
+  // Teams & Branding Hub (TeamsPage)
+  // Captains edit branding only for their own team; Admins manage all teams & rosters.
+  teamsHub: {
     canAccess: boolean;
     canManageAllTeams: boolean;
     myCaptainTeamId: string | null;
@@ -126,26 +126,23 @@ export interface EventAccessPolicy {
     canDeleteTeam: boolean;
     canPromoteCaptain: boolean;
     canMutateRoster: boolean;
-    canRemoveMember: (member: Pick<TeamRosterMember, 'isCaptain' | 'isLegacyAccount'>) => boolean;
+    canEditBranding: boolean;
+    canRemoveMember: () => boolean;
   };
 
-  // Users & Roles Hub (UsersPage)
+  // Users & Roles Hub (UsersPage) — strictly Event Admin / Site Admin only
   usersHub: {
     canAccess: boolean;
-    myCaptainTeamId: string | null;
     canPreRegister: boolean;
     canAssignEventRoleOnPreRegister: boolean;
     canEditEventRole: (targetUser: Pick<UserProfile, 'isLegacyAccount'>) => boolean;
-    canEditTeamAssignment: (
-      targetUser: Pick<UserProfile, 'isLegacyAccount'>,
-      targetMember?: Pick<EventMember, 'teamId' | 'role' | 'isCaptain'> | null
-    ) => boolean;
+    canEditTeamAssignment: (targetUser: Pick<UserProfile, 'isLegacyAccount'>) => boolean;
     canToggleCaptain: (
       targetUser: Pick<UserProfile, 'isLegacyAccount'>,
       targetMember?: Pick<EventMember, 'teamId'> | null
     ) => boolean;
+    canEditMemberAdminName: (targetUser: Pick<UserProfile, 'isLegacyAccount'>) => boolean;
     canToggleSiteAdmin: (targetUser: Pick<UserProfile, 'uid' | 'isLegacyAccount'>) => boolean;
-    canManageSiteNameOverride: boolean;
   };
 
   // Board Designer (SetupPage) — local draft editing remains allowed offline
@@ -262,9 +259,10 @@ export function resolveEventAccessPolicy(input: EventAccessPolicyInput): EventAc
   const isOwnTeam = (teamId: string | null | undefined): boolean =>
     Boolean(isAuthenticated && userTeamId && teamId && userTeamId === teamId);
 
-  const myCaptainTeamId = !isEventAdmin ? userTeamId : null;
-  const canAccessUsersHub = isSiteAdmin || isEventAdmin || isEventCaptain;
-  const canMutateEventRoster = isEventCaptain && !isArchived && !isOffline;
+  const myCaptainTeamId = !isEventAdmin && isEventCaptain ? userTeamId : null;
+  const canAccessUsersHub = isSiteAdmin || isEventAdmin;
+  const canAdminMutateEvent = isEventAdmin && !isArchived && !isOffline;
+  const canAccessTeamsHub = isEventAdmin || isEventCaptain;
 
   return {
     uid,
@@ -287,7 +285,7 @@ export function resolveEventAccessPolicy(input: EventAccessPolicyInput): EventAc
       board: true,
       scoreboard: config.enableOverviewPage !== false || isEffectiveGodView,
       reviewQueue: isEventMod,
-      captains: isEventCaptain,
+      teams: canAccessTeamsHub,
       users: canAccessUsersHub,
       designer: isEventAdmin,
       getVisibleEvents: (events: EventMeta[], currentEventId: string) =>
@@ -339,46 +337,29 @@ export function resolveEventAccessPolicy(input: EventAccessPolicyInput): EventAc
       canModerate: isEventMod && !isArchived && !isOffline,
     },
 
-    captainHub: {
-      canAccess: isEventCaptain,
+    teamsHub: {
+      canAccess: canAccessTeamsHub,
       canManageAllTeams: isEventAdmin,
       myCaptainTeamId,
-      canCreateTeam: isEventAdmin && !isArchived && !isOffline,
-      canDeleteTeam: isEventAdmin && !isArchived && !isOffline,
-      canPromoteCaptain: isEventAdmin && !isArchived && !isOffline,
-      canMutateRoster: canMutateEventRoster,
-      canRemoveMember: (member) =>
-        canMutateEventRoster && (isEventAdmin || (!member.isCaptain && !member.isLegacyAccount)),
+      canCreateTeam: canAdminMutateEvent,
+      canDeleteTeam: canAdminMutateEvent,
+      canPromoteCaptain: canAdminMutateEvent,
+      canMutateRoster: canAdminMutateEvent,
+      canEditBranding: canAccessTeamsHub && !isArchived && !isOffline,
+      canRemoveMember: () => canAdminMutateEvent,
     },
 
     usersHub: {
       canAccess: canAccessUsersHub,
-      myCaptainTeamId,
-      canPreRegister: canAccessUsersHub && !isArchived && !isOffline,
+      canPreRegister: canAdminMutateEvent,
       canAssignEventRoleOnPreRegister: isEventAdmin,
-      canEditEventRole: (targetUser) =>
-        isEventAdmin && !isArchived && !isOffline && !targetUser.isLegacyAccount,
-      canEditTeamAssignment: (targetUser, targetMember) =>
-        !isArchived &&
-        !isOffline &&
-        !targetUser.isLegacyAccount &&
-        (isEventAdmin ||
-          Boolean(
-            isEventCaptain &&
-              myCaptainTeamId &&
-              (!targetMember?.teamId || targetMember.teamId === myCaptainTeamId) &&
-              (targetMember?.role || 'player') === 'player' &&
-              !targetMember?.isCaptain
-          )),
+      canEditEventRole: (targetUser) => canAdminMutateEvent && !targetUser.isLegacyAccount,
+      canEditTeamAssignment: (targetUser) => canAdminMutateEvent && !targetUser.isLegacyAccount,
       canToggleCaptain: (targetUser, targetMember) =>
-        isEventAdmin &&
-        !isArchived &&
-        !isOffline &&
-        !targetUser.isLegacyAccount &&
-        Boolean(targetMember?.teamId),
+        canAdminMutateEvent && !targetUser.isLegacyAccount && Boolean(targetMember?.teamId),
+      canEditMemberAdminName: (targetUser) => canAdminMutateEvent && !targetUser.isLegacyAccount,
       canToggleSiteAdmin: (targetUser) =>
         isSiteAdmin && !isOffline && !targetUser.isLegacyAccount && targetUser.uid !== uid,
-      canManageSiteNameOverride: isSiteAdmin && !isOffline,
     },
 
     designer: {

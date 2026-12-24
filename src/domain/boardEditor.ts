@@ -19,53 +19,25 @@ import {
   rescaleTilesToVirtualHeight,
   type LegacySubmissionsResult,
 } from '../utils/legacyMigration';
-import { DEFAULT_STATUS_STYLES, getConfigDefaultShape } from '../utils/styles';
+import {
+  CANONICAL_TILE_STATUSES,
+  NUMERIC_STYLE_KEYS,
+  applyConfigShapeBackfill,
+  applyShapeToBoardStylesAndTiles,
+  getConfigDefaultShape,
+  getStatusStyleDefinition,
+  normalizeShapeName,
+  normalizeStatusStylesMap,
+  normalizeTileOverridesMap,
+  normalizeTileStatus,
+  parseStyleBoolean,
+  parseStyleNumber,
+} from './tileStyle';
 
 export const MAX_EDITOR_HISTORY = 40;
 export const MIN_VIRTUAL_DIM = 300;
 export const MAX_VIRTUAL_DIM = 20000;
 export const MIN_TILE_SIZE = 24;
-
-export const CANONICAL_STYLE_STATUSES: readonly TileProgressStatus[] = [
-  'verified',
-  'submitted',
-  'partially_complete',
-  'needs_action',
-  'unlocked',
-  'locked',
-] as const;
-
-export const OVERRIDE_STATUSES = [
-  { key: 'locked', label: 'Locked' },
-  { key: 'unlocked', label: 'Unlocked' },
-  { key: 'partially_complete', label: 'Draft / Partial' },
-  { key: 'submitted', label: 'Submitted' },
-  { key: 'needs_action', label: 'Needs Action' },
-  { key: 'verified', label: 'Verified' },
-] as const;
-
-export const OVERRIDE_KEYS = [
-  'color',
-  'opacity',
-  'borderColor',
-  'borderWidth',
-  'hoverBorderColor',
-  'hoverBorderWidth',
-  'useStampByDefault',
-  'stampImageUrl',
-  'stampScale',
-  'stampRotation',
-  'stampPosition',
-  'shape',
-] as const;
-
-const NUMERIC_OVERRIDE_KEYS = new Set<string>([
-  'opacity',
-  'borderWidth',
-  'hoverBorderWidth',
-  'stampScale',
-  'stampRotation',
-]);
 
 export const STARTER_TEMPLATE_TILES: Record<string, TileDefinition> = {
   tile_1: {
@@ -711,19 +683,6 @@ function reconcileTileOrder(
   return order;
 }
 
-function applyConfigShapeBackfill(
-  tiles: Record<string, TileDefinition>,
-  config: EventConfig
-): Record<string, TileDefinition> {
-  const cfgShape = getConfigDefaultShape(config);
-  if (!cfgShape || cfgShape === 'rectangle') return tiles;
-  const reshaped: Record<string, TileDefinition> = {};
-  for (const [id, tile] of Object.entries(tiles)) {
-    reshaped[id] = tile.shape === 'rectangle' ? { ...tile, shape: cfgShape } : tile;
-  }
-  return reshaped;
-}
-
 export function importBoardPayload(
   rawInput: string,
   currentDoc: BoardDocument,
@@ -1335,22 +1294,22 @@ export function applyBoardCommand(
     }
 
     case 'update_status_style': {
-      const currentStyles = doc.config.statusStyles || {};
-      const baseStyle: StatusStyleDefinition =
-        currentStyles[command.status] ||
-        DEFAULT_STATUS_STYLES[command.status] || {
-          color: '#000000',
-          opacity: 0.4,
-          borderColor: 'transparent',
-          borderWidth: 0,
-          hoverBorderColor: '#00b8d4',
-          hoverBorderWidth: 4,
-          stampImageUrl: null,
-          stampScale: 1,
-          stampRotation: 0,
-          stampPosition: 'center',
-          useStampByDefault: false,
-        };
+      const canonicalStatus = normalizeTileStatus(command.status);
+      if (!canonicalStatus) {
+        return { ok: false, error: `Unknown status "${command.status}".`, state };
+      }
+      const currentStyles = normalizeStatusStylesMap(doc.config.statusStyles) || {};
+      const baseStyle = getStatusStyleDefinition(canonicalStatus, {
+        ...doc.config,
+        statusStyles: currentStyles,
+      });
+      const normalizedUpdates: Partial<StatusStyleDefinition> = { ...command.updates };
+      if (normalizedUpdates.shape !== undefined) {
+        normalizedUpdates.shape =
+          typeof normalizedUpdates.shape === 'string' && normalizedUpdates.shape.trim().length > 0
+            ? normalizeShapeName(normalizedUpdates.shape, 'rectangle')
+            : null;
+      }
       return {
         ok: true,
         state: commitDocument(state, {
@@ -1359,7 +1318,7 @@ export function applyBoardCommand(
             ...doc.config,
             statusStyles: {
               ...currentStyles,
-              [command.status]: { ...baseStyle, ...command.updates },
+              [canonicalStatus]: { ...baseStyle, ...normalizedUpdates },
             },
           },
         }),
@@ -1367,31 +1326,11 @@ export function applyBoardCommand(
     }
 
     case 'apply_shape_to_all': {
-      const nextStyles: Record<string, StatusStyleDefinition> = {
-        ...(doc.config.statusStyles || {}),
-      };
-      for (const st of CANONICAL_STYLE_STATUSES) {
-        const baseDef: StatusStyleDefinition =
-          nextStyles[st] ||
-          DEFAULT_STATUS_STYLES[st] || {
-            color: '#000000',
-            opacity: 0.4,
-            borderColor: 'transparent',
-            borderWidth: 0,
-            hoverBorderColor: '#00b8d4',
-            hoverBorderWidth: 4,
-            stampImageUrl: null,
-            stampScale: 1,
-            stampRotation: 0,
-            stampPosition: 'center',
-            useStampByDefault: false,
-          };
-        nextStyles[st] = { ...baseDef, shape: command.shape };
-      }
-      const nextTiles: Record<string, TileDefinition> = {};
-      for (const [id, t] of Object.entries(doc.tiles)) {
-        nextTiles[id] = { ...t, shape: command.shape };
-      }
+      const { statusStyles: nextStyles, tiles: nextTiles } = applyShapeToBoardStylesAndTiles(
+        doc.config,
+        doc.tiles,
+        command.shape
+      );
       return {
         ok: true,
         state: commitDocument(state, {
@@ -1411,11 +1350,19 @@ export function applyBoardCommand(
       }
 
       let parsedVal: unknown = command.rawValue;
-      if (command.rawValue === 'true') parsedVal = true;
-      else if (command.rawValue === 'false') parsedVal = false;
-      else if (NUMERIC_OVERRIDE_KEYS.has(prop)) {
-        const num = Number(command.rawValue);
-        if (command.rawValue.trim() === '' || Number.isNaN(num) || !Number.isFinite(num)) {
+      if (prop === 'useStampByDefault') {
+        const boolVal = parseStyleBoolean(command.rawValue);
+        if (boolVal === null) {
+          return {
+            ok: false,
+            error: `Override "${prop}" requires true or false.`,
+            state,
+          };
+        }
+        parsedVal = boolVal;
+      } else if (NUMERIC_STYLE_KEYS.has(prop)) {
+        const num = parseStyleNumber(command.rawValue);
+        if (num === null) {
           return {
             ok: false,
             error: `Override "${prop}" requires a valid number.`,
@@ -1423,16 +1370,34 @@ export function applyBoardCommand(
           };
         }
         parsedVal = num;
+      } else if (prop === 'shape') {
+        if (!command.rawValue.trim()) {
+          return {
+            ok: false,
+            error: 'Override "shape" cannot be empty.',
+            state,
+          };
+        }
+        parsedVal = normalizeShapeName(command.rawValue, 'rectangle');
+      } else {
+        const maybeBool = parseStyleBoolean(command.rawValue);
+        if (maybeBool !== null) parsedVal = maybeBool;
       }
 
-      const existingOverrides = { ...(tile.overrides || {}) } as Record<
-        string,
-        Record<string, unknown>
-      >;
-      const targets =
+      const targets: TileProgressStatus[] =
         command.status === '__ALL__'
-          ? OVERRIDE_STATUSES.map((s) => s.key)
-          : [command.status];
+          ? [...CANONICAL_TILE_STATUSES]
+          : (() => {
+              const canonical = normalizeTileStatus(command.status);
+              return canonical ? [canonical] : [];
+            })();
+      if (targets.length === 0) {
+        return { ok: false, error: `Unknown override status "${command.status}".`, state };
+      }
+
+      const existingOverrides: Record<string, Record<string, unknown>> = {
+        ...(normalizeTileOverridesMap(tile.overrides) || {}),
+      };
       for (const stKey of targets) {
         existingOverrides[stKey] = {
           ...(existingOverrides[stKey] || {}),
@@ -1454,13 +1419,15 @@ export function applyBoardCommand(
     case 'remove_tile_override': {
       const tile = doc.tiles[command.tileId];
       if (!tile?.overrides) return { ok: true, state };
-      const nextOverrides = { ...(tile.overrides as Record<string, Record<string, unknown>>) };
-      const statusObj = { ...(nextOverrides[command.status] || {}) };
+      const canonical = normalizeTileStatus(command.status);
+      const nextOverrides = normalizeTileOverridesMap(tile.overrides);
+      if (!nextOverrides || !canonical) return { ok: true, state };
+      const statusObj = { ...(nextOverrides[canonical] || {}) };
       delete statusObj[command.prop];
       if (Object.keys(statusObj).length === 0) {
-        delete nextOverrides[command.status];
+        delete nextOverrides[canonical];
       } else {
-        nextOverrides[command.status] = statusObj;
+        nextOverrides[canonical] = statusObj;
       }
       return {
         ok: true,

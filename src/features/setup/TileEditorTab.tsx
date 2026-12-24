@@ -10,11 +10,15 @@ import {
   Trash2,
 } from 'lucide-react';
 import {
-  OVERRIDE_KEYS,
-  OVERRIDE_STATUSES,
   type BoardCommandResult,
   type BoardEditorCommand,
 } from '../../domain/boardEditor';
+import {
+  CANONICAL_TILE_STATUSES,
+  OVERRIDE_PROPERTY_KEYS,
+  TILE_STATUS_META,
+  normalizeTileStatus,
+} from '../../domain/tileStyle';
 import type { EventConfig, TileDefinition, TileShape } from '../../types';
 
 interface TileEditorTabProps {
@@ -608,9 +612,9 @@ export const TileEditorTab: React.FC<TileEditorTabProps> = ({
                 onChange={(e) => setNewOverrideStatus(e.target.value)}
               >
                 <option value="__ALL__">All Statuses</option>
-                {OVERRIDE_STATUSES.map((s) => (
-                  <option key={s.key} value={s.key}>
-                    {s.label}
+                {CANONICAL_TILE_STATUSES.map((st) => (
+                  <option key={st} value={st}>
+                    {TILE_STATUS_META[st].label}
                   </option>
                 ))}
               </select>
@@ -620,7 +624,7 @@ export const TileEditorTab: React.FC<TileEditorTabProps> = ({
                 value={newOverrideProp}
                 onChange={(e) => setNewOverrideProp(e.target.value)}
               >
-                {OVERRIDE_KEYS.map((k) => (
+                {OVERRIDE_PROPERTY_KEYS.map((k) => (
                   <option key={k} value={k}>
                     {k}
                   </option>
@@ -664,7 +668,13 @@ export const TileEditorTab: React.FC<TileEditorTabProps> = ({
                       }}
                     >
                       <span>
-                        <strong>{stKey}</strong>.{pKey} = <code>{String(pVal)}</code>
+                        <strong>
+                          {(() => {
+                            const canonical = normalizeTileStatus(stKey);
+                            return canonical ? TILE_STATUS_META[canonical].shortLabel : stKey;
+                          })()}
+                        </strong>
+                        .{pKey} = <code>{String(pVal)}</code>
                       </span>
                       <button
                         type="button"

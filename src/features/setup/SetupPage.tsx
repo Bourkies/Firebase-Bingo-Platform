@@ -24,6 +24,7 @@ import { VirtualCanvas } from '../../components/board/VirtualCanvas';
 import { SvgTile, type TileLabelMode } from '../../components/board/SvgTile';
 import { createEvent, saveEventMeta, setActiveEventId } from '../../services/firestore';
 import { computePrereqLines } from '../../domain/boardEditor';
+import { STYLE_EDITOR_STATUS_ORDER, TILE_STATUS_META } from '../../domain/tileStyle';
 import type { EventStatus, TileProgressStatus, TileShape } from '../../types';
 import { useBoardEditor } from './useBoardEditor';
 import { EventRulesTab } from './EventRulesTab';
@@ -384,19 +385,17 @@ export const SetupPage: React.FC = () => {
           >
             <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flexWrap: 'wrap' }}>
               <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>Preview:</span>
-              {(['default', 'unlocked', 'verified', 'submitted', 'needs_action', 'locked'] as const).map(
-                (st) => (
-                  <button
-                    key={st}
-                    type="button"
-                    className={`btn ${previewStatus === st ? 'btn-primary' : 'btn-ghost'}`}
-                    style={{ padding: '3px 8px', fontSize: '0.74rem', textTransform: 'capitalize' }}
-                    onClick={() => setPreviewStatus(st)}
-                  >
-                    {st.replace('_', ' ')}
-                  </button>
-                )
-              )}
+              {(['default', ...STYLE_EDITOR_STATUS_ORDER] as const).map((st) => (
+                <button
+                  key={st}
+                  type="button"
+                  className={`btn ${previewStatus === st ? 'btn-primary' : 'btn-ghost'}`}
+                  style={{ padding: '3px 8px', fontSize: '0.74rem' }}
+                  onClick={() => setPreviewStatus(st)}
+                >
+                  {st === 'default' ? 'Default' : TILE_STATUS_META[st].shortLabel}
+                </button>
+              ))}
             </div>
 
             <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>

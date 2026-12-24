@@ -4,7 +4,7 @@ export type AppRoute =
   | 'board'
   | 'overview'
   | 'admin'
-  | 'captain'
+  | 'teams'
   | 'users'
   | 'setup'
   | 'sandbox';

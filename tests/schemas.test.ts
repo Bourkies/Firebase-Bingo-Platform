@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   UserProfileSchema,
   EventMemberSchema,
-  resolveDisplayName,
+  resolveEventDisplayName,
   makeLegacyAccountUid,
   isValidDiscordSnowflake,
   isSiteAdmin,
@@ -19,47 +19,57 @@ import {
 
 describe('Zod Schema Validation & Multi-Event RBAC Tests', () => {
   describe('UserProfileSchema, Name Hierarchy & Role Helpers', () => {
-    it('enforces the display name hierarchy: adminOverride > userOverride > discordGuild > discordDisplay > preJoin > discordUsername', () => {
+    it('enforces the per-event display name hierarchy: forceAdminName > preference(discord/admin) > fallback', () => {
       expect(
-        resolveDisplayName({
+        resolveEventDisplayName({
           discordId: '123456789012345678',
-          preJoinName: 'PreJoin',
+          adminName: 'PreJoinAdmin',
+          preference: 'discord',
         })
-      ).toBe('PreJoin');
+      ).toBe('PreJoinAdmin');
 
       expect(
-        resolveDisplayName({
+        resolveEventDisplayName({
           discordId: '123456789012345678',
-          preJoinName: 'PreJoin',
+          adminName: 'PreJoinAdmin',
           discordDisplayName: 'DiscordDisplay',
+          preference: 'discord',
         })
       ).toBe('DiscordDisplay');
 
       expect(
-        resolveDisplayName({
+        resolveEventDisplayName({
           discordId: '123456789012345678',
-          preJoinName: 'PreJoin',
+          adminName: 'PreJoinAdmin',
           discordDisplayName: 'DiscordDisplay',
-          discordGuildNickname: 'ClanNick',
+          discordGuildProfiles: {
+            '999888777666555444': { nickname: 'ClanNick', avatarUrl: null },
+          },
+          eventGuildId: '999888777666555444',
+          preference: 'discord',
         })
       ).toBe('ClanNick');
 
       expect(
-        resolveDisplayName({
+        resolveEventDisplayName({
           discordId: '123456789012345678',
-          preJoinName: 'PreJoin',
+          adminName: 'AdminRosterName',
           discordDisplayName: 'DiscordDisplay',
-          userDisplayNameOverride: 'UserRSN',
+          preference: 'admin',
         })
-      ).toBe('UserRSN');
+      ).toBe('AdminRosterName');
 
       expect(
-        resolveDisplayName({
+        resolveEventDisplayName({
           discordId: '123456789012345678',
-          preJoinName: 'PreJoin',
+          adminName: 'AdminForcedRSN',
+          forceAdminName: true,
           discordDisplayName: 'DiscordDisplay',
-          userDisplayNameOverride: 'UserRSN',
-          adminDisplayNameOverride: 'AdminForcedRSN',
+          discordGuildProfiles: {
+            '999888777666555444': { nickname: 'ClanNick', avatarUrl: null },
+          },
+          eventGuildId: '999888777666555444',
+          preference: 'discord',
         })
       ).toBe('AdminForcedRSN');
     });
@@ -173,11 +183,17 @@ describe('Zod Schema Validation & Multi-Event RBAC Tests', () => {
       const team = TeamDefinitionSchema.parse({
         id: 'team_01',
         name: 'Varrock Warriors',
-        color: '#3b82f6',
+        primaryColor: '#3b82f6',
+        secondaryColor: '#eab308',
+        iconUrl: 'https://img.example/icon.png',
+        bannerUrl: 'https://img.example/banner.png',
         captainId: 'discord_100000000000000001',
         members: ['Cap', 'Player2'],
       });
       expect(team.name).toBe('Varrock Warriors');
+      expect(team.color).toBe('#3b82f6');
+      expect(team.iconUrl).toBe('https://img.example/icon.png');
+      expect(team.bannerUrl).toBe('https://img.example/banner.png');
 
       const progress = TeamProgressSchema.parse({
         teamId: 'team_01',
@@ -229,10 +245,14 @@ describe('Zod Schema Validation & Multi-Event RBAC Tests', () => {
         pageTitle: 'Summer Bingo 2026',
         unlockOnVerifiedOnly: true,
         boardVisibility: 'private',
+        discordGuildId: '999888777666555444',
+        displayNamePreference: 'admin',
       });
 
       expect(config.boardVisibility).toBe('private');
       expect(config.unlockOnVerifiedOnly).toBe(true);
+      expect(config.discordGuildId).toBe('999888777666555444');
+      expect(config.displayNamePreference).toBe('admin');
     });
   });
 });

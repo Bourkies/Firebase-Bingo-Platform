@@ -6,6 +6,7 @@ import type {
   TileProgressState,
   TileProgressStatus,
 } from '../types';
+import { resolveTeamColors } from './teamColors';
 
 export interface ScoringRules {
   scoreOnVerifiedOnly: boolean;
@@ -37,6 +38,8 @@ export interface TeamMvpSummary {
   teamId: string;
   teamName: string;
   teamColor: string;
+  teamSecondaryColor: string;
+  teamIconUrl: string | null;
   pointsMvp: MvpLeader;
   tilesMvp: MvpLeader;
 }
@@ -45,6 +48,8 @@ export interface ScoreActivityItem {
   teamId: string;
   teamName: string;
   teamColor: string;
+  teamSecondaryColor: string;
+  teamIconUrl: string | null;
   tileId: string;
   tileName: string;
   status: TileProgressStatus;
@@ -334,6 +339,7 @@ export function buildScoreboard(params: BuildScoreboardParams): ScoreboardSnapsh
 
   for (const standing of standings) {
     const { team, progress } = standing;
+    const teamColors = resolveTeamColors(team);
     const includeInFiltered = !effectiveFilter || team.id === effectiveFilter;
 
     const rosterByUid = new Map<string, string>();
@@ -359,7 +365,9 @@ export function buildScoreboard(params: BuildScoreboardParams): ScoreboardSnapsh
         activityItems.push({
           teamId: team.id,
           teamName: team.name,
-          teamColor: team.color,
+          teamColor: teamColors.primary,
+          teamSecondaryColor: teamColors.secondary,
+          teamIconUrl: team.iconUrl ?? null,
           tileId,
           tileName: tile?.name || tileId,
           status: state.status,
@@ -411,7 +419,9 @@ export function buildScoreboard(params: BuildScoreboardParams): ScoreboardSnapsh
       teamMvps.push({
         teamId: team.id,
         teamName: team.name,
-        teamColor: team.color,
+        teamColor: teamColors.primary,
+        teamSecondaryColor: teamColors.secondary,
+        teamIconUrl: team.iconUrl ?? null,
         pointsMvp,
         tilesMvp,
       });

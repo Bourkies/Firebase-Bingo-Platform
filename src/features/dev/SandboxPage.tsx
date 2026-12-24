@@ -13,7 +13,8 @@ import {
   preRegisterUser,
   recalculateAllEventProgress,
 } from '@/services/firestore';
-import { resolveDisplayNameWithSource, type EventRole } from '@/types/user';
+import { type EventRole } from '@/types/user';
+import { TEAM_COLOR_PALETTE } from '@/domain/teamColors';
 import type { Submission, TeamDefinition, TileDefinition, TileShape } from '@/types';
 import { Database, RefreshCw, UserCheck, Sparkles, Check, Calculator, UserPlus } from 'lucide-react';
 
@@ -150,58 +151,60 @@ export const SandboxPage: React.FC = () => {
         updatedAt: now,
       });
 
-      // Seed 8 real Discord users (including 2 pre-registered hasLoggedIn: false users!)
+      // Seed 7 real Discord users (including 2 pre-registered hasLoggedIn: false users!)
       const zamCapt = await preRegisterUser({
         discordId: '100000000000000004',
-        preJoinName: 'ChaosLord',
         createdForEventId: seedEventId,
       });
       const zamP1 = await preRegisterUser({
         discordId: '100000000000000005',
-        preJoinName: 'BloodMage',
         createdForEventId: seedEventId,
       });
       const zamPreJoin = await preRegisterUser({
         discordId: '100000000000000011',
-        preJoinName: 'PreJoinZamorak',
         createdForEventId: seedEventId,
       });
 
       const saraCapt = await preRegisterUser({
         discordId: '100000000000000006',
-        preJoinName: 'HolyPaladin',
         createdForEventId: seedEventId,
       });
       const saraPreJoin = await preRegisterUser({
         discordId: '100000000000000012',
-        preJoinName: 'PreJoinSaradomin',
         createdForEventId: seedEventId,
       });
 
       const guthCapt = await preRegisterUser({
         discordId: '100000000000000013',
-        preJoinName: 'NatureWarden',
         createdForEventId: seedEventId,
       });
       const armaCapt = await preRegisterUser({
         discordId: '100000000000000014',
-        preJoinName: 'SkyAvianse',
         createdForEventId: seedEventId,
       });
+
+      const crimson = TEAM_COLOR_PALETTE[0].hex;
+      const orange = TEAM_COLOR_PALETTE[1].hex;
+      const gold = TEAM_COLOR_PALETTE[2].hex;
+      const emerald = TEAM_COLOR_PALETTE[4].hex;
+      const blue = TEAM_COLOR_PALETTE[6].hex;
 
       const seedTeams: TeamDefinition[] = [
         {
           id: 'team_zamorak',
           name: 'Order of Zamorak',
-          color: '#ef4444',
+          primaryColor: crimson,
+          secondaryColor: gold,
+          color: crimson,
           captainId: zamCapt.uid,
-          captainName: zamCapt.displayName,
-          avatarUrl: null,
-          members: [zamCapt.displayName, zamP1.displayName, zamPreJoin.displayName],
+          captainName: 'ChaosLord',
+          iconUrl: null,
+          bannerUrl: null,
+          members: ['ChaosLord', 'BloodMage', 'PreJoinZamorak'],
           roster: [
-            { uid: zamCapt.uid, discordId: zamCapt.discordId, displayName: zamCapt.displayName, avatarUrl: zamCapt.avatarUrl, isCaptain: true, isLegacyAccount: false, hasLoggedIn: zamCapt.hasLoggedIn },
-            { uid: zamP1.uid, discordId: zamP1.discordId, displayName: zamP1.displayName, avatarUrl: zamP1.avatarUrl, isCaptain: false, isLegacyAccount: false, hasLoggedIn: zamP1.hasLoggedIn },
-            { uid: zamPreJoin.uid, discordId: zamPreJoin.discordId, displayName: zamPreJoin.displayName, avatarUrl: null, isCaptain: false, isLegacyAccount: false, hasLoggedIn: false },
+            { uid: zamCapt.uid, discordId: zamCapt.discordId, displayName: 'ChaosLord', avatarUrl: zamCapt.avatarUrl, isCaptain: true, isLegacyAccount: false, hasLoggedIn: zamCapt.hasLoggedIn },
+            { uid: zamP1.uid, discordId: zamP1.discordId, displayName: 'BloodMage', avatarUrl: zamP1.avatarUrl, isCaptain: false, isLegacyAccount: false, hasLoggedIn: zamP1.hasLoggedIn },
+            { uid: zamPreJoin.uid, discordId: zamPreJoin.discordId, displayName: 'PreJoinZamorak', avatarUrl: null, isCaptain: false, isLegacyAccount: false, hasLoggedIn: false },
           ],
           createdAt: now,
           updatedAt: now,
@@ -209,14 +212,17 @@ export const SandboxPage: React.FC = () => {
         {
           id: 'team_saradomin',
           name: 'Saradomin Knights',
-          color: '#3b82f6',
+          primaryColor: blue,
+          secondaryColor: blue,
+          color: blue,
           captainId: saraCapt.uid,
-          captainName: saraCapt.displayName,
-          avatarUrl: null,
-          members: [saraCapt.displayName, saraPreJoin.displayName],
+          captainName: 'HolyPaladin',
+          iconUrl: null,
+          bannerUrl: null,
+          members: ['HolyPaladin', 'PreJoinSaradomin'],
           roster: [
-            { uid: saraCapt.uid, discordId: saraCapt.discordId, displayName: saraCapt.displayName, avatarUrl: saraCapt.avatarUrl, isCaptain: true, isLegacyAccount: false, hasLoggedIn: saraCapt.hasLoggedIn },
-            { uid: saraPreJoin.uid, discordId: saraPreJoin.discordId, displayName: saraPreJoin.displayName, avatarUrl: null, isCaptain: false, isLegacyAccount: false, hasLoggedIn: false },
+            { uid: saraCapt.uid, discordId: saraCapt.discordId, displayName: 'HolyPaladin', avatarUrl: saraCapt.avatarUrl, isCaptain: true, isLegacyAccount: false, hasLoggedIn: saraCapt.hasLoggedIn },
+            { uid: saraPreJoin.uid, discordId: saraPreJoin.discordId, displayName: 'PreJoinSaradomin', avatarUrl: null, isCaptain: false, isLegacyAccount: false, hasLoggedIn: false },
           ],
           createdAt: now,
           updatedAt: now,
@@ -224,13 +230,16 @@ export const SandboxPage: React.FC = () => {
         {
           id: 'team_guthix',
           name: 'Guthix Druids',
-          color: '#10b981',
+          primaryColor: emerald,
+          secondaryColor: gold,
+          color: emerald,
           captainId: guthCapt.uid,
-          captainName: guthCapt.displayName,
-          avatarUrl: null,
-          members: [guthCapt.displayName],
+          captainName: 'NatureWarden',
+          iconUrl: null,
+          bannerUrl: null,
+          members: ['NatureWarden'],
           roster: [
-            { uid: guthCapt.uid, discordId: guthCapt.discordId, displayName: guthCapt.displayName, avatarUrl: null, isCaptain: true, isLegacyAccount: false, hasLoggedIn: false },
+            { uid: guthCapt.uid, discordId: guthCapt.discordId, displayName: 'NatureWarden', avatarUrl: null, isCaptain: true, isLegacyAccount: false, hasLoggedIn: false },
           ],
           createdAt: now,
           updatedAt: now,
@@ -238,13 +247,16 @@ export const SandboxPage: React.FC = () => {
         {
           id: 'team_armadyl',
           name: 'Armadyl Aviansie',
-          color: '#f59e0b',
+          primaryColor: gold,
+          secondaryColor: orange,
+          color: gold,
           captainId: armaCapt.uid,
-          captainName: armaCapt.displayName,
-          avatarUrl: null,
-          members: [armaCapt.displayName],
+          captainName: 'SkyAvianse',
+          iconUrl: null,
+          bannerUrl: null,
+          members: ['SkyAvianse'],
           roster: [
-            { uid: armaCapt.uid, discordId: armaCapt.discordId, displayName: armaCapt.displayName, avatarUrl: null, isCaptain: true, isLegacyAccount: false, hasLoggedIn: false },
+            { uid: armaCapt.uid, discordId: armaCapt.discordId, displayName: 'SkyAvianse', avatarUrl: null, isCaptain: true, isLegacyAccount: false, hasLoggedIn: false },
           ],
           createdAt: now,
           updatedAt: now,
@@ -261,6 +273,8 @@ export const SandboxPage: React.FC = () => {
             role: 'player',
             teamId: t.id,
             isCaptain: r.isCaptain,
+            adminName: r.displayName,
+            forceAdminName: false,
             displayName: r.displayName,
             avatarUrl: r.avatarUrl,
             updatedAt: now,
@@ -475,7 +489,7 @@ export const SandboxPage: React.FC = () => {
     }
   };
 
-  const nameSource = userProfile ? resolveDisplayNameWithSource(userProfile) : null;
+  const activeDisplayName = eventMember?.displayName || userProfile?.displayName || 'Anonymous';
 
   return (
     <div style={{ padding: '1.5rem', maxWidth: '1200px', margin: '0 auto', width: '100%' }}>
@@ -537,7 +551,7 @@ export const SandboxPage: React.FC = () => {
             <div style={{ display: 'flex', justifyContent: 'space-between' }}>
               <span style={{ color: 'var(--text-muted)' }}>Effective Name:</span>
               <span>
-                {userProfile?.displayName || 'Anonymous'} {nameSource ? `(${nameSource.source})` : ''}
+                {activeDisplayName}
               </span>
             </div>
             <div style={{ display: 'flex', justifyContent: 'space-between' }}>
