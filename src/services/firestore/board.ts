@@ -1,12 +1,15 @@
-import { getDoc, setDoc, writeBatch, type WriteBatch } from 'firebase/firestore';
+import { deleteDoc, getDoc, getDocs, setDoc, writeBatch, type WriteBatch } from 'firebase/firestore';
 import { db } from '../firebase';
 import {
+  boardDocRef,
+  boardsCollectionRef,
   boardTilesDocRef,
   eventConfigDocRef,
   eventMemberDocRef,
   eventMetaDocRef,
   eventPrivateConfigDocRef,
   submissionDocRef,
+  teamAccessDocRef,
   teamDocRef,
   teamProgressDocRef,
   userDocRef,
@@ -21,7 +24,7 @@ import type {
   LegacySubmissionsImportSummary,
   SaveBoardParams,
 } from '../../domain/boardEditor';
-import type { EventMeta } from '../../types';
+import { DEFAULT_BOARD_ID, type BoardDoc, type EventMeta } from '../../types';
 import { updateSiteSettings } from './eventLifecycle';
 import { recalculateAllEventProgress } from './submission';
 import { commitInChunks, log } from './shared';
@@ -67,6 +70,26 @@ async function saveBoardAtomically(params: SaveBoardParams): Promise<void> {
     version: 2,
     updatedAt: now,
   });
+
+  // Mirror single-board events into `boards/board_1` so Cloud Functions and
+  // future multi-board readers share one canonical per-board collection.
+  if (!config.boards || config.boards.length <= 1) {
+    const primaryBoardId = config.boards?.[0]?.id || DEFAULT_BOARD_ID;
+    const primaryBoardTitle = config.boards?.[0]?.title || config.boardTitle || 'Main Board';
+    batch.set(boardDocRef(eventId, primaryBoardId), {
+      id: primaryBoardId,
+      eventId,
+      order: 0,
+      title: primaryBoardTitle,
+      boardImageUrl: projection.publicConfig.boardImageUrl ?? null,
+      virtualWidth: config.virtualWidth || 3000,
+      virtualHeight: config.virtualHeight || 2000,
+      tiles,
+      tileOrder,
+      version: 3,
+      updatedAt: now,
+    });
+  }
 
   if (existingMeta) {
     batch.update(eventMetaDocRef(eventId), {
@@ -164,6 +187,49 @@ async function importLegacySubmissionsBatch(
     `importLegacySubmissionsBatch [${eventId}]: ${summary.submissionCount} subs, ${summary.teamCount} teams, ${summary.legacyUserCount} legacy users`
   );
   return summary;
+}
+
+export async function saveBoardDoc(eventId: string, boardDoc: BoardDoc): Promise<void> {
+  const now = Date.now();
+  await setDoc(boardDocRef(eventId, boardDoc.id), {
+    ...boardDoc,
+    eventId,
+    updatedAt: now,
+  });
+  log.info(`saveBoardDoc [${eventId}/${boardDoc.id}] (${boardDoc.tileOrder.length} tiles)`);
+}
+
+export async function deleteBoardDoc(eventId: string, boardId: string): Promise<void> {
+  await deleteDoc(boardDocRef(eventId, boardId));
+  log.info(`deleteBoardDoc [${eventId}/${boardId}]`);
+}
+
+export async function listBoardDocs(eventId: string): Promise<BoardDoc[]> {
+  const snap = await getDocs(boardsCollectionRef(eventId));
+  return snap.docs.map((d) => d.data()).sort((a, b) => a.order - b.order);
+}
+
+export async function setTeamAccessOverride(
+  eventId: string,
+  teamId: string,
+  overrides: {
+    manualUnlockedBoardIds?: string[];
+    manualLockedBoardIds?: string[];
+  }
+): Promise<void> {
+  const ref = teamAccessDocRef(eventId, teamId);
+  const snap = await getDoc(ref);
+  const current = snap.exists() ? snap.data() : null;
+  await setDoc(ref, {
+    teamId,
+    unlockedBoardIds: current?.unlockedBoardIds ?? [DEFAULT_BOARD_ID],
+    manualUnlockedBoardIds:
+      overrides.manualUnlockedBoardIds ?? current?.manualUnlockedBoardIds ?? [],
+    manualLockedBoardIds:
+      overrides.manualLockedBoardIds ?? current?.manualLockedBoardIds ?? [],
+    updatedAt: Date.now(),
+  });
+  log.info(`Updated teamAccess override for [${eventId}/${teamId}]`);
 }
 
 export const firestoreBoardPersistence: BoardPersistenceAdapter = {

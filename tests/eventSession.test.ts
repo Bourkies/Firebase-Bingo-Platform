@@ -222,6 +222,10 @@ describe('EventStore & TeamStore via EventSessionGateway Seam', () => {
       boardTiles: 0,
       teams: 0,
       teamProgress: 0,
+      boardDocs: 0,
+      teamAccess: 0,
+      standingsSummary: 0,
+      adjustments: 0,
     });
   });
 });

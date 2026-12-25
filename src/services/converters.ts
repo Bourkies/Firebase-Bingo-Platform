@@ -28,12 +28,21 @@ import {
   type EventPrivateConfig,
   PackedTilesDocSchema,
   type PackedTilesDoc,
+  BoardDocSchema,
+  type BoardDoc,
+  TeamAccessDocSchema,
+  type TeamAccessDoc,
+  ScoreAdjustmentSchema,
+  type ScoreAdjustment,
+  StandingsSummaryDocSchema,
+  type StandingsSummaryDoc,
   TeamDefinitionSchema,
   type TeamDefinition,
   TeamProgressSchema,
   type TeamProgress,
   SubmissionSchema,
   type Submission,
+  type TileDefinition,
 } from '../types';
 
 export class FirestoreSchemaError extends Error {
@@ -81,6 +90,39 @@ const restorePolygonPoints = (raw: unknown): Array<{ x: number; y: number }> => 
     return { x: 0, y: 0 };
   });
 };
+
+function serializeTilesForFirestore(
+  tiles: Record<string, TileDefinition>
+): Record<string, Record<string, unknown>> {
+  const firestoreTiles: Record<string, Record<string, unknown>> = {};
+  for (const [id, tile] of Object.entries(tiles)) {
+    firestoreTiles[id] = {
+      ...tile,
+      prerequisites: tile.prerequisites.map((group) => ({ reqs: group.map(String) })),
+      polygonPoints: tile.polygonPoints.map((pt) => ({ x: pt.x, y: pt.y })),
+    };
+  }
+  return firestoreTiles;
+}
+
+function restoreTilesFromFirestore(rawTiles: unknown): Record<string, Record<string, unknown>> {
+  const tilesRecord = isRecord(rawTiles) ? rawTiles : {};
+  const restoredTiles: Record<string, Record<string, unknown>> = {};
+
+  for (const [id, tileValue] of Object.entries(tilesRecord)) {
+    if (!isRecord(tileValue)) {
+      restoredTiles[id] = {};
+      continue;
+    }
+    restoredTiles[id] = {
+      ...tileValue,
+      prerequisites: restorePrerequisites(tileValue.prerequisites),
+      polygonPoints: restorePolygonPoints(tileValue.polygonPoints),
+    };
+  }
+
+  return restoredTiles;
+}
 
 /**
  * Generic helper to build a strict FirestoreDataConverter backed by a Zod schema.
@@ -146,19 +188,9 @@ export const packedTilesDocConverter: FirestoreDataConverter<PackedTilesDoc> = {
     }
 
     const valid = parsed.data;
-    const firestoreTiles: Record<string, Record<string, unknown>> = {};
-
-    for (const [id, tile] of Object.entries(valid.tiles)) {
-      firestoreTiles[id] = {
-        ...tile,
-        prerequisites: tile.prerequisites.map((group) => ({ reqs: group.map(String) })),
-        polygonPoints: tile.polygonPoints.map((pt) => ({ x: pt.x, y: pt.y })),
-      };
-    }
-
     return {
       eventId: valid.eventId,
-      tiles: firestoreTiles,
+      tiles: serializeTilesForFirestore(valid.tiles),
       tileOrder: valid.tileOrder,
       version: valid.version,
       updatedAt: valid.updatedAt,
@@ -166,24 +198,9 @@ export const packedTilesDocConverter: FirestoreDataConverter<PackedTilesDoc> = {
   },
   fromFirestore(snapshot: QueryDocumentSnapshot, options?: SnapshotOptions): PackedTilesDoc {
     const data = snapshot.data(options);
-    const rawTiles = isRecord(data.tiles) ? data.tiles : {};
-    const restoredTiles: Record<string, Record<string, unknown>> = {};
-
-    for (const [id, tileValue] of Object.entries(rawTiles)) {
-      if (!isRecord(tileValue)) {
-        restoredTiles[id] = {};
-        continue;
-      }
-      restoredTiles[id] = {
-        ...tileValue,
-        prerequisites: restorePrerequisites(tileValue.prerequisites),
-        polygonPoints: restorePolygonPoints(tileValue.polygonPoints),
-      };
-    }
-
     const parsed = PackedTilesDocSchema.safeParse({
       ...data,
-      tiles: restoredTiles,
+      tiles: restoreTilesFromFirestore(data.tiles),
     });
 
     if (!parsed.success) {
@@ -194,6 +211,62 @@ export const packedTilesDocConverter: FirestoreDataConverter<PackedTilesDoc> = {
   },
 };
 
+/**
+ * Custom converter for per-board `BoardDoc` (`events/{eventId}/boards/{boardId}`).
+ */
+export const boardDocConverter: FirestoreDataConverter<BoardDoc> = {
+  toFirestore(
+    modelObject: WithFieldValue<BoardDoc> | PartialWithFieldValue<BoardDoc>,
+    _options?: SetOptions
+  ): DocumentData {
+    const parsed = BoardDocSchema.safeParse(modelObject);
+    if (!parsed.success) {
+      throw new FirestoreSchemaError('write', 'BoardDoc', parsed.error.issues);
+    }
+
+    const valid = parsed.data;
+    return {
+      id: valid.id,
+      eventId: valid.eventId,
+      order: valid.order,
+      title: valid.title,
+      boardImageUrl: valid.boardImageUrl,
+      virtualWidth: valid.virtualWidth,
+      virtualHeight: valid.virtualHeight,
+      tiles: serializeTilesForFirestore(valid.tiles),
+      tileOrder: valid.tileOrder,
+      version: valid.version,
+      updatedAt: valid.updatedAt,
+    };
+  },
+  fromFirestore(snapshot: QueryDocumentSnapshot, options?: SnapshotOptions): BoardDoc {
+    const data = snapshot.data(options);
+    const parsed = BoardDocSchema.safeParse({
+      ...data,
+      id: data.id || snapshot.id,
+      tiles: restoreTilesFromFirestore(data.tiles),
+    });
+
+    if (!parsed.success) {
+      throw new FirestoreSchemaError('read', snapshot.ref.path, parsed.error.issues);
+    }
+
+    return parsed.data;
+  },
+};
+
+const teamAccessConverter = createZodConverter<TeamAccessDoc>(
+  TeamAccessDocSchema,
+  'TeamAccessDoc'
+);
+const scoreAdjustmentConverter = createZodConverter<ScoreAdjustment>(
+  ScoreAdjustmentSchema,
+  'ScoreAdjustment'
+);
+const standingsSummaryConverter = createZodConverter<StandingsSummaryDoc>(
+  StandingsSummaryDocSchema,
+  'StandingsSummaryDoc'
+);
 const teamDefinitionConverter = createZodConverter<TeamDefinition>(
   TeamDefinitionSchema,
   'TeamDefinition'
@@ -229,6 +302,27 @@ export const membersCollectionGroupRef = () =>
 
 export const boardTilesDocRef = (eventId: string = 'default') =>
   doc(db, 'events', eventId, 'board', 'tiles').withConverter(packedTilesDocConverter);
+
+export const boardsCollectionRef = (eventId: string = 'default') =>
+  collection(db, 'events', eventId, 'boards').withConverter(boardDocConverter);
+
+export const boardDocRef = (eventId: string = 'default', boardId: string) =>
+  doc(db, 'events', eventId, 'boards', boardId).withConverter(boardDocConverter);
+
+export const teamAccessCollectionRef = (eventId: string = 'default') =>
+  collection(db, 'events', eventId, 'teamAccess').withConverter(teamAccessConverter);
+
+export const teamAccessDocRef = (eventId: string = 'default', teamId: string) =>
+  doc(db, 'events', eventId, 'teamAccess', teamId).withConverter(teamAccessConverter);
+
+export const adjustmentsCollectionRef = (eventId: string = 'default') =>
+  collection(db, 'events', eventId, 'adjustments').withConverter(scoreAdjustmentConverter);
+
+export const adjustmentDocRef = (eventId: string = 'default', adjId: string) =>
+  doc(db, 'events', eventId, 'adjustments', adjId).withConverter(scoreAdjustmentConverter);
+
+export const standingsSummaryDocRef = (eventId: string = 'default') =>
+  doc(db, 'events', eventId, 'standings', 'summary').withConverter(standingsSummaryConverter);
 
 export const eventMembersCollectionRef = (eventId: string = 'default') =>
   collection(db, 'events', eventId, 'members').withConverter(eventMemberConverter);

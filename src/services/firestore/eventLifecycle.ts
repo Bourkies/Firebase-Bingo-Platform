@@ -9,7 +9,9 @@ import {
 } from 'firebase/firestore';
 import { db } from '../firebase';
 import {
+  adjustmentsCollectionRef,
   appRegistryDocRef,
+  boardsCollectionRef,
   boardTilesDocRef,
   eventConfigDocRef,
   eventMemberDocRef,
@@ -17,7 +19,9 @@ import {
   eventMetaDocRef,
   eventPrivateConfigDocRef,
   eventsCollectionRef,
+  standingsSummaryDocRef,
   submissionsCollectionRef,
+  teamAccessCollectionRef,
   teamProgressCollectionRef,
   teamProgressDocRef,
   teamsCollectionRef,
@@ -138,11 +142,22 @@ const firestoreEventLifecycleStore: EventLifecycleStore = {
   },
 
   async purgeDraftSubdocuments(eventId) {
-    const [membersSnap, teamsSnap, progressSnap, submissionsSnap] = await Promise.all([
+    const [
+      membersSnap,
+      teamsSnap,
+      progressSnap,
+      submissionsSnap,
+      boardsSnap,
+      teamAccessSnap,
+      adjustmentsSnap,
+    ] = await Promise.all([
       getDocs(eventMembersCollectionRef(eventId)),
       getDocs(teamsCollectionRef(eventId)),
       getDocs(teamProgressCollectionRef(eventId)),
       getDocs(submissionsCollectionRef(eventId)),
+      getDocs(boardsCollectionRef(eventId)),
+      getDocs(teamAccessCollectionRef(eventId)),
+      getDocs(adjustmentsCollectionRef(eventId)),
     ]);
 
     const ops: Array<(batch: WriteBatch) => void> = [];
@@ -160,7 +175,17 @@ const firestoreEventLifecycleStore: EventLifecycleStore = {
     for (const sDoc of submissionsSnap.docs) {
       ops.push((batch) => batch.delete(sDoc.ref));
     }
+    for (const bDoc of boardsSnap.docs) {
+      ops.push((batch) => batch.delete(bDoc.ref));
+    }
+    for (const taDoc of teamAccessSnap.docs) {
+      ops.push((batch) => batch.delete(taDoc.ref));
+    }
+    for (const adjDoc of adjustmentsSnap.docs) {
+      ops.push((batch) => batch.delete(adjDoc.ref));
+    }
 
+    ops.push((batch) => batch.delete(standingsSummaryDocRef(eventId)));
     ops.push((batch) => batch.delete(eventConfigDocRef(eventId)));
     ops.push((batch) => batch.delete(eventPrivateConfigDocRef(eventId)));
     ops.push((batch) => batch.delete(boardTilesDocRef(eventId)));

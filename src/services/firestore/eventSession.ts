@@ -1,13 +1,17 @@
 import type { EventSessionGateway } from '../../domain/eventSession';
 import {
   appRegistryDocRef,
+  boardDocRef,
   boardTilesDocRef,
   eventConfigDocRef,
   eventPrivateConfigDocRef,
   eventsCollectionRef,
+  standingsSummaryDocRef,
+  teamAccessDocRef,
   teamProgressCollectionRef,
   teamsCollectionRef,
 } from '../converters';
+import { subscribeAdjustments } from './adjustments';
 import { log, observeDoc, observeQuery } from './shared';
 
 export const firestoreEventSessionGateway: EventSessionGateway = {
@@ -90,5 +94,33 @@ export const firestoreEventSessionGateway: EventSessionGateway = {
         errorMessage: 'Error listening to team progress collection:',
       }
     );
+  },
+
+  subscribeBoardDoc(eventId, boardId, onUpdate, onError) {
+    return observeDoc(boardDocRef(eventId, boardId), onUpdate, {
+      onError,
+      errorLevel: 'warn',
+      errorMessage: `Error listening to board [${eventId}/${boardId}]:`,
+    });
+  },
+
+  subscribeTeamAccess(eventId, teamId, onUpdate, onError) {
+    return observeDoc(teamAccessDocRef(eventId, teamId), onUpdate, {
+      onError,
+      errorLevel: 'warn',
+      errorMessage: `Error listening to teamAccess [${eventId}/${teamId}]:`,
+    });
+  },
+
+  subscribeStandingsSummary(eventId, onUpdate, onError) {
+    return observeDoc(standingsSummaryDocRef(eventId), onUpdate, {
+      onError,
+      errorLevel: 'warn',
+      errorMessage: `Error listening to standings summary [${eventId}]:`,
+    });
+  },
+
+  subscribeAdjustments(eventId, teamIdFilter, onUpdate, onError) {
+    return subscribeAdjustments(eventId, teamIdFilter, onUpdate, onError);
   },
 };

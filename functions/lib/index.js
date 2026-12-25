@@ -33,7 +33,7 @@ var __importStar = (this && this.__importStar) || (function () {
     };
 })();
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.onEventConfigUpdated = exports.onUserProfileUpdated = exports.exchangeDiscordCode = void 0;
+exports.onTeamAccessOverrideUpdated = exports.onBoardWritten = exports.onAdjustmentWritten = exports.onSubmissionWritten = exports.onEventConfigUpdated = exports.onUserProfileUpdated = exports.exchangeDiscordCode = void 0;
 const admin = __importStar(require("firebase-admin"));
 // Initialize Firebase Admin SDK
 if (admin.apps.length === 0) {
@@ -44,6 +44,11 @@ Object.defineProperty(exports, "exchangeDiscordCode", { enumerable: true, get: f
 var sync_1 = require("./sync");
 Object.defineProperty(exports, "onUserProfileUpdated", { enumerable: true, get: function () { return sync_1.onUserProfileUpdated; } });
 Object.defineProperty(exports, "onEventConfigUpdated", { enumerable: true, get: function () { return sync_1.onEventConfigUpdated; } });
+var progression_1 = require("./progression");
+Object.defineProperty(exports, "onSubmissionWritten", { enumerable: true, get: function () { return progression_1.onSubmissionWritten; } });
+Object.defineProperty(exports, "onAdjustmentWritten", { enumerable: true, get: function () { return progression_1.onAdjustmentWritten; } });
+Object.defineProperty(exports, "onBoardWritten", { enumerable: true, get: function () { return progression_1.onBoardWritten; } });
+Object.defineProperty(exports, "onTeamAccessOverrideUpdated", { enumerable: true, get: function () { return progression_1.onTeamAccessOverrideUpdated; } });
 // Only expose devSignInAsPersona when running inside Firebase Local Emulators
 if (process.env.FUNCTIONS_EMULATOR === 'true') {
     // eslint-disable-next-line @typescript-eslint/no-var-requires

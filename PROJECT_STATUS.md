@@ -229,7 +229,7 @@
 
 ### Phase 9: Multi-Board Progression, Unified Conditions, Bonuses & Race Mode ([ADR-0010](./docs/adr/0010-multi-board-progression-conditions-and-adjustments.md))
 - [x] **Milestone 1:** Schemas, Unified Condition Engine, Multi-Board & Bonus/Adjustment Scoring Core (`src/types/condition.ts`, `src/types/board.ts`, `src/domain/conditions.ts`, `src/domain/scoring.ts`, `src/domain/accessPolicy.ts`, unit tests — 245/245 passing)
-- [ ] **Milestone 2:** Firestore Security Rules (`firestore-rules-author`), Firestore Adapters & Cloud Functions (`teamAccess/{teamId}` + `standings/summary`)
+- [x] **Milestone 2:** Firestore Security Rules (`firestore-rules-author`), Shared Progression Module (`functions/src/shared/progression.ts`), Firestore Adapters & Cloud Functions (`teamAccess/{teamId}` + `standings/summary` — 254/254 passing, `functions` & `vite build` clean)
 - [ ] **Milestone 3:** Moderation Hub Upgrades (audited `completedAt` datetime editor & Score Adjustments tab)
 - [ ] **Milestone 4:** Board Designer Multi-Board Strip, Condition Builder, Bonus Tile Controls & `<HelpTip>` Tooltips
 - [ ] **Milestone 5:** Board Locked-Stage Preview, Header Breakdown Pill & Race / No-Points / Standings-Only Scoreboard

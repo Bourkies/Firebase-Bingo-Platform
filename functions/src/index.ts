@@ -7,6 +7,12 @@ if (admin.apps.length === 0) {
 
 export { exchangeDiscordCode } from './auth';
 export { onUserProfileUpdated, onEventConfigUpdated } from './sync';
+export {
+  onSubmissionWritten,
+  onAdjustmentWritten,
+  onBoardWritten,
+  onTeamAccessOverrideUpdated,
+} from './progression';
 
 // Only expose devSignInAsPersona when running inside Firebase Local Emulators
 if (process.env.FUNCTIONS_EMULATOR === 'true') {

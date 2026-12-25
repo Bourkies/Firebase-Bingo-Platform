@@ -1,5 +1,9 @@
 import type {
+  BoardIndexEntry,
+  ConditionExpression,
   EvidenceItem,
+  ScoreAdjustment,
+  ScoringMode,
   Submission,
   SubmissionChange,
   SubmissionReviewer,
@@ -653,6 +657,11 @@ export function filterAndSortReviewQueue(params: {
 export interface BoardScoringContext {
   tiles: Record<string, TileDefinition>;
   scoreOnVerifiedOnly: boolean;
+  scoringMode?: ScoringMode;
+  boards?: BoardIndexEntry[];
+  boardUnlockOnVerifiedOnly?: boolean;
+  raceFinishConditions?: ConditionExpression;
+  adjustments?: ScoreAdjustment[];
 }
 
 export interface SaveTeamSubmissionInput {
@@ -731,7 +740,12 @@ export function createSubmissionService(
       tiles: scoringContext.tiles,
       rules: {
         scoreOnVerifiedOnly: scoringContext.scoreOnVerifiedOnly,
+        scoringMode: scoringContext.scoringMode,
+        boards: scoringContext.boards,
+        boardUnlockOnVerifiedOnly: scoringContext.boardUnlockOnVerifiedOnly,
+        raceFinishConditions: scoringContext.raceFinishConditions,
       },
+      adjustments: scoringContext.adjustments,
       updatedAt: getNow(),
     });
 
@@ -856,7 +870,12 @@ export function createSubmissionService(
           tiles: scoringContext.tiles,
           rules: {
             scoreOnVerifiedOnly: scoringContext.scoreOnVerifiedOnly,
+            scoringMode: scoringContext.scoringMode,
+            boards: scoringContext.boards,
+            boardUnlockOnVerifiedOnly: scoringContext.boardUnlockOnVerifiedOnly,
+            raceFinishConditions: scoringContext.raceFinishConditions,
           },
+          adjustments: scoringContext.adjustments,
           updatedAt,
         })
       );

@@ -1,9 +1,13 @@
 import type {
   AppRegistryConfig,
+  BoardDoc,
   EventConfig,
   EventMeta,
   EventPrivateConfig,
   PackedTilesDoc,
+  ScoreAdjustment,
+  StandingsSummaryDoc,
+  TeamAccessDoc,
   TeamDefinition,
   TeamProgress,
 } from '../types';
@@ -44,6 +48,29 @@ export interface EventSessionGateway {
     onUpdate: (progress: TeamProgress[]) => void,
     onError: (error: Error) => void
   ): EventSessionUnsubscribe;
+  subscribeBoardDoc?(
+    eventId: string,
+    boardId: string,
+    onUpdate: (boardDoc: BoardDoc | null) => void,
+    onError: (error: Error) => void
+  ): EventSessionUnsubscribe;
+  subscribeTeamAccess?(
+    eventId: string,
+    teamId: string,
+    onUpdate: (access: TeamAccessDoc | null) => void,
+    onError: (error: Error) => void
+  ): EventSessionUnsubscribe;
+  subscribeStandingsSummary?(
+    eventId: string,
+    onUpdate: (summary: StandingsSummaryDoc | null) => void,
+    onError: (error: Error) => void
+  ): EventSessionUnsubscribe;
+  subscribeAdjustments?(
+    eventId: string,
+    teamIdFilter: string | null | undefined,
+    onUpdate: (adjustments: ScoreAdjustment[]) => void,
+    onError: (error: Error) => void
+  ): EventSessionUnsubscribe;
 }
 
 interface ListenerEntry<T> {
@@ -59,6 +86,10 @@ export interface InMemoryEventSessionOptions {
   initialTilesDocs?: Record<string, PackedTilesDoc | null>;
   initialTeams?: Record<string, TeamDefinition[]>;
   initialProgress?: Record<string, TeamProgress[]>;
+  initialBoardDocs?: Record<string, BoardDoc | null>;
+  initialTeamAccess?: Record<string, TeamAccessDoc | null>;
+  initialStandingsSummaries?: Record<string, StandingsSummaryDoc | null>;
+  initialAdjustments?: Record<string, ScoreAdjustment[]>;
   deferInitialEmissions?: boolean;
 }
 
@@ -70,6 +101,10 @@ export interface EventSessionListenerCounts {
   boardTiles: number;
   teams: number;
   teamProgress: number;
+  boardDocs: number;
+  teamAccess: number;
+  standingsSummary: number;
+  adjustments: number;
 }
 
 export interface InMemoryEventSessionGateway extends EventSessionGateway {
@@ -167,6 +202,18 @@ export function createInMemoryEventSessionGateway(
   const progressMap = new Map<string, TeamProgress[]>(
     Object.entries(options.initialProgress ?? {})
   );
+  const boardDocsMap = new Map<string, BoardDoc | null>(
+    Object.entries(options.initialBoardDocs ?? {})
+  );
+  const teamAccessMap = new Map<string, TeamAccessDoc | null>(
+    Object.entries(options.initialTeamAccess ?? {})
+  );
+  const standingsSummaryMap = new Map<string, StandingsSummaryDoc | null>(
+    Object.entries(options.initialStandingsSummaries ?? {})
+  );
+  const adjustmentsMap = new Map<string, ScoreAdjustment[]>(
+    Object.entries(options.initialAdjustments ?? {})
+  );
 
   const registryListeners = new Set<ListenerEntry<AppRegistryConfig | null>>();
   const eventsListeners = new Set<ListenerEntry<EventMeta[]>>();
@@ -178,6 +225,13 @@ export function createInMemoryEventSessionGateway(
   const tilesListeners = new Map<string, Set<ListenerEntry<PackedTilesDoc | null>>>();
   const teamsListeners = new Map<string, Set<ListenerEntry<TeamDefinition[]>>>();
   const progressListeners = new Map<string, Set<ListenerEntry<TeamProgress[]>>>();
+  const boardDocListeners = new Map<string, Set<ListenerEntry<BoardDoc | null>>>();
+  const teamAccessListeners = new Map<string, Set<ListenerEntry<TeamAccessDoc | null>>>();
+  const standingsSummaryListeners = new Map<
+    string,
+    Set<ListenerEntry<StandingsSummaryDoc | null>>
+  >();
+  const adjustmentsListeners = new Map<string, Set<ListenerEntry<ScoreAdjustment[]>>>();
 
   return {
     subscribeAppRegistry(onUpdate, onError) {
@@ -243,6 +297,46 @@ export function createInMemoryEventSessionGateway(
       const unsub = addMapListener(progressListeners, eventId, entry);
       if (!defer && progressMap.has(eventId)) {
         onUpdate([...(progressMap.get(eventId) ?? [])]);
+      }
+      return unsub;
+    },
+
+    subscribeBoardDoc(eventId, boardId, onUpdate, onError) {
+      const key = `${eventId}::${boardId}`;
+      const entry: ListenerEntry<BoardDoc | null> = { onUpdate, onError };
+      const unsub = addMapListener(boardDocListeners, key, entry);
+      if (!defer && boardDocsMap.has(key)) {
+        onUpdate(boardDocsMap.get(key) ?? null);
+      }
+      return unsub;
+    },
+
+    subscribeTeamAccess(eventId, teamId, onUpdate, onError) {
+      const key = `${eventId}::${teamId}`;
+      const entry: ListenerEntry<TeamAccessDoc | null> = { onUpdate, onError };
+      const unsub = addMapListener(teamAccessListeners, key, entry);
+      if (!defer && teamAccessMap.has(key)) {
+        onUpdate(teamAccessMap.get(key) ?? null);
+      }
+      return unsub;
+    },
+
+    subscribeStandingsSummary(eventId, onUpdate, onError) {
+      const entry: ListenerEntry<StandingsSummaryDoc | null> = { onUpdate, onError };
+      const unsub = addMapListener(standingsSummaryListeners, eventId, entry);
+      if (!defer && standingsSummaryMap.has(eventId)) {
+        onUpdate(standingsSummaryMap.get(eventId) ?? null);
+      }
+      return unsub;
+    },
+
+    subscribeAdjustments(eventId, teamIdFilter, onUpdate, onError) {
+      const key = teamIdFilter ? `${eventId}::${teamIdFilter}` : eventId;
+      const entry: ListenerEntry<ScoreAdjustment[]> = { onUpdate, onError };
+      const unsub = addMapListener(adjustmentsListeners, key, entry);
+      if (!defer && adjustmentsMap.has(eventId)) {
+        const list = adjustmentsMap.get(eventId) ?? [];
+        onUpdate(teamIdFilter ? list.filter((a) => a.teamId === teamIdFilter) : [...list]);
       }
       return unsub;
     },
@@ -327,6 +421,10 @@ export function createInMemoryEventSessionGateway(
         boardTiles: countMapListeners(tilesListeners),
         teams: countMapListeners(teamsListeners),
         teamProgress: countMapListeners(progressListeners),
+        boardDocs: countMapListeners(boardDocListeners),
+        teamAccess: countMapListeners(teamAccessListeners),
+        standingsSummary: countMapListeners(standingsSummaryListeners),
+        adjustments: countMapListeners(adjustmentsListeners),
       };
     },
   };

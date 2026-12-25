@@ -1,10 +1,16 @@
 import { describe, it, expect } from 'vitest';
 import {
   FirestoreSchemaError,
+  boardDocConverter,
   createZodConverter,
   packedTilesDocConverter,
 } from '../src/services/converters';
-import { TeamDefinitionSchema } from '../src/types';
+import {
+  ScoreAdjustmentSchema,
+  StandingsSummaryDocSchema,
+  TeamAccessDocSchema,
+  TeamDefinitionSchema,
+} from '../src/types';
 import { computeSubmissionDiffs } from '../src/domain/submission';
 
 describe('Converters & Submission Diffs', () => {
@@ -122,6 +128,81 @@ describe('Converters & Submission Diffs', () => {
           updatedAt: 1700000000000,
         }),
       } as Parameters<typeof packedTilesDocConverter.fromFirestore>[0])
+    ).toThrow(FirestoreSchemaError);
+  });
+
+  it('round-trips boardDocConverter prerequisites and validates teamAccess, adjustments, and standings converters', () => {
+    const boardData = {
+      id: 'plankton',
+      eventId: 'ev_k',
+      order: 0,
+      title: 'Plankton',
+      boardImageUrl: 'https://example.com/plankton.png',
+      virtualWidth: 3000,
+      virtualHeight: 2000,
+      tileOrder: ['P1'],
+      version: 3,
+      updatedAt: 1700000000000,
+      tiles: {
+        P1: {
+          id: 'P1',
+          docId: 'P1',
+          name: 'Dragon Defender',
+          description: '',
+          points: 1,
+          shape: 'rectangle' as const,
+          polygonPoints: [],
+          bounds: { x: 0, y: 0, width: 100, height: 100 },
+          rotation: 0,
+          prerequisites: [['P0']],
+          overrides: null,
+          iconUrl: null,
+          wikiUrl: null,
+          tier: null,
+          category: null,
+          isCensored: false,
+          customStyles: null,
+          boardId: 'plankton',
+          isBonusTile: false,
+        },
+      },
+    };
+
+    const fsBoard = boardDocConverter.toFirestore(boardData);
+    expect(fsBoard.tiles.P1.prerequisites[0]).toEqual({ reqs: ['P0'] });
+
+    const restored = boardDocConverter.fromFirestore({
+      id: 'plankton',
+      ref: { path: 'events/ev_k/boards/plankton' },
+      data: () => fsBoard,
+    } as Parameters<typeof boardDocConverter.fromFirestore>[0]);
+    expect(restored.tiles.P1.prerequisites).toEqual([['P0']]);
+    expect(restored.tiles.P1.boardId).toBe('plankton');
+
+    const accessConv = createZodConverter(TeamAccessDocSchema, 'TeamAccessDoc');
+    expect(() =>
+      accessConv.toFirestore({ teamId: '' } as Parameters<typeof accessConv.toFirestore>[0])
+    ).toThrow(FirestoreSchemaError);
+
+    const adjConv = createZodConverter(ScoreAdjustmentSchema, 'ScoreAdjustment');
+    expect(() =>
+      adjConv.toFirestore({
+        id: 'a1',
+        teamId: 't1',
+        delta: 5,
+        reason: '',
+        actorUid: 'u1',
+        actorName: 'Admin',
+      } as Parameters<typeof adjConv.toFirestore>[0])
+    ).toThrow(FirestoreSchemaError);
+
+    const standingsConv = createZodConverter(StandingsSummaryDocSchema, 'StandingsSummaryDoc');
+    expect(() =>
+      standingsConv.fromFirestore({
+        id: 'summary',
+        ref: { path: 'events/ev_k/standings/summary' },
+        data: () => ({ scoringMode: 'invalid_mode' }),
+      } as Parameters<typeof standingsConv.fromFirestore>[0])
     ).toThrow(FirestoreSchemaError);
   });
 });

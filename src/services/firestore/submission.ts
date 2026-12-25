@@ -12,6 +12,7 @@ import {
 } from 'firebase/firestore';
 import { db } from '../firebase';
 import {
+  adjustmentsCollectionRef,
   boardTilesDocRef,
   eventConfigDocRef,
   submissionDocRef,
@@ -122,9 +123,30 @@ const firestoreSubmissionStore: SubmissionStore = {
       getDoc(boardTilesDocRef(eventId)),
       getDoc(eventConfigDocRef(eventId)),
     ]);
+    const config = configSnap.exists() ? configSnap.data() : null;
+    const isMultiBoardOrAdvanced =
+      Boolean(config?.boards && config.boards.length > 1) ||
+      Boolean(config?.scoringMode && config.scoringMode !== 'total_points') ||
+      Boolean(config?.raceFinishConditions && config.raceFinishConditions.length > 0);
+
+    let adjustments = undefined;
+    if (isMultiBoardOrAdvanced) {
+      try {
+        const adjSnap = await getDocs(adjustmentsCollectionRef(eventId));
+        adjustments = adjSnap.docs.map((d) => d.data());
+      } catch (err) {
+        log.debug(`Could not read adjustments for [${eventId}] scoring context:`, err);
+      }
+    }
+
     return {
       tiles: tilesSnap.exists() ? tilesSnap.data().tiles || {} : {},
-      scoreOnVerifiedOnly: configSnap.exists() ? configSnap.data().scoreOnVerifiedOnly ?? true : true,
+      scoreOnVerifiedOnly: config ? config.scoreOnVerifiedOnly ?? true : true,
+      scoringMode: config?.scoringMode,
+      boards: config?.boards,
+      boardUnlockOnVerifiedOnly: config?.boardUnlockOnVerifiedOnly,
+      raceFinishConditions: config?.raceFinishConditions,
+      adjustments,
     };
   },
 

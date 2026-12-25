@@ -57,11 +57,31 @@ rules_version = '2';
 //   - updatedAt: number | timestamp (optional)
 //
 // Document ID: main (or {docId}, excluding 'private')
-// Fields: EventConfig (description, coverImageUrl, censoredBoardImageUrl, boardVisibility, setupModeEnabled, discordGuildId, displayNamePreference, theme, styles, etc.)
+// Fields: EventConfig (description, coverImageUrl, censoredBoardImageUrl, boardVisibility, setupModeEnabled, discordGuildId, displayNamePreference, theme, styles, scoringMode, scoreboardVisibility, boardUnlockOnVerifiedOnly, captainOnlySubmissions, boards, raceFinishConditions, etc.)
 //
 // Subcollection: events/{eventId}/board
 // Document ID: tiles (or {docId})
-// Fields: PackedTilesDoc (eventId, tiles map, tileOrder list, version, updatedAt)
+// Fields: Legacy PackedTilesDoc (eventId, tiles map, tileOrder list, version, updatedAt)
+//
+// Subcollection: events/{eventId}/boards
+// Document ID: {boardId}
+// Fields: BoardDoc (id, eventId, order, title, boardImageUrl, virtualWidth, virtualHeight, tiles map, tileOrder list, version, updatedAt)
+//   Spoiler-gated: readable by mods, draft site admins, or public/member only for starter board or boards in teamAccess/{teamId}.unlockedBoardIds.
+//
+// Subcollection: events/{eventId}/teamAccess
+// Document ID: {teamId}
+// Fields: TeamAccessDoc (teamId, unlockedBoardIds, manualUnlockedBoardIds, manualLockedBoardIds, updatedAt)
+//   Trusted unlock state: never writable by players/captains (Event Admins & Admin SDK only).
+//
+// Subcollection: events/{eventId}/adjustments
+// Document ID: {adjId}
+// Fields: ScoreAdjustment (id, eventId, teamId, scope, boardId, delta, reason, actorUid, actorName, createdAt, isRevoked, revokedAt, revokedByUid, revokedByName, revokeReason)
+//   Audited manual score adjustments: core fields immutable on update (mods may only revoke).
+//
+// Subcollection: events/{eventId}/standings
+// Document ID: summary
+// Fields: StandingsSummaryDoc (eventId, scoringMode, entries list, updatedAt)
+//   1-read spoiler-free leaderboard summary (gated by scoreboardVisibility and censorTilesBeforeEvent).
 //
 // Subcollection: events/{eventId}/members
 // Document ID: {memberUid}
@@ -97,7 +117,7 @@ rules_version = '2';
 //
 // Subcollection: events/{eventId}/progress
 // Document ID: {teamId}
-// Fields: TeamProgress (teamId, tileStates map, totalScore, completedTileCount, timestamps, tieBreakers, updatedAt)
+// Fields: TeamProgress (teamId, tileStates map, totalScore, completedTileCount, timestamps, tieBreakers, boardScores, boardTileCounts, boardStandardTileCounts, bonusTileScore, adjustmentScore, unlockedBoardIds, furthestBoardId, furthestBoardOrder, finishedAt, updatedAt)
 //
 // Subcollection: events/{eventId}/submissions
 // Document ID: {subId}
@@ -130,6 +150,20 @@ service cloud.firestore {
 
     function isOptionalBool(data, field) {
       return !(field in data) || data[field] == null || data[field] is bool;
+    }
+
+    function isOptionalNumber(data, field) {
+      return !(field in data) || data[field] == null || data[field] is number;
+    }
+
+    function isOptionalMap(data, field, maxSize) {
+      return !(field in data) || data[field] == null ||
+        (data[field] is map && data[field].size() <= maxSize);
+    }
+
+    function isOptionalList(data, field, maxSize) {
+      return !(field in data) || data[field] == null ||
+        (data[field] is list && data[field].size() <= maxSize);
     }
 
     function isOptionalTimestampOrNumber(data, field) {
@@ -229,6 +263,83 @@ service cloud.firestore {
         get(/databases/$(database)/documents/events/$(eventId)/config/main).data.get('boardVisibility', 'public') == 'private';
     }
 
+    function isCensored(eventId) {
+      return exists(/databases/$(database)/documents/events/$(eventId)/config/main) &&
+        get(/databases/$(database)/documents/events/$(eventId)/config/main).data.get('censorTilesBeforeEvent', false) == true;
+    }
+
+    function isCaptainOnlySubmissions(eventId) {
+      return exists(/databases/$(database)/documents/events/$(eventId)/config/main) &&
+        get(/databases/$(database)/documents/events/$(eventId)/config/main).data.get('captainOnlySubmissions', false) == true;
+    }
+
+    function isStrictTeamCaptain(eventId, teamId) {
+      return teamId is string &&
+        teamId != '' &&
+        isEventMember(eventId) &&
+        getEventMember(eventId).get('isCaptain', false) == true &&
+        getEventMember(eventId).get('teamId', null) == teamId;
+    }
+
+    function canMemberSubmitForTeam(eventId, teamId) {
+      return isCaptainOnlySubmissions(eventId)
+        ? isStrictTeamCaptain(eventId, teamId)
+        : isEventTeamMember(eventId, teamId);
+    }
+
+    function isPublicStarterBoardFromConfig(cfg, boardId) {
+      let rawBoards = cfg.get('boards', null);
+      let boards = rawBoards is list ? rawBoards : [];
+      return (boards.size() == 0 && boardId == 'board_1') ||
+        (boards.size() > 0 &&
+         boards[0] is map &&
+         boards[0].get('id', '') == boardId &&
+         boards[0].get('unlockConditions', []) is list &&
+         boards[0].get('unlockConditions', []).size() == 0);
+    }
+
+    function isPublicStarterBoard(eventId, boardId) {
+      let configPath = /databases/$(database)/documents/events/$(eventId)/config/main;
+      return (!exists(configPath) && boardId == 'board_1') ||
+        (exists(configPath) && isPublicStarterBoardFromConfig(get(configPath).data, boardId));
+    }
+
+    function isBoardUnlockedForTeam(eventId, teamId, boardId) {
+      return teamId is string &&
+        teamId != '' &&
+        exists(/databases/$(database)/documents/events/$(eventId)/teamAccess/$(teamId)) &&
+        get(/databases/$(database)/documents/events/$(eventId)/teamAccess/$(teamId)).data.get('unlockedBoardIds', []) is list &&
+        boardId in get(/databases/$(database)/documents/events/$(eventId)/teamAccess/$(teamId)).data.get('unlockedBoardIds', []);
+    }
+
+    function isBoardUnlockedForCaller(eventId, boardId) {
+      return isEventMember(eventId) &&
+        isBoardUnlockedForTeam(eventId, getEventMember(eventId).get('teamId', null), boardId);
+    }
+
+    function resolveScoreboardVisibilityFromConfig(cfg) {
+      let explicit = cfg.get('scoreboardVisibility', null);
+      return explicit != null
+        ? explicit
+        : (
+            cfg.get('enableOverviewPage', true) == false
+              ? 'disabled'
+              : (cfg.get('boardVisibility', 'public') == 'private' ? 'own_team_only' : 'public')
+          );
+    }
+
+    function resolveScoreboardVisibility(eventId) {
+      let configPath = /databases/$(database)/documents/events/$(eventId)/config/main;
+      return !exists(configPath)
+        ? 'public'
+        : resolveScoreboardVisibilityFromConfig(get(configPath).data);
+    }
+
+    function canCallerReadStandingsSummary(eventId) {
+      let vis = resolveScoreboardVisibility(eventId);
+      return vis == 'public' || (vis == 'members_only' && isEventMember(eventId));
+    }
+
     // ===============================================================
     // Domain Validators (Used in BOTH create and update rules)
     // ===============================================================
@@ -299,6 +410,8 @@ service cloud.firestore {
           'startTime', 'endTime', 'showTileNames', 'showScoreboard', 'maxPageWidth',
           'welcomeMessage', 'evidenceFieldLabel', 'loadFirstTeamByDefault',
           'discordGuildId', 'displayNamePreference', 'color', 'statusStyles', 'themeOverrides',
+          'scoringMode', 'scoreboardVisibility', 'boardUnlockOnVerifiedOnly',
+          'captainOnlySubmissions', 'boards', 'raceFinishConditions',
           'createdAt', 'updatedAt'
         ]) &&
         isOptionalString(data, 'id', 64) &&
@@ -334,6 +447,12 @@ service cloud.firestore {
         isOptionalString(data, 'color', 32) &&
         (!('statusStyles' in data) || data.statusStyles == null || (data.statusStyles is map && data.statusStyles.size() <= 20)) &&
         (!('themeOverrides' in data) || data.themeOverrides == null || (data.themeOverrides is map && data.themeOverrides.size() <= 50)) &&
+        (!('scoringMode' in data) || data.scoringMode == null || data.scoringMode in ['total_points', 'tile_count', 'board_race']) &&
+        (!('scoreboardVisibility' in data) || data.scoreboardVisibility == null || data.scoreboardVisibility in ['public', 'members_only', 'own_team_only', 'disabled']) &&
+        isOptionalBool(data, 'boardUnlockOnVerifiedOnly') &&
+        isOptionalBool(data, 'captainOnlySubmissions') &&
+        isOptionalList(data, 'boards', 30) &&
+        isOptionalList(data, 'raceFinishConditions', 20) &&
         isOptionalTimestampOrNumber(data, 'createdAt') &&
         isOptionalTimestampOrNumber(data, 'updatedAt');
     }
@@ -344,12 +463,77 @@ service cloud.firestore {
         isOptionalTimestampOrNumber(data, 'updatedAt');
     }
 
-    function isValidBoardDoc(data) {
+    function isValidLegacyBoardDoc(data) {
       return data.keys().hasOnly(['eventId', 'tiles', 'tileOrder', 'version', 'updatedAt']) &&
         isOptionalString(data, 'eventId', 64) &&
         data.get('tiles', {}) is map && data.get('tiles', {}).size() <= 500 &&
         data.get('tileOrder', []) is list && data.get('tileOrder', []).size() <= 500 &&
         data.get('version', 2) is number &&
+        isOptionalTimestampOrNumber(data, 'updatedAt');
+    }
+
+    function isValidBoardDoc(data, eventId, boardId) {
+      return data.keys().hasOnly([
+          'id', 'eventId', 'order', 'title', 'boardImageUrl',
+          'virtualWidth', 'virtualHeight', 'tiles', 'tileOrder',
+          'version', 'updatedAt'
+        ]) &&
+        data.get('id', boardId) == boardId &&
+        data.get('eventId', eventId) == eventId &&
+        (!('order' in data) || data.order == null || (data.order is number && data.order >= 0 && data.order <= 1000)) &&
+        isOptionalString(data, 'title', 120) &&
+        isOptionalString(data, 'boardImageUrl', 500) &&
+        (!('virtualWidth' in data) || (data.virtualWidth is number && data.virtualWidth > 0 && data.virtualWidth <= 20000)) &&
+        (!('virtualHeight' in data) || (data.virtualHeight is number && data.virtualHeight > 0 && data.virtualHeight <= 20000)) &&
+        data.get('tiles', {}) is map && data.get('tiles', {}).size() <= 500 &&
+        data.get('tileOrder', []) is list && data.get('tileOrder', []).size() <= 500 &&
+        data.get('version', 3) is number &&
+        isOptionalTimestampOrNumber(data, 'updatedAt');
+    }
+
+    function isValidTeamAccess(data, teamId) {
+      return data.keys().hasOnly([
+          'teamId', 'unlockedBoardIds', 'manualUnlockedBoardIds',
+          'manualLockedBoardIds', 'updatedAt'
+        ]) &&
+        data.get('teamId', teamId) == teamId &&
+        data.get('unlockedBoardIds', []) is list && data.get('unlockedBoardIds', []).size() <= 30 &&
+        data.get('manualUnlockedBoardIds', []) is list && data.get('manualUnlockedBoardIds', []).size() <= 30 &&
+        data.get('manualLockedBoardIds', []) is list && data.get('manualLockedBoardIds', []).size() <= 30 &&
+        isOptionalTimestampOrNumber(data, 'updatedAt');
+    }
+
+    function isValidScoreAdjustment(data, eventId, adjId) {
+      return data.keys().hasOnly([
+          'id', 'eventId', 'teamId', 'scope', 'boardId', 'delta',
+          'reason', 'actorUid', 'actorName', 'createdAt',
+          'isRevoked', 'revokedAt', 'revokedByUid', 'revokedByName', 'revokeReason'
+        ]) &&
+        data.get('id', adjId) == adjId &&
+        data.get('eventId', eventId) == eventId &&
+        data.teamId is string && data.teamId.size() >= 1 && data.teamId.size() <= 64 &&
+        data.scope in ['event', 'board'] &&
+        (
+          (data.scope == 'board' && data.get('boardId', null) is string && data.get('boardId', '').size() >= 1 && data.get('boardId', '').size() <= 64) ||
+          (data.scope == 'event' && isOptionalString(data, 'boardId', 64))
+        ) &&
+        data.delta is number && data.delta != 0 && data.delta >= -100000 && data.delta <= 100000 &&
+        data.reason is string && data.reason.size() >= 1 && data.reason.size() <= 500 &&
+        data.actorUid is string && data.actorUid.size() >= 1 && data.actorUid.size() <= 64 &&
+        data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 100 &&
+        isOptionalTimestampOrNumber(data, 'createdAt') &&
+        isOptionalBool(data, 'isRevoked') &&
+        isOptionalTimestampOrNumber(data, 'revokedAt') &&
+        isOptionalString(data, 'revokedByUid', 64) &&
+        isOptionalString(data, 'revokedByName', 100) &&
+        isOptionalString(data, 'revokeReason', 500);
+    }
+
+    function isValidStandingsSummary(data, eventId) {
+      return data.keys().hasOnly(['eventId', 'scoringMode', 'entries', 'updatedAt']) &&
+        data.get('eventId', eventId) == eventId &&
+        data.get('scoringMode', 'total_points') in ['total_points', 'tile_count', 'board_race'] &&
+        data.get('entries', []) is list && data.get('entries', []).size() <= 200 &&
         isOptionalTimestampOrNumber(data, 'updatedAt');
     }
 
@@ -396,7 +580,10 @@ service cloud.firestore {
       return data.keys().hasOnly([
           'teamId', 'tileStates', 'totalScore', 'completedTileCount',
           'lastSubmissionTime', 'lastVerificationTime', 'lastCompletionTime',
-          'tieBreakers', 'updatedAt'
+          'tieBreakers', 'boardScores', 'boardTileCounts', 'boardStandardTileCounts',
+          'bonusTileScore', 'adjustmentScore', 'unlockedBoardIds',
+          'furthestBoardId', 'furthestBoardOrder', 'finishedAt',
+          'updatedAt'
         ]) &&
         data.get('teamId', teamId) == teamId &&
         data.get('tileStates', {}) is map && data.get('tileStates', {}).size() <= 500 &&
@@ -406,6 +593,15 @@ service cloud.firestore {
         isOptionalTimestampOrNumber(data, 'lastVerificationTime') &&
         isOptionalTimestampOrNumber(data, 'lastCompletionTime') &&
         (!('tieBreakers' in data) || data.tieBreakers == null || (data.tieBreakers is map && data.tieBreakers.size() <= 10)) &&
+        isOptionalMap(data, 'boardScores', 30) &&
+        isOptionalMap(data, 'boardTileCounts', 30) &&
+        isOptionalMap(data, 'boardStandardTileCounts', 30) &&
+        isOptionalNumber(data, 'bonusTileScore') &&
+        isOptionalNumber(data, 'adjustmentScore') &&
+        isOptionalList(data, 'unlockedBoardIds', 30) &&
+        isOptionalString(data, 'furthestBoardId', 64) &&
+        isOptionalNumber(data, 'furthestBoardOrder') &&
+        isOptionalTimestampOrNumber(data, 'finishedAt') &&
         isOptionalTimestampOrNumber(data, 'updatedAt');
     }
 
@@ -442,7 +638,7 @@ service cloud.firestore {
     function isValidMemberSubmissionCreate(eventId, data) {
       let targetStatus = data.get('status', 'submitted');
       let completedAt = data.get('completedAt', null);
-      return isEventTeamMember(eventId, data.get('teamId', '')) &&
+      return canMemberSubmitForTeam(eventId, data.get('teamId', '')) &&
         targetStatus in ['partially_complete', 'submitted'] &&
         data.get('isArchived', false) == false &&
         data.get('adminFeedback', null) == null &&
@@ -461,7 +657,7 @@ service cloud.firestore {
       let nextCompletedAt = next.get('completedAt', null);
       let prevFeedback = prev.get('adminFeedback', null);
       let nextFeedback = next.get('adminFeedback', null);
-      return isEventTeamMember(eventId, prev.get('teamId', '')) &&
+      return canMemberSubmitForTeam(eventId, prev.get('teamId', '')) &&
         prev.get('isArchived', false) == false &&
         prevStatus != 'verified' &&
         nextStatus in ['partially_complete', 'submitted'] &&
@@ -592,15 +788,86 @@ service cloud.firestore {
         );
       }
 
-      // Bundled Board Tiles (`events/{eventId}/board/{docId}`)
+      // Bundled Board Tiles (`events/{eventId}/board/{docId}`) — legacy single-board doc
       match /board/{docId} {
         allow read: if isEventMod(eventId) || !isEventRestrictedFromPublic(eventId);
-        allow create: if isValidBoardDoc(request.resource.data) && (
+        allow create: if isValidLegacyBoardDoc(request.resource.data) && (
           isSiteAdmin() ||
           (!isEventArchived(eventId) && isEventAdmin(eventId))
         );
-        allow update: if isValidBoardDoc(request.resource.data) &&
+        allow update: if isValidLegacyBoardDoc(request.resource.data) &&
           !isEventArchived(eventId) && isEventAdmin(eventId);
+        allow delete: if (isSiteAdmin() && isEventDraft(eventId)) ||
+          (!isEventArchived(eventId) && isEventAdmin(eventId));
+      }
+
+      // Multi-Board Spoiler-Gated Board Docs (`events/{eventId}/boards/{boardId}`)
+      match /boards/{boardId} {
+        allow read: if isEventMod(eventId) ||
+          (isSiteAdmin() && isEventDraft(eventId)) ||
+          (
+            !isEventRestrictedFromPublic(eventId) &&
+            (isPublicStarterBoard(eventId, boardId) || isBoardUnlockedForCaller(eventId, boardId))
+          );
+        allow create: if isValidBoardDoc(request.resource.data, eventId, boardId) && (
+          isSiteAdmin() ||
+          (!isEventArchived(eventId) && isEventAdmin(eventId))
+        );
+        allow update: if isValidBoardDoc(request.resource.data, eventId, boardId) &&
+          !isEventArchived(eventId) && isEventAdmin(eventId);
+        allow delete: if (isSiteAdmin() && isEventDraft(eventId)) ||
+          (!isEventArchived(eventId) && isEventAdmin(eventId));
+      }
+
+      // Trusted Team Board Access (`events/{eventId}/teamAccess/{teamId}`)
+      // Cloud Functions Admin SDK bypasses rules; regular players/captains can never write.
+      match /teamAccess/{teamId} {
+        allow read: if isEventMod(eventId) ||
+          (isSiteAdmin() && isEventDraft(eventId)) || (
+          !isEventRestrictedFromPublic(eventId) &&
+          (!isPrivateBoard(eventId) || isEventTeamMember(eventId, teamId))
+        );
+        allow create, update: if !isEventArchived(eventId) &&
+          isEventAdmin(eventId) &&
+          isValidTeamAccess(request.resource.data, teamId);
+        allow delete: if (isSiteAdmin() && isEventDraft(eventId)) ||
+          (!isEventArchived(eventId) && isEventAdmin(eventId));
+      }
+
+      // Audited Score Adjustments (`events/{eventId}/adjustments/{adjId}`)
+      match /adjustments/{adjId} {
+        allow read: if isEventMod(eventId) ||
+          (isSiteAdmin() && isEventDraft(eventId)) || (
+          !isEventRestrictedFromPublic(eventId) &&
+          (!isPrivateBoard(eventId) || isEventTeamMember(eventId, resource.data.get('teamId', '')))
+        );
+        allow create: if isEventMod(eventId) &&
+          !isEventArchived(eventId) &&
+          isValidScoreAdjustment(request.resource.data, eventId, adjId) &&
+          request.resource.data.get('isRevoked', false) == false;
+        allow update: if isEventMod(eventId) &&
+          !isEventArchived(eventId) &&
+          isValidScoreAdjustment(request.resource.data, eventId, adjId) &&
+          areImmutableFieldsUnchanged([
+            'id', 'eventId', 'teamId', 'scope', 'boardId', 'delta',
+            'reason', 'actorUid', 'actorName', 'createdAt'
+          ]);
+        allow delete: if isSiteAdmin() && isEventDraft(eventId);
+      }
+
+      // 1-Read Spoiler-Free Standings Summary (`events/{eventId}/standings/{docId}`)
+      match /standings/{docId} {
+        allow read: if isEventMod(eventId) ||
+          (isSiteAdmin() && isEventDraft(eventId)) || (
+          docId == 'summary' &&
+          !isEventRestrictedFromPublic(eventId) &&
+          !isCensored(eventId) &&
+          canCallerReadStandingsSummary(eventId)
+        );
+        allow create, update: if !isEventArchived(eventId) &&
+          isEventAdmin(eventId) &&
+          docId == 'summary' &&
+          isValidStandingsSummary(request.resource.data, eventId);
         allow delete: if (isSiteAdmin() && isEventDraft(eventId)) ||
           (!isEventArchived(eventId) && isEventAdmin(eventId));
       }
@@ -648,7 +915,7 @@ service cloud.firestore {
         );
         allow create, update: if isValidTeamProgress(request.resource.data, teamId) &&
           !isEventArchived(eventId) &&
-          (isEventMod(eventId) || isEventTeamMember(eventId, teamId));
+          (isEventMod(eventId) || canMemberSubmitForTeam(eventId, teamId));
         allow delete: if (isSiteAdmin() && isEventDraft(eventId)) ||
           (!isEventArchived(eventId) && isEventAdmin(eventId));
       }
