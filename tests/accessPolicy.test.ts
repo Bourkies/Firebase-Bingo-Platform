@@ -203,6 +203,36 @@ describe('Event Access Policy', () => {
       expect(p.eventAccess).toEqual({ isBlocked: true, blockedReason: 'draft' });
     });
 
+    it('keeps full Fair-Play restrictions on playing non-staff Site Admins during active events', () => {
+      const p = resolveEventAccessPolicy(
+        baseInput({
+          userProfile: makeProfile({ isSiteAdmin: true, privilegedViewMode: 'god_view' }),
+          eventMember: makeMember({ role: 'player', teamId: 'team_a' }),
+          privilegedViewMode: 'god_view',
+          config: {
+            boardVisibility: 'private',
+            adminPrivateViewPolicy: 'all_teams',
+            setupModeEnabled: true,
+            censorTilesBeforeEvent: true,
+            enableOverviewPage: false,
+          },
+          eventStatus: 'active',
+        })
+      );
+      expect(p.isSiteAdmin).toBe(true);
+      expect(p.isEventAdmin).toBe(false);
+      expect(p.isEventMod).toBe(false);
+      expect(p.godView.showToggle).toBe(false);
+      expect(p.isEffectiveGodView).toBe(false);
+      expect(p.board.isCensored).toBe(true);
+      expect(p.board.isBlockedBySetupMode).toBe(true);
+      expect(p.board.isTeamLockedToOwn).toBe(true);
+      expect(p.board.canViewAllTeams).toBe(false);
+      expect(p.scoreboard.blockedReason).toBe('setup_mode');
+      expect(p.scoreboard.isTeamLockedToOwn).toBe(true);
+      expect(p.board.filterVisibleTeams(sampleTeams)).toEqual({ team_a: sampleTeams.team_a });
+    });
+
     it('blocks hidden archived events from non-staff while allowing event staff', () => {
       const nonStaff = resolveEventAccessPolicy(
         baseInput({

@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import type { EventConfig, EventMeta, PackedTilesDoc, TileDefinition } from '../types';
+import { buildDefaultEventConfig } from '../domain/eventLifecycle';
 import { useConnectionStore } from './connectionStore';
 import {
   subscribeAppRegistry,
@@ -11,42 +12,6 @@ import {
 import { createLogger } from '../utils/logger';
 
 const log = createLogger('Board');
-
-export const DEFAULT_BASE_CONFIG: EventConfig = {
-  id: 'default',
-  pageTitle: 'OSRS Clan Bingo 2026',
-  boardTitle: 'Clan Championship Board',
-  organizationName: 'Community Platform',
-  description: null,
-  coverImageUrl: null,
-  censoredBoardImageUrl: null,
-  boardImageUrl: null,
-  virtualWidth: 3000,
-  virtualHeight: 2000,
-  boardVisibility: 'public',
-  setupModeEnabled: false,
-  censorTilesBeforeEvent: false,
-  scoreOnVerifiedOnly: true,
-  unlockOnVerifiedOnly: false,
-  enableOverviewPage: true,
-  adminPrivateViewPolicy: 'allow_toggle',
-  discordGuildId: null,
-  displayNamePreference: 'discord',
-  wikiApiUrl: 'https://oldschool.runescape.wiki/api.php',
-  startTime: null,
-  endTime: null,
-  showTileNames: true,
-  showScoreboard: true,
-  maxPageWidth: 1600,
-  welcomeMessage: null,
-  evidenceFieldLabel: 'Evidence links:',
-  loadFirstTeamByDefault: false,
-  color: '#a0a0a0',
-  statusStyles: null,
-  themeOverrides: null,
-  createdAt: Date.now(),
-  updatedAt: Date.now(),
-};
 
 interface EventState {
   eventId: string;
@@ -76,7 +41,7 @@ export const useEventStore = create<EventState>((set, get) => ({
   defaultSiteEventId: 'default',
   siteTitle: 'OSRS Clan Bingo',
   events: [],
-  config: DEFAULT_BASE_CONFIG,
+  config: buildDefaultEventConfig(),
   privateBoardImageUrl: null,
   tiles: {},
   tileOrder: [],
@@ -161,7 +126,7 @@ export const useEventStore = create<EventState>((set, get) => ({
         if (config) {
           set({ config });
         } else {
-          set({ config: { ...DEFAULT_BASE_CONFIG, id: targetId } });
+          set({ config: buildDefaultEventConfig({ id: targetId }) });
         }
         markLoadedIfReady();
         useConnectionStore.getState().setIsDbConnected(true);

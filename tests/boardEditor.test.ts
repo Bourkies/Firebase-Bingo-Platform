@@ -20,7 +20,7 @@ import {
   type BoardDocument,
   type BoardEditorState,
 } from '../src/domain/boardEditor';
-import { DEFAULT_BASE_CONFIG } from '../src/stores/eventStore';
+import { buildDefaultEventConfig } from '../src/domain/eventLifecycle';
 import { convertLegacySubmissionsToModern2 } from '../src/utils/legacyMigration';
 import type { TileDefinition } from '../src/types';
 
@@ -57,7 +57,7 @@ function makeDoc(
   configOverrides: Partial<BoardDocument['config']> = {}
 ): BoardDocument {
   return {
-    config: { ...DEFAULT_BASE_CONFIG, id: 'event_a', ...configOverrides },
+    config: buildDefaultEventConfig({ id: 'event_a', ...configOverrides }),
     tiles,
     tileOrder: Object.keys(tiles),
   };

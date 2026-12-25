@@ -380,7 +380,7 @@ export const EventRulesTab: React.FC<EventRulesTabProps> = ({
               <option value="all_teams">Always Show All Teams To Admins</option>
             </select>
             <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)', marginTop: '4px' }}>
-              Applies to Event Admins &amp; Site Admins only. Event Mods always view only their own team on private boards.
+              Applies to Event Admins only. Event Mods always view only their own team on private boards.
             </div>
           </div>
         )}

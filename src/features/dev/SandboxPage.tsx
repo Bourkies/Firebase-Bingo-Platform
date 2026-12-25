@@ -6,12 +6,13 @@ import {
   buildDevPersonaSignInPayload,
   type MockPersonaKey,
 } from '@/dev/personas';
-import { useEventStore, DEFAULT_BASE_CONFIG } from '@/stores/eventStore';
+import { useEventStore } from '@/stores/eventStore';
+import { buildDefaultEventConfig } from '@/domain/eventLifecycle';
 import { useTeamStore } from '@/stores/teamStore';
 import {
   createEvent,
   updateEventLifecycle,
-  setActiveEventId,
+  updateSiteSettings,
   saveBoardAtomically,
   seedSubmissionsBatch,
   saveTeam,
@@ -130,7 +131,7 @@ export const SandboxPage: React.FC = () => {
         ],
       });
 
-      await setActiveEventId(seedEventId, 'OSRS Clan Bingo');
+      await updateSiteSettings({ activeEventId: seedEventId, siteTitle: 'OSRS Clan Bingo' });
 
       // Assign Event Mod explicitly on seed event
       await saveEventMember(seedEventId, {
@@ -153,8 +154,7 @@ export const SandboxPage: React.FC = () => {
         'event_admin'
       );
 
-      const seedConfig = {
-        ...DEFAULT_BASE_CONFIG,
+      const seedConfig = buildDefaultEventConfig({
         id: seedEventId,
         pageTitle: 'Gielinor Championship 2026',
         boardTitle: 'Championship Hex & Polygon Board',
@@ -169,7 +169,7 @@ export const SandboxPage: React.FC = () => {
         startTime: now - 86400000 * 3,
         endTime: now + 86400000 * 7,
         welcomeMessage: 'Submit RuneLite drop screenshots with chat timestamp visible!',
-      };
+      });
 
       // Build 16 varied polygon tiles with DNF prerequisites
       const shapes: TileShape[] = ['hexagon', 'hexagon', 'diamond', 'triangle', 'rectangle', 'circle'];

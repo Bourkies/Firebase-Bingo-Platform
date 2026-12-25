@@ -641,7 +641,8 @@ service cloud.firestore {
 
       // Team Progress (`events/{eventId}/progress/{teamId}`)
       match /progress/{teamId} {
-        allow read: if isEventMod(eventId) || (
+        allow read: if isEventMod(eventId) ||
+          (isSiteAdmin() && isEventDraft(eventId)) || (
           !isEventRestrictedFromPublic(eventId) &&
           (!isPrivateBoard(eventId) || isEventTeamMember(eventId, teamId))
         );
@@ -655,6 +656,7 @@ service cloud.firestore {
       // Submissions (`events/{eventId}/submissions/{subId}`)
       match /submissions/{subId} {
         allow read: if isEventMod(eventId) ||
+          (isSiteAdmin() && isEventDraft(eventId)) ||
           isEventTeamMember(eventId, resource.data.get('teamId', ''));
 
         allow create: if isValidSubmission(request.resource.data, eventId, subId) &&

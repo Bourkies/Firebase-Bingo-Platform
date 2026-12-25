@@ -59,3 +59,11 @@ _Avoid_: board image, thumbnail
 **Censored Board Image**:
 An optional alternate board background (`censoredBoardImageUrl`) displayed on the Board Page (and on Home if no **Cover Image** is set) while `censorTilesBeforeEvent` is enabled, without exposing the real `boardImageUrl`.
 _Avoid_: blurred board, teaser image
+
+**Spoiler-Protected Board**:
+An event board whose real artwork must not appear on public records, active whenever the event is a draft, in Setup Mode, or in Censor Mode.
+_Avoid_: hidden board, private board (reserved for team-isolated visibility)
+
+**Featured Event**:
+The event pinned in global site settings as the Home Page hero and default fallback; for non-staff visitors, it automatically falls back to the newest publicly active event when the pinned event is not publicly active.
+_Avoid_: active event, default event

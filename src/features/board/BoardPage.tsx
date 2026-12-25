@@ -18,6 +18,7 @@ import { VirtualCanvas } from '../../components/board/VirtualCanvas';
 import { SvgTile } from '../../components/board/SvgTile';
 import { TeamIcon } from '../../components/ui/TeamSwatch';
 import { resolveTeamColors } from '../../domain/teamColors';
+import { resolveBoardBackgroundImageUrl } from '../../domain/eventLifecycle';
 import { SubmissionModal } from './SubmissionModal';
 import { computeTileStatus, getDirectPrerequisiteIds } from '../../utils/prerequisites';
 import {
@@ -518,13 +519,12 @@ export const BoardPage: React.FC = () => {
       <VirtualCanvas
         virtualWidth={config.virtualWidth || 3000}
         virtualHeight={config.virtualHeight || 2000}
-        backgroundImageUrl={
-          isCensored
-            ? config.censoredBoardImageUrl || null
-            : policy.isEventMod
-              ? privateBoardImageUrl ?? config.boardImageUrl ?? null
-              : config.boardImageUrl ?? null
-        }
+        backgroundImageUrl={resolveBoardBackgroundImageUrl({
+          config,
+          privateBoardImageUrl,
+          isCensored,
+          canUsePrivateBoardImage: policy.isEventMod,
+        })}
       >
         {filteredTiles.map(({ tile, status }) => (
           <SvgTile

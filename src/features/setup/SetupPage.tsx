@@ -23,6 +23,7 @@ import { VirtualCanvas } from '../../components/board/VirtualCanvas';
 import { SvgTile, type TileLabelMode } from '../../components/board/SvgTile';
 import { updateEventLifecycle } from '../../services/firestore';
 import { computePrereqLines } from '../../domain/boardEditor';
+import { resolveBoardBackgroundImageUrl } from '../../domain/eventLifecycle';
 import { STYLE_EDITOR_STATUS_ORDER, TILE_STATUS_META } from '../../domain/tileStyle';
 import type { EventStatus, TileProgressStatus, TileShape } from '../../types';
 import { useBoardEditor } from './useBoardEditor';
@@ -53,7 +54,12 @@ export const SetupPage: React.FC = () => {
   const effectiveConfig = useMemo(
     () => ({
       ...config,
-      boardImageUrl: privateBoardImageUrl ?? config.boardImageUrl ?? null,
+      boardImageUrl: resolveBoardBackgroundImageUrl({
+        config,
+        privateBoardImageUrl,
+        isCensored: false,
+        canUsePrivateBoardImage: true,
+      }),
     }),
     [config, privateBoardImageUrl]
   );
@@ -113,7 +119,7 @@ export const SetupPage: React.FC = () => {
           <ShieldAlert size={48} color="var(--danger)" style={{ marginBottom: '1rem' }} />
           <h2 style={{ fontSize: '1.5rem', marginBottom: '0.5rem' }}>Event Admin Access Required</h2>
           <p style={{ color: 'var(--text-secondary)' }}>
-            Only Event Admins or Site Admins can configure event rules, board layouts, and tile styling.
+            Only Event Admins can configure event rules, board layouts, and tile styling.
           </p>
         </div>
       </div>

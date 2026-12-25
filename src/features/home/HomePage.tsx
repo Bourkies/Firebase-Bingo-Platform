@@ -19,7 +19,7 @@ import { useUIStore } from '@/stores/uiStore';
 import {
   isMemberEventAdmin,
   partitionHomeEvents,
-} from '@/domain/eventDirectory';
+} from '@/domain/eventLifecycle';
 import type { EventMeta } from '@/types';
 
 function formatShortDate(ts: number | null | undefined): string | null {

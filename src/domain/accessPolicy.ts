@@ -18,7 +18,7 @@ import {
 import {
   canAccessEventDirectly,
   canViewEventOnHome,
-} from './eventDirectory';
+} from './eventLifecycle';
 
 export type ScoreboardBlockedReason = 'setup_mode' | 'censored' | 'disabled' | null;
 

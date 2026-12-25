@@ -21,6 +21,7 @@ import {
   rescaleTilesToVirtualHeight,
   type LegacySubmissionsResult,
 } from '../utils/legacyMigration';
+import { buildEventMetaFromConfig } from './eventLifecycle';
 import { buildTeamProgress } from './scoring';
 import {
   CANONICAL_TILE_STATUSES,
@@ -1790,38 +1791,19 @@ export function createInMemoryBoardPersistence(): BoardPersistenceAdapter & {
   ) => {
     const existing = store.eventMetas[eventId];
     if (existing) {
-      store.eventMetas[eventId] = {
-        ...existing,
-        title: config.pageTitle,
-        organizationName: config.organizationName,
-        description: config.description ?? null,
-        coverImageUrl: config.coverImageUrl ?? null,
-        setupModeEnabled: Boolean(config.setupModeEnabled),
-        censorTilesBeforeEvent: Boolean(config.censorTilesBeforeEvent),
-        enableOverviewPage: config.enableOverviewPage !== false,
-        startTime: config.startTime ?? null,
-        endTime: config.endTime ?? null,
-        updatedAt: now,
-      };
+      store.eventMetas[eventId] = buildEventMetaFromConfig({
+        eventId,
+        config,
+        existingMeta: existing,
+        now,
+      });
     } else if (options) {
-      store.eventMetas[eventId] = {
-        id: eventId,
-        title: config.pageTitle || eventId,
-        organizationName: config.organizationName || 'Community Platform',
-        description: config.description ?? null,
-        coverImageUrl: config.coverImageUrl ?? null,
-        previewImageUrl: null,
+      store.eventMetas[eventId] = buildEventMetaFromConfig({
+        eventId,
+        config,
         status: 'active',
-        setupModeEnabled: Boolean(config.setupModeEnabled),
-        censorTilesBeforeEvent: Boolean(config.censorTilesBeforeEvent),
-        enableOverviewPage: config.enableOverviewPage !== false,
-        isHiddenFromHome: false,
-        isLegacyImport: false,
-        startTime: config.startTime ?? null,
-        endTime: config.endTime ?? null,
-        createdAt: config.createdAt || now,
-        updatedAt: now,
-      };
+        now,
+      });
       if (options.setAsDefaultIfEmpty) {
         store.activeEventId = eventId;
       }
