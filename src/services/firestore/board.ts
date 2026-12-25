@@ -24,10 +24,10 @@ import type {
   LegacySubmissionsImportSummary,
   SaveBoardParams,
 } from '../../domain/boardEditor';
-import { DEFAULT_BOARD_ID, type BoardDoc, type EventMeta } from '../../types';
+import { DEFAULT_BOARD_ID, type BoardDoc, type EventMeta, type TeamAccessDoc } from '../../types';
 import { updateSiteSettings } from './eventLifecycle';
 import { recalculateAllEventProgress } from './submission';
-import { commitInChunks, log } from './shared';
+import { commitInChunks, log, observeDoc } from './shared';
 
 async function saveBoardAtomically(params: SaveBoardParams): Promise<void> {
   const { eventId, document, ensureEventMeta } = params;
@@ -207,6 +207,19 @@ export async function deleteBoardDoc(eventId: string, boardId: string): Promise<
 export async function listBoardDocs(eventId: string): Promise<BoardDoc[]> {
   const snap = await getDocs(boardsCollectionRef(eventId));
   return snap.docs.map((d) => d.data()).sort((a, b) => a.order - b.order);
+}
+
+export function subscribeTeamAccessDoc(
+  eventId: string,
+  teamId: string,
+  onUpdate: (access: TeamAccessDoc | null) => void,
+  onError?: (err: Error) => void
+) {
+  return observeDoc(teamAccessDocRef(eventId, teamId), onUpdate, {
+    onError,
+    errorLevel: 'warn',
+    errorMessage: `Error listening to teamAccess [${eventId}/${teamId}]:`,
+  });
 }
 
 export async function setTeamAccessOverride(

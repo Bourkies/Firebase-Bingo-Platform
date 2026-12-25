@@ -16,6 +16,8 @@ import {
   Users,
   ArrowUpDown,
   RefreshCw,
+  Scale,
+  ClipboardCheck,
 } from 'lucide-react';
 import { useAuthStore } from '../../stores/authStore';
 import { useEventStore } from '../../stores/eventStore';
@@ -27,8 +29,10 @@ import { subscribeReviewQueue, moderateSubmission } from '../../services/firesto
 import {
   MODERATION_FEEDBACK_PRESETS,
   filterAndSortReviewQueue,
+  formatTimestampForDateTimeInput,
   getSubmissionLastEditedAt,
   isSelfTeamReview,
+  parseDateTimeInputToTimestamp,
   resolveContributors,
   SubmissionConflictError,
   type CompletionTimePolicy,
@@ -36,7 +40,9 @@ import {
   type ReviewSortDirection,
 } from '../../domain/submission';
 import { REVIEW_QUEUE_STATUS_ORDER, TILE_STATUS_META } from '../../domain/tileStyle';
+import { HelpTip } from '../../components/ui/HelpTip';
 import { ModalDialog } from '../../components/ui/ModalDialog';
+import { ScoreAdjustmentsTab } from './ScoreAdjustmentsTab';
 import type { Submission, SubmissionStatus } from '../../types';
 import { createLogger } from '../../utils/logger';
 
@@ -75,12 +81,16 @@ export const AdminPage: React.FC = () => {
     verified: false,
   });
 
+  const [activeTab, setActiveTab] = useState<'queue' | 'adjustments'>('queue');
+  const [activeAdjustmentsCount, setActiveAdjustmentsCount] = useState<number>(0);
+
   const [sortCol, setSortCol] = useState<ReviewSortColumn>('lastEdited');
   const [sortDir, setSortDir] = useState<ReviewSortDirection>('descending');
 
   // Active review modal state (live-synced with dirty-guard)
   const [reviewSubId, setReviewSubId] = useState<string | null>(null);
   const [editedPlayerIds, setEditedPlayerIds] = useState<string[]>([]);
+  const [editedCompletedAtMs, setEditedCompletedAtMs] = useState<number | null>(null);
   const [feedbackPresetId, setFeedbackPresetId] = useState<string>(DEFAULT_PRESET.id);
   const [completionTimePolicy, setCompletionTimePolicy] = useState<CompletionTimePolicy>(
     DEFAULT_PRESET.defaultCompletionTimePolicy
@@ -115,6 +125,7 @@ export const AdminPage: React.FC = () => {
     (sub: Submission | null, kind: 'initial' | 'refresh') => {
       if (!sub) return;
       setEditedPlayerIds(sub.contributingPlayerIds || []);
+      setEditedCompletedAtMs(sub.completedAt ?? null);
       setFeedbackNotes(sub.adminFeedback || '');
       if (kind === 'initial') {
         setFeedbackPresetId(DEFAULT_PRESET.id);
@@ -242,6 +253,15 @@ export const AdminPage: React.FC = () => {
         existing: displayReviewSub,
       });
 
+      const originalCompletedAt = displayReviewSub.completedAt ?? null;
+      const hasCompletedAtEdit =
+        displayReviewSub.status !== 'partially_complete' &&
+        editedCompletedAtMs !== originalCompletedAt;
+      const shouldApplyOverride =
+        hasCompletedAtEdit &&
+        targetStatus !== 'partially_complete' &&
+        !(targetStatus === 'needs_action' && options?.completionTimePolicy === 'reset');
+
       await moderateSubmission({
         submissionId: displayReviewSub.id,
         eventId,
@@ -253,6 +273,7 @@ export const AdminPage: React.FC = () => {
         newStatus: targetStatus,
         feedback: options?.feedback,
         completionTimePolicy: options?.completionTimePolicy,
+        completedAtOverride: shouldApplyOverride ? editedCompletedAtMs : undefined,
         contributingPlayerIds: ids,
         contributingPlayers: names,
         archive: options?.archive,
@@ -289,6 +310,13 @@ export const AdminPage: React.FC = () => {
     }
   };
 
+  const pendingQueueCount = useMemo(
+    () =>
+      submissionsList.filter((s) => s.status === 'submitted' || s.status === 'needs_action')
+        .length,
+    [submissionsList]
+  );
+
   return (
     <div style={{ padding: '1.5rem', maxWidth: '1450px', margin: '0 auto', width: '100%' }}>
       {/* Header */}
@@ -300,7 +328,7 @@ export const AdminPage: React.FC = () => {
           alignItems: 'center',
           flexWrap: 'wrap',
           gap: '1rem',
-          marginBottom: '1.25rem',
+          marginBottom: '1rem',
         }}
       >
         <div>
@@ -311,69 +339,103 @@ export const AdminPage: React.FC = () => {
             {isOffline && <span className="badge badge-needs-action">Offline (Read-Only)</span>}
           </div>
           <p style={{ color: 'var(--text-secondary)', margin: 0, fontSize: '0.88rem' }}>
-            Review multi-link evidence, edit contributing players, issue feedback, and inspect structured audit diffs.
+            Review multi-link evidence, adjust completion times, issue feedback, and manage manual score adjustments.
           </p>
         </div>
+
+        <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '0.84rem', cursor: 'pointer' }}>
+          <input
+            type="checkbox"
+            checked={useUtc}
+            onChange={(e) => setUseUtc(e.target.checked)}
+          />
+          <span>UTC Timestamps</span>
+        </label>
       </div>
 
-      {/* Filter Bar */}
-      <div
-        className="card"
-        style={{
-          display: 'flex',
-          flexWrap: 'wrap',
-          gap: '1rem',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          marginBottom: '1.25rem',
-        }}
-      >
-        <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap', alignItems: 'center', flex: 1 }}>
-          <div style={{ position: 'relative', minWidth: '220px', flex: '1 1 220px', maxWidth: '320px' }}>
-            <Search
-              size={15}
-              style={{
-                position: 'absolute',
-                left: '10px',
-                top: '50%',
-                transform: 'translateY(-50%)',
-                color: 'var(--text-muted)',
-              }}
-            />
-            <input
-              type="search"
-              className="input"
-              style={{ paddingLeft: '32px' }}
-              placeholder="Search tile, team, player..."
-              value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
-            />
-          </div>
+      {/* Tab Bar */}
+      <div style={{ display: 'flex', gap: '0.5rem', marginBottom: '1.25rem', flexWrap: 'wrap' }}>
+        <button
+          type="button"
+          className={`btn ${activeTab === 'queue' ? 'btn-primary' : 'btn-secondary'}`}
+          onClick={() => setActiveTab('queue')}
+        >
+          <ClipboardCheck size={15} />
+          <span>Review Queue ({pendingQueueCount})</span>
+        </button>
+        <button
+          type="button"
+          className={`btn ${activeTab === 'adjustments' ? 'btn-primary' : 'btn-secondary'}`}
+          onClick={() => setActiveTab('adjustments')}
+        >
+          <Scale size={15} />
+          <span>
+            Score Adjustments{activeAdjustmentsCount > 0 ? ` (${activeAdjustmentsCount})` : ''}
+          </span>
+        </button>
+      </div>
 
-          <select
-            className="input"
-            style={{ width: 'auto', minWidth: '170px' }}
-            value={teamFilter}
-            onChange={(e) => setTeamFilter(e.target.value)}
-            aria-label="Filter by team"
+      {activeTab === 'adjustments' ? (
+        <ScoreAdjustmentsTab
+          eventId={eventId}
+          useUtc={useUtc}
+          canManageAdjustments={policy.reviewQueue.canManageAdjustments}
+          isEventAdmin={policy.isEventAdmin}
+          isArchived={isArchived}
+          isOffline={isOffline}
+          onActiveCountChange={setActiveAdjustmentsCount}
+        />
+      ) : (
+        <>
+          {/* Filter Bar */}
+          <div
+            className="card"
+            style={{
+              display: 'flex',
+              flexWrap: 'wrap',
+              gap: '1rem',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              marginBottom: '1.25rem',
+            }}
           >
-            <option value="all">All Teams</option>
-            {Object.values(teams).map((t) => (
-              <option key={t.id} value={t.id}>
-                {t.name}
-              </option>
-            ))}
-          </select>
+            <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap', alignItems: 'center', flex: 1 }}>
+              <div style={{ position: 'relative', minWidth: '220px', flex: '1 1 220px', maxWidth: '320px' }}>
+                <Search
+                  size={15}
+                  style={{
+                    position: 'absolute',
+                    left: '10px',
+                    top: '50%',
+                    transform: 'translateY(-50%)',
+                    color: 'var(--text-muted)',
+                  }}
+                />
+                <input
+                  type="search"
+                  className="input"
+                  style={{ paddingLeft: '32px' }}
+                  placeholder="Search tile, team, player..."
+                  value={searchTerm}
+                  onChange={(e) => setSearchTerm(e.target.value)}
+                />
+              </div>
 
-          <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '0.82rem', cursor: 'pointer' }}>
-            <input
-              type="checkbox"
-              checked={useUtc}
-              onChange={(e) => setUseUtc(e.target.checked)}
-            />
-            <span>UTC Timestamps</span>
-          </label>
-        </div>
+              <select
+                className="input"
+                style={{ width: 'auto', minWidth: '170px' }}
+                value={teamFilter}
+                onChange={(e) => setTeamFilter(e.target.value)}
+                aria-label="Filter by team"
+              >
+                <option value="all">All Teams</option>
+                {Object.values(teams).map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.name}
+                  </option>
+                ))}
+              </select>
+            </div>
 
         {/* Status Checkboxes */}
         <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap' }}>
@@ -725,6 +787,61 @@ export const AdminPage: React.FC = () => {
               )}
             </div>
 
+            {/* Completion Time Editor (non-draft submissions only) */}
+            {displayReviewSub.status !== 'partially_complete' && (
+              <div
+                style={{
+                  padding: '10px 12px',
+                  borderRadius: '8px',
+                  backgroundColor: 'var(--bg-surface-elevated)',
+                  border: '1px solid var(--border-subtle)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '6px',
+                }}
+              >
+                <label
+                  htmlFor="mod-completed-at-input"
+                  style={{ fontSize: '0.85rem', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '6px' }}
+                >
+                  <Clock size={14} />
+                  <span>Completion Time ({useUtc ? 'UTC' : 'Local'})</span>
+                  <HelpTip
+                    label="About Completion Time"
+                    text="Used for tie-breakers and Race Finish timing. Edit to match Discord screenshot post time; changes are recorded in the audit log."
+                  />
+                </label>
+                <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
+                  <input
+                    id="mod-completed-at-input"
+                    type="datetime-local"
+                    step="1"
+                    className="input"
+                    style={{ maxWidth: '280px' }}
+                    disabled={!canActOnReview}
+                    value={formatTimestampForDateTimeInput(editedCompletedAtMs, useUtc)}
+                    onChange={(e) => {
+                      markDirty();
+                      setEditedCompletedAtMs(
+                        parseDateTimeInputToTimestamp(e.target.value, useUtc)
+                      );
+                    }}
+                  />
+                  {editedCompletedAtMs !== (displayReviewSub.completedAt ?? null) && (
+                    <button
+                      type="button"
+                      className="btn btn-secondary"
+                      style={{ padding: '4px 10px', fontSize: '0.76rem' }}
+                      onClick={() => setEditedCompletedAtMs(displayReviewSub.completedAt ?? null)}
+                    >
+                      <RotateCcw size={13} />
+                      <span>Reset</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+
             {/* Needs Action Feedback Form */}
             {showNeedsActionForm && canActOnReview && (
               <div
@@ -899,7 +1016,7 @@ export const AdminPage: React.FC = () => {
                     disabled={actionInProgress || !canActOnReview}
                     onClick={() => handleModerate(undefined)}
                   >
-                    <span>Save Player Edits</span>
+                    <span>Save Edits</span>
                   </button>
                 </div>
 
@@ -1021,6 +1138,8 @@ export const AdminPage: React.FC = () => {
           </div>
         )}
       </ModalDialog>
+        </>
+      )}
     </div>
   );
 };

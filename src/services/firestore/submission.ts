@@ -118,25 +118,24 @@ const firestoreSubmissionStore: SubmissionStore = {
     return snap.docs.map((d) => d.data());
   },
 
-  async getBoardScoringContext(eventId) {
+  async getBoardScoringContext(eventId, teamId) {
     const [tilesSnap, configSnap] = await Promise.all([
       getDoc(boardTilesDocRef(eventId)),
       getDoc(eventConfigDocRef(eventId)),
     ]);
     const config = configSnap.exists() ? configSnap.data() : null;
-    const isMultiBoardOrAdvanced =
-      Boolean(config?.boards && config.boards.length > 1) ||
-      Boolean(config?.scoringMode && config.scoringMode !== 'total_points') ||
-      Boolean(config?.raceFinishConditions && config.raceFinishConditions.length > 0);
 
     let adjustments = undefined;
-    if (isMultiBoardOrAdvanced) {
-      try {
-        const adjSnap = await getDocs(adjustmentsCollectionRef(eventId));
+    try {
+      const adjQuery = teamId
+        ? query(adjustmentsCollectionRef(eventId), where('teamId', '==', teamId))
+        : adjustmentsCollectionRef(eventId);
+      const adjSnap = await getDocs(adjQuery);
+      if (!adjSnap.empty) {
         adjustments = adjSnap.docs.map((d) => d.data());
-      } catch (err) {
-        log.debug(`Could not read adjustments for [${eventId}] scoring context:`, err);
       }
+    } catch (err) {
+      log.debug(`Could not read adjustments for [${eventId}] scoring context:`, err);
     }
 
     return {

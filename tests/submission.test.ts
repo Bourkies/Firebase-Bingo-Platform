@@ -6,11 +6,13 @@ import {
   createInMemorySubmissionStore,
   createSubmissionService,
   filterAndSortReviewQueue,
+  formatTimestampForDateTimeInput,
   getSubmissionLastActorName,
   getSubmissionLastEditedAt,
   getSubmissionRevision,
   isSelfTeamReview,
   MODERATION_FEEDBACK_PRESETS,
+  parseDateTimeInputToTimestamp,
   prepareModerationAction,
   prepareTeamSubmission,
   reduceLiveSubmissionGuard,
@@ -1123,6 +1125,133 @@ describe('Submission & Moderation Workflow Domain Module', () => {
         submission: v2,
       });
       expect(afterEcho).toBe(state);
+    });
+  });
+
+  describe('ADR-0010 Audited completedAt Override & DateTime Helpers', () => {
+    it('round-trips datetime-local strings in both UTC and Local mode with seconds precision', () => {
+      const utcMs = Date.UTC(2027, 0, 29, 17, 5, 42);
+      const utcStr = formatTimestampForDateTimeInput(utcMs, true);
+      expect(utcStr).toBe('2027-01-29T17:05:42');
+      expect(parseDateTimeInputToTimestamp(utcStr, true)).toBe(utcMs);
+      expect(parseDateTimeInputToTimestamp('2027-01-29T17:05', true)).toBe(
+        Date.UTC(2027, 0, 29, 17, 5, 0)
+      );
+
+      const localDate = new Date(2027, 0, 29, 17, 5, 42);
+      const localStr = formatTimestampForDateTimeInput(localDate.getTime(), false);
+      expect(localStr).toBe('2027-01-29T17:05:42');
+      expect(parseDateTimeInputToTimestamp(localStr, false)).toBe(localDate.getTime());
+
+      expect(formatTimestampForDateTimeInput(null, true)).toBe('');
+      expect(parseDateTimeInputToTimestamp('', true)).toBeNull();
+      expect(parseDateTimeInputToTimestamp('not-a-date', true)).toBeNull();
+    });
+
+    it('overrides completedAt on Admin Edit and Verify with audit diffs, and rejects drafts/invalid values', () => {
+      const baseSub = prepareTeamSubmission({
+        ...baseTeamParams,
+        targetStatus: 'submitted',
+        existing: null,
+        now: 10000,
+      });
+
+      const discordTime = Date.UTC(2027, 0, 29, 6, 0, 0);
+      const edited = prepareModerationAction({
+        existing: baseSub,
+        reviewer: modReviewer,
+        completedAtOverride: discordTime,
+        now: 20000,
+      });
+      expect(edited.completedAt).toBe(discordTime);
+      expect(edited.status).toBe('submitted');
+      const lastEntry = edited.history[edited.history.length - 1];
+      expect(lastEntry.action).toBe('Admin Edit');
+      expect(lastEntry.changes).toContainEqual({
+        field: 'CompletedAt',
+        from: new Date(10000).toISOString(),
+        to: new Date(discordTime).toISOString(),
+      });
+
+      const verified = prepareModerationAction({
+        existing: baseSub,
+        reviewer: modReviewer,
+        newStatus: 'verified',
+        completedAtOverride: discordTime,
+        now: 30000,
+      });
+      expect(verified.status).toBe('verified');
+      expect(verified.completedAt).toBe(discordTime);
+
+      expect(() =>
+        prepareModerationAction({
+          existing: baseSub,
+          reviewer: modReviewer,
+          newStatus: 'partially_complete',
+          completedAtOverride: discordTime,
+          now: 40000,
+        })
+      ).toThrow(SubmissionValidationError);
+
+      expect(() =>
+        prepareModerationAction({
+          existing: baseSub,
+          reviewer: modReviewer,
+          completedAtOverride: -5,
+          now: 40000,
+        })
+      ).toThrow(SubmissionValidationError);
+    });
+
+    it('propagates completedAtOverride into TeamProgress.lastCompletionTime via SubmissionService', async () => {
+      const store = createInMemorySubmissionStore({
+        teamIdsByEvent: { ev_test: ['team_a'] },
+        scoringContextByEvent: {
+          ev_test: {
+            tiles: {
+              T1: {
+                id: 'T1',
+                docId: 'T1',
+                name: 'Tile 1',
+                description: '',
+                points: 10,
+                shape: 'rectangle',
+                polygonPoints: [],
+                bounds: { x: 0, y: 0, width: 100, height: 100 },
+                rotation: 0,
+                prerequisites: [],
+                overrides: null,
+                iconUrl: null,
+                wikiUrl: null,
+                tier: 'hard',
+                category: 'pvm',
+                isCensored: false,
+                customStyles: null,
+              },
+            },
+            scoreOnVerifiedOnly: true,
+          },
+        },
+      });
+      const service = createSubmissionService(store, { now: () => 50000 });
+      const sub = await service.saveTeamSubmission({
+        ...baseTeamParams,
+        targetStatus: 'submitted',
+      });
+
+      const earlierDiscordTs = 12345;
+      await service.moderateSubmission({
+        submissionId: sub.id,
+        eventId: 'ev_test',
+        reviewer: modReviewer,
+        newStatus: 'verified',
+        completedAtOverride: earlierDiscordTs,
+        expectedRevision: getSubmissionRevision(sub),
+      });
+
+      const progress = store.getProgress('ev_test', 'team_a');
+      expect(progress?.tileStates.T1.completedAt).toBe(earlierDiscordTs);
+      expect(progress?.lastCompletionTime).toBe(earlierDiscordTs);
     });
   });
 });

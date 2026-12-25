@@ -125,6 +125,57 @@ export function getSubmissionRevision(sub: Submission | null): string {
   return `${sub.id}:${sub.history?.length ?? 0}:${getSubmissionLastEditedAt(sub)}`;
 }
 
+function pad2(n: number): string {
+  return String(n).padStart(2, '0');
+}
+
+/**
+ * Formats epoch ms as `YYYY-MM-DDTHH:mm:ss` for `<input type="datetime-local" step="1">`.
+ */
+export function formatTimestampForDateTimeInput(
+  ts: number | null | undefined,
+  useUtc: boolean
+): string {
+  if (typeof ts !== 'number' || !Number.isFinite(ts) || ts <= 0) return '';
+  const d = new Date(ts);
+  if (Number.isNaN(d.getTime())) return '';
+  const y = useUtc ? d.getUTCFullYear() : d.getFullYear();
+  const m = (useUtc ? d.getUTCMonth() : d.getMonth()) + 1;
+  const day = useUtc ? d.getUTCDate() : d.getDate();
+  const h = useUtc ? d.getUTCHours() : d.getHours();
+  const min = useUtc ? d.getUTCMinutes() : d.getMinutes();
+  const sec = useUtc ? d.getUTCSeconds() : d.getSeconds();
+  return `${y}-${pad2(m)}-${pad2(day)}T${pad2(h)}:${pad2(min)}:${pad2(sec)}`;
+}
+
+/**
+ * Parses `YYYY-MM-DDTHH:mm` or `YYYY-MM-DDTHH:mm:ss` into epoch ms in UTC or Local time.
+ */
+export function parseDateTimeInputToTimestamp(
+  value: string,
+  useUtc: boolean
+): number | null {
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  const match = trimmed.match(
+    /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?$/
+  );
+  if (!match) return null;
+
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const hour = Number(match[4]);
+  const minute = Number(match[5]);
+  const second = match[6] ? Number(match[6]) : 0;
+
+  const ts = useUtc
+    ? Date.UTC(year, month - 1, day, hour, minute, second)
+    : new Date(year, month - 1, day, hour, minute, second).getTime();
+
+  return Number.isFinite(ts) && ts > 0 ? ts : null;
+}
+
 export function cleanEvidenceItems(items: EvidenceItem[]): EvidenceItem[] {
   return items
     .map((ev) => ({
@@ -506,6 +557,7 @@ export interface PrepareModerationParams {
   newStatus?: SubmissionStatus;
   feedback?: string | null;
   completionTimePolicy?: CompletionTimePolicy;
+  completedAtOverride?: number | null;
   contributingPlayerIds?: string[];
   contributingPlayers?: string[];
   archive?: boolean;
@@ -532,8 +584,21 @@ export function prepareModerationAction(params: PrepareModerationParams): Submis
           : existing.adminFeedback ?? null;
 
   let nextCompletedAt: number | null;
-  if (params.newStatus === undefined) {
-    // Same-status admin edit (e.g. contributor edits) or archive preserves completedAt
+  if (params.completedAtOverride !== undefined) {
+    if (targetStatus === 'partially_complete') {
+      throw new SubmissionValidationError(
+        'Cannot set a Completion Time on a draft submission.'
+      );
+    }
+    if (
+      params.completedAtOverride !== null &&
+      (!Number.isFinite(params.completedAtOverride) || params.completedAtOverride <= 0)
+    ) {
+      throw new SubmissionValidationError('Completion Time must be a valid timestamp.');
+    }
+    nextCompletedAt = params.completedAtOverride;
+  } else if (params.newStatus === undefined) {
+    // Same-status admin edit (e.g. contributor or timestamp edits) or archive preserves completedAt
     nextCompletedAt = existing.completedAt ?? null;
   } else if (targetStatus === 'verified') {
     // Draft -> verified stamps now instead of draft creation submittedAt
@@ -693,6 +758,7 @@ export interface ModerateSubmissionInput {
   newStatus?: SubmissionStatus;
   feedback?: string | null;
   completionTimePolicy?: CompletionTimePolicy;
+  completedAtOverride?: number | null;
   contributingPlayerIds?: string[];
   contributingPlayers?: string[];
   archive?: boolean;
@@ -711,7 +777,7 @@ export interface SubmissionStore {
     compute: (liveSub: Submission | null) => Submission
   ): Promise<Submission>;
   listActiveSubmissions(eventId: string, teamId?: string): Promise<Submission[]>;
-  getBoardScoringContext(eventId: string): Promise<BoardScoringContext>;
+  getBoardScoringContext(eventId: string, teamId?: string): Promise<BoardScoringContext>;
   listTeamIds(eventId: string): Promise<string[]>;
   saveTeamProgress(eventId: string, progressList: TeamProgress[]): Promise<void>;
 }
@@ -731,7 +797,7 @@ export function createSubmissionService(
   async function syncTeamProgress(eventId: string, teamId: string): Promise<TeamProgress> {
     const [submissions, scoringContext] = await Promise.all([
       store.listActiveSubmissions(eventId, teamId),
-      store.getBoardScoringContext(eventId),
+      store.getBoardScoringContext(eventId, teamId),
     ]);
 
     const progress = buildTeamProgress({
@@ -829,6 +895,7 @@ export function createSubmissionService(
             newStatus: params.newStatus,
             feedback: params.feedback,
             completionTimePolicy: params.completionTimePolicy,
+            completedAtOverride: params.completedAtOverride,
             contributingPlayerIds: params.contributingPlayerIds,
             contributingPlayers: params.contributingPlayers,
             archive: params.archive,
