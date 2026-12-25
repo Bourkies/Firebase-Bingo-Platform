@@ -67,3 +67,7 @@ _Avoid_: hidden board, private board (reserved for team-isolated visibility)
 **Featured Event**:
 The event pinned in global site settings as the Home Page hero and default fallback; for non-staff visitors, it automatically falls back to the newest publicly active event when the pinned event is not publicly active.
 _Avoid_: active event, default event
+
+**Legacy Account**:
+An unclaimable historical player record created when importing legacy event submissions that have no Discord identity.
+_Avoid_: placeholder account, ghost user

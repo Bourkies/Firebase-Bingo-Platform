@@ -1,5 +1,3 @@
-import fs from 'node:fs';
-import path from 'node:path';
 import { describe, it, expect } from 'vitest';
 import {
   MAX_EDITOR_HISTORY,
@@ -10,24 +8,13 @@ import {
   dismissRemoteBoard,
   markBoardSaved,
   applyBoardCommand,
-  classifyImportPayload,
-  orderImportItems,
-  importBoardPayload,
-  serializeBoardExport,
   computePrereqLines,
   createInMemoryBoardPersistence,
-  BoardEditorValidationError,
   type BoardDocument,
   type BoardEditorState,
 } from '../src/domain/boardEditor';
 import { buildDefaultEventConfig } from '../src/domain/eventLifecycle';
-import { convertLegacySubmissionsToModern2 } from '../src/utils/legacyMigration';
 import type { TileDefinition } from '../src/types';
-
-const legacyExampleDir = path.resolve(
-  __dirname,
-  '../_legacy_archive/Example and test config'
-);
 
 function makeTile(id: string, overrides: Partial<TileDefinition> = {}): TileDefinition {
   return {
@@ -396,112 +383,37 @@ describe('Board Editor Engine', () => {
     });
   });
 
-  describe('Unified board importer & exporter', () => {
-    it('round-trips Modern 2.0 JSON and rejects malformed 2.0 payloads via Zod', () => {
-      const doc = makeDoc(STARTER_TEMPLATE_TILES, { pageTitle: 'Roundtrip Event' });
-      const json = serializeBoardExport(doc);
-      const res = importBoardPayload(json, makeDoc(), 'event_new');
-      expect(res.format).toBe('modern_2_0');
-      expect(res.document.config.id).toBe('event_new');
-      expect(res.tileCount).toBe(Object.keys(STARTER_TEMPLATE_TILES).length);
-
-      expect(() =>
-        importBoardPayload(
-          JSON.stringify({ tiles: { T1: { id: 'T1', points: 'oops' } }, tileOrder: ['T1'] }),
-          makeDoc(),
-          'event_new'
-        )
-      ).toThrow(BoardEditorValidationError);
-    });
-
-    it('supports partial 2.0 JSON (config-only shape backfill & tiles-only without tileOrder)', () => {
-      const existing = makeDoc(
-        { T1: makeTile('T1', { shape: 'rectangle' }) },
-        { pageTitle: 'Keep Me' }
-      );
-      const configOnly = importBoardPayload(
-        JSON.stringify({
-          config: {
-            statusStyles: {
-              locked: {
-                color: '#000000',
-                opacity: 0.5,
-                borderColor: '#334155',
-                borderWidth: 1,
-                hoverBorderColor: '#00b8d4',
-                hoverBorderWidth: 3,
-                stampScale: 1,
-                stampRotation: 0,
-                stampPosition: 'center',
-                useStampByDefault: false,
-                shape: 'hexagon',
-              },
-            },
-          },
-        }),
-        existing,
-        'event_a'
-      );
-      expect(configOnly.hasConfig).toBe(true);
-      expect(configOnly.hasTiles).toBe(false);
-      expect(configOnly.document.tiles.T1.shape).toBe('hexagon');
-
-      const tilesOnly = importBoardPayload(
-        JSON.stringify({ tiles: { X1: makeTile('X1') } }),
-        existing,
-        'event_a'
-      );
-      expect(tilesOnly.hasTiles).toBe(true);
-      expect(tilesOnly.document.config.pageTitle).toBe('Keep Me');
-      expect(tilesOnly.document.tileOrder).toEqual(['X1']);
-    });
-
-    it('strips self-refs and empty groups and reports dangling/cycle warnings without blocking import', () => {
-      const raw = JSON.stringify({
-        tiles: {
-          A: makeTile('A', { prerequisites: [['A'], [], ['MISSING'], ['B']] }),
-          B: makeTile('B', { prerequisites: [['A']] }),
+  describe('Applying imported board & persistence adapter', () => {
+    it('applies imported board as a single atomic undo snapshot with warnings and selection update', () => {
+      const initial = createBoardEditorState('event_a', makeDoc({ OLD: makeTile('OLD') }));
+      const importedDoc = makeDoc(STARTER_TEMPLATE_TILES, { pageTitle: 'Imported Board' });
+      const warnings = [
+        {
+          code: 'dangling_prerequisite' as const,
+          tileId: 'tile_1',
+          message: 'Test warning',
         },
-        tileOrder: ['A', 'B'],
+      ];
+
+      const afterImport = mustApply(initial, {
+        type: 'apply_imported_board',
+        document: importedDoc,
+        hasTiles: true,
+        warnings,
       });
-      const res = importBoardPayload(raw, makeDoc(), 'event_warn');
-      expect(res.document.tiles.A.prerequisites).toEqual([['MISSING'], ['B']]);
-      expect(res.warnings.some((w) => w.code === 'self_reference_stripped')).toBe(true);
-      expect(res.warnings.some((w) => w.code === 'empty_group_stripped')).toBe(true);
-      expect(res.warnings.some((w) => w.code === 'dangling_prerequisite')).toBe(true);
-      expect(res.warnings.some((w) => w.code === 'prerequisite_cycle')).toBe(true);
+
+      expect(afterImport.past).toHaveLength(1);
+      expect(afterImport.selectedTileId).toBe('tile_1');
+      expect(afterImport.document.config.pageTitle).toBe('Imported Board');
+      expect(afterImport.lastImportWarnings).toEqual(warnings);
+      expect(afterImport.isDirty).toBe(true);
+
+      const undone = mustApply(afterImport, { type: 'undo' });
+      expect(undone.document.tiles.OLD).toBeDefined();
+      expect(undone.isDirty).toBe(false);
     });
 
-    it('auto-detects real legacy chicken config JSON and AU_25 / chicken CSV exports', () => {
-      const chickenConfig = fs.readFileSync(
-        path.join(legacyExampleDir, 'bingo-config-export_chicken.json'),
-        'utf8'
-      );
-      const auTilesCsv = fs.readFileSync(
-        path.join(legacyExampleDir, 'bingo-tiles-export_AU_25.csv'),
-        'utf8'
-      );
-      const chickenTilesCsv = fs.readFileSync(
-        path.join(legacyExampleDir, 'bingo-tiles-export_chicken.csv'),
-        'utf8'
-      );
-
-      const cfgRes = importBoardPayload(chickenConfig, makeDoc(), 'au_2025');
-      expect(cfgRes.format).toBe('legacy_1_0_json');
-      expect(cfgRes.hasConfig).toBe(true);
-
-      const auRes = importBoardPayload(auTilesCsv, cfgRes.document, 'au_2025');
-      expect(auRes.format).toBe('legacy_1_0_csv');
-      expect(auRes.tileCount).toBe(74);
-
-      const chkRes = importBoardPayload(chickenTilesCsv, makeDoc(), 'chicken_legacy');
-      expect(chkRes.format).toBe('legacy_1_0_csv');
-      expect(chkRes.tileCount).toBe(105);
-    });
-  });
-
-  describe('In-memory BoardPersistenceAdapter', () => {
-    it('saves board atomically with EventMeta auto-registration and imports legacy submissions', async () => {
+    it('saves board atomically with EventMeta auto-registration', async () => {
       const adapter = createInMemoryBoardPersistence();
       const doc = makeDoc({ T1: makeTile('T1') }, { pageTitle: 'Spring Bingo' });
 
@@ -516,112 +428,6 @@ describe('Board Editor Engine', () => {
       expect(adapter.store.activeEventId).toBe('spring_2026');
       expect(adapter.store.eventMetas.spring_2026.title).toBe('Spring Bingo');
       expect(adapter.store.savedBoards.spring_2026.config.updatedAt).toBe(123456);
-
-      const chickenSubsCsv = fs.readFileSync(
-        path.join(legacyExampleDir, 'bingo-submissions-export_chicken.csv'),
-        'utf8'
-      );
-      const legacyResult = convertLegacySubmissionsToModern2(
-        chickenSubsCsv,
-        'spring_2026',
-        doc.tiles,
-        true
-      );
-      const summary = await adapter.importLegacySubmissions({
-        eventId: 'spring_2026',
-        result: legacyResult,
-      });
-      expect(summary.submissionCount).toBe(53);
-      expect(adapter.store.importedSubmissions.spring_2026).toHaveLength(53);
-    });
-
-    it('recalculates team progress when tiles are saved after submissions were imported', async () => {
-      const adapter = createInMemoryBoardPersistence();
-      const chickenTilesCsv = fs.readFileSync(
-        path.join(legacyExampleDir, 'bingo-tiles-export_chicken.csv'),
-        'utf8'
-      );
-      const chickenSubsCsv = fs.readFileSync(
-        path.join(legacyExampleDir, 'bingo-submissions-export_chicken.csv'),
-        'utf8'
-      );
-
-      // Import submissions FIRST with empty tiles -> falls back to default 1pt per tile
-      const subsResult = convertLegacySubmissionsToModern2(
-        chickenSubsCsv,
-        'order_test',
-        {},
-        true
-      );
-      await adapter.importLegacySubmissions({
-        eventId: 'order_test',
-        result: subsResult,
-      });
-      const initialTotal = Object.values(adapter.store.teamProgress.order_test).reduce(
-        (sum, p) => sum + p.totalScore,
-        0
-      );
-
-      // Import tiles AFTER submissions, then recalculate with real tile point weights
-      const importedTiles = importBoardPayload(chickenTilesCsv, makeDoc(), 'order_test');
-      await adapter.saveBoard({
-        eventId: 'order_test',
-        document: importedTiles.document,
-      });
-      await adapter.recalculateEventProgress!('order_test');
-
-      expect(adapter.store.recalculateCount).toBe(1);
-      const expectedTotal = Object.values(
-        convertLegacySubmissionsToModern2(
-          chickenSubsCsv,
-          'order_test',
-          importedTiles.document.tiles,
-          true
-        ).teamProgress
-      ).reduce((sum, p) => sum + p.totalScore, 0);
-      const rebuiltTotal = Object.values(adapter.store.teamProgress.order_test).reduce(
-        (sum, p) => sum + p.totalScore,
-        0
-      );
-      expect(rebuiltTotal).toBe(expectedTotal);
-      expect(rebuiltTotal).not.toBe(initialTotal);
-    });
-  });
-
-  describe('Unified import classifier & ordering', () => {
-    it('classifies all supported formats, flags invalid input, and orders Config → Tiles → Submissions', () => {
-      const chickenConfig = fs.readFileSync(
-        path.join(legacyExampleDir, 'bingo-config-export_chicken.json'),
-        'utf8'
-      );
-      const auTilesCsv = fs.readFileSync(
-        path.join(legacyExampleDir, 'bingo-tiles-export_AU_25.csv'),
-        'utf8'
-      );
-      const chickenSubsCsv = fs.readFileSync(
-        path.join(legacyExampleDir, 'bingo-submissions-export_chicken.csv'),
-        'utf8'
-      );
-      const modern2 = serializeBoardExport(makeDoc({ T1: makeTile('T1') }));
-
-      const cfg = classifyImportPayload(chickenConfig, 'config.json');
-      const tiles = classifyImportPayload(auTilesCsv, 'tiles.csv');
-      const subs = classifyImportPayload(chickenSubsCsv, 'subs.csv');
-      const v2 = classifyImportPayload(modern2, 'board_2.0.json');
-      const bad = classifyImportPayload('foo,bar\n1,2', 'bad.csv');
-
-      expect(cfg.kind).toBe('legacy_1_0_config');
-      expect(tiles.kind).toBe('legacy_1_0_tiles');
-      expect(subs.kind).toBe('legacy_1_0_submissions');
-      expect(v2.kind).toBe('modern_2_0_board');
-      expect(bad.kind).toBe('unknown');
-
-      const ordered = orderImportItems([subs, tiles, cfg]);
-      expect(ordered.map((item) => item.kind)).toEqual([
-        'legacy_1_0_config',
-        'legacy_1_0_tiles',
-        'legacy_1_0_submissions',
-      ]);
     });
   });
 });

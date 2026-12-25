@@ -20,7 +20,7 @@
 | **Phase 5D** | **Moderation Hub & Feedback Alert Loop** | 🟢 **Complete** | Review queue, structured rejection/needs_action feedback dialog, append-only audit trail, resubmit alert |
 | **Phase 6** | **Feature Completeness, Polish & Expansion** | 🟢 **Complete** | Multi-event architecture, pre-join Discord snowflake registration, site-wide display name hierarchy, Scoreboard SVG chart/tie-breakers/MVPs, Captain & Users hubs, Board Designer drag/resize & Level 1/3 style overrides, Dev Sandbox seeder, Dev Console Log Capture Dock |
 | **Phase 7** | **Dev Quality Assurance & Full Smoke Test** | 🟢 **Complete** | Automated Vitest suite (9 files, 52/52 tests passing), legacy dataset migration verification, live Auth/Firestore/Functions Emulator RBAC & persona smoke test passing |
-| **Pass 2** | **Architecture Deepening (Pass 2)** | 🟡 **In Progress** | 1/6 complete (`#1` Event Lifecycle done; `#2`–`#6` queued: Board Import, Functions Auth, Navigation/Session, Submission Seam, Firestore Adapters) |
+| **Pass 2** | **Architecture Deepening (Pass 2)** | 🟡 **In Progress** | 2/6 complete (`#1` Event Lifecycle & `#2` Board Import done; `#3`–`#6` queued: Functions Auth, Navigation/Session, Submission Seam, Firestore Adapters) |
 | **Phase 8** | **GitHub Actions CI/CD Pipeline** | ⚪ Not Started | Automated test + build + deploy workflow on merge to `main` |
 
 ---
@@ -34,8 +34,8 @@
 * **Empty Cold-Start State:** If loading with 0 cached database documents, show an uninitialized state prompting the admin to open Setup and create/import a board.
 
 ### 2. Standalone Legacy Migration Architecture
-* **Strict Decoupling:** Core 2.0 import/export tools only accept and produce the clean 2.0 schema (`bounds: { x, y, width, height }`, `polygonPoints`, `prerequisites: string[][]`).
-* **Standalone Utility (`src/utils/legacyMigration.ts`):** Converts 1.0 JSON exports (`Left (%)`, `Top (%)`, `Overrides (JSON)`, comma strings) and legacy submission CSVs/JSONs into 2.0 documents without polluting the core app.
+* **Strict Decoupling:** Core 2.0 board editing (`src/domain/boardEditor.ts`) only operates on the clean 2.0 schema (`bounds: { x, y, width, height }`, `polygonPoints`, `prerequisites: string[][]`).
+* **Unified Import & Migration Module (`src/domain/boardImport.ts`):** Owns format detection, 2.0 JSON import/export, legacy 1.0 JSON/CSV conversion, and ordered multi-file `Config → Tiles → Submissions` execution over `BoardPersistenceAdapter` (replaced deleted `src/utils/legacyMigration.ts`).
 
 ### 3. Three-Tier Styling & Stamp Hierarchy
 * **Level 1: Global Status Defaults (Set in Event Rules):**
@@ -56,7 +56,7 @@
 * **Runtime Toggle:** Controlled via `localStorage.getItem('BINGO_LOG_LEVEL')` or `?log_level=debug`.
 * **Logging Rollout Status Matrix:**
   * [x] `src/utils/logger.ts` (Core engine created with multi-module color codes & test suite)
-  * [x] `src/utils/legacyMigration.ts` (CSV & JSON migration logging)
+  * [x] `src/domain/boardImport.ts` (Unified 2.0 & legacy CSV/JSON import/export logging; replaced `src/utils/legacyMigration.ts`)
   * [x] `src/services/firestore.ts` (Firestore reads/writes/subscriptions)
   * [x] `src/stores/authStore.ts` (Discord token exchange & session lifecycle)
   * [x] `src/stores/connectionStore.ts` (Online/offline state & emulator health probes)
@@ -174,7 +174,7 @@
   * **Deepening Direction:** Deepen `eventDirectory` into an Event Lifecycle module (or paired `src/domain/eventLifecycle.ts`) owning default config creation, single-source spoiler-safe **Cover Image** / **Censored Board Image** / `boardImageUrl` projection, ordered lifecycle transitions, full draft purge, and unified staff assignment behind a two-adapter `EventLifecycleStore` seam (Firestore + in-memory). Refactor `SiteAdminPage` into lean tabs consuming `useEventAccessPolicy()` and this module; prune zero-caller `saveEventMeta` and pass-through `setActiveEventId` if superseded.
   * **Verification:** Fast in-memory Vitest suite covering all lifecycle transitions (including `active→draft` backfill, `draft→archived` un-strip order, `archived→active` unarchive order), full draft cleanup (`submissions` + featured fallback), staff assignment/removal, plus `tsc -b` and `vite build`.
 
-- [ ] **Pass 2 Candidate #2: Unify Multi-File Board Import & Legacy Migration** (`Strong` · `in-process` + `ports & adapters` · Extends ADR-0003)
+- [x] **Pass 2 Candidate #2: Unify Multi-File Board Import & Legacy Migration** (`Strong` · `in-process` + `ports & adapters` · Extends ADR-0003)
   * **Files:** `src/domain/boardEditor.ts`, `src/utils/legacyMigration.ts`, `src/features/setup/useBoardEditor.ts`, `src/features/setup/ImportExportTab.tsx`, `tests/boardEditor.test.ts`, `tests/migration.test.ts`.
   * **Concrete Friction & Bugs:**
     1. *Split pipeline & hook leakage*: Format detection, `importBoardPayload`, `classifyImportPayload`, `orderImportItems`, and `serializeBoardExport` (~375 lines) are bolted onto `boardEditor.ts` (1,900+ lines), legacy parsing lives in `src/utils/legacyMigration.ts` (900+ lines), and the 160-line `importUnified` multi-file pipeline lives inside React hook `useBoardEditor.ts` (re-classifying files `ImportExportTab` already classified and reaching around `boardEditor` to import `convertLegacySubmissionsToModern2` directly).
@@ -231,7 +231,7 @@
 ## 📌 Handoff Notes for Future Agent Sessions
 
 ### Current System State:
-1. **Build & Tests:** All **164 / 164 Vitest unit tests** (19 test files) pass, `functions` (`firebase-functions@^6.6.0` + `tsc`) builds cleanly, `tsc -b` reports 0 errors, `vite build` bundles cleanly into `dist/` with zero dev-persona, sandbox, or dev-log-dock leakage, and live Firebase Emulator smoke testing (`auth,firestore,functions`) passes end-to-end.
+1. **Build & Tests:** All **174 / 174 Vitest unit tests** (20 test files) pass, `functions` (`firebase-functions@^6.6.0` + `tsc`) builds cleanly, `tsc -b` reports 0 errors, `vite build` bundles cleanly into `dist/` with zero dev-persona, sandbox, or dev-log-dock leakage, and live Firebase Emulator smoke testing (`auth,firestore,functions`) passes end-to-end.
 2. **Local Development Workflow:**
    * Terminal 1: `firebase emulators:start` (Auth `:9099`, Functions `:5001`, Firestore `:8080`, UI `:4000`).
    * Terminal 2: `npm run dev` (automatically connects to local emulators and enables the Dev Persona Switcher + Dev Sandbox Seeder).
@@ -261,4 +261,10 @@
    * Fixed `active → draft` data loss (backfills `config/private` before stripping `config/main.boardImageUrl`), `draft/censored → archived` write order & stale flags (clears `setupModeEnabled`/`censorTilesBeforeEvent` and restores `config/main.boardImageUrl` before archiving), `archived → archived` 4-key-only updates, and `deleteDraftEvent` orphan cleanup (`submissions` + orphaned `progress` + `config/app.activeEventId` fallback).
    * Updated `firestore.rules` (via `firestore-rules-author`) to grant `isSiteAdmin() && isEventDraft(eventId)` read access on draft `submissions` and `progress` for full client-side draft purge while keeping `board/tiles` and `config/private` staff-only.
    * Split `SiteAdminPage.tsx` into policy-guarded tabs/modal (`SiteEventsTab`, `SiteAdminsTab`, `SiteSettingsTab`, `EventStaffModal`) consuming `useEventAccessPolicy()`, pruned dead/pass-through exports (`saveEventMeta`, `setActiveEventId`, `updateAppRegistry`, `removeEventStaffRole`), fixed stale ADR-0008 copy in `SetupPage`/`EventRulesTab`, added **Spoiler-Protected Board** & **Featured Event** to [`GLOSSARY.md`](./GLOSSARY.md), and updated [ADR-0008](./docs/adr/0008-events-home-site-admin-decoupling-and-spoiler-safe-previews.md).
-   * Replaced `tests/eventDirectory.test.ts` with [`tests/eventLifecycle.test.ts`](./tests/eventLifecycle.test.ts) (18 tests) and added a playing non-staff Site Admin Fair-Play test in [`tests/accessPolicy.test.ts`](./tests/accessPolicy.test.ts) (**164 / 164 passing** across 19 files). Next up: **Pass 2 Candidate #2 (Unify Multi-File Board Import & Legacy Migration)** (`#2 → #6`).
+   * Replaced `tests/eventDirectory.test.ts` with [`tests/eventLifecycle.test.ts`](./tests/eventLifecycle.test.ts) (18 tests) and added a playing non-staff Site Admin Fair-Play test in [`tests/accessPolicy.test.ts`](./tests/accessPolicy.test.ts) (**164 / 164 passing** across 19 files).
+8. **Pass 2 Candidate #2 — Unify Multi-File Board Import & Legacy Migration (2026-12-25):**
+   * Extracted deep, zero-`any`, Zod-validated module [`src/domain/boardImport.ts`](./src/domain/boardImport.ts) owning format classification, ordering (`Config → Tiles → Submissions`), legacy 1.0 JSON/CSV conversion, Modern 2.0 import/export, merged multi-file submission imports, and upfront fail-fast `executeBoardImportBatch` execution over ADR-0003's existing `BoardPersistenceAdapter` seam (zero new adapters; strictly one-way runtime dependency `boardImport` → `boardEditor`).
+   * Deleted `src/utils/legacyMigration.ts` (including dead `isBoardConfigObject`, shallow `parseLegacyStyles`, stale UI-section errors, and all `any` types); moved `rescaleTilesToVirtualHeight` into [`src/domain/boardEditor.ts`](./src/domain/boardEditor.ts) and replaced `import_board` with atomic `apply_imported_board` (one undo snapshot per batch).
+   * Fixed redundant score recalculation on config-only 2.0 imports (`recalculateEventProgress` now runs only when `submissionItems.length === 0 && (hasTiles || scoreOnVerifiedOnlyChanged)`), aligned `tileOrder`-only JSON classification, enforced all-or-nothing offline rejection for batches containing submissions, computed prerequisite diagnostics against the final merged board, and surfaced `boardSaved: true` on mid-write failures after `saveBoard`.
+   * Shrunk [`src/features/setup/useBoardEditor.ts`](./src/features/setup/useBoardEditor.ts) into a thin wrapper and updated [`src/features/setup/ImportExportTab.tsx`](./src/features/setup/ImportExportTab.tsx) to pass pre-classified items without re-classification.
+   * Added **Legacy Account** to [`GLOSSARY.md`](./GLOSSARY.md), updated [ADR-0003](./docs/adr/0003-board-editor-engine-and-persistence-seam.md), migrated [`tests/migration.test.ts`](./tests/migration.test.ts) to the public `boardImport` interface, and added [`tests/boardImport.test.ts`](./tests/boardImport.test.ts) covering the full multi-file pipeline (**174 / 174 passing** across 20 files, `tsc -b` 0 errors, clean `vite build`). Next up: **Pass 2 Candidate #3 (Deepen Cloud Functions Auth & Identity Fan-Out)** (`#3 → #6`).

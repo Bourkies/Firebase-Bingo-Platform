@@ -6,16 +6,16 @@ import {
   dismissRemoteBoard,
   markBoardSaved,
   applyBoardCommand,
-  classifyImportPayload,
-  orderImportItems,
-  serializeBoardExport,
   type BoardDocument,
   type BoardEditorCommand,
   type BoardEditorState,
-  type BoardImportWarning,
   type BoardPersistenceAdapter,
 } from '../../domain/boardEditor';
-import { convertLegacySubmissionsToModern2 } from '../../utils/legacyMigration';
+import {
+  executeBoardImportBatch,
+  serializeBoardExport,
+  type ImportBatchInputItem,
+} from '../../domain/boardImport';
 import { firestoreBoardPersistence } from '../../services/firestore';
 import { useConnectionStore } from '../../stores/connectionStore';
 import { useUIStore } from '../../stores/uiStore';
@@ -365,148 +365,97 @@ export function useBoardEditor(options: UseBoardEditorOptions) {
   }, [commitState]);
 
   const importUnified = useCallback(
-    async (items: Array<{ name: string; rawInput: string }>): Promise<boolean> => {
+    async (items: ImportBatchInputItem[]): Promise<boolean> => {
       if (isReadOnly) return false;
-      const nonEmpty = items.filter((item) => item.rawInput.trim().length > 0);
-      if (nonEmpty.length === 0) {
-        addToast({
-          type: 'warning',
-          title: 'No Import Data Provided',
-          message: 'Choose one or more JSON/CSV files or paste contents before importing.',
-        });
-        return false;
-      }
-
-      const classified = orderImportItems(
-        nonEmpty.map((item) => classifyImportPayload(item.rawInput, item.name))
-      );
-
-      const invalid = classified.find((item) => item.kind === 'unknown');
-      if (invalid) {
-        addToast({
-          type: 'error',
-          title: `Unrecognized File: ${invalid.name}`,
-          message: invalid.error || 'Format not recognized.',
-        });
-        return false;
-      }
-
-      const boardItems = classified.filter((item) => item.kind !== 'legacy_1_0_submissions');
-      const submissionItems = classified.filter((item) => item.kind === 'legacy_1_0_submissions');
-
-      if (boardItems.length === 0 && !metaRef.current.isDbConnected) {
-        addToast({
-          type: 'warning',
-          title: 'Offline',
-          message: 'Importing submissions requires an active Firebase connection.',
-        });
-        return false;
-      }
+      const current = stateRef.current;
 
       setIsImporting(true);
+      clearAutoSaveTimer();
       try {
-        let anyBoardConfigImported = false;
-        let anyBoardTilesImported = false;
-        const warnings: BoardImportWarning[] = [];
+        const res = await executeBoardImportBatch({
+          eventId: current.eventId,
+          currentDocument: current.document,
+          items,
+          isOnline: metaRef.current.isDbConnected,
+          ensureEventMeta: getEnsureMetaOption(current.eventId),
+          persistence,
+        });
 
-        for (const item of boardItems) {
-          const res = dispatch({ type: 'import_board', rawInput: item.rawInput }, { skipAutoSave: true });
-          if (!res.ok) return false;
-          if (item.kind === 'legacy_1_0_config') anyBoardConfigImported = true;
-          if (item.kind === 'legacy_1_0_tiles') anyBoardTilesImported = true;
-          if (item.kind === 'modern_2_0_board') {
-            anyBoardConfigImported = true;
-            anyBoardTilesImported = true;
+        if (!res.ok) {
+          if (
+            res.boardSaved &&
+            res.document &&
+            stateRef.current.eventId === current.eventId
+          ) {
+            dispatch(
+              {
+                type: 'apply_imported_board',
+                document: res.document,
+                hasTiles: Boolean(res.hasTiles),
+                warnings: res.warnings ?? [],
+              },
+              { skipAutoSave: true, silent: true }
+            );
+            commitState(markBoardSaved(stateRef.current, res.document));
+            setSyncStatus('saved');
           }
-          if (res.warnings && res.warnings.length > 0) {
-            warnings.push(...res.warnings);
-          }
+          addToast({
+            type: res.code === 'empty' || res.code === 'offline' ? 'warning' : 'error',
+            title: res.title,
+            message: res.error,
+          });
+          return false;
         }
 
-        if (boardItems.length > 0 && warnings.length > 0) {
-          commitState({ ...stateRef.current, lastImportWarnings: warnings });
-        }
+        if (res.boardChanged && stateRef.current.eventId === current.eventId) {
+          dispatch(
+            {
+              type: 'apply_imported_board',
+              document: res.document,
+              hasTiles: res.hasTiles,
+              warnings: res.warnings,
+            },
+            { skipAutoSave: true, silent: true }
+          );
 
-        if (boardItems.length > 0) {
-          if (!metaRef.current.isDbConnected) {
+          if (res.boardSaved) {
+            commitState(markBoardSaved(stateRef.current, res.document));
+            setSyncStatus('saved');
+          } else {
             setSyncStatus('offline');
             addToast({
               type: 'warning',
               title: 'Board Imported to Local Draft',
-              message:
-                submissionItems.length > 0
-                  ? 'Offline — board saved to local draft; reconnect to import submissions.'
-                  : 'Offline — changes will sync when Firebase reconnects.',
+              message: 'Offline — changes will sync when Firebase reconnects.',
             });
-            return submissionItems.length === 0;
+            return true;
           }
-
-          const saved = await performSave(stateRef.current.eventId, stateRef.current.document);
-          if (!saved) return false;
         }
 
-        let totalSubs = 0;
-        let totalTeams = 0;
-        let totalLegacyUsers = 0;
-
-        for (const item of submissionItems) {
-          const current = stateRef.current;
-          const parsed = convertLegacySubmissionsToModern2(
-            item.rawInput,
-            current.eventId,
-            current.document.tiles,
-            current.document.config.scoreOnVerifiedOnly
-          );
-          const ensureMeta = getEnsureMetaOption(current.eventId);
-          const summary = await persistence.importLegacySubmissions({
-            eventId: current.eventId,
-            result: parsed,
-            ensureEventMeta: ensureMeta
-              ? {
-                  config: current.document.config,
-                  setAsDefaultIfEmpty: ensureMeta.setAsDefaultIfEmpty,
-                }
-              : undefined,
-          });
-          totalSubs += summary.submissionCount;
-          totalTeams = Math.max(totalTeams, summary.teamCount);
-          totalLegacyUsers += summary.legacyUserCount;
-        }
-
-        let recalculated = false;
-        if (
-          anyBoardTilesImported &&
-          submissionItems.length === 0 &&
-          metaRef.current.isDbConnected &&
-          persistence.recalculateEventProgress
-        ) {
-          await persistence.recalculateEventProgress(stateRef.current.eventId);
-          recalculated = true;
-        }
-
+        const { summary } = res;
         const summaryParts: string[] = [];
-        if (anyBoardConfigImported) {
-          summaryParts.push(`config "${stateRef.current.document.config.pageTitle}"`);
+        if (summary.hasConfig) {
+          summaryParts.push(`config "${summary.pageTitle}"`);
         }
-        if (anyBoardTilesImported) {
-          summaryParts.push(`${stateRef.current.document.tileOrder.length} tiles`);
+        if (summary.hasTiles) {
+          summaryParts.push(`${summary.tileCount} tiles`);
         }
-        if (submissionItems.length > 0) {
+        if (summary.submissionCount > 0) {
           summaryParts.push(
-            `${totalSubs} submissions (${totalTeams} teams, ${totalLegacyUsers} legacy players)`
+            `${summary.submissionCount} submissions (${summary.teamCount} teams, ${summary.legacyUserCount} legacy players)`
           );
         }
-        if (recalculated) {
+        if (summary.recalculated) {
           summaryParts.push('team scores recalculated');
         }
-        if (warnings.length > 0) {
-          summaryParts.push(`${warnings.length} prerequisite warning(s)`);
+        if (summary.warningCount > 0) {
+          summaryParts.push(`${summary.warningCount} prerequisite warning(s)`);
         }
 
         addToast({
-          type: warnings.length > 0 ? 'warning' : 'success',
+          type: summary.warningCount > 0 ? 'warning' : 'success',
           title: 'Import Complete',
-          message: `Imported ${summaryParts.join(', ')} into "${stateRef.current.eventId}".`,
+          message: `Imported ${summaryParts.join(', ')} into "${current.eventId}".`,
         });
         return true;
       } catch (err) {
@@ -521,7 +470,7 @@ export function useBoardEditor(options: UseBoardEditorOptions) {
         setIsImporting(false);
       }
     },
-    [addToast, commitState, dispatch, getEnsureMetaOption, isReadOnly, performSave, persistence]
+    [addToast, clearAutoSaveTimer, commitState, dispatch, getEnsureMetaOption, isReadOnly, persistence]
   );
 
   const exportBoard = useCallback(() => {

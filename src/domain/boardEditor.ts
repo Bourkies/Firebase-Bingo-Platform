@@ -1,6 +1,4 @@
 import {
-  EventConfigSchema,
-  PackedTilesDocSchema,
   type EventConfig,
   type EventMember,
   type EventMeta,
@@ -14,19 +12,12 @@ import {
   type TileShape,
   type UserProfile,
 } from '../types';
-import {
-  classifyTabularRows,
-  convertLegacyBoardToModern2,
-  parseCSV,
-  rescaleTilesToVirtualHeight,
-  type LegacySubmissionsResult,
-} from '../utils/legacyMigration';
+import type { LegacySubmissionsResult } from './boardImport';
 import { buildEventMetaFromConfig } from './eventLifecycle';
 import { buildTeamProgress } from './scoring';
 import {
   CANONICAL_TILE_STATUSES,
   NUMERIC_STYLE_KEYS,
-  applyConfigShapeBackfill,
   applyShapeToBoardStylesAndTiles,
   getConfigDefaultShape,
   getStatusStyleDefinition,
@@ -166,8 +157,6 @@ export interface BoardDocument {
   tileOrder: string[];
 }
 
-export type BoardImportFormat = 'modern_2_0' | 'legacy_1_0_json' | 'legacy_1_0_csv';
-
 export interface BoardImportWarning {
   code:
     | 'dangling_prerequisite'
@@ -176,15 +165,6 @@ export interface BoardImportWarning {
     | 'self_reference_stripped';
   tileId: string;
   message: string;
-}
-
-export interface BoardImportResult {
-  document: BoardDocument;
-  format: BoardImportFormat;
-  hasConfig: boolean;
-  hasTiles: boolean;
-  tileCount: number;
-  warnings: BoardImportWarning[];
 }
 
 export interface BoardEditorState {
@@ -284,7 +264,12 @@ export type BoardEditorCommand =
   | { type: 'add_prereq'; tileId: string; groupIndex: number; prereqId: string }
   | { type: 'remove_prereq'; tileId: string; groupIndex: number; prereqId: string }
   | { type: 'load_starter_template' }
-  | { type: 'import_board'; rawInput: string };
+  | {
+      type: 'apply_imported_board';
+      document: BoardDocument;
+      hasTiles: boolean;
+      warnings: BoardImportWarning[];
+    };
 
 // ============================================================================
 // Cloning, Fingerprinting & Remote Reconciliation
@@ -438,7 +423,7 @@ export function clampTileBounds(
   return { x, y, width, height };
 }
 
-function getNormalizedPrereqGroups(tile?: TileDefinition | null): string[][] {
+export function getNormalizedPrereqGroups(tile?: TileDefinition | null): string[][] {
   if (!tile || !Array.isArray(tile.prerequisites)) return [];
   return tile.prerequisites.map((group) =>
     Array.isArray(group) ? group.map(String) : [String(group)]
@@ -627,445 +612,28 @@ export function computePrereqLines(
   return lines;
 }
 
-// ============================================================================
-// Unified Board Importer & Exporter
-// ============================================================================
-
-const LEGACY_CONFIG_KEYS = new Set<string>([
-  'defaultShape',
-  'boardImage',
-  'statusColors',
-  'enablePrivateMode',
-  'adminReviewMode',
-  'allowSubmissionDeletion',
-]);
-
-function isPlainObject(val: unknown): val is Record<string, unknown> {
-  return Boolean(val) && typeof val === 'object' && !Array.isArray(val);
-}
-
-function formatZodIssues(
-  issues: Array<{ path: Array<string | number>; message: string }>
-): string {
-  return issues
-    .slice(0, 5)
-    .map((issue) =>
-      issue.path.length > 0 ? `${issue.path.join('.')}: ${issue.message}` : issue.message
-    )
-    .join('; ');
-}
-
-function isLegacyJsonPayload(parsed: unknown): boolean {
-  if (Array.isArray(parsed)) return true;
-  if (!isPlainObject(parsed)) return false;
-  if ('globalConfig' in parsed || 'styles' in parsed) return true;
-  if (Array.isArray(parsed.tiles)) return true;
-  if (isPlainObject(parsed.config) && !('tileOrder' in parsed)) {
-    const hasLegacyKey = Object.keys(parsed.config).some((k) => LEGACY_CONFIG_KEYS.has(k));
-    if (hasLegacyKey && !isPlainObject(parsed.tiles)) return true;
-  }
-  return false;
-}
-
-function reconcileTileOrder(
+/**
+ * Rescales existing tile Y positions & heights when virtualHeight changes to match a background image.
+ */
+function rescaleTilesToVirtualHeight(
   tiles: Record<string, TileDefinition>,
-  rawOrder: string[]
-): string[] {
-  const seen = new Set<string>();
-  const order: string[] = [];
-  for (const id of rawOrder) {
-    if (tiles[id] && !seen.has(id)) {
-      seen.add(id);
-      order.push(id);
-    }
-  }
-  for (const id of Object.keys(tiles)) {
-    if (!seen.has(id)) {
-      seen.add(id);
-      order.push(id);
-    }
-  }
-  return order;
-}
-
-export function importBoardPayload(
-  rawInput: string,
-  currentDoc: BoardDocument,
-  eventId: string
-): BoardImportResult {
-  const trimmed = rawInput.trim();
-  if (!trimmed) {
-    throw new BoardEditorValidationError(
-      'No import data provided. Choose a JSON or CSV file or paste its contents first.'
-    );
-  }
-
-  let format: BoardImportFormat;
-  let hasConfig = false;
-  let hasTiles = false;
-  let nextConfig: EventConfig = { ...currentDoc.config, id: eventId };
-  let nextTiles: Record<string, TileDefinition> = { ...currentDoc.tiles };
-  let nextOrder: string[] = [...currentDoc.tileOrder];
-
-  if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(trimmed);
-    } catch (err) {
-      throw new BoardEditorValidationError(
-        `Invalid JSON syntax: ${err instanceof Error ? err.message : String(err)}`
-      );
-    }
-
-    if (isLegacyJsonPayload(parsed)) {
-      format = 'legacy_1_0_json';
-      const migrated = convertLegacyBoardToModern2(parsed as Record<string, unknown>, {
-        existingConfig: currentDoc.config,
-        eventId,
-      });
-      hasConfig = migrated.hasConfig;
-      hasTiles = migrated.hasTiles;
-      nextConfig = { ...migrated.config, id: eventId };
-      if (migrated.hasTiles) {
-        nextTiles = migrated.packedTiles.tiles;
-        nextOrder = reconcileTileOrder(nextTiles, migrated.packedTiles.tileOrder);
-      }
-    } else if (
-      isPlainObject(parsed) &&
-      (isPlainObject(parsed.tiles) || Array.isArray(parsed.tileOrder) || isPlainObject(parsed.config))
-    ) {
-      format = 'modern_2_0';
-
-      if (isPlainObject(parsed.config)) {
-        const mergedConfig = {
-          ...currentDoc.config,
-          ...parsed.config,
-          id: eventId,
-        };
-        const configCheck = EventConfigSchema.safeParse(mergedConfig);
-        if (!configCheck.success) {
-          throw new BoardEditorValidationError(
-            `Invalid 2.0 config: ${formatZodIssues(configCheck.error.issues)}`
-          );
-        }
-        nextConfig = {
-          ...configCheck.data,
-          id: eventId,
-          virtualWidth: clampVirtualDimension(configCheck.data.virtualWidth, 3000),
-          virtualHeight: clampVirtualDimension(configCheck.data.virtualHeight, 2000),
-        };
-        hasConfig = true;
-      }
-
-      if (isPlainObject(parsed.tiles)) {
-        const tileKeys = Object.keys(parsed.tiles);
-        const candidateOrder = Array.isArray(parsed.tileOrder)
-          ? parsed.tileOrder.map(String)
-          : tileKeys;
-        const packedCheck = PackedTilesDocSchema.safeParse({
-          eventId,
-          tiles: parsed.tiles,
-          tileOrder: candidateOrder,
-          version: typeof parsed.version === 'number' ? parsed.version : 2,
-          updatedAt: Date.now(),
-        });
-        if (!packedCheck.success) {
-          throw new BoardEditorValidationError(
-            `Invalid 2.0 tiles: ${formatZodIssues(packedCheck.error.issues)}`
-          );
-        }
-        nextTiles = packedCheck.data.tiles;
-        nextOrder = reconcileTileOrder(nextTiles, packedCheck.data.tileOrder);
-        hasTiles = true;
-      } else if (Array.isArray(parsed.tileOrder)) {
-        nextOrder = reconcileTileOrder(nextTiles, parsed.tileOrder.map(String));
-      }
-
-      if (!hasConfig && !hasTiles) {
-        throw new BoardEditorValidationError(
-          'Invalid 2.0 JSON: expected at least "config" or "tiles".'
-        );
-      }
-    } else {
-      throw new BoardEditorValidationError(
-        'Invalid JSON structure: expected a 2.0 board export (with "tiles" and/or "config") or a Legacy 1.0 export (with "config" / "styles").'
-      );
-    }
-  } else {
-    format = 'legacy_1_0_csv';
-    const migrated = convertLegacyBoardToModern2(trimmed, {
-      existingConfig: currentDoc.config,
-      eventId,
-    });
-    hasConfig = migrated.hasConfig;
-    hasTiles = migrated.hasTiles;
-    nextConfig = { ...migrated.config, id: eventId };
-    if (migrated.hasTiles) {
-      nextTiles = migrated.packedTiles.tiles;
-      nextOrder = reconcileTileOrder(nextTiles, migrated.packedTiles.tileOrder);
-    }
-  }
-
-  // Shared config-only shape backfill (upgrades default 'rectangle' tiles)
-  if (!hasTiles && hasConfig && nextOrder.length > 0) {
-    nextTiles = applyConfigShapeBackfill(nextTiles, nextConfig);
-  }
-
-  // Post-import prerequisite sanitization & non-fatal diagnostics
-  const warnings: BoardImportWarning[] = [];
-  const sanitizedTiles: Record<string, TileDefinition> = {};
-  for (const [id, tile] of Object.entries(nextTiles)) {
-    const clean = sanitizeTilePrerequisites(id, getNormalizedPrereqGroups(tile));
-    if (clean.strippedSelfRefs > 0) {
-      warnings.push({
-        code: 'self_reference_stripped',
-        tileId: id,
-        message: `Removed ${clean.strippedSelfRefs} self-referencing prerequisite(s) from tile "${id}".`,
-      });
-    }
-    if (clean.strippedEmptyGroups > 0) {
-      warnings.push({
-        code: 'empty_group_stripped',
-        tileId: id,
-        message: `Removed ${clean.strippedEmptyGroups} empty prerequisite group(s) from tile "${id}".`,
-      });
-    }
-    sanitizedTiles[id] = {
+  oldHeight: number,
+  newHeight: number
+): Record<string, TileDefinition> {
+  if (!oldHeight || !newHeight || oldHeight === newHeight) return tiles;
+  const ratio = newHeight / oldHeight;
+  const rescaled: Record<string, TileDefinition> = {};
+  Object.entries(tiles).forEach(([id, tile]) => {
+    rescaled[id] = {
       ...tile,
-      id,
-      docId: tile.docId || id,
-      prerequisites: clean.prerequisites,
+      bounds: {
+        ...tile.bounds,
+        y: Math.round(tile.bounds.y * ratio),
+        height: Math.max(MIN_TILE_SIZE, Math.round(tile.bounds.height * ratio)),
+      },
     };
-  }
-  warnings.push(...diagnoseBoardPrerequisites(sanitizedTiles));
-
-  return {
-    document: {
-      config: { ...nextConfig, id: eventId },
-      tiles: sanitizedTiles,
-      tileOrder: nextOrder,
-    },
-    format,
-    hasConfig,
-    hasTiles,
-    tileCount: nextOrder.length,
-    warnings,
-  };
-}
-
-export type DetectedImportKind =
-  | 'modern_2_0_board'
-  | 'legacy_1_0_config'
-  | 'legacy_1_0_tiles'
-  | 'legacy_1_0_submissions'
-  | 'unknown';
-
-export interface ClassifiedImportItem {
-  name: string;
-  rawInput: string;
-  kind: DetectedImportKind;
-  label: string;
-  detail: string;
-  error?: string;
-}
-
-const IMPORT_KIND_PRIORITY: Record<DetectedImportKind, number> = {
-  modern_2_0_board: 0,
-  legacy_1_0_config: 1,
-  legacy_1_0_tiles: 2,
-  legacy_1_0_submissions: 3,
-  unknown: 4,
-};
-
-export function classifyImportPayload(
-  rawInput: string,
-  name: string = 'Pasted Input'
-): ClassifiedImportItem {
-  const trimmed = rawInput.trim();
-  if (!trimmed) {
-    return {
-      name,
-      rawInput,
-      kind: 'unknown',
-      label: 'Empty Input',
-      detail: '',
-      error: 'Input is empty.',
-    };
-  }
-
-  if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(trimmed);
-    } catch (err) {
-      return {
-        name,
-        rawInput,
-        kind: 'unknown',
-        label: 'Invalid JSON',
-        detail: '',
-        error: err instanceof Error ? err.message : 'Unable to parse JSON.',
-      };
-    }
-
-    if (Array.isArray(parsed)) {
-      const rowKind = classifyTabularRows(parsed);
-      if (rowKind === 'submissions') {
-        return {
-          name,
-          rawInput,
-          kind: 'legacy_1_0_submissions',
-          label: 'Legacy 1.0 Submissions JSON',
-          detail: `${parsed.length} rows`,
-        };
-      }
-      if (rowKind === 'tiles') {
-        return {
-          name,
-          rawInput,
-          kind: 'legacy_1_0_tiles',
-          label: 'Legacy 1.0 Tiles JSON',
-          detail: `${parsed.length} tiles`,
-        };
-      }
-      return {
-        name,
-        rawInput,
-        kind: 'unknown',
-        label: 'Unrecognized JSON Array',
-        detail: '',
-        error: 'Array items do not match tile or submission columns.',
-      };
-    }
-
-    if (isPlainObject(parsed)) {
-      if (isLegacyJsonPayload(parsed)) {
-        const parts: string[] = [];
-        const rawConfig = isPlainObject(parsed.config)
-          ? parsed.config
-          : isPlainObject(parsed.globalConfig)
-            ? parsed.globalConfig
-            : null;
-        if (rawConfig && typeof rawConfig.pageTitle === 'string' && rawConfig.pageTitle.trim()) {
-          parts.push(`"${rawConfig.pageTitle.trim()}"`);
-        }
-        if (isPlainObject(parsed.styles)) {
-          parts.push(`${Object.keys(parsed.styles).length} styles`);
-        }
-        const tileCount = Array.isArray(parsed.tiles)
-          ? parsed.tiles.length
-          : isPlainObject(parsed.tiles)
-            ? Object.keys(parsed.tiles).length
-            : 0;
-        if (tileCount > 0) {
-          parts.push(`${tileCount} tiles`);
-        }
-        return {
-          name,
-          rawInput,
-          kind: 'legacy_1_0_config',
-          label: 'Legacy 1.0 Config JSON',
-          detail: parts.length > 0 ? parts.join(' · ') : 'config / styles',
-        };
-      }
-
-      if (
-        isPlainObject(parsed.tiles) ||
-        Array.isArray(parsed.tileOrder) ||
-        isPlainObject(parsed.config)
-      ) {
-        const parts: string[] = [];
-        if (isPlainObject(parsed.config)) {
-          parts.push('config');
-        }
-        if (isPlainObject(parsed.tiles)) {
-          parts.push(`${Object.keys(parsed.tiles).length} tiles`);
-        }
-        return {
-          name,
-          rawInput,
-          kind: 'modern_2_0_board',
-          label: 'Modern 2.0 Board JSON',
-          detail: parts.length > 0 ? parts.join(' · ') : 'board export',
-        };
-      }
-    }
-
-    return {
-      name,
-      rawInput,
-      kind: 'unknown',
-      label: 'Unrecognized JSON',
-      detail: '',
-      error: 'Expected 2.0 Board JSON (config/tiles) or Legacy 1.0 Config JSON (config/styles).',
-    };
-  }
-
-  let rows: Record<string, string>[];
-  try {
-    rows = parseCSV(trimmed);
-  } catch (err) {
-    return {
-      name,
-      rawInput,
-      kind: 'unknown',
-      label: 'Invalid CSV',
-      detail: '',
-      error: err instanceof Error ? err.message : 'Unable to parse CSV.',
-    };
-  }
-
-  const csvKind = classifyTabularRows(rows);
-  if (csvKind === 'submissions') {
-    return {
-      name,
-      rawInput,
-      kind: 'legacy_1_0_submissions',
-      label: 'Legacy 1.0 Submissions CSV',
-      detail: `${rows.length} rows`,
-    };
-  }
-  if (csvKind === 'tiles') {
-    return {
-      name,
-      rawInput,
-      kind: 'legacy_1_0_tiles',
-      label: 'Legacy 1.0 Tiles CSV',
-      detail: `${rows.length} tiles`,
-    };
-  }
-
-  return {
-    name,
-    rawInput,
-    kind: 'unknown',
-    label: 'Unrecognized CSV',
-    detail: '',
-    error:
-      'CSV headers do not match Legacy Tiles (TileID, Left (%), ...) or Legacy Submissions (Team, PlayerNames, Evidence, ...).',
-  };
-}
-
-export function orderImportItems<T extends { kind: DetectedImportKind }>(items: T[]): T[] {
-  return items
-    .map((item, index) => ({ item, index }))
-    .sort((a, b) => {
-      const diff = IMPORT_KIND_PRIORITY[a.item.kind] - IMPORT_KIND_PRIORITY[b.item.kind];
-      return diff !== 0 ? diff : a.index - b.index;
-    })
-    .map((entry) => entry.item);
-}
-
-export function serializeBoardExport(doc: BoardDocument): string {
-  return JSON.stringify(
-    {
-      config: doc.config,
-      tiles: doc.tiles,
-      tileOrder: doc.tileOrder,
-    },
-    null,
-    2
-  );
+  });
+  return rescaled;
 }
 
 // ============================================================================
@@ -1726,26 +1294,17 @@ export function applyBoardCommand(
       };
     }
 
-    case 'import_board': {
-      try {
-        const result = importBoardPayload(command.rawInput, doc, state.eventId);
-        return {
-          ok: true,
-          warnings: result.warnings,
-          state: commitDocument(state, result.document, {
-            selectedTileId: result.hasTiles
-              ? result.document.tileOrder[0] || ''
-              : state.selectedTileId,
-            lastImportWarnings: result.warnings,
-          }),
-        };
-      } catch (err) {
-        return {
-          ok: false,
-          error: err instanceof Error ? err.message : 'Board import failed.',
-          state,
-        };
-      }
+    case 'apply_imported_board': {
+      return {
+        ok: true,
+        warnings: command.warnings,
+        state: commitDocument(state, cloneBoardDocument(command.document), {
+          selectedTileId: command.hasTiles
+            ? command.document.tileOrder[0] || ''
+            : state.selectedTileId,
+          lastImportWarnings: command.warnings,
+        }),
+      };
     }
   }
 }

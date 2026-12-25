@@ -55,6 +55,7 @@ export const MODULE_COLORS: Record<string, string> = {
   Canvas: '#8b5cf6',
   Prereqs: '#ec4899',
   Migration: '#06b6d4',
+  BoardImport: '#06b6d4',
   Admin: '#ef4444',
   Teams: '#3b82f6',
   Connection: '#14b8a6',

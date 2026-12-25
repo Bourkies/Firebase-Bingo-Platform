@@ -5,7 +5,7 @@ import {
   orderImportItems,
   type BoardImportWarning,
   type ClassifiedImportItem,
-} from '../../domain/boardEditor';
+} from '../../domain/boardImport';
 
 interface ImportExportTabProps {
   isReadOnly: boolean;
@@ -13,7 +13,7 @@ interface ImportExportTabProps {
   importWarnings: BoardImportWarning[];
   onLoadStarterTemplate: () => void;
   onExportBoard: () => void;
-  onImportUnified: (items: Array<{ name: string; rawInput: string }>) => Promise<boolean>;
+  onImportUnified: (items: ClassifiedImportItem[]) => Promise<boolean>;
   onFileError: (fileName: string) => void;
 }
 
@@ -82,11 +82,7 @@ export const ImportExportTab: React.FC<ImportExportTabProps> = ({
   };
 
   const handleImportClick = async () => {
-    const payload = allPending.map((item) => ({
-      name: item.name,
-      rawInput: item.rawInput,
-    }));
-    const ok = await onImportUnified(payload);
+    const ok = await onImportUnified(allPending);
     if (ok) {
       setQueuedFiles([]);
       setPasteText('');
