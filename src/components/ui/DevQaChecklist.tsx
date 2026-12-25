@@ -11,7 +11,15 @@ import {
   ClipboardList,
   ChevronDown,
   FileText,
+  Database,
+  Layers,
 } from 'lucide-react';
+import {
+  MULTI_BOARD_SEED_EVENT_ID,
+  STANDARD_SEED_EVENT_ID,
+  seedFullTestDatabase,
+  seedMultiBoardRaceEvent,
+} from '@/dev/seedFirestore';
 import {
   SMOKE_TEST_ITEMS,
   formatQaMarkdownReport,
@@ -113,6 +121,7 @@ export const DevQaChecklist: React.FC<DevQaChecklistProps> = ({ mode, onClose })
   const [filter, setFilter] = useState<QaFilter>('all');
   const [copiedMode, setCopiedMode] = useState<'qa' | 'both' | null>(null);
   const [busyItemId, setBusyItemId] = useState<string | null>(null);
+  const [seedingPreset, setSeedingPreset] = useState<'standard' | 'multiboard' | null>(null);
 
   const eventId = useEventStore((s) => s.eventId);
   const events = useEventStore((s) => s.events);
@@ -145,15 +154,29 @@ export const DevQaChecklist: React.FC<DevQaChecklistProps> = ({ mode, onClose })
     let fail = 0;
     let skip = 0;
     let pending = 0;
+    let multiBoardChecked = 0;
+    let multiBoardTotal = 0;
+    let standardChecked = 0;
+    let standardTotal = 0;
     const ratings: number[] = [];
 
     for (const item of SMOKE_TEST_ITEMS) {
       const res = qaState.items[item.id];
       const status = res?.status ?? 'pending';
+      const isChecked = status === 'pass' || status === 'fail' || status === 'skip';
       if (status === 'pass') pass += 1;
       else if (status === 'fail') fail += 1;
       else if (status === 'skip') skip += 1;
       else pending += 1;
+
+      if (item.preset === 'multiboard') {
+        multiBoardTotal += 1;
+        if (isChecked) multiBoardChecked += 1;
+      } else if (item.preset === 'standard') {
+        standardTotal += 1;
+        if (isChecked) standardChecked += 1;
+      }
+
       if (typeof res?.rating === 'number') ratings.push(res.rating);
     }
 
@@ -170,6 +193,8 @@ export const DevQaChecklist: React.FC<DevQaChecklistProps> = ({ mode, onClose })
       skip,
       pending,
       avgRating,
+      multiBoard: { checked: multiBoardChecked, total: multiBoardTotal },
+      standard: { checked: standardChecked, total: standardTotal },
     };
   }, [qaState]);
 
@@ -198,6 +223,41 @@ export const DevQaChecklist: React.FC<DevQaChecklistProps> = ({ mode, onClose })
 
   const errorCount = logs.filter((e) => e.level === 'ERROR').length;
   const warnCount = logs.filter((e) => e.level === 'WARN').length;
+  const hasStandardSeed = events.some((e) => e.id === STANDARD_SEED_EVENT_ID);
+  const hasMultiBoardSeed = events.some((e) => e.id === MULTI_BOARD_SEED_EVENT_ID);
+
+  const handleSeedPreset = async (kind: 'standard' | 'multiboard') => {
+    setSeedingPreset(kind);
+    try {
+      const params = {
+        isCurrentUserSiteAdmin: Boolean(userProfile?.isSiteAdmin),
+        signInAsDevUser,
+      };
+      const { seedEventId } =
+        kind === 'multiboard'
+          ? await seedMultiBoardRaceEvent(params)
+          : await seedFullTestDatabase(params);
+      switchEvent(seedEventId);
+      addToast({
+        type: 'success',
+        title: kind === 'multiboard' ? 'Multi-Board Race Ready' : 'Standard Event Ready',
+        message: `Seeded "${seedEventId}". You can now use Switch & Go on ${
+          kind === 'multiboard' ? 'Multi-Board' : 'Standard'
+        } checks.`,
+      });
+    } catch (err) {
+      addToast({
+        type: 'error',
+        title: 'Seeder Error',
+        message:
+          err instanceof Error
+            ? err.message
+            : 'Make sure Firebase Emulators (Auth, Firestore, Functions) are running.',
+      });
+    } finally {
+      setSeedingPreset(null);
+    }
+  };
 
   const handleCopyReport = async (includeLogs: boolean) => {
     const qaReport = formatQaMarkdownReport(qaState, {
@@ -252,13 +312,22 @@ export const DevQaChecklist: React.FC<DevQaChecklistProps> = ({ mode, onClose })
   };
 
   const handleGoToStep = async (item: QaCheckItem) => {
+    if (item.targetEventId && !events.some((e) => e.id === item.targetEventId)) {
+      const buttonLabel =
+        item.preset === 'multiboard' ? 'Seed Multi-Board Race' : 'Seed Standard Event';
+      addToast({
+        type: 'warning',
+        title: 'Seed Preset First',
+        message: `Event "${item.targetEventId}" isn't seeded yet. Click "${buttonLabel}" above before jumping to this check.`,
+      });
+      return;
+    }
+
     setBusyItemId(item.id);
     try {
-      const hasTargetEvent =
-        item.targetEventId && events.some((e) => e.id === item.targetEventId);
-      const nextEventId = hasTargetEvent ? item.targetEventId! : eventId;
+      const nextEventId = item.targetEventId ?? eventId;
 
-      if (hasTargetEvent && eventId !== nextEventId) {
+      if (item.targetEventId && eventId !== nextEventId) {
         switchEvent(nextEventId);
       }
 
@@ -411,6 +480,62 @@ export const DevQaChecklist: React.FC<DevQaChecklistProps> = ({ mode, onClose })
         </div>
       </div>
 
+      {/* Step 0: Seed Presets */}
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          flexWrap: 'wrap',
+          gap: '6px',
+          padding: isCompact ? '0.45rem 0.75rem' : '0.6rem 0.75rem',
+          marginTop: isCompact ? 0 : '0.6rem',
+          borderBottom: '1px solid var(--border-subtle)',
+          borderRadius: isCompact ? 0 : 'var(--radius-sm)',
+          border: isCompact ? undefined : '1px solid var(--border-subtle)',
+          backgroundColor: 'var(--bg-surface-elevated)',
+        }}
+      >
+        <div style={{ fontSize: isCompact ? '0.72rem' : '0.76rem', color: 'var(--text-secondary)' }}>
+          <strong>Step 0:</strong> 1. Seed the preset(s) below first. 2. Click{' '}
+          <strong>Switch &amp; Go</strong> on any check to auto-switch event, persona, and page.
+        </div>
+        <div style={{ display: 'flex', gap: '5px', flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            className={`btn ${hasStandardSeed ? 'btn-secondary' : 'btn-primary'}`}
+            disabled={seedingPreset !== null}
+            style={{ padding: '2px 8px', fontSize: '0.72rem' }}
+            onClick={() => void handleSeedPreset('standard')}
+          >
+            <Database size={12} />
+            <span>
+              {seedingPreset === 'standard'
+                ? 'Seeding...'
+                : hasStandardSeed
+                  ? '✓ Standard Ready (Re-seed)'
+                  : 'Seed Standard Event'}
+            </span>
+          </button>
+          <button
+            type="button"
+            className={`btn ${hasMultiBoardSeed ? 'btn-secondary' : 'btn-primary'}`}
+            disabled={seedingPreset !== null}
+            style={{ padding: '2px 8px', fontSize: '0.72rem' }}
+            onClick={() => void handleSeedPreset('multiboard')}
+          >
+            <Layers size={12} />
+            <span>
+              {seedingPreset === 'multiboard'
+                ? 'Seeding...'
+                : hasMultiBoardSeed
+                  ? '✓ Multi-Board Ready (Re-seed)'
+                  : 'Seed Multi-Board Race'}
+            </span>
+          </button>
+        </div>
+      </div>
+
       {/* Filter Pills */}
       <div
         style={{
@@ -425,11 +550,17 @@ export const DevQaChecklist: React.FC<DevQaChecklistProps> = ({ mode, onClose })
       >
         {(
           [
-            { id: 'all', label: `All (${stats.total})` },
+            { id: 'all', label: `All (${stats.checked}/${stats.total})` },
             { id: 'pending', label: `Pending (${stats.pending})` },
             { id: 'fail', label: `Failed (${stats.fail})` },
-            { id: 'multiboard', label: 'Multi-Board' },
-            { id: 'standard', label: 'Standard' },
+            {
+              id: 'multiboard',
+              label: `Multi-Board (${stats.multiBoard.checked}/${stats.multiBoard.total})`,
+            },
+            {
+              id: 'standard',
+              label: `Standard (${stats.standard.checked}/${stats.standard.total})`,
+            },
           ] as Array<{ id: QaFilter; label: string }>
         ).map((pill) => (
           <button
@@ -460,10 +591,19 @@ export const DevQaChecklist: React.FC<DevQaChecklistProps> = ({ mode, onClose })
             No checklist items match this filter.
           </div>
         ) : (
-          groupedItems.map(([section, items]) => (
+          groupedItems.map(([section, items]) => {
+            const sectionChecked = items.filter((it) => {
+              const st = qaState.items[it.id]?.status;
+              return st === 'pass' || st === 'fail' || st === 'skip';
+            }).length;
+            return (
             <div key={section} style={{ display: 'flex', flexDirection: 'column', gap: '0.55rem' }}>
               <div
                 style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: '8px',
                   fontSize: '0.76rem',
                   fontWeight: 700,
                   textTransform: 'uppercase',
@@ -471,7 +611,10 @@ export const DevQaChecklist: React.FC<DevQaChecklistProps> = ({ mode, onClose })
                   color: 'var(--text-muted)',
                 }}
               >
-                {section}
+                <span>{section}</span>
+                <span style={{ fontSize: '0.7rem', fontWeight: 600 }}>
+                  {sectionChecked}/{items.length}
+                </span>
               </div>
 
               {items.map((item) => {
@@ -513,8 +656,39 @@ export const DevQaChecklist: React.FC<DevQaChecklistProps> = ({ mode, onClose })
                       }}
                     >
                       <div style={{ flex: 1, minWidth: '180px' }}>
-                        <div style={{ fontWeight: 600, fontSize: isCompact ? '0.82rem' : '0.9rem' }}>
-                          {item.title}
+                        <div
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: '6px',
+                            flexWrap: 'wrap',
+                            fontWeight: 600,
+                            fontSize: isCompact ? '0.82rem' : '0.9rem',
+                          }}
+                        >
+                          <span>{item.title}</span>
+                          <span
+                            style={{
+                              fontSize: '0.64rem',
+                              fontWeight: 600,
+                              padding: '1px 5px',
+                              borderRadius: '999px',
+                              border: '1px solid var(--border-subtle)',
+                              color:
+                                item.preset === 'multiboard'
+                                  ? 'var(--accent-primary)'
+                                  : item.preset === 'standard'
+                                    ? '#fbbf24'
+                                    : 'var(--text-muted)',
+                              backgroundColor: 'var(--bg-surface-elevated)',
+                            }}
+                          >
+                            {item.preset === 'multiboard'
+                              ? 'Multi-Board'
+                              : item.preset === 'standard'
+                                ? 'Standard'
+                                : 'Any'}
+                          </span>
                         </div>
                         <div
                           style={{
@@ -539,15 +713,15 @@ export const DevQaChecklist: React.FC<DevQaChecklistProps> = ({ mode, onClose })
                             whiteSpace: 'nowrap',
                           }}
                           onClick={() => void handleGoToStep(item)}
-                          title="Switch event, persona, and navigate to this screen"
+                          title="Auto-switch event, persona, and navigate to this screen"
                         >
                           <ExternalLink size={12} />
                           <span>
                             {busyItemId === item.id
                               ? 'Switching...'
-                              : `Go${personaLabel ? ` · ${personaLabel}` : ''}${
-                                  item.route ? ` · #${item.route}` : ''
-                                }`}
+                              : `${item.persona ? 'Switch & Go' : 'Go'}${
+                                  personaLabel ? ` · ${personaLabel}` : ''
+                                }${item.route ? ` · #${item.route}` : ''}`}
                           </span>
                         </button>
                       )}
@@ -649,7 +823,8 @@ export const DevQaChecklist: React.FC<DevQaChecklistProps> = ({ mode, onClose })
                 );
               })}
             </div>
-          ))
+            );
+          })
         )}
 
         {/* General Notes */}
