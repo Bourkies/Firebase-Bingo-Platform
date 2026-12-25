@@ -184,3 +184,8 @@
    * Decoupled `isSiteAdmin` from `isEventAdmin` across `src/types/user.ts`, `src/domain/accessPolicy.ts`, `firestore.rules`, and DEV `personas.ts` / `SandboxPage.tsx`.
    * Removed Multi-Event Manager from Board Designer and `Site Admin` column from `UsersPage`; moved Event Lifecycle (`draft`/`active`/`archived` + `isHiddenFromHome`) and `description` / `coverImageUrl` / `censoredBoardImageUrl` into `EventRulesTab`.
    * Protected `boardImageUrl` in staff-only `events/{eventId}/config/private` while `draft`, `setupModeEnabled`, or `censorTilesBeforeEvent` is active; added `tests/eventDirectory.test.ts` and [`docs/adr/0008-events-home-site-admin-decoupling-and-spoiler-safe-previews.md`](./docs/adr/0008-events-home-site-admin-decoupling-and-spoiler-safe-previews.md).
+6. **Pre-Deploy Hardening (2026-12-25):**
+   * Fixed [`storage.rules`](./storage.rules) to a valid Storage Rules v2 lock-down (`allow read, write: if false;`).
+   * Added Discord OAuth CSRF `state` verification and post-login hash route preservation (`src/domain/oauthState.ts`, `src/services/auth.ts`, `src/App.tsx`, `tests/oauthState.test.ts`).
+   * Modernized `.github/workflows/firebase-hosting-merge.example.txt` and `firebase-hosting-pull-request.example.txt` for the 2.0 Vite build/test pipeline (kept as `.example.txt` until Phase 8 activation).
+   * Latest verification: `tsc -b` 0 errors, **151 / 151 Vitest tests passing** across 19 files, clean Vite production build.

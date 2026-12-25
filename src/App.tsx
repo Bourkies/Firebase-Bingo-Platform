@@ -5,6 +5,10 @@ import { useEventStore } from '@/stores/eventStore';
 import { useTeamStore } from '@/stores/teamStore';
 import { isEventRoute, type AppRoute } from '@/types/ui';
 import { isEventMod } from '@/types/user';
+import {
+  consumeAndVerifyOAuthState,
+  consumeStoredReturnHash,
+} from '@/domain/oauthState';
 import { Navbar } from '@/components/layout/Navbar';
 import { ConnectionRibbon } from '@/components/layout/ConnectionRibbon';
 import { Footer } from '@/components/layout/Footer';
@@ -74,28 +78,74 @@ export const App: React.FC = () => {
     const unsubscribeRegistry = subscribeEventRegistry();
 
     const urlParams = new URLSearchParams(window.location.search);
+    const oauthError = urlParams.get('error');
+    const oauthErrorDesc = urlParams.get('error_description');
     const code = urlParams.get('code');
-    if (code) {
-      const cleanUrl = window.location.origin + window.location.pathname + window.location.hash;
-      window.history.replaceState({}, document.title, cleanUrl);
+    const returnedState = urlParams.get('state');
 
-      handleOAuthCode(code)
-        .then((profile) => {
-          addToast({
-            type: 'success',
-            title: 'Discord Login Successful',
-            message: `Welcome back, ${profile.displayName}!`,
-            duration: 4000,
-          });
-        })
-        .catch((err) => {
-          addToast({
-            type: 'error',
-            title: 'Authentication Failed',
-            message: err?.message || 'Could not verify Discord credentials.',
-            duration: 5000,
-          });
+    const restoreHashAndCleanUrl = (returnHash: string | null) => {
+      const targetHash = window.location.hash || returnHash || '';
+      const cleanUrl = window.location.origin + window.location.pathname + targetHash;
+      window.history.replaceState({}, document.title, cleanUrl);
+      if (targetHash) {
+        window.dispatchEvent(new HashChangeEvent('hashchange'));
+      }
+    };
+
+    if (oauthError) {
+      let returnHash: string | null = null;
+      try {
+        returnHash = consumeStoredReturnHash(window.sessionStorage);
+      } catch {
+        returnHash = null;
+      }
+      restoreHashAndCleanUrl(returnHash);
+      addToast({
+        type: 'warning',
+        title: 'Discord Login Cancelled',
+        message: oauthErrorDesc || 'Discord authorization was cancelled or denied.',
+        duration: 5000,
+      });
+    } else if (code) {
+      let verification: ReturnType<typeof consumeAndVerifyOAuthState>;
+      try {
+        verification = consumeAndVerifyOAuthState(window.sessionStorage, returnedState);
+      } catch {
+        verification = {
+          valid: false,
+          returnHash: null,
+          error: 'Could not verify OAuth session state in browser storage.',
+        };
+      }
+
+      restoreHashAndCleanUrl(verification.returnHash);
+
+      if (!verification.valid) {
+        addToast({
+          type: 'error',
+          title: 'Authentication Failed',
+          message: verification.error || 'Invalid or expired OAuth state.',
+          duration: 5000,
         });
+      } else {
+        handleOAuthCode(code)
+          .then((profile) => {
+            addToast({
+              type: 'success',
+              title: 'Discord Login Successful',
+              message: `Welcome back, ${profile.displayName}!`,
+              duration: 4000,
+            });
+          })
+          .catch((err) => {
+            addToast({
+              type: 'error',
+              title: 'Authentication Failed',
+              message: err?.message || 'Could not verify Discord credentials.',
+              duration: 5000,
+            });
+          });
+      }
     }
 
     return () => {

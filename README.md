@@ -7,11 +7,12 @@ An interactive, real-time community Bingo platform designed for gaming clans and
 ## 🚀 Key Features
 
 * **Single Page Application (SPA):** Built with React, TypeScript, Vite, and Zustand for instantaneous navigation and state management.
-* **Multi-Event Support & Read-Only Archives:** Run multiple independent bingo events under `events/{eventId}` with per-event roles, teams, and boards, plus archived historical events locked in both UI and `firestore.rules`.
-* **Discord-First Identity & Name Hierarchy:** Sign in directly with Discord (with optional guild nickname/avatar lookup), pre-register players by Discord snowflake before first login, and manage site-wide name overrides (`admin > user > guild nick > discord display > pre-join > username`).
+* **Events Home, Site Admin & Multi-Event Support:** Browse live and archived bingos from the Events Directory (`#`), create/manage events and global Site Admins in `#site-admin` (decoupled from per-event `event_admin` / `event_mod` roles), share direct `#event/<eventId>/<route>` links, and archive or hide completed events as read-only snapshots.
+* **Spoiler-Safe Previews & Censor Mode:** Optional `coverImageUrl` and `censoredBoardImageUrl` keep Home cards and pre-start boards spoiler-free while storing the real `boardImageUrl` in staff-only `events/{eventId}/config/private` during `draft`, `setupModeEnabled`, or `censorTilesBeforeEvent`.
+* **Discord-First Identity & Per-Event Names:** Sign in directly with Discord (with OAuth CSRF `state` verification, post-login route preservation, and per-event guild nickname/avatar lookup), pre-register players by Discord snowflake before first login, and manage per-event `displayNamePreference` (`discord` / `admin`), `adminName`, and `forceAdminName`.
 * **SVG Polygon Tile Engine & 3-Tier Styling:** Crisp 360° borders and glowing overlays for **rectangles, triangles, hexagons, diamonds, circles, and custom polygons** with Level 1 global status defaults/shapes/stamps and Level 3 per-tile visual overrides.
 * **Virtual Resolution Canvas:** High-precision pan/zoom board (3000px internal width) with prerequisite hover glow, zoom controls, and designer drag-to-move/resize.
-* **Cost-Optimized Firestore Architecture:** Single-document board bundling, cached team progress maps, and pre-aggregated leaderboards with offline IndexedDB persistence.
+* **Cost-Optimized Firestore Architecture:** Single-document board bundling (`board/tiles`), per-team progress read models (`progress/{teamId}`), and offline IndexedDB persistence.
 * **Full Submission & Moderation Workflow:** Multi-evidence links, drafts (`partially_complete`), team roster contributor picker, structured moderator feedback (`needs_action` / `verified`), append-only audit diff history, and live Scoreboard with stepped SVG Points-Over-Time chart, tie-breakers, and split-point MVPs.
 * **Legacy 1.0 Migration:** Standalone RFC-4180 CSV & JSON converter generating unclaimable `legacy_<slug>` accounts for historical event archives.
 
@@ -66,7 +67,11 @@ An interactive, real-time community Bingo platform designed for gaming clans and
 All dev-only tools are gated behind `import.meta.env.DEV` / `FUNCTIONS_EMULATOR === 'true'` and excluded from production `dist/` bundles.
 
 ### Production Configuration
-Copy `.env.example` to `.env` for client settings (`VITE_FIREBASE_*`, `VITE_DISCORD_CLIENT_ID`, `VITE_DISCORD_REDIRECT_URI`, and `VITE_USE_EMULATORS=false`), and configure `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET`, `DISCORD_REDIRECT_URI`, optional `DISCORD_GUILD_ID`, and initial `ADMIN_DISCORD_IDS` in Cloud Functions environment variables / Firebase Secrets before deploying.
+* **Client (`.env.production`):** Copy `.env.example` and set `VITE_USE_EMULATORS=false`, real `VITE_FIREBASE_*` keys, `VITE_DISCORD_CLIENT_ID`, and optional `VITE_DISCORD_REDIRECT_URI`.
+* **Cloud Functions (`functions/.env` or Firebase Secrets):** Configure `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET`, `DISCORD_REDIRECT_URI`, optional `DISCORD_GUILD_ID`, and initial `ADMIN_DISCORD_IDS` (comma-separated Discord snowflakes promoted to global **Site Admin** on first Discord login).
+* **Discord Developer Portal & IAM:** Add the exact live Redirect URI (including trailing `/`, e.g. `https://<project>.web.app/`) under **OAuth2 → Redirects**. Ensure the Cloud Functions service account has **Service Account Token Creator** (`roles/iam.serviceAccountTokenCreator`) so `createCustomToken` succeeds.
+* **Storage Rules:** Firebase Storage uploads are disabled (`storage.rules` denies all reads/writes) because submissions and board artwork use external URLs only.
+* **GitHub Actions CI/CD:** Rename `.github/workflows/firebase-hosting-merge.example.txt` / `firebase-hosting-pull-request.example.txt` to `.yml`, replace `YOUR_PROJECT_ID`, and add the listed `VITE_*` and `FIREBASE_SERVICE_ACCOUNT_*` repository secrets. Note: those workflows deploy **Hosting only**; deploy Functions, `firestore.rules`, `firestore.indexes.json`, and `storage.rules` via `firebase deploy` (or extend the workflow).
 
 ### Verification Commands
 ```bash

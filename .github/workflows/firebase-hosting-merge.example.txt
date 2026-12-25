@@ -1,31 +1,63 @@
-# This is an example workflow file.
+# This is an example workflow file for Firebase Bingo Platform 2.0 (Vite + React).
 #
-# 1. Copy this file to `firebase-hosting-merge.yml`.
+# To activate:
+# 1. Copy/rename this file to `firebase-hosting-merge.yml`.
 # 2. Replace `YOUR_PROJECT_ID` with your actual Firebase Project ID.
-# 3. The `FIREBASE_SERVICE_ACCOUNT_YOUR_PROJECT_ID` secret is created automatically
-#    when you run `firebase init hosting:github`.
+# 3. Configure repository secrets in GitHub -> Settings -> Secrets and variables -> Actions:
+#    - FIREBASE_SERVICE_ACCOUNT_YOUR_PROJECT_ID (created by `firebase init hosting:github`)
+#    - VITE_FIREBASE_API_KEY
+#    - VITE_FIREBASE_AUTH_DOMAIN
+#    - VITE_FIREBASE_PROJECT_ID
+#    - VITE_FIREBASE_STORAGE_BUCKET
+#    - VITE_FIREBASE_MESSAGING_SENDER_ID
+#    - VITE_FIREBASE_APP_ID
+#    - VITE_DISCORD_CLIENT_ID
+#    - VITE_DISCORD_REDIRECT_URI (optional if using origin + pathname)
 #
-# This workflow deploys your site to Firebase Hosting when a change is pushed to the `main` branch.
+# This workflow runs typecheck, unit tests, builds `dist/`, and deploys to Firebase Hosting on push to `main`.
 
 name: Deploy to Firebase Hosting on merge
 on:
   push:
     branches:
       - main
+
 jobs:
   build_and_deploy:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Create Firebase Config
-        run: |
-          cat <<'EOF' > js/core/firebase-config.js
-          ${{ secrets.FIREBASE_CONFIG_JS }}
-          EOF
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Type check
+        run: npm run typecheck
+
+      - name: Run unit tests
+        run: npm run test
+
+      - name: Build production bundle
+        run: npm run build
+        env:
+          VITE_USE_EMULATORS: "false"
+          VITE_FIREBASE_API_KEY: ${{ secrets.VITE_FIREBASE_API_KEY }}
+          VITE_FIREBASE_AUTH_DOMAIN: ${{ secrets.VITE_FIREBASE_AUTH_DOMAIN }}
+          VITE_FIREBASE_PROJECT_ID: ${{ secrets.VITE_FIREBASE_PROJECT_ID }}
+          VITE_FIREBASE_STORAGE_BUCKET: ${{ secrets.VITE_FIREBASE_STORAGE_BUCKET }}
+          VITE_FIREBASE_MESSAGING_SENDER_ID: ${{ secrets.VITE_FIREBASE_MESSAGING_SENDER_ID }}
+          VITE_FIREBASE_APP_ID: ${{ secrets.VITE_FIREBASE_APP_ID }}
+          VITE_DISCORD_CLIENT_ID: ${{ secrets.VITE_DISCORD_CLIENT_ID }}
+          VITE_DISCORD_REDIRECT_URI: ${{ secrets.VITE_DISCORD_REDIRECT_URI }}
+
       - uses: FirebaseExtended/action-hosting-deploy@v0
         with:
           repoToken: ${{ secrets.GITHUB_TOKEN }}
           firebaseServiceAccount: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_YOUR_PROJECT_ID }}
-          cache: false
           channelId: live
           projectId: YOUR_PROJECT_ID

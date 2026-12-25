@@ -9,6 +9,7 @@ import {
   updateUserSiteProfile,
 } from './firestore';
 import { useConnectionStore } from '../stores/connectionStore';
+import { createOAuthStateNonce, saveOAuthPendingState } from '../domain/oauthState';
 import type { AuthSessionGateway, DevSignInPayload } from '../domain/authSession';
 import type { UserProfile } from '../types/user';
 
@@ -38,12 +39,23 @@ function initiateDiscordLogin(
     console.warn('VITE_DISCORD_CLIENT_ID is not configured in environment variables.');
   }
 
+  const nonce = createOAuthStateNonce();
+  try {
+    saveOAuthPendingState(window.sessionStorage, {
+      nonce,
+      returnHash: window.location.hash || '',
+    });
+  } catch (err) {
+    console.warn('Unable to persist Discord OAuth state in sessionStorage:', err);
+  }
+
   const params = new URLSearchParams({
     client_id: clientId || 'dummy-client-id',
     redirect_uri: redirectUri,
     response_type: 'code',
     scope: 'identify guilds.members.read',
     prompt: options?.prompt ?? 'consent',
+    state: nonce,
   });
 
   window.location.href = `https://discord.com/api/oauth2/authorize?${params.toString()}`;
