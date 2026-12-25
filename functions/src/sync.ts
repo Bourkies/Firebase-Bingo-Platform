@@ -1,43 +1,18 @@
 import { onDocumentUpdated } from 'firebase-functions/v2/firestore';
-import * as admin from 'firebase-admin';
-import {
-  syncEventMemberNames,
-  syncUserAcrossNonArchivedEvents,
-  type SyncableUserProfile,
-} from './auth';
-
-function hasUserIdentityChanged(
-  before: Record<string, unknown>,
-  after: Record<string, unknown>
-): boolean {
-  return (
-    (before.discordDisplayName ?? null) !== (after.discordDisplayName ?? null) ||
-    (before.discordUsername ?? null) !== (after.discordUsername ?? null) ||
-    (before.avatarUrl ?? null) !== (after.avatarUrl ?? null) ||
-    Boolean(before.hasLoggedIn) !== Boolean(after.hasLoggedIn) ||
-    JSON.stringify(before.discordGuildProfiles ?? {}) !==
-      JSON.stringify(after.discordGuildProfiles ?? {})
-  );
-}
+import { createProductionAuthIdentity } from './adapters/firebaseAdmin';
 
 /**
- * Fans out user profile / guild nickname / avatar changes into all non-archived event
- * `members/{uid}` docs and their team rosters without touching `users` or `config`.
+ * Sole authority for fanning out user profile / guild nickname / avatar / hasLoggedIn changes
+ * into all non-archived event `members/{uid}` docs and their team rosters.
  */
 export const onUserProfileUpdated = onDocumentUpdated('users/{uid}', async (event) => {
-  const before = event.data?.before.data();
-  const after = event.data?.after.data();
-  if (!before || !after) return;
-
-  if (!hasUserIdentityChanged(before, after)) {
-    return;
-  }
-
-  const uid = event.params.uid;
-  await syncUserAcrossNonArchivedEvents(
-    admin.firestore(),
-    uid,
-    after as SyncableUserProfile
+  await createProductionAuthIdentity().handleUserProfileUpdated(
+    {
+      uid: event.params.uid,
+      before: event.data?.before.data(),
+      after: event.data?.after.data(),
+    },
+    { fallbackGuildId: process.env.DISCORD_GUILD_ID }
   );
 });
 
@@ -48,20 +23,13 @@ export const onUserProfileUpdated = onDocumentUpdated('users/{uid}', async (even
 export const onEventConfigUpdated = onDocumentUpdated(
   'events/{eventId}/config/main',
   async (event) => {
-    const before = event.data?.before.data();
-    const after = event.data?.after.data();
-    if (!before || !after) return;
-
-    const prefChanged =
-      (before.displayNamePreference ?? 'discord') !==
-      (after.displayNamePreference ?? 'discord');
-    const guildChanged =
-      (before.discordGuildId ?? null) !== (after.discordGuildId ?? null);
-
-    if (!prefChanged && !guildChanged) {
-      return;
-    }
-
-    await syncEventMemberNames(admin.firestore(), event.params.eventId, after);
+    await createProductionAuthIdentity().handleEventConfigUpdated(
+      {
+        eventId: event.params.eventId,
+        before: event.data?.before.data(),
+        after: event.data?.after.data(),
+      },
+      { fallbackGuildId: process.env.DISCORD_GUILD_ID }
+    );
   }
 );
