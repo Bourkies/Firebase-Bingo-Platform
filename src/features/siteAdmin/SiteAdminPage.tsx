@@ -9,7 +9,7 @@ import {
 } from 'lucide-react';
 import { useEventStore } from '@/stores/eventStore';
 import { useAuthStore } from '@/stores/authStore';
-import { useUIStore } from '@/stores/uiStore';
+import { navigate } from '@/stores/navigation';
 import { useEventAccessPolicy } from '@/hooks/useEventAccessPolicy';
 import { subscribeEventMembers, subscribeUsers } from '@/services/firestore';
 import type { EventMember, EventMeta, UserProfile } from '@/types';
@@ -25,7 +25,6 @@ export const SiteAdminPage: React.FC = () => {
   const events = useEventStore((s) => s.events);
   const siteTitle = useEventStore((s) => s.siteTitle);
   const defaultSiteEventId = useEventStore((s) => s.defaultSiteEventId);
-  const setCurrentRoute = useUIStore((s) => s.setCurrentRoute);
   const policy = useEventAccessPolicy();
 
   const canAccess = policy.siteAdmin.canAccess;
@@ -73,7 +72,7 @@ export const SiteAdminPage: React.FC = () => {
           <button
             type="button"
             className="btn btn-primary"
-            onClick={() => setCurrentRoute('home')}
+            onClick={() => navigate('home')}
           >
             <Home size={15} />
             <span>Back to Home</span>

@@ -9,7 +9,7 @@ import {
   updateUserSiteProfile,
 } from './firestore';
 import { useConnectionStore } from '../stores/connectionStore';
-import { createOAuthStateNonce, saveOAuthPendingState } from '../domain/oauthState';
+import { createOAuthStateNonce, saveOAuthPendingState } from '../domain/navigation';
 import type { AuthSessionGateway, DevSignInPayload } from '../domain/authSession';
 import type { UserProfile } from '../types/user';
 

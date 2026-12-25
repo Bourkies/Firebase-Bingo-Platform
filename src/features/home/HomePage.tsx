@@ -15,7 +15,7 @@ import {
 } from 'lucide-react';
 import { useEventStore } from '@/stores/eventStore';
 import { useAuthStore } from '@/stores/authStore';
-import { useUIStore } from '@/stores/uiStore';
+import { navigate } from '@/stores/navigation';
 import {
   isMemberEventAdmin,
   partitionHomeEvents,
@@ -382,11 +382,9 @@ export const HomePage: React.FC = () => {
   const siteTitle = useEventStore((s) => s.siteTitle);
   const events = useEventStore((s) => s.events);
   const defaultSiteEventId = useEventStore((s) => s.defaultSiteEventId);
-  const switchEvent = useEventStore((s) => s.switchEvent);
 
   const userProfile = useAuthStore((s) => s.userProfile);
   const userMemberships = useAuthStore((s) => s.userMemberships);
-  const setCurrentRoute = useUIStore((s) => s.setCurrentRoute);
 
   const [nowMs, setNowMs] = useState(() => Date.now());
 
@@ -406,8 +404,7 @@ export const HomePage: React.FC = () => {
   );
 
   const openEventRoute = (eventId: string, route: 'board' | 'overview' | 'setup') => {
-    switchEvent(eventId);
-    setCurrentRoute(route, eventId);
+    navigate(route, { eventId });
   };
 
   const hasAnyVisible =
@@ -449,7 +446,7 @@ export const HomePage: React.FC = () => {
           <button
             type="button"
             className="btn btn-secondary"
-            onClick={() => setCurrentRoute('site-admin')}
+            onClick={() => navigate('site-admin')}
           >
             <Shield size={15} color="var(--accent-primary)" />
             <span>Site Admin</span>
@@ -480,7 +477,7 @@ export const HomePage: React.FC = () => {
             <button
               type="button"
               className="btn btn-primary"
-              onClick={() => setCurrentRoute('site-admin')}
+              onClick={() => navigate('site-admin')}
             >
               <Shield size={15} />
               <span>Open Site Admin</span>

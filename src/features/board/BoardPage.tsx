@@ -12,7 +12,7 @@ import {
 import { useEventStore } from '../../stores/eventStore';
 import { useTeamStore } from '../../stores/teamStore';
 import { useAuthStore } from '../../stores/authStore';
-import { useUIStore } from '../../stores/uiStore';
+import { navigate } from '../../stores/navigation';
 import { useEventAccessPolicy } from '../../hooks/useEventAccessPolicy';
 import { VirtualCanvas } from '../../components/board/VirtualCanvas';
 import { SvgTile } from '../../components/board/SvgTile';
@@ -50,7 +50,6 @@ export const BoardPage: React.FC = () => {
   } = useEventStore();
   const { teams, teamProgress, selectedTeamId, setSelectedTeamId } = useTeamStore();
   const togglePrivilegedViewMode = useAuthStore((s) => s.togglePrivilegedViewMode);
-  const setCurrentRoute = useUIStore((s) => s.setCurrentRoute);
   const policy = useEventAccessPolicy();
 
   const isArchived = policy.isArchived;
@@ -154,7 +153,7 @@ export const BoardPage: React.FC = () => {
           <button
             type="button"
             className="btn btn-primary"
-            onClick={() => setCurrentRoute('home')}
+            onClick={() => navigate('home')}
           >
             <Home size={15} />
             <span>Back to Home</span>
@@ -235,7 +234,7 @@ export const BoardPage: React.FC = () => {
               : 'No tiles have been published for this event yet.'}
           </p>
           {policy.designer.canAccess && (
-            <button className="btn btn-primary" onClick={() => setCurrentRoute('setup')}>
+            <button className="btn btn-primary" onClick={() => navigate('setup')}>
               Open Board Designer
             </button>
           )}

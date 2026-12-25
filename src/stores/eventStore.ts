@@ -1,19 +1,21 @@
 import { create } from 'zustand';
 import type { EventConfig, EventMeta, PackedTilesDoc, TileDefinition } from '../types';
 import { buildDefaultEventConfig } from '../domain/eventLifecycle';
+import { resolveFallbackEventId } from '../domain/navigation';
+import type { EventSessionGateway } from '../domain/eventSession';
+import { firestoreEventSessionGateway } from '../services/eventSession';
 import { useConnectionStore } from './connectionStore';
-import {
-  subscribeAppRegistry,
-  subscribeEvents,
-  subscribeEventConfig,
-  subscribeEventPrivateConfig,
-  subscribeBoardTiles,
-} from '../services/firestore';
+import { useUIStore } from './uiStore';
 import { createLogger } from '../utils/logger';
 
 const log = createLogger('Board');
 
-interface EventState {
+export interface EventStoreHooks {
+  onConnectionChange?: (connected: boolean) => void;
+  shouldSuppressAutoSelect?: () => boolean;
+}
+
+export interface EventState {
   eventId: string;
   defaultSiteEventId: string;
   siteTitle: string;
@@ -25,6 +27,8 @@ interface EventState {
   isLoading: boolean;
   isLoaded: boolean;
   isInitialized: boolean;
+  isRegistrySettled: boolean;
+  isEventsSettled: boolean;
   hasUserSelectedEvent: boolean;
   error: string | null;
   selectedTileId: string | null;
@@ -36,155 +40,248 @@ interface EventState {
   subscribePrivateConfig: (eventId: string) => () => void;
 }
 
-export const useEventStore = create<EventState>((set, get) => ({
-  eventId: 'default',
-  defaultSiteEventId: 'default',
-  siteTitle: 'OSRS Clan Bingo',
-  events: [],
-  config: buildDefaultEventConfig(),
-  privateBoardImageUrl: null,
-  tiles: {},
-  tileOrder: [],
-  isLoading: false,
-  isLoaded: false,
-  isInitialized: false,
-  hasUserSelectedEvent: false,
-  error: null,
-  selectedTileId: null,
+function buildResetConfig(eventId: string, events: EventMeta[]): EventConfig {
+  const meta = events.find((e) => e.id === eventId);
+  return buildDefaultEventConfig({
+    id: eventId,
+    ...(meta
+      ? {
+          pageTitle: meta.title,
+          organizationName: meta.organizationName,
+        }
+      : {}),
+  });
+}
 
-  switchEvent: (eventId) => {
-    log.info(`Switching active viewed event to [${eventId}]`);
-    set({
-      eventId,
-      hasUserSelectedEvent: true,
-      isLoaded: false,
-      privateBoardImageUrl: null,
-      tiles: {},
-      tileOrder: [],
-      selectedTileId: null,
-    });
-  },
+export function createEventStore(
+  gateway: EventSessionGateway,
+  hooks?: EventStoreHooks
+) {
+  let registryGeneration = 0;
+  let eventGeneration = 0;
+  let privateConfigGeneration = 0;
 
-  setSelectedTileId: (selectedTileId) => set({ selectedTileId }),
+  return create<EventState>((set, get) => ({
+    eventId: 'default',
+    defaultSiteEventId: 'default',
+    siteTitle: 'OSRS Clan Bingo',
+    events: [],
+    config: buildDefaultEventConfig(),
+    privateBoardImageUrl: null,
+    tiles: {},
+    tileOrder: [],
+    isLoading: false,
+    isLoaded: false,
+    isInitialized: false,
+    isRegistrySettled: false,
+    isEventsSettled: false,
+    hasUserSelectedEvent: false,
+    error: null,
+    selectedTileId: null,
 
-  subscribeEventRegistry: () => {
-    let latestRegistryActiveId: string | null = null;
+    switchEvent: (eventId) => {
+      log.info(`Switching active viewed event to [${eventId}]`);
+      eventGeneration += 1;
+      privateConfigGeneration += 1;
+      set({
+        eventId,
+        hasUserSelectedEvent: true,
+        config: buildResetConfig(eventId, get().events),
+        privateBoardImageUrl: null,
+        tiles: {},
+        tileOrder: [],
+        isLoaded: false,
+        isInitialized: false,
+        selectedTileId: null,
+      });
+    },
 
-    const unsubRegistry = subscribeAppRegistry(
-      (reg) => {
-        if (reg) {
-          set({
-            siteTitle: reg.siteTitle || 'OSRS Clan Bingo',
-            ...(reg.activeEventId ? { defaultSiteEventId: reg.activeEventId } : {}),
-          });
-          if (reg.activeEventId) {
-            latestRegistryActiveId = reg.activeEventId;
-            if (!get().hasUserSelectedEvent && get().eventId !== reg.activeEventId) {
-              set({ eventId: reg.activeEventId, isLoaded: false });
+    setSelectedTileId: (selectedTileId) => set({ selectedTileId }),
+
+    subscribeEventRegistry: () => {
+      const gen = ++registryGeneration;
+
+      const unsubRegistry = gateway.subscribeAppRegistry(
+        (reg) => {
+          if (gen !== registryGeneration) return;
+          if (reg) {
+            const updates: Partial<EventState> = {
+              siteTitle: reg.siteTitle || 'OSRS Clan Bingo',
+              isRegistrySettled: true,
+            };
+            if (reg.activeEventId) {
+              updates.defaultSiteEventId = reg.activeEventId;
+              const suppressAuto = Boolean(hooks?.shouldSuppressAutoSelect?.());
+              if (
+                !suppressAuto &&
+                !get().hasUserSelectedEvent &&
+                get().eventId !== reg.activeEventId
+              ) {
+                updates.eventId = reg.activeEventId;
+                updates.config = buildResetConfig(reg.activeEventId, get().events);
+                updates.privateBoardImageUrl = null;
+                updates.tiles = {};
+                updates.tileOrder = [];
+                updates.isLoaded = false;
+                updates.isInitialized = false;
+              }
+            }
+            set(updates);
+          } else {
+            set({ isRegistrySettled: true });
+          }
+        },
+        (err) => {
+          if (gen !== registryGeneration) return;
+          log.warn('Registry listener error:', err);
+          set({ isRegistrySettled: true });
+        }
+      );
+
+      const unsubEvents = gateway.subscribeEvents(
+        (events) => {
+          if (gen !== registryGeneration) return;
+          const updates: Partial<EventState> = {
+            events,
+            isEventsSettled: true,
+          };
+          const suppressAuto = Boolean(hooks?.shouldSuppressAutoSelect?.());
+          if (
+            !suppressAuto &&
+            !get().hasUserSelectedEvent &&
+            get().eventId === 'default' &&
+            events.length > 0
+          ) {
+            const fallbackId = resolveFallbackEventId({
+              events,
+              defaultSiteEventId: get().defaultSiteEventId,
+            });
+            if (fallbackId !== 'default') {
+              updates.eventId = fallbackId;
+              updates.config = buildResetConfig(fallbackId, events);
+              updates.privateBoardImageUrl = null;
+              updates.tiles = {};
+              updates.tileOrder = [];
+              updates.isLoaded = false;
+              updates.isInitialized = false;
             }
           }
+          set(updates);
+        },
+        (err) => {
+          if (gen !== registryGeneration) return;
+          log.warn('Events listener error:', err);
+          set({ isEventsSettled: true });
         }
-      },
-      (err) => log.warn('Registry listener error:', err)
-    );
+      );
 
-    const unsubEvents = subscribeEvents(
-      (events) => {
-        set({ events });
-        if (!get().hasUserSelectedEvent && !latestRegistryActiveId && events.length > 0) {
-          const active = events.find((e) => e.status === 'active') || events[0];
-          if (active && get().eventId === 'default' && active.id !== 'default') {
-            set({ eventId: active.id, isLoaded: false });
+      return () => {
+        if (gen === registryGeneration) {
+          registryGeneration += 1;
+        }
+        unsubRegistry();
+        unsubEvents();
+      };
+    },
+
+    subscribeToEvent: (eventId) => {
+      const targetId = eventId || get().eventId || 'default';
+      const gen = ++eventGeneration;
+      log.debug(`Setting up event subscription for [${targetId}]...`);
+      let configReceived = false;
+      let tilesReceived = false;
+
+      const markLoadedIfReady = () => {
+        if (configReceived && tilesReceived) {
+          set({ isLoaded: true });
+        }
+      };
+
+      const unsubConfig = gateway.subscribeEventConfig(
+        targetId,
+        (config) => {
+          if (gen !== eventGeneration || get().eventId !== targetId) return;
+          configReceived = true;
+          if (config) {
+            set({ config });
+          } else {
+            set({ config: buildResetConfig(targetId, get().events) });
           }
+          markLoadedIfReady();
+          hooks?.onConnectionChange?.(true);
+        },
+        (err) => {
+          if (gen !== eventGeneration || get().eventId !== targetId) return;
+          log.warn('Config subscription offline / error:', err);
+          hooks?.onConnectionChange?.(false);
         }
-      },
-      (err) => log.warn('Events listener error:', err)
-    );
+      );
 
-    return () => {
-      unsubRegistry();
-      unsubEvents();
-    };
-  },
-
-  subscribeToEvent: (eventId) => {
-    const targetId = eventId || get().eventId || 'default';
-    log.debug(`Setting up event subscription for [${targetId}]...`);
-    let configReceived = false;
-    let tilesReceived = false;
-
-    const markLoadedIfReady = () => {
-      if (configReceived && tilesReceived) {
-        set({ isLoaded: true });
-      }
-    };
-
-    const unsubConfig = subscribeEventConfig(
-      targetId,
-      (config) => {
-        configReceived = true;
-        if (config) {
-          set({ config });
-        } else {
-          set({ config: buildDefaultEventConfig({ id: targetId }) });
+      const unsubTiles = gateway.subscribeBoardTiles(
+        targetId,
+        (doc: PackedTilesDoc | null) => {
+          if (gen !== eventGeneration || get().eventId !== targetId) return;
+          tilesReceived = true;
+          if (doc && doc.tiles) {
+            const count = Object.keys(doc.tiles).length;
+            set({
+              tiles: doc.tiles,
+              tileOrder: doc.tileOrder || Object.keys(doc.tiles),
+              isInitialized: count > 0,
+            });
+          } else {
+            set({ tiles: {}, tileOrder: [], isInitialized: false });
+          }
+          markLoadedIfReady();
+          hooks?.onConnectionChange?.(true);
+        },
+        (err) => {
+          if (gen !== eventGeneration || get().eventId !== targetId) return;
+          log.warn('Tiles subscription offline / error:', err);
+          hooks?.onConnectionChange?.(false);
         }
-        markLoadedIfReady();
-        useConnectionStore.getState().setIsDbConnected(true);
-      },
-      (err) => {
-        log.warn('Config subscription offline / error:', err);
-        useConnectionStore.getState().setIsDbConnected(false);
-      }
-    );
+      );
 
-    const unsubTiles = subscribeBoardTiles(
-      targetId,
-      (doc: PackedTilesDoc | null) => {
-        tilesReceived = true;
-        if (doc && doc.tiles) {
-          const count = Object.keys(doc.tiles).length;
-          set({
-            tiles: doc.tiles,
-            tileOrder: doc.tileOrder || Object.keys(doc.tiles),
-            isInitialized: count > 0,
-          });
-        } else {
-          set({ tiles: {}, tileOrder: [], isInitialized: false });
+      return () => {
+        log.debug(`Cleaning up event subscriptions for [${targetId}]`);
+        if (gen === eventGeneration) {
+          eventGeneration += 1;
         }
-        markLoadedIfReady();
-        useConnectionStore.getState().setIsDbConnected(true);
-      },
-      (err) => {
-        log.warn('Tiles subscription offline / error:', err);
-        useConnectionStore.getState().setIsDbConnected(false);
-      }
-    );
+        unsubConfig();
+        unsubTiles();
+      };
+    },
 
-    return () => {
-      log.debug(`Cleaning up event subscriptions for [${targetId}]`);
-      unsubConfig();
-      unsubTiles();
-    };
-  },
+    subscribePrivateConfig: (eventId) => {
+      const targetId = eventId || get().eventId || 'default';
+      const gen = ++privateConfigGeneration;
 
-  subscribePrivateConfig: (eventId) => {
-    const targetId = eventId || get().eventId || 'default';
-    const unsub = subscribeEventPrivateConfig(
-      targetId,
-      (priv) => {
-        if (get().eventId !== targetId) return;
-        set({ privateBoardImageUrl: priv?.boardImageUrl ?? null });
-      },
-      (err) => {
-        log.debug(`Private config unavailable for [${targetId}]:`, err);
-        if (get().eventId === targetId) {
+      const unsub = gateway.subscribeEventPrivateConfig(
+        targetId,
+        (priv) => {
+          if (gen !== privateConfigGeneration || get().eventId !== targetId) return;
+          set({ privateBoardImageUrl: priv?.boardImageUrl ?? null });
+        },
+        (err) => {
+          if (gen !== privateConfigGeneration || get().eventId !== targetId) return;
+          log.debug(`Private config unavailable for [${targetId}]:`, err);
           set({ privateBoardImageUrl: null });
         }
-      }
-    );
-    return () => {
-      unsub();
-      set({ privateBoardImageUrl: null });
-    };
-  },
-}));
+      );
+
+      return () => {
+        if (gen === privateConfigGeneration) {
+          privateConfigGeneration += 1;
+        }
+        unsub();
+        set({ privateBoardImageUrl: null });
+      };
+    },
+  }));
+}
+
+export const useEventStore = createEventStore(firestoreEventSessionGateway, {
+  onConnectionChange: (connected) =>
+    useConnectionStore.getState().setIsDbConnected(connected),
+  shouldSuppressAutoSelect: () => useUIStore.getState().pendingBareRoute !== null,
+});

@@ -1,15 +1,18 @@
 import { create } from 'zustand';
-import { isEventRoute, type ThemeMode, type AppRoute, type ToastMessage } from '@/types/ui';
+import type { EventAppRoute } from '@/domain/navigation';
+import type { ThemeMode, AppRoute, ToastMessage } from '@/types/ui';
 
 interface UIState {
   theme: ThemeMode;
   currentRoute: AppRoute;
+  pendingBareRoute: EventAppRoute | null;
   isLoading: boolean;
   toasts: ToastMessage[];
-  
+
   // Actions
   setTheme: (theme: ThemeMode) => void;
-  setCurrentRoute: (route: AppRoute, eventId?: string) => void;
+  setCurrentRoute: (route: AppRoute) => void;
+  setPendingBareRoute: (route: EventAppRoute | null) => void;
   setLoading: (loading: boolean) => void;
   addToast: (toast: Omit<ToastMessage, 'id'>) => string;
   removeToast: (id: string) => void;
@@ -45,6 +48,7 @@ export const useUIStore = create<UIState>((set, get) => {
   return {
     theme: initialTheme,
     currentRoute: 'home',
+    pendingBareRoute: null,
     isLoading: false,
     toasts: [],
 
@@ -54,31 +58,16 @@ export const useUIStore = create<UIState>((set, get) => {
       set({ theme });
     },
 
-    setCurrentRoute: (currentRoute, eventId) => {
-      set({ currentRoute });
-      if (typeof window !== 'undefined') {
-        if (currentRoute === 'home') {
-          if (window.location.hash) {
-            window.history.replaceState(
-              null,
-              '',
-              `${window.location.pathname}${window.location.search}`
-            );
-          }
-        } else if (currentRoute === 'site-admin' || currentRoute === 'sandbox') {
-          window.location.hash = currentRoute;
-        } else if (isEventRoute(currentRoute) && eventId) {
-          window.location.hash = `event/${eventId}/${currentRoute}`;
-        }
-      }
-    },
+    setCurrentRoute: (currentRoute) => set({ currentRoute }),
+
+    setPendingBareRoute: (pendingBareRoute) => set({ pendingBareRoute }),
 
     setLoading: (isLoading) => set({ isLoading }),
 
     addToast: (toast) => {
       const id = 'toast_' + Math.random().toString(36).substring(2, 9);
       const newToast: ToastMessage = { ...toast, id };
-      
+
       set((state) => ({ toasts: [...state.toasts, newToast] }));
 
       const duration = toast.duration ?? 4000;

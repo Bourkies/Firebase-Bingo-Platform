@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { useUIStore } from '@/stores/uiStore';
+import { navigate } from '@/stores/navigation';
 import { useAuthStore } from '@/stores/authStore';
 import { useConnectionStore } from '@/stores/connectionStore';
 import { useEventStore } from '@/stores/eventStore';
@@ -38,7 +39,6 @@ import {
 
 export const Navbar: React.FC = () => {
   const currentRoute = useUIStore((state) => state.currentRoute);
-  const setCurrentRoute = useUIStore((state) => state.setCurrentRoute);
   const theme = useUIStore((state) => state.theme);
   const setTheme = useUIStore((state) => state.setTheme);
   const addToast = useUIStore((state) => state.addToast);
@@ -56,7 +56,6 @@ export const Navbar: React.FC = () => {
   const siteTitle = useEventStore((state) => state.siteTitle);
   const eventId = useEventStore((state) => state.eventId);
   const events = useEventStore((state) => state.events);
-  const switchEvent = useEventStore((state) => state.switchEvent);
 
   const isDbConnected = useConnectionStore((state) => state.isDbConnected);
   const isOnline = useConnectionStore((state) => state.isOnline);
@@ -188,7 +187,7 @@ export const Navbar: React.FC = () => {
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.85rem', flexWrap: 'wrap' }}>
           <div
             style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', cursor: 'pointer' }}
-            onClick={() => setCurrentRoute('home')}
+            onClick={() => navigate('home')}
           >
             <div
               style={{
@@ -223,7 +222,7 @@ export const Navbar: React.FC = () => {
                 type="button"
                 className="btn btn-ghost"
                 style={{ padding: '0.32rem 0.6rem', fontSize: '0.78rem' }}
-                onClick={() => setCurrentRoute('home')}
+                onClick={() => navigate('home')}
                 title="Back to all events"
               >
                 <Home size={15} />
@@ -238,9 +237,7 @@ export const Navbar: React.FC = () => {
                     className="input"
                     value={eventId}
                     onChange={(e) => {
-                      const nextId = e.target.value;
-                      switchEvent(nextId);
-                      setCurrentRoute('board', nextId);
+                      navigate('board', { eventId: e.target.value });
                     }}
                     style={{
                       width: 'auto',
@@ -274,7 +271,7 @@ export const Navbar: React.FC = () => {
               return (
                 <button
                   key={item.id}
-                  onClick={() => setCurrentRoute(item.id, inEventView ? eventId : undefined)}
+                  onClick={() => navigate(item.id)}
                   className={isActive ? 'btn btn-primary' : 'btn btn-ghost'}
                   style={{
                     padding: '0.42rem 0.78rem',
@@ -471,7 +468,7 @@ export const Navbar: React.FC = () => {
                       type="button"
                       onClick={() => {
                         setIsProfileMenuOpen(false);
-                        setCurrentRoute('site-admin');
+                        navigate('site-admin');
                       }}
                       className="btn btn-ghost"
                       style={{

@@ -3,12 +3,18 @@ import { useUIStore } from '@/stores/uiStore';
 import { useAuthStore } from '@/stores/authStore';
 import { useEventStore } from '@/stores/eventStore';
 import { useTeamStore } from '@/stores/teamStore';
-import { isEventRoute, type AppRoute } from '@/types/ui';
+import { startConnectionMonitor } from '@/stores/connectionStore';
+import {
+  applyParsedLocation,
+  resolvePendingBareRoute,
+  syncLocationToStores,
+} from '@/stores/navigation';
+import { isEventRoute } from '@/types/ui';
 import { isEventMod } from '@/types/user';
 import {
-  consumeAndVerifyOAuthState,
-  consumeStoredReturnHash,
-} from '@/domain/oauthState';
+  formatDocumentTitle,
+  resolveOAuthCallback,
+} from '@/domain/navigation';
 import { Navbar } from '@/components/layout/Navbar';
 import { ConnectionRibbon } from '@/components/layout/ConnectionRibbon';
 import { Footer } from '@/components/layout/Footer';
@@ -35,21 +41,9 @@ const SandboxPage = import.meta.env.DEV
     )
   : null;
 
-const VALID_ROUTES: AppRoute[] = [
-  'home',
-  'site-admin',
-  'board',
-  'overview',
-  'admin',
-  'teams',
-  'users',
-  'setup',
-  'sandbox',
-];
-
 export const App: React.FC = () => {
   const currentRoute = useUIStore((state) => state.currentRoute);
-  const setCurrentRoute = useUIStore((state) => state.setCurrentRoute);
+  const pendingBareRoute = useUIStore((state) => state.pendingBareRoute);
   const isLoading = useUIStore((state) => state.isLoading);
   const addToast = useUIStore((state) => state.addToast);
 
@@ -60,10 +54,10 @@ export const App: React.FC = () => {
   const eventMember = useAuthStore((state) => state.eventMember);
 
   const activeEventId = useEventStore((state) => state.eventId);
-  const defaultSiteEventId = useEventStore((state) => state.defaultSiteEventId);
+  const isRegistrySettled = useEventStore((state) => state.isRegistrySettled);
+  const isEventsSettled = useEventStore((state) => state.isEventsSettled);
   const siteTitle = useEventStore((state) => state.siteTitle);
   const config = useEventStore((state) => state.config);
-  const switchEvent = useEventStore((state) => state.switchEvent);
   const subscribeEventRegistry = useEventStore((state) => state.subscribeEventRegistry);
   const subscribeToEvent = useEventStore((state) => state.subscribeToEvent);
   const subscribePrivateConfig = useEventStore((state) => state.subscribePrivateConfig);
@@ -72,63 +66,48 @@ export const App: React.FC = () => {
   const inEventView = isEventRoute(currentRoute);
   const isStaffOfActiveEvent = isEventMod(userProfile, eventMember);
 
-  // Initialize Auth & Global Event Registry once at root
+  // Initialize connection monitor, Auth, Global Event Registry, OAuth callback & browser history once at root
   useEffect(() => {
+    const stopConnectionMonitor = startConnectionMonitor();
     const unsubscribeAuth = initializeAuth();
     const unsubscribeRegistry = subscribeEventRegistry();
 
-    const urlParams = new URLSearchParams(window.location.search);
-    const oauthError = urlParams.get('error');
-    const oauthErrorDesc = urlParams.get('error_description');
-    const code = urlParams.get('code');
-    const returnedState = urlParams.get('state');
+    let storage: Storage | null = null;
+    try {
+      storage = window.sessionStorage;
+    } catch {
+      storage = null;
+    }
 
-    const restoreHashAndCleanUrl = (returnHash: string | null) => {
-      const targetHash = window.location.hash || returnHash || '';
-      const cleanUrl = window.location.origin + window.location.pathname + targetHash;
-      window.history.replaceState({}, document.title, cleanUrl);
-      if (targetHash) {
-        window.dispatchEvent(new HashChangeEvent('hashchange'));
-      }
-    };
+    const oauth = resolveOAuthCallback({
+      search: window.location.search,
+      currentHash: window.location.hash,
+      origin: window.location.origin,
+      pathname: window.location.pathname,
+      storage,
+      isDev: import.meta.env.DEV,
+    });
 
-    if (oauthError) {
-      let returnHash: string | null = null;
-      try {
-        returnHash = consumeStoredReturnHash(window.sessionStorage);
-      } catch {
-        returnHash = null;
-      }
-      restoreHashAndCleanUrl(returnHash);
-      addToast({
-        type: 'warning',
-        title: 'Discord Login Cancelled',
-        message: oauthErrorDesc || 'Discord authorization was cancelled or denied.',
-        duration: 5000,
-      });
-    } else if (code) {
-      let verification: ReturnType<typeof consumeAndVerifyOAuthState>;
-      try {
-        verification = consumeAndVerifyOAuthState(window.sessionStorage, returnedState);
-      } catch {
-        verification = {
-          valid: false,
-          returnHash: null,
-          error: 'Could not verify OAuth session state in browser storage.',
-        };
-      }
+    if (oauth.kind !== 'none') {
+      window.history.replaceState({}, document.title, oauth.cleanUrl);
+      applyParsedLocation(oauth.parsedLocation);
 
-      restoreHashAndCleanUrl(verification.returnHash);
-
-      if (!verification.valid) {
+      if (oauth.kind === 'error') {
+        addToast({
+          type: 'warning',
+          title: oauth.title,
+          message: oauth.message,
+          duration: 5000,
+        });
+      } else if (oauth.kind === 'invalid_state') {
         addToast({
           type: 'error',
           title: 'Authentication Failed',
-          message: verification.error || 'Invalid or expired OAuth state.',
+          message: oauth.error,
           duration: 5000,
         });
       } else {
-        handleOAuthCode(code)
+        handleOAuthCode(oauth.code)
           .then((profile) => {
             addToast({
               type: 'success',
@@ -146,126 +125,93 @@ export const App: React.FC = () => {
             });
           });
       }
+    } else {
+      syncLocationToStores();
     }
 
+    window.addEventListener('popstate', syncLocationToStores);
+    window.addEventListener('hashchange', syncLocationToStores);
+
     return () => {
+      window.removeEventListener('popstate', syncLocationToStores);
+      window.removeEventListener('hashchange', syncLocationToStores);
+      stopConnectionMonitor();
       unsubscribeAuth();
       unsubscribeRegistry();
     };
   }, [initializeAuth, subscribeEventRegistry, handleOAuthCode, addToast]);
 
+  // Resolve deferred bare event URLs (e.g. #board, #captain) once registry + events settle
+  useEffect(() => {
+    if (pendingBareRoute && isRegistrySettled && isEventsSettled) {
+      resolvePendingBareRoute();
+    }
+  }, [pendingBareRoute, isRegistrySettled, isEventsSettled]);
+
   // Subscribe to active event config, board tiles, teams, progress, and user event membership when inside an event
   useEffect(() => {
-    if (!inEventView) return;
+    if (!inEventView || pendingBareRoute) return;
     const unsubEvent = subscribeToEvent(activeEventId);
     const unsubTeams = subscribeToTeams(activeEventId);
     return () => {
       unsubEvent();
       unsubTeams();
     };
-  }, [inEventView, activeEventId, subscribeToEvent, subscribeToTeams]);
+  }, [inEventView, pendingBareRoute, activeEventId, subscribeToEvent, subscribeToTeams]);
 
   useEffect(() => {
-    if (!inEventView) return;
+    if (!inEventView || pendingBareRoute) return;
     const unsubMember = subscribeEventMembership(activeEventId, userProfile?.uid);
     return () => {
       unsubMember();
     };
-  }, [inEventView, activeEventId, userProfile?.uid, subscribeEventMembership]);
+  }, [inEventView, pendingBareRoute, activeEventId, userProfile?.uid, subscribeEventMembership]);
 
   // Subscribe to staff-only private config ONLY for assigned Event Admins/Mods (0 extra reads for players)
   useEffect(() => {
-    if (!inEventView || !isStaffOfActiveEvent) return;
+    if (!inEventView || pendingBareRoute || !isStaffOfActiveEvent) return;
     const unsubPrivate = subscribePrivateConfig(activeEventId);
     return () => {
       unsubPrivate();
     };
-  }, [inEventView, isStaffOfActiveEvent, activeEventId, subscribePrivateConfig]);
+  }, [
+    inEventView,
+    pendingBareRoute,
+    isStaffOfActiveEvent,
+    activeEventId,
+    subscribePrivateConfig,
+  ]);
 
   // Sync page document title with current context
   useEffect(() => {
-    if (inEventView) {
-      document.title = config.pageTitle || siteTitle || 'OSRS Clan Bingo';
-    } else if (currentRoute === 'site-admin') {
-      document.title = `Site Admin — ${siteTitle || 'OSRS Clan Bingo'}`;
-    } else {
-      document.title = siteTitle || 'OSRS Clan Bingo';
-    }
-  }, [inEventView, currentRoute, config.pageTitle, siteTitle]);
-
-  // Sync URL hash for event routes when activeEventId resolves
-  useEffect(() => {
-    if (!inEventView || !activeEventId) return;
-    const desiredHash = `#event/${activeEventId}/${currentRoute}`;
-    if (window.location.hash !== desiredHash) {
-      window.history.replaceState(
-        null,
-        '',
-        `${window.location.pathname}${window.location.search}${desiredHash}`
-      );
-    }
-  }, [inEventView, activeEventId, currentRoute]);
-
-  // Sync route (and #event/<eventId>/<route>) with URL hash
-  useEffect(() => {
-    const handleHashChange = () => {
-      const rawHash = window.location.hash.replace(/^#\/?/, '');
-      if (!rawHash || rawHash === 'home') {
-        setCurrentRoute('home');
-        return;
-      }
-
-      if (rawHash === 'site-admin') {
-        setCurrentRoute('site-admin');
-        return;
-      }
-
-      if (rawHash === 'sandbox') {
-        setCurrentRoute(import.meta.env.DEV ? 'sandbox' : 'home');
-        return;
-      }
-
-      if (rawHash.startsWith('event/')) {
-        const parts = rawHash.split('/');
-        const targetEvent = parts[1];
-        const rawTargetRoute = parts[2] === 'captain' ? 'teams' : parts[2] || 'board';
-        const targetRoute = (
-          isEventRoute(rawTargetRoute as AppRoute) ? rawTargetRoute : 'board'
-        ) as AppRoute;
-        if (targetEvent && targetEvent !== useEventStore.getState().eventId) {
-          switchEvent(targetEvent);
-        }
-        setCurrentRoute(targetRoute, targetEvent || useEventStore.getState().eventId);
-        return;
-      }
-
-      const normalizedHash = rawHash === 'captain' ? 'teams' : rawHash;
-      if (isEventRoute(normalizedHash as AppRoute)) {
-        const state = useEventStore.getState();
-        const fallbackEventId =
-          state.defaultSiteEventId && state.defaultSiteEventId !== 'default'
-            ? state.defaultSiteEventId
-            : state.events.find((e) => e.status === 'active')?.id || state.eventId;
-        if (fallbackEventId && fallbackEventId !== state.eventId) {
-          switchEvent(fallbackEventId);
-        }
-        setCurrentRoute(normalizedHash as AppRoute, fallbackEventId);
-        return;
-      }
-
-      if (VALID_ROUTES.includes(normalizedHash as AppRoute)) {
-        setCurrentRoute(normalizedHash as AppRoute);
-      } else {
-        setCurrentRoute('home');
-      }
-    };
-
-    handleHashChange();
-    window.addEventListener('hashchange', handleHashChange);
-    return () => window.removeEventListener('hashchange', handleHashChange);
-  }, [setCurrentRoute, switchEvent, defaultSiteEventId]);
+    document.title = formatDocumentTitle({
+      route: currentRoute,
+      eventPageTitle: config.pageTitle,
+      siteTitle,
+    });
+  }, [currentRoute, config.pageTitle, siteTitle]);
 
   const renderActiveView = () => {
+    if (pendingBareRoute) {
+      return (
+        <div
+          style={{
+            padding: '3rem 1.5rem',
+            maxWidth: '640px',
+            margin: '0 auto',
+            width: '100%',
+            textAlign: 'center',
+          }}
+        >
+          <div className="card" style={{ padding: '2.5rem 1.5rem' }}>
+            <p style={{ margin: 0, color: 'var(--text-secondary)', fontSize: '0.95rem' }}>
+              Loading event...
+            </p>
+          </div>
+        </div>
+      );
+    }
+
     switch (currentRoute) {
       case 'site-admin':
         return <SiteAdminPage />;

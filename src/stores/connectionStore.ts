@@ -1,113 +1,235 @@
 import { create } from 'zustand';
-import { isUsingEmulators } from '../services/firebase';
+import { isUsingEmulators as defaultIsUsingEmulators } from '../services/firebase';
 import { createLogger } from '../utils/logger';
 
 const log = createLogger('Connection');
 
-interface ConnectionState {
+export interface ConnectionEventTarget {
+  addEventListener(type: string, listener: EventListener): void;
+  removeEventListener(type: string, listener: EventListener): void;
+}
+
+export interface ConnectionStoreDeps {
+  isUsingEmulators?: boolean;
+  getNavigatorOnline?: () => boolean;
+  getHostname?: () => string | null;
+  fetchFn?: typeof fetch;
+  eventTarget?: ConnectionEventTarget | null;
+  initialProbeDelayMs?: number;
+  pollIntervalMs?: number;
+  probeTimeoutMs?: number;
+}
+
+export interface ConnectionState {
   isOnline: boolean;
   isDbConnected: boolean;
-  hasBoardLoaded: boolean;
   isReconnecting: boolean;
   lastSyncTime: number | null;
 
   setIsOnline: (status: boolean) => void;
   setIsDbConnected: (status: boolean) => void;
-  setHasBoardLoaded: (status: boolean) => void;
   setIsReconnecting: (status: boolean) => void;
   recordSync: () => void;
   checkHealth: () => Promise<boolean>;
+  startConnectionMonitor: () => () => void;
 }
 
-export const useConnectionStore = create<ConnectionState>((set, get) => ({
-  isOnline: typeof navigator !== 'undefined' ? navigator.onLine : true,
-  isDbConnected: isUsingEmulators ? false : typeof navigator !== 'undefined' ? navigator.onLine : true,
-  hasBoardLoaded: false,
-  isReconnecting: false,
-  lastSyncTime: null,
+const defaultGetNavigatorOnline = (): boolean =>
+  typeof navigator !== 'undefined' ? navigator.onLine : true;
 
-  setIsOnline: (isOnline) => {
-    log.info(`Browser online status: ${isOnline ? 'ONLINE' : 'OFFLINE'}`);
-    set({ isOnline });
-  },
-  setIsDbConnected: (isDbConnected) => {
-    if (get().isDbConnected !== isDbConnected) {
-      log.info(`Firestore DB connection state: ${isDbConnected ? 'CONNECTED' : 'DISCONNECTED'}`);
+const defaultGetHostname = (): string | null =>
+  typeof window !== 'undefined' ? window.location.hostname : null;
+
+const defaultEventTarget = (): ConnectionEventTarget | null =>
+  typeof window !== 'undefined' ? window : null;
+
+export function createConnectionStore(deps: ConnectionStoreDeps = {}) {
+  const isUsingEmulators = deps.isUsingEmulators ?? defaultIsUsingEmulators;
+  const getNavigatorOnline = deps.getNavigatorOnline ?? defaultGetNavigatorOnline;
+  const getHostname = deps.getHostname ?? defaultGetHostname;
+  const fetchFn = deps.fetchFn ?? (typeof fetch === 'function' ? fetch : undefined);
+  const getEventTarget = () =>
+    'eventTarget' in deps ? (deps.eventTarget ?? null) : defaultEventTarget();
+  const initialProbeDelayMs = deps.initialProbeDelayMs ?? 100;
+  const pollIntervalMs = deps.pollIntervalMs ?? 8000;
+  const probeTimeoutMs = deps.probeTimeoutMs ?? 1200;
+
+  let activeMonitorCount = 0;
+  let initialTimerId: ReturnType<typeof setTimeout> | null = null;
+  let pollIntervalId: ReturnType<typeof setInterval> | null = null;
+  let activeAbortController: AbortController | null = null;
+  let probeGeneration = 0;
+  let boundTarget: ConnectionEventTarget | null = null;
+  let handleOnline: EventListener | null = null;
+  let handleOffline: EventListener | null = null;
+
+  const cancelInFlightProbe = () => {
+    probeGeneration += 1;
+    if (activeAbortController) {
+      activeAbortController.abort();
+      activeAbortController = null;
     }
-    set({ isDbConnected, isReconnecting: false });
-  },
-  setHasBoardLoaded: (hasBoardLoaded) => set({ hasBoardLoaded }),
-  setIsReconnecting: (isReconnecting) => set({ isReconnecting }),
-  recordSync: () => {
-    log.debug('Firestore sync recorded.');
-    set({ lastSyncTime: Date.now(), isDbConnected: true, isReconnecting: false });
-  },
+  };
 
-  checkHealth: async () => {
-    if (typeof window === 'undefined' || !navigator.onLine) {
-      set({ isDbConnected: false });
-      return false;
+  const teardownMonitorResources = () => {
+    if (boundTarget && handleOnline && handleOffline) {
+      boundTarget.removeEventListener('online', handleOnline);
+      boundTarget.removeEventListener('offline', handleOffline);
     }
+    boundTarget = null;
+    handleOnline = null;
+    handleOffline = null;
 
-    if (isUsingEmulators) {
-      const host = window.location.hostname;
-      const candidateUrls = [
-        `http://${host}:8080/`,
-        'http://127.0.0.1:8080/',
-        'http://localhost:8080/',
-      ];
+    if (initialTimerId !== null) {
+      clearTimeout(initialTimerId);
+      initialTimerId = null;
+    }
+    if (pollIntervalId !== null) {
+      clearInterval(pollIntervalId);
+      pollIntervalId = null;
+    }
+    cancelInFlightProbe();
+  };
 
-      for (const url of Array.from(new Set(candidateUrls))) {
-        try {
-          const controller = new AbortController();
-          const timeoutId = setTimeout(() => controller.abort(), 1200);
-          await fetch(url, {
-            method: 'GET',
-            mode: 'no-cors',
-            signal: controller.signal,
-          });
-          clearTimeout(timeoutId);
-          if (!get().isDbConnected) {
-            log.info(`Firestore emulator health probe: CONNECTED (${url})`);
-          }
-          set({ isDbConnected: true, isReconnecting: false });
-          return true;
-        } catch {
-          // try next candidate
+  const initialOnline = getNavigatorOnline();
+
+  return create<ConnectionState>((set, get) => ({
+    isOnline: initialOnline,
+    isDbConnected: isUsingEmulators ? false : initialOnline,
+    isReconnecting: false,
+    lastSyncTime: null,
+
+    setIsOnline: (isOnline) => {
+      log.info(`Browser online status: ${isOnline ? 'ONLINE' : 'OFFLINE'}`);
+      set({ isOnline });
+    },
+
+    setIsDbConnected: (isDbConnected) => {
+      if (get().isDbConnected !== isDbConnected) {
+        log.info(`Firestore DB connection state: ${isDbConnected ? 'CONNECTED' : 'DISCONNECTED'}`);
+      }
+      set({ isDbConnected, isReconnecting: false });
+    },
+
+    setIsReconnecting: (isReconnecting) => set({ isReconnecting }),
+
+    recordSync: () => {
+      log.debug('Firestore sync recorded.');
+      set({ lastSyncTime: Date.now(), isDbConnected: true, isReconnecting: false });
+    },
+
+    checkHealth: async () => {
+      const currentGen = ++probeGeneration;
+      if (activeAbortController) {
+        activeAbortController.abort();
+        activeAbortController = null;
+      }
+
+      const hostname = getHostname();
+      if (!hostname || !getNavigatorOnline()) {
+        if (currentGen === probeGeneration) {
+          set({ isDbConnected: false });
         }
+        return false;
       }
 
-      if (get().isDbConnected) {
-        log.warn('Firestore emulator health probe: UNREACHABLE (port 8080)');
+      if (isUsingEmulators && fetchFn) {
+        const candidateUrls = Array.from(
+          new Set([
+            `http://${hostname}:8080/`,
+            'http://127.0.0.1:8080/',
+            'http://localhost:8080/',
+          ])
+        );
+
+        for (const url of candidateUrls) {
+          if (currentGen !== probeGeneration) return false;
+          const controller = new AbortController();
+          activeAbortController = controller;
+          const timeoutId = setTimeout(() => controller.abort(), probeTimeoutMs);
+          try {
+            await fetchFn(url, {
+              method: 'GET',
+              mode: 'no-cors',
+              signal: controller.signal,
+            });
+            clearTimeout(timeoutId);
+            if (activeAbortController === controller) {
+              activeAbortController = null;
+            }
+            if (currentGen !== probeGeneration) return false;
+            if (!get().isDbConnected) {
+              log.info(`Firestore emulator health probe: CONNECTED (${url})`);
+            }
+            set({ isDbConnected: true, isReconnecting: false });
+            return true;
+          } catch {
+            clearTimeout(timeoutId);
+            if (activeAbortController === controller) {
+              activeAbortController = null;
+            }
+            if (currentGen !== probeGeneration) return false;
+          }
+        }
+
+        if (currentGen !== probeGeneration) return false;
+        if (get().isDbConnected) {
+          log.warn('Firestore emulator health probe: UNREACHABLE (port 8080)');
+        }
+        set({ isDbConnected: false });
+        return false;
       }
-      set({ isDbConnected: false });
-      return false;
-    }
 
-    // Production mode: rely on navigator.onLine + snapshot sync events
-    const online = navigator.onLine;
-    set({ isDbConnected: online, isReconnecting: false });
-    return online;
-  },
-}));
+      const online = getNavigatorOnline();
+      if (currentGen === probeGeneration) {
+        set({ isDbConnected: online, isReconnecting: false });
+      }
+      return online;
+    },
 
-if (typeof window !== 'undefined') {
-  window.addEventListener('online', () => {
-    useConnectionStore.getState().setIsOnline(true);
-    useConnectionStore.getState().setIsReconnecting(true);
-    useConnectionStore.getState().checkHealth();
-  });
+    startConnectionMonitor: () => {
+      activeMonitorCount += 1;
+      if (activeMonitorCount === 1) {
+        const target = getEventTarget();
+        if (target) {
+          handleOnline = () => {
+            get().setIsOnline(true);
+            get().setIsReconnecting(true);
+            void get().checkHealth();
+          };
+          handleOffline = () => {
+            get().setIsOnline(false);
+            get().setIsDbConnected(false);
+          };
+          target.addEventListener('online', handleOnline);
+          target.addEventListener('offline', handleOffline);
+          boundTarget = target;
+        }
 
-  window.addEventListener('offline', () => {
-    useConnectionStore.getState().setIsOnline(false);
-    useConnectionStore.getState().setIsDbConnected(false);
-  });
+        initialTimerId = setTimeout(() => {
+          initialTimerId = null;
+          void get().checkHealth();
+        }, initialProbeDelayMs);
 
-  setTimeout(() => {
-    useConnectionStore.getState().checkHealth();
-  }, 100);
+        pollIntervalId = setInterval(() => {
+          void get().checkHealth();
+        }, pollIntervalMs);
+      }
 
-  setInterval(() => {
-    useConnectionStore.getState().checkHealth();
-  }, 8000);
+      let stopped = false;
+      return () => {
+        if (stopped) return;
+        stopped = true;
+        activeMonitorCount = Math.max(0, activeMonitorCount - 1);
+        if (activeMonitorCount === 0) {
+          teardownMonitorResources();
+        }
+      };
+    },
+  }));
 }
+
+export const useConnectionStore = createConnectionStore();
+
+export const startConnectionMonitor = (): (() => void) =>
+  useConnectionStore.getState().startConnectionMonitor();

@@ -15,7 +15,7 @@ import {
 import { useEventStore } from '../../stores/eventStore';
 import { useTeamStore } from '../../stores/teamStore';
 import { useAuthStore } from '../../stores/authStore';
-import { useUIStore } from '../../stores/uiStore';
+import { navigate } from '../../stores/navigation';
 import { useEventAccessPolicy } from '../../hooks/useEventAccessPolicy';
 import { buildScoreboard } from '../../domain/scoring';
 import { resolveTeamColors } from '../../domain/teamColors';
@@ -25,7 +25,6 @@ export const ScoreboardPage: React.FC = () => {
   const { config, tiles } = useEventStore();
   const { teams, teamProgress } = useTeamStore();
   const togglePrivilegedViewMode = useAuthStore((s) => s.togglePrivilegedViewMode);
-  const setCurrentRoute = useUIStore((s) => s.setCurrentRoute);
   const policy = useEventAccessPolicy();
 
   const isTeamLockedToOwn = policy.scoreboard.isTeamLockedToOwn;
@@ -102,7 +101,7 @@ export const ScoreboardPage: React.FC = () => {
           <button
             type="button"
             className="btn btn-primary"
-            onClick={() => setCurrentRoute('home')}
+            onClick={() => navigate('home')}
           >
             <Home size={15} />
             <span>Back to Home</span>

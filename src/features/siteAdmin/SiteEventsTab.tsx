@@ -17,7 +17,7 @@ import {
   deleteDraftEvent,
   updateSiteSettings,
 } from '@/services/firestore';
-import { useEventStore } from '@/stores/eventStore';
+import { navigate } from '@/stores/navigation';
 import { useUIStore } from '@/stores/uiStore';
 import type { EventMeta, UserProfile } from '@/types';
 
@@ -38,8 +38,6 @@ export const SiteEventsTab: React.FC<SiteEventsTabProps> = ({
   canManageSite,
   onOpenStaffModal,
 }) => {
-  const switchEvent = useEventStore((s) => s.switchEvent);
-  const setCurrentRoute = useUIStore((s) => s.setCurrentRoute);
   const addToast = useUIStore((s) => s.addToast);
 
   const [newTitle, setNewTitle] = useState('');
@@ -426,8 +424,7 @@ export const SiteEventsTab: React.FC<SiteEventsTabProps> = ({
                       className="btn btn-ghost"
                       style={{ padding: '0.38rem 0.7rem', fontSize: '0.8rem' }}
                       onClick={() => {
-                        switchEvent(ev.id);
-                        setCurrentRoute('board', ev.id);
+                        navigate('board', { eventId: ev.id });
                       }}
                     >
                       <ExternalLink size={14} />

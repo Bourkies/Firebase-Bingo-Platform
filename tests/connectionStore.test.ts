@@ -1,0 +1,160 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import {
+  createConnectionStore,
+  type ConnectionEventTarget,
+} from '../src/stores/connectionStore';
+
+function makeEventTarget(): ConnectionEventTarget & {
+  emit: (type: string) => void;
+  getListenerCount: (type: string) => number;
+} {
+  const listeners = new Map<string, Set<EventListener>>();
+  return {
+    addEventListener(type, listener) {
+      let set = listeners.get(type);
+      if (!set) {
+        set = new Set();
+        listeners.set(type, set);
+      }
+      set.add(listener);
+    },
+    removeEventListener(type, listener) {
+      listeners.get(type)?.delete(listener);
+    },
+    emit(type) {
+      const set = listeners.get(type);
+      if (!set) return;
+      for (const listener of Array.from(set)) {
+        listener(new Event(type));
+      }
+    },
+    getListenerCount(type) {
+      return listeners.get(type)?.size ?? 0;
+    },
+  };
+}
+
+describe('createConnectionStore & startConnectionMonitor', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('registers zero listeners and timers until startConnectionMonitor is called', async () => {
+    const target = makeEventTarget();
+    const fetchFn = vi.fn<typeof fetch>().mockResolvedValue(new Response());
+
+    createConnectionStore({
+      isUsingEmulators: true,
+      getNavigatorOnline: () => true,
+      getHostname: () => 'localhost',
+      fetchFn,
+      eventTarget: target,
+    });
+
+    await vi.advanceTimersByTimeAsync(20000);
+    expect(target.getListenerCount('online')).toBe(0);
+    expect(target.getListenerCount('offline')).toBe(0);
+    expect(fetchFn).not.toHaveBeenCalled();
+  });
+
+  it('polls on startup and interval, handles online/offline events, and tears down cleanly', async () => {
+    let online = true;
+    const target = makeEventTarget();
+    const fetchFn = vi.fn<typeof fetch>().mockResolvedValue(new Response());
+
+    const store = createConnectionStore({
+      isUsingEmulators: true,
+      getNavigatorOnline: () => online,
+      getHostname: () => 'localhost',
+      fetchFn,
+      eventTarget: target,
+      initialProbeDelayMs: 100,
+      pollIntervalMs: 8000,
+    });
+
+    const stop = store.getState().startConnectionMonitor();
+    expect(target.getListenerCount('online')).toBe(1);
+    expect(target.getListenerCount('offline')).toBe(1);
+
+    // Initial 100ms probe
+    await vi.advanceTimersByTimeAsync(100);
+    expect(fetchFn).toHaveBeenCalledTimes(1);
+    expect(store.getState().isDbConnected).toBe(true);
+
+    // 8s interval probe
+    await vi.advanceTimersByTimeAsync(8000);
+    expect(fetchFn).toHaveBeenCalledTimes(2);
+
+    // Offline event updates state immediately
+    online = false;
+    target.emit('offline');
+    expect(store.getState().isOnline).toBe(false);
+    expect(store.getState().isDbConnected).toBe(false);
+
+    // Online event marks reconnecting and triggers probe
+    online = true;
+    target.emit('online');
+    expect(store.getState().isOnline).toBe(true);
+    expect(store.getState().isReconnecting).toBe(true);
+    await Promise.resolve();
+    expect(fetchFn).toHaveBeenCalledTimes(3);
+
+    // Teardown clears all listeners and timers
+    stop();
+    expect(target.getListenerCount('online')).toBe(0);
+    expect(target.getListenerCount('offline')).toBe(0);
+
+    await vi.advanceTimersByTimeAsync(30000);
+    expect(fetchFn).toHaveBeenCalledTimes(3);
+  });
+
+  it('ref-counts StrictMode double-mounts and aborts in-flight probes on final teardown', async () => {
+    const target = makeEventTarget();
+    let capturedSignal: AbortSignal | undefined;
+    let rejectFetch: ((reason: Error) => void) | null = null;
+
+    const fetchFn = vi.fn<typeof fetch>((_input, init) => {
+      capturedSignal = init?.signal ?? undefined;
+      return new Promise<Response>((_resolve, reject) => {
+        rejectFetch = reject;
+      });
+    });
+
+    const store = createConnectionStore({
+      isUsingEmulators: true,
+      getNavigatorOnline: () => true,
+      getHostname: () => 'localhost',
+      fetchFn,
+      eventTarget: target,
+      initialProbeDelayMs: 50,
+      pollIntervalMs: 8000,
+    });
+
+    const stop1 = store.getState().startConnectionMonitor();
+    const stop2 = store.getState().startConnectionMonitor();
+    expect(target.getListenerCount('online')).toBe(1);
+
+    await vi.advanceTimersByTimeAsync(50);
+    expect(fetchFn).toHaveBeenCalledTimes(1);
+    expect(capturedSignal?.aborted).toBe(false);
+
+    // Stopping first caller keeps monitor alive (and double-calling stop1 is a no-op)
+    stop1();
+    stop1();
+    expect(target.getListenerCount('online')).toBe(1);
+    expect(capturedSignal?.aborted).toBe(false);
+
+    // Stopping last caller aborts in-flight fetch and removes listeners
+    stop2();
+    expect(target.getListenerCount('online')).toBe(0);
+    expect(capturedSignal?.aborted).toBe(true);
+
+    rejectFetch?.(new Error('aborted'));
+    await Promise.resolve();
+    expect(store.getState().isDbConnected).toBe(false);
+  });
+});
