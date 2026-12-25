@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { CalendarPlus, Archive, Plus, Image as ImageIcon } from 'lucide-react';
+import React from 'react';
+import { Archive, Image as ImageIcon, EyeOff } from 'lucide-react';
 import type { BoardEditorCommand } from '../../domain/boardEditor';
 import type {
   AdminPrivateViewPolicy,
@@ -19,107 +19,100 @@ function toDateTimeLocalString(ts: number | null | undefined): string {
 }
 
 interface EventRulesTabProps {
-  eventId: string;
-  defaultSiteEventId: string;
   eventMeta?: EventMeta;
   config: EventConfig;
-  showMultiEventManager: boolean;
-  canManageEvents: boolean;
+  canManageLifecycle: boolean;
   isReadOnly: boolean;
   imageDims: { width: number; height: number } | null;
   onDispatch: (command: BoardEditorCommand) => void;
-  onCreateEvent: (id: string, title: string) => Promise<void>;
-  onEventStatusChange: (status: EventStatus) => Promise<void>;
-  onSetDefaultEvent: () => Promise<void>;
+  onLifecycleChange: (nextStatus: EventStatus, nextHidden?: boolean) => Promise<void>;
 }
 
 export const EventRulesTab: React.FC<EventRulesTabProps> = ({
-  eventId,
-  defaultSiteEventId,
   eventMeta,
   config,
-  showMultiEventManager,
-  canManageEvents,
+  canManageLifecycle,
   isReadOnly,
   imageDims,
   onDispatch,
-  onCreateEvent,
-  onEventStatusChange,
-  onSetDefaultEvent,
+  onLifecycleChange,
 }) => {
-  const [newEventId, setNewEventId] = useState('');
-  const [newEventTitle, setNewEventTitle] = useState('');
-  const [isCreatingEvent, setIsCreatingEvent] = useState(false);
-
-  const handleCreateSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newEventId.trim()) return;
-    setIsCreatingEvent(true);
-    try {
-      await onCreateEvent(newEventId, newEventTitle);
-      setNewEventId('');
-      setNewEventTitle('');
-    } finally {
-      setIsCreatingEvent(false);
-    }
-  };
+  const currentStatus: EventStatus = eventMeta?.status || 'active';
+  const isHiddenFromHome = Boolean(eventMeta?.isHiddenFromHome);
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-      {showMultiEventManager && (
-        <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
-          <h2 style={{ fontSize: '1.05rem', margin: 0, display: 'flex', alignItems: 'center', gap: '6px' }}>
-            <CalendarPlus size={16} color="var(--accent-primary)" />
-            <span>Multi-Event Manager (Site Admin)</span>
-          </h2>
-          <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', alignItems: 'center' }}>
-            <select
-              className="input"
-              style={{ flex: 1, minWidth: '140px' }}
-              disabled={!canManageEvents}
-              value={eventMeta?.status || 'active'}
-              onChange={(e) => void onEventStatusChange(e.target.value as EventStatus)}
-            >
-              <option value="draft">Draft</option>
-              <option value="active">Active</option>
-              <option value="archived">Archived (Read-Only)</option>
-            </select>
-            <button
-              type="button"
-              className="btn btn-secondary"
-              disabled={!canManageEvents || defaultSiteEventId === eventId}
-              onClick={() => void onSetDefaultEvent()}
-            >
-              <Archive size={14} />
-              <span>{defaultSiteEventId === eventId ? 'Default Event' : 'Set Site Default'}</span>
-            </button>
+      <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+        <h2 style={{ fontSize: '1.05rem', margin: 0, display: 'flex', alignItems: 'center', gap: '6px' }}>
+          <Archive size={16} color="var(--accent-primary)" />
+          <span>Event Status &amp; Home Visibility</span>
+        </h2>
+
+        <div>
+          <label style={{ display: 'block', fontSize: '0.78rem', color: 'var(--text-secondary)', marginBottom: '4px' }}>
+            Event Lifecycle Status
+          </label>
+          <select
+            className="input"
+            disabled={!canManageLifecycle}
+            value={currentStatus}
+            onChange={(e) => {
+              const nextStatus = e.target.value as EventStatus;
+              if (currentStatus === 'archived' && nextStatus !== 'archived') {
+                const confirmed = window.confirm(
+                  `Unarchive this event and switch it back to "${nextStatus}"? Editing and submissions will be re-enabled.`
+                );
+                if (!confirmed) return;
+              }
+              void onLifecycleChange(nextStatus, nextStatus === 'archived' ? isHiddenFromHome : false);
+            }}
+          >
+            <option value="draft">Draft (Staff Only)</option>
+            <option value="active">Active (Live / Scheduled)</option>
+            <option value="archived">Archived (Read-Only)</option>
+          </select>
+          <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: '4px' }}>
+            {currentStatus === 'draft'
+              ? 'Draft events are hidden from players, spectators, and non-staff Site Admins.'
+              : currentStatus === 'archived'
+                ? 'Archived events are read-only. You can still hide/unhide them or unarchive above.'
+                : 'Active events appear on Home unless Setup Mode is enabled below.'}
           </div>
-          <form onSubmit={(e) => void handleCreateSubmit(e)} style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
-            <input
-              type="text"
-              className="input"
-              disabled={!canManageEvents}
-              placeholder="New event ID (e.g. summer_2026)"
-              value={newEventId}
-              onChange={(e) => setNewEventId(e.target.value)}
-              style={{ flex: '1 1 130px' }}
-            />
-            <input
-              type="text"
-              className="input"
-              disabled={!canManageEvents}
-              placeholder="Event Title"
-              value={newEventTitle}
-              onChange={(e) => setNewEventTitle(e.target.value)}
-              style={{ flex: '1 1 150px' }}
-            />
-            <button type="submit" className="btn btn-primary" disabled={!canManageEvents || isCreatingEvent}>
-              <Plus size={14} />
-              <span>Create</span>
-            </button>
-          </form>
         </div>
-      )}
+
+        {currentStatus === 'archived' && (
+          <label
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: '10px',
+              cursor: canManageLifecycle ? 'pointer' : 'not-allowed',
+              padding: '10px 12px',
+              backgroundColor: 'var(--bg-surface-elevated)',
+              borderRadius: '8px',
+              border: '1px solid var(--border-subtle)',
+            }}
+          >
+            <div>
+              <div style={{ fontSize: '0.84rem', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '6px' }}>
+                <EyeOff size={14} color="var(--text-secondary)" />
+                <span>Hide Archived Event from Home</span>
+              </div>
+              <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>
+                Hides this archived bingo from Home, Event Switcher, and direct links for non-staff.
+              </div>
+            </div>
+            <input
+              type="checkbox"
+              disabled={!canManageLifecycle}
+              checked={isHiddenFromHome}
+              onChange={(e) => void onLifecycleChange('archived', e.target.checked)}
+              style={{ width: '18px', height: '18px' }}
+            />
+          </label>
+        )}
+      </div>
 
       <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
         <h2 style={{ fontSize: '1.1rem', margin: 0 }}>Event Rules & Configuration</h2>
@@ -156,7 +149,70 @@ export const EventRulesTab: React.FC<EventRulesTabProps> = ({
 
         <div>
           <label style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-secondary)', marginBottom: '4px' }}>
-            Board Background Image URL
+            Event Description (Optional — shown on Home Page cards)
+          </label>
+          <textarea
+            className="input"
+            rows={2}
+            disabled={isReadOnly}
+            placeholder="Brief description of the event format, prizes, or theme..."
+            value={config.description || ''}
+            onChange={(e) =>
+              onDispatch({
+                type: 'update_config',
+                partial: { description: e.target.value || null },
+              })
+            }
+          />
+        </div>
+
+        <div>
+          <label style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-secondary)', marginBottom: '4px' }}>
+            Cover Image URL (Optional — spoiler-safe Home card preview)
+          </label>
+          <input
+            type="text"
+            className="input"
+            disabled={isReadOnly}
+            value={config.coverImageUrl || ''}
+            placeholder="https://i.postimg.cc/..."
+            onChange={(e) =>
+              onDispatch({
+                type: 'update_config',
+                partial: { coverImageUrl: e.target.value || null },
+              })
+            }
+          />
+          <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: '4px' }}>
+            Always used on the Home Page event card when set, even during Setup or Censor Mode.
+          </div>
+        </div>
+
+        <div>
+          <label style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-secondary)', marginBottom: '4px' }}>
+            Censored Board Image URL (Optional — shown during Censor Mode)
+          </label>
+          <input
+            type="text"
+            className="input"
+            disabled={isReadOnly}
+            value={config.censoredBoardImageUrl || ''}
+            placeholder="https://i.postimg.cc/..."
+            onChange={(e) =>
+              onDispatch({
+                type: 'update_config',
+                partial: { censoredBoardImageUrl: e.target.value || null },
+              })
+            }
+          />
+          <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: '4px' }}>
+            Shown on the Board (and Home if no Cover Image is set) while Censor Tiles Before Event is enabled.
+          </div>
+        </div>
+
+        <div>
+          <label style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-secondary)', marginBottom: '4px' }}>
+            Board Background Image URL (Real Board Artwork)
           </label>
           <input
             type="text"
@@ -171,6 +227,9 @@ export const EventRulesTab: React.FC<EventRulesTabProps> = ({
               })
             }
           />
+          <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: '4px' }}>
+            Stored in a staff-only private document while Draft, Setup Mode, or Censor Mode is enabled so the URL cannot leak.
+          </div>
           {imageDims && (
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginTop: '6px', fontSize: '0.76rem', color: 'var(--text-muted)' }}>
               <span>

@@ -5,6 +5,7 @@ import {
   subscribeAppRegistry,
   subscribeEvents,
   subscribeEventConfig,
+  subscribeEventPrivateConfig,
   subscribeBoardTiles,
 } from '../services/firestore';
 import { createLogger } from '../utils/logger';
@@ -16,6 +17,9 @@ export const DEFAULT_BASE_CONFIG: EventConfig = {
   pageTitle: 'OSRS Clan Bingo 2026',
   boardTitle: 'Clan Championship Board',
   organizationName: 'Community Platform',
+  description: null,
+  coverImageUrl: null,
+  censoredBoardImageUrl: null,
   boardImageUrl: null,
   virtualWidth: 3000,
   virtualHeight: 2000,
@@ -47,8 +51,10 @@ export const DEFAULT_BASE_CONFIG: EventConfig = {
 interface EventState {
   eventId: string;
   defaultSiteEventId: string;
+  siteTitle: string;
   events: EventMeta[];
   config: EventConfig;
+  privateBoardImageUrl: string | null;
   tiles: Record<string, TileDefinition>;
   tileOrder: string[];
   isLoading: boolean;
@@ -62,13 +68,16 @@ interface EventState {
   setSelectedTileId: (id: string | null) => void;
   subscribeEventRegistry: () => () => void;
   subscribeToEvent: (eventId?: string) => () => void;
+  subscribePrivateConfig: (eventId: string) => () => void;
 }
 
 export const useEventStore = create<EventState>((set, get) => ({
   eventId: 'default',
   defaultSiteEventId: 'default',
+  siteTitle: 'OSRS Clan Bingo',
   events: [],
   config: DEFAULT_BASE_CONFIG,
+  privateBoardImageUrl: null,
   tiles: {},
   tileOrder: [],
   isLoading: false,
@@ -84,6 +93,7 @@ export const useEventStore = create<EventState>((set, get) => ({
       eventId,
       hasUserSelectedEvent: true,
       isLoaded: false,
+      privateBoardImageUrl: null,
       tiles: {},
       tileOrder: [],
       selectedTileId: null,
@@ -97,11 +107,16 @@ export const useEventStore = create<EventState>((set, get) => ({
 
     const unsubRegistry = subscribeAppRegistry(
       (reg) => {
-        if (reg?.activeEventId) {
-          latestRegistryActiveId = reg.activeEventId;
-          set({ defaultSiteEventId: reg.activeEventId });
-          if (!get().hasUserSelectedEvent && get().eventId !== reg.activeEventId) {
-            set({ eventId: reg.activeEventId, isLoaded: false });
+        if (reg) {
+          set({
+            siteTitle: reg.siteTitle || 'OSRS Clan Bingo',
+            ...(reg.activeEventId ? { defaultSiteEventId: reg.activeEventId } : {}),
+          });
+          if (reg.activeEventId) {
+            latestRegistryActiveId = reg.activeEventId;
+            if (!get().hasUserSelectedEvent && get().eventId !== reg.activeEventId) {
+              set({ eventId: reg.activeEventId, isLoaded: false });
+            }
           }
         }
       },
@@ -184,6 +199,27 @@ export const useEventStore = create<EventState>((set, get) => ({
       log.debug(`Cleaning up event subscriptions for [${targetId}]`);
       unsubConfig();
       unsubTiles();
+    };
+  },
+
+  subscribePrivateConfig: (eventId) => {
+    const targetId = eventId || get().eventId || 'default';
+    const unsub = subscribeEventPrivateConfig(
+      targetId,
+      (priv) => {
+        if (get().eventId !== targetId) return;
+        set({ privateBoardImageUrl: priv?.boardImageUrl ?? null });
+      },
+      (err) => {
+        log.debug(`Private config unavailable for [${targetId}]:`, err);
+        if (get().eventId === targetId) {
+          set({ privateBoardImageUrl: null });
+        }
+      }
+    );
+    return () => {
+      unsub();
+      set({ privateBoardImageUrl: null });
     };
   },
 }));

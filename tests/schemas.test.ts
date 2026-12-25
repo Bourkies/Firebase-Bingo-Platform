@@ -90,9 +90,10 @@ describe('Zod Schema Validation & Multi-Event RBAC Tests', () => {
         privilegedViewMode: 'god_view',
       });
       expect(isSiteAdmin(siteAdmin)).toBe(true);
-      expect(isEventAdmin(siteAdmin, null)).toBe(true);
-      expect(isEventMod(siteAdmin, null)).toBe(true);
-      expect(isEventCaptain(siteAdmin, null, 'team_zamorak')).toBe(true);
+      // Site Admin does NOT automatically inherit event-level permissions
+      expect(isEventAdmin(siteAdmin, null)).toBe(false);
+      expect(isEventMod(siteAdmin, null)).toBe(false);
+      expect(isEventCaptain(siteAdmin, null, 'team_zamorak')).toBe(false);
 
       const normalUser = UserProfileSchema.parse({
         discordId: '100000000000000002',

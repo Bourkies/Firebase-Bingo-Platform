@@ -3,7 +3,11 @@ import { onSnapshot } from 'firebase/firestore';
 import { httpsCallable } from 'firebase/functions';
 import { auth, functions, isUsingEmulators } from './firebase';
 import { userDocRef } from './converters';
-import { subscribeEventMember, updateUserSiteProfile } from './firestore';
+import {
+  subscribeEventMember,
+  subscribeUserMemberships,
+  updateUserSiteProfile,
+} from './firestore';
 import { useConnectionStore } from '../stores/connectionStore';
 import type { AuthSessionGateway, DevSignInPayload } from '../domain/authSession';
 import type { UserProfile } from '../types/user';
@@ -128,6 +132,10 @@ export const firebaseAuthGateway: AuthSessionGateway = {
 
   subscribeEventMember(eventId, uid, onUpdate, onError) {
     return subscribeEventMember(eventId, uid, onUpdate, onError);
+  },
+
+  subscribeUserMemberships(uid, onUpdate, onError) {
+    return subscribeUserMemberships(uid, onUpdate, onError);
   },
 
   updatePrivilegedViewMode(uid, mode) {

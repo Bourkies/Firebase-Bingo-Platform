@@ -10,10 +10,12 @@ import {
   Lock,
   Eye,
   AlertTriangle,
+  Home,
 } from 'lucide-react';
 import { useEventStore } from '../../stores/eventStore';
 import { useTeamStore } from '../../stores/teamStore';
 import { useAuthStore } from '../../stores/authStore';
+import { useUIStore } from '../../stores/uiStore';
 import { useEventAccessPolicy } from '../../hooks/useEventAccessPolicy';
 import { buildScoreboard } from '../../domain/scoring';
 import { resolveTeamColors } from '../../domain/teamColors';
@@ -23,6 +25,7 @@ export const ScoreboardPage: React.FC = () => {
   const { config, tiles } = useEventStore();
   const { teams, teamProgress } = useTeamStore();
   const togglePrivilegedViewMode = useAuthStore((s) => s.togglePrivilegedViewMode);
+  const setCurrentRoute = useUIStore((s) => s.setCurrentRoute);
   const policy = useEventAccessPolicy();
 
   const isTeamLockedToOwn = policy.scoreboard.isTeamLockedToOwn;
@@ -70,6 +73,44 @@ export const ScoreboardPage: React.FC = () => {
     }
     return visibleRankedTeams.map((r) => r.team.id);
   }, [selectedFilterTeam, visibleTeamsRecord, visibleRankedTeams]);
+
+  // Direct-access gate for Draft or Hidden Archived events (non-staff)
+  if (policy.eventAccess.isBlocked) {
+    const isDraft = policy.eventAccess.blockedReason === 'draft';
+    return (
+      <div style={{ padding: '2rem 1.5rem', maxWidth: '720px', margin: '0 auto', width: '100%' }}>
+        <div
+          className="card"
+          style={{
+            textAlign: 'center',
+            padding: '3rem 2rem',
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            gap: '0.85rem',
+          }}
+        >
+          <Lock size={40} color="var(--text-muted)" />
+          <h2 style={{ margin: 0 }}>
+            {isDraft ? 'Event Not Published Yet' : 'Archived Event Hidden'}
+          </h2>
+          <p style={{ color: 'var(--text-secondary)', margin: 0 }}>
+            {isDraft
+              ? 'This bingo event is still a draft and only accessible to assigned event staff.'
+              : 'This archived bingo event has been hidden from public viewing by its organizers.'}
+          </p>
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={() => setCurrentRoute('home')}
+          >
+            <Home size={15} />
+            <span>Back to Home</span>
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   // Setup / Censored / Disabled Guards (enforced in Fair-Play mode too)
   if (policy.scoreboard.blockedReason !== null) {

@@ -4,7 +4,7 @@ import { useAuthStore } from '@/stores/authStore';
 import { useConnectionStore } from '@/stores/connectionStore';
 import { useEventStore } from '@/stores/eventStore';
 import { useEventAccessPolicy } from '@/hooks/useEventAccessPolicy';
-import type { AppRoute, ThemeMode } from '@/types/ui';
+import { isEventRoute, type AppRoute, type ThemeMode } from '@/types/ui';
 
 const DevPersonaControl = import.meta.env.DEV
   ? React.lazy(() =>
@@ -32,6 +32,8 @@ import {
   Calendar,
   Lock,
   RefreshCw,
+  Home,
+  Shield,
 } from 'lucide-react';
 
 export const Navbar: React.FC = () => {
@@ -51,6 +53,7 @@ export const Navbar: React.FC = () => {
   const policy = useEventAccessPolicy();
 
   const config = useEventStore((state) => state.config);
+  const siteTitle = useEventStore((state) => state.siteTitle);
   const eventId = useEventStore((state) => state.eventId);
   const events = useEventStore((state) => state.events);
   const switchEvent = useEventStore((state) => state.switchEvent);
@@ -62,9 +65,26 @@ export const Navbar: React.FC = () => {
   const [isRefreshingProfile, setIsRefreshingProfile] = useState(false);
   const [avatarFailed, setAvatarFailed] = useState(false);
 
+  const inEventView = isEventRoute(currentRoute);
   const visibleEvents = policy.nav.getVisibleEvents(events, eventId);
 
-  const navItems: Array<{ id: AppRoute; label: string; icon: React.ReactNode; visible: boolean }> = [
+  const siteNavItems: Array<{ id: AppRoute; label: string; icon: React.ReactNode; visible: boolean }> = [
+    { id: 'home', label: 'Home', icon: <Home size={17} />, visible: true },
+    {
+      id: 'site-admin',
+      label: 'Site Admin',
+      icon: <Shield size={17} />,
+      visible: policy.siteAdmin.canAccess,
+    },
+    {
+      id: 'sandbox',
+      label: 'Dev Sandbox',
+      icon: <FlaskConical size={17} />,
+      visible: import.meta.env.DEV,
+    },
+  ];
+
+  const eventNavItems: Array<{ id: AppRoute; label: string; icon: React.ReactNode; visible: boolean }> = [
     { id: 'board', label: 'Board', icon: <LayoutGrid size={17} />, visible: policy.nav.board },
     {
       id: 'overview',
@@ -86,13 +106,9 @@ export const Navbar: React.FC = () => {
       visible: policy.nav.users,
     },
     { id: 'setup', label: 'Designer', icon: <Palette size={17} />, visible: policy.nav.designer },
-    {
-      id: 'sandbox',
-      label: 'Dev Sandbox',
-      icon: <FlaskConical size={17} />,
-      visible: import.meta.env.DEV,
-    },
   ];
+
+  const navItems = inEventView ? eventNavItems : siteNavItems;
 
   const cycleTheme = () => {
     const nextTheme: Record<ThemeMode, ThemeMode> = {
@@ -122,7 +138,7 @@ export const Navbar: React.FC = () => {
     }
   };
 
-  const roleBadgeLabel = policy.roleBadgeLabel;
+  const roleBadgeLabel = inEventView ? policy.roleBadgeLabel : policy.siteRoleBadgeLabel;
 
   const activeDisplayName = eventMember?.displayName || userProfile?.displayName || '';
   const activeAvatarUrl = eventMember?.avatarUrl || userProfile?.avatarUrl || null;
@@ -172,7 +188,7 @@ export const Navbar: React.FC = () => {
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.85rem', flexWrap: 'wrap' }}>
           <div
             style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', cursor: 'pointer' }}
-            onClick={() => setCurrentRoute('board')}
+            onClick={() => setCurrentRoute('home')}
           >
             <div
               style={{
@@ -193,40 +209,59 @@ export const Navbar: React.FC = () => {
             </div>
             <div>
               <h1 style={{ fontSize: '1rem', fontWeight: 700, margin: 0, letterSpacing: '0.04em' }}>
-                {config.pageTitle || 'RuneScape Bingo'}
+                {inEventView ? config.pageTitle || 'RuneScape Bingo' : siteTitle || 'OSRS Clan Bingo'}
               </h1>
               <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', marginTop: '-2px' }}>
-                {config.organizationName || 'Community Platform'}
+                {inEventView ? config.organizationName || 'Community Platform' : 'Events Directory'}
               </div>
             </div>
           </div>
 
-          {visibleEvents.length > 0 && (
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
-              <Calendar size={14} color="var(--text-muted)" />
-              <select
-                aria-label="Switch Event"
-                className="input"
-                value={eventId}
-                onChange={(e) => switchEvent(e.target.value)}
-                style={{
-                  width: 'auto',
-                  minWidth: '150px',
-                  maxWidth: '220px',
-                  padding: '0.25rem 0.5rem',
-                  fontSize: '0.78rem',
-                }}
+          {inEventView && (
+            <>
+              <button
+                type="button"
+                className="btn btn-ghost"
+                style={{ padding: '0.32rem 0.6rem', fontSize: '0.78rem' }}
+                onClick={() => setCurrentRoute('home')}
+                title="Back to all events"
               >
-                {!visibleEvents.some((ev) => ev.id === eventId) && (
-                  <option value={eventId}>{config.pageTitle || eventId}</option>
-                )}
-                {visibleEvents.map((ev) => (
-                  <option key={ev.id} value={ev.id}>
-                    {ev.title} ({ev.status})
-                  </option>
-                ))}
-              </select>
-            </div>
+                <Home size={15} />
+                <span>Home</span>
+              </button>
+
+              {visibleEvents.length > 0 && (
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
+                  <Calendar size={14} color="var(--text-muted)" />
+                  <select
+                    aria-label="Switch Event"
+                    className="input"
+                    value={eventId}
+                    onChange={(e) => {
+                      const nextId = e.target.value;
+                      switchEvent(nextId);
+                      setCurrentRoute('board', nextId);
+                    }}
+                    style={{
+                      width: 'auto',
+                      minWidth: '150px',
+                      maxWidth: '220px',
+                      padding: '0.25rem 0.5rem',
+                      fontSize: '0.78rem',
+                    }}
+                  >
+                    {!visibleEvents.some((ev) => ev.id === eventId) && (
+                      <option value={eventId}>{config.pageTitle || eventId}</option>
+                    )}
+                    {visibleEvents.map((ev) => (
+                      <option key={ev.id} value={ev.id}>
+                        {ev.title} ({ev.status})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+            </>
           )}
         </div>
 
@@ -239,7 +274,7 @@ export const Navbar: React.FC = () => {
               return (
                 <button
                   key={item.id}
-                  onClick={() => setCurrentRoute(item.id)}
+                  onClick={() => setCurrentRoute(item.id, inEventView ? eventId : undefined)}
                   className={isActive ? 'btn btn-primary' : 'btn btn-ghost'}
                   style={{
                     padding: '0.42rem 0.78rem',
@@ -256,7 +291,7 @@ export const Navbar: React.FC = () => {
 
         {/* Right Controls */}
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.55rem' }}>
-          {policy.godView.showToggle && (
+          {inEventView && policy.godView.showToggle && (
             <button
               onClick={togglePrivilegedViewMode}
               disabled={!policy.godView.canToggle}
@@ -430,6 +465,26 @@ export const Navbar: React.FC = () => {
                       Discord ID: {userProfile.discordId}
                     </div>
                   </div>
+
+                  {inEventView && policy.siteAdmin.canAccess && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsProfileMenuOpen(false);
+                        setCurrentRoute('site-admin');
+                      }}
+                      className="btn btn-ghost"
+                      style={{
+                        width: '100%',
+                        justifyContent: 'flex-start',
+                        fontSize: '0.8rem',
+                        padding: '0.45rem 0.65rem',
+                      }}
+                    >
+                      <Shield size={14} color="var(--accent-primary)" />
+                      <span>Site Admin</span>
+                    </button>
+                  )}
 
                   <button
                     type="button"

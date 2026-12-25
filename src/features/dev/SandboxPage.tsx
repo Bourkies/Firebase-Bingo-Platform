@@ -9,7 +9,8 @@ import {
 import { useEventStore, DEFAULT_BASE_CONFIG } from '@/stores/eventStore';
 import { useTeamStore } from '@/stores/teamStore';
 import {
-  saveEventMeta,
+  createEvent,
+  updateEventLifecycle,
   setActiveEventId,
   saveBoardAtomically,
   seedSubmissionsBatch,
@@ -55,29 +56,102 @@ export const SandboxPage: React.FC = () => {
   const handleSeedDatabase = async () => {
     setIsSeeding(true);
     try {
-      // Ensure we are signed in as Site Admin in the emulator so Firestore rules permit full seeding
+      const seedEventId = 'event_2026_test';
+      const archivedEventId = 'event_2025_archive';
+      const draftEventId = 'event_2027_draft';
+      const now = Date.now();
+
+      // Step 1: Sign in as Site Admin to create events and assign explicit event staff
       if (!userProfile?.isSiteAdmin) {
         await signInAsDevUser(
-          buildDevPersonaSignInPayload('site_admin', 'event_2026_test'),
+          buildDevPersonaSignInPayload('site_admin', seedEventId),
           'site_admin'
         );
       }
 
-      const seedEventId = 'event_2026_test';
-      const now = Date.now();
+      const eventAdminPersona = DEV_PERSONAS.event_admin.profile!;
+      const eventModPersona = DEV_PERSONAS.event_mod.profile!;
 
-      await saveEventMeta({
+      const tryCreate = async (params: Parameters<typeof createEvent>[0]) => {
+        try {
+          await createEvent(params);
+        } catch (err) {
+          if (!(err instanceof Error && err.message.includes('already exists'))) {
+            throw err;
+          }
+        }
+      };
+
+      await tryCreate({
         id: seedEventId,
         title: 'Gielinor Championship 2026',
         organizationName: 'AU OSRS Community',
+        description: 'Live 16-tile hex & polygon clan championship across GWD, Raids, and Slayer.',
         status: 'active',
-        isLegacyImport: false,
-        startTime: now - 86400000 * 3,
-        endTime: now + 86400000 * 7,
-        createdAt: now,
+        initialAdmins: [
+          {
+            uid: eventAdminPersona.uid,
+            discordId: eventAdminPersona.discordId,
+            displayName: eventAdminPersona.displayName,
+            avatarUrl: eventAdminPersona.avatarUrl,
+          },
+        ],
+      });
+
+      await tryCreate({
+        id: archivedEventId,
+        title: 'Winter Bingo 2025 (Archive)',
+        organizationName: 'AU OSRS Community',
+        description: 'Completed historical bingo event preserved in read-only mode.',
+        status: 'draft',
+        initialAdmins: [
+          {
+            uid: eventAdminPersona.uid,
+            discordId: eventAdminPersona.discordId,
+            displayName: eventAdminPersona.displayName,
+            avatarUrl: eventAdminPersona.avatarUrl,
+          },
+        ],
+      });
+
+      await tryCreate({
+        id: draftEventId,
+        title: 'Summer Bingo 2027 (Draft)',
+        organizationName: 'AU OSRS Community',
+        description: 'Upcoming event still in preparation by assigned event staff.',
+        status: 'draft',
+        initialAdmins: [
+          {
+            uid: eventAdminPersona.uid,
+            discordId: eventAdminPersona.discordId,
+            displayName: eventAdminPersona.displayName,
+            avatarUrl: eventAdminPersona.avatarUrl,
+          },
+        ],
+      });
+
+      await setActiveEventId(seedEventId, 'OSRS Clan Bingo');
+
+      // Assign Event Mod explicitly on seed event
+      await saveEventMember(seedEventId, {
+        uid: eventModPersona.uid,
+        discordId: eventModPersona.discordId,
+        eventId: seedEventId,
+        role: 'event_mod',
+        teamId: null,
+        isCaptain: false,
+        adminName: null,
+        forceAdminName: false,
+        displayName: eventModPersona.displayName,
+        avatarUrl: eventModPersona.avatarUrl ?? null,
         updatedAt: now,
       });
-      await setActiveEventId(seedEventId, 'OSRS Clan Bingo');
+
+      // Step 2: Switch to assigned Event Admin to seed board, teams, members, and submissions
+      await signInAsDevUser(
+        buildDevPersonaSignInPayload('event_admin', seedEventId),
+        'event_admin'
+      );
 
       const seedConfig = {
         ...DEFAULT_BASE_CONFIG,
@@ -85,6 +159,7 @@ export const SandboxPage: React.FC = () => {
         pageTitle: 'Gielinor Championship 2026',
         boardTitle: 'Championship Hex & Polygon Board',
         organizationName: 'AU OSRS Community',
+        description: 'Live 16-tile hex & polygon clan championship across GWD, Raids, and Slayer.',
         boardVisibility: 'public' as const,
         setupModeEnabled: false,
         censorTilesBeforeEvent: false,
@@ -172,6 +247,10 @@ export const SandboxPage: React.FC = () => {
         discordId: '100000000000000011',
         createdForEventId: seedEventId,
       });
+      const siteAdminPlayer = await preRegisterUser({
+        discordId: '100000000000000001',
+        createdForEventId: seedEventId,
+      });
 
       const saraCapt = await preRegisterUser({
         discordId: '100000000000000006',
@@ -208,11 +287,12 @@ export const SandboxPage: React.FC = () => {
           captainName: 'ChaosLord',
           iconUrl: null,
           bannerUrl: null,
-          members: ['ChaosLord', 'BloodMage', 'PreJoinZamorak'],
+          members: ['ChaosLord', 'BloodMage', 'PreJoinZamorak', 'Zezima'],
           roster: [
             { uid: zamCapt.uid, discordId: zamCapt.discordId, displayName: 'ChaosLord', avatarUrl: zamCapt.avatarUrl, isCaptain: true, isLegacyAccount: false, hasLoggedIn: zamCapt.hasLoggedIn },
             { uid: zamP1.uid, discordId: zamP1.discordId, displayName: 'BloodMage', avatarUrl: zamP1.avatarUrl, isCaptain: false, isLegacyAccount: false, hasLoggedIn: zamP1.hasLoggedIn },
             { uid: zamPreJoin.uid, discordId: zamPreJoin.discordId, displayName: 'PreJoinZamorak', avatarUrl: null, isCaptain: false, isLegacyAccount: false, hasLoggedIn: false },
+            { uid: siteAdminPlayer.uid, discordId: siteAdminPlayer.discordId, displayName: 'Zezima', avatarUrl: siteAdminPlayer.avatarUrl, isCaptain: false, isLegacyAccount: false, hasLoggedIn: siteAdminPlayer.hasLoggedIn },
           ],
           createdAt: now,
           updatedAt: now,
@@ -444,12 +524,17 @@ export const SandboxPage: React.FC = () => {
       await seedSubmissionsBatch(seedEventId, sampleSubs);
 
       await recalculateAllEventProgress(seedEventId);
+      await updateEventLifecycle({
+        eventId: archivedEventId,
+        status: 'archived',
+        isHiddenFromHome: false,
+      });
       switchEvent(seedEventId);
 
       addToast({
         type: 'success',
         title: 'Seed Complete!',
-        message: 'Created 16-tile Championship 2026 event, 4 teams, 8 Discord users (including pre-join stubs), and sample submissions.',
+        message: 'Created Active 2026, Archived 2025, and Draft 2027 events with decoupled Site Admin & Event Admin roles.',
       });
     } catch (err: any) {
       addToast({

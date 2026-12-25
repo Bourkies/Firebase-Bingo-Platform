@@ -104,8 +104,12 @@ describe('AuthStore via AuthSessionGateway Seam', () => {
     expect(state.userProfile?.displayName).toBe('LoadedName');
     expect(state.privilegedViewMode).toBe('god_view');
     expect(state.eventMember?.teamId).toBe('team_zamorak');
+    expect(state.userMemberships['ev_test']?.teamId).toBe('team_zamorak');
 
     unsubMember();
+    // Only the userMemberships listener remains active until logout/teardown
+    expect(gateway.getListenerCounts().member).toBe(1);
+    unsubInit();
     expect(gateway.getListenerCounts().member).toBe(0);
   });
 
@@ -132,16 +136,17 @@ describe('AuthStore via AuthSessionGateway Seam', () => {
     unsubMember();
   });
 
-  it('cleans up all auth, profile, and member listeners on initialize teardown', () => {
+  it('cleans up all auth, profile, member, and userMemberships listeners on initialize teardown', () => {
     gateway.emitAuthState({ uid: 'discord_12345', displayName: 'Tester', photoURL: null });
     store.getState().subscribeEventMembership('ev_test', 'discord_12345');
 
-    expect(gateway.getListenerCounts()).toEqual({ auth: 1, profile: 1, member: 1 });
+    // 1 single-event member listener + 1 userMemberships collection-group listener
+    expect(gateway.getListenerCounts()).toEqual({ auth: 1, profile: 1, member: 2 });
     unsubInit();
     expect(gateway.getListenerCounts()).toEqual({ auth: 0, profile: 0, member: 0 });
   });
 
-  it('signs in preset dev personas through signInAsDevUser and enforces RBAC helpers', async () => {
+  it('signs in preset dev personas through signInAsDevUser and enforces decoupled RBAC helpers', async () => {
     await store
       .getState()
       .signInAsDevUser(buildDevPersonaSignInPayload('site_admin', 'ev_test'), 'site_admin');
@@ -149,13 +154,14 @@ describe('AuthStore via AuthSessionGateway Seam', () => {
 
     let state = store.getState();
     expect(state.userProfile?.displayName).toBe('Zezima');
-    expect(state.privilegedViewMode).toBe('god_view');
+    expect(state.privilegedViewMode).toBe('competitor');
     expect(state.isMockAuth).toBe(true);
     expect(state.mockPersonaKey).toBe('site_admin');
     expect(findDevPersonaByUid(state.userProfile?.uid)?.key).toBe('site_admin');
     expect(isSiteAdmin(state.userProfile)).toBe(true);
-    expect(isEventAdmin(state.userProfile, state.eventMember)).toBe(true);
-    expect(isEventCaptain(state.userProfile, state.eventMember, 'team_saradomin')).toBe(true);
+    // Pure Site Admin is NOT automatically Event Admin / Captain
+    expect(isEventAdmin(state.userProfile, state.eventMember)).toBe(false);
+    expect(isEventCaptain(state.userProfile, state.eventMember, 'team_saradomin')).toBe(false);
 
     await store
       .getState()
@@ -164,6 +170,7 @@ describe('AuthStore via AuthSessionGateway Seam', () => {
     state = store.getState();
     expect(isSiteAdmin(state.userProfile)).toBe(false);
     expect(isEventAdmin(state.userProfile, state.eventMember)).toBe(true);
+    expect(state.privilegedViewMode).toBe('god_view');
 
     await store
       .getState()
@@ -212,7 +219,7 @@ describe('AuthStore via AuthSessionGateway Seam', () => {
   it('toggles privilegedViewMode optimistically and rolls back cleanly on persistence failure', async () => {
     await store
       .getState()
-      .signInAsDevUser(buildDevPersonaSignInPayload('site_admin', 'ev_test'), 'site_admin');
+      .signInAsDevUser(buildDevPersonaSignInPayload('event_admin', 'ev_test'), 'event_admin');
     expect(store.getState().privilegedViewMode).toBe('god_view');
 
     const ok = await store.getState().togglePrivilegedViewMode();
@@ -263,11 +270,12 @@ describe('AuthStore via AuthSessionGateway Seam', () => {
     gateway.emitAuthState({ uid: 'discord_one', displayName: 'One', photoURL: null });
     otherGateway.emitAuthState({ uid: 'discord_two', displayName: 'Two', photoURL: null });
 
-    expect(gateway.getListenerCounts()).toEqual({ auth: 1, profile: 1, member: 0 });
-    expect(otherGateway.getListenerCounts()).toEqual({ auth: 1, profile: 1, member: 0 });
+    // Each store holds 1 userMemberships listener for its signed-in user
+    expect(gateway.getListenerCounts()).toEqual({ auth: 1, profile: 1, member: 1 });
+    expect(otherGateway.getListenerCounts()).toEqual({ auth: 1, profile: 1, member: 1 });
 
     otherUnsub();
-    expect(gateway.getListenerCounts()).toEqual({ auth: 1, profile: 1, member: 0 });
+    expect(gateway.getListenerCounts()).toEqual({ auth: 1, profile: 1, member: 1 });
     expect(otherGateway.getListenerCounts()).toEqual({ auth: 0, profile: 0, member: 0 });
   });
 });

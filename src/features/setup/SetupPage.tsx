@@ -17,12 +17,11 @@ import {
   AlertCircle,
 } from 'lucide-react';
 import { useEventStore } from '../../stores/eventStore';
-import { useAuthStore } from '../../stores/authStore';
 import { useUIStore } from '../../stores/uiStore';
 import { useEventAccessPolicy } from '../../hooks/useEventAccessPolicy';
 import { VirtualCanvas } from '../../components/board/VirtualCanvas';
 import { SvgTile, type TileLabelMode } from '../../components/board/SvgTile';
-import { createEvent, saveEventMeta, setActiveEventId } from '../../services/firestore';
+import { updateEventLifecycle } from '../../services/firestore';
 import { computePrereqLines } from '../../domain/boardEditor';
 import { STYLE_EDITOR_STATUS_ORDER, TILE_STATUS_META } from '../../domain/tileStyle';
 import type { EventStatus, TileProgressStatus, TileShape } from '../../types';
@@ -35,15 +34,13 @@ import { ImportExportTab } from './ImportExportTab';
 export const SetupPage: React.FC = () => {
   const {
     eventId,
-    defaultSiteEventId,
     events,
     config,
+    privateBoardImageUrl,
     tiles,
     tileOrder,
     isLoaded,
-    switchEvent,
   } = useEventStore();
-  const { userProfile } = useAuthStore();
   const addToast = useUIStore((s) => s.addToast);
   const policy = useEventAccessPolicy();
 
@@ -52,6 +49,14 @@ export const SetupPage: React.FC = () => {
   const eventMeta = events.find((e) => e.id === eventId);
   const isArchived = policy.isArchived;
   const isReadOnly = policy.designer.isReadOnly;
+
+  const effectiveConfig = useMemo(
+    () => ({
+      ...config,
+      boardImageUrl: privateBoardImageUrl ?? config.boardImageUrl ?? null,
+    }),
+    [config, privateBoardImageUrl]
+  );
 
   const [activeTab, setActiveTab] = useState<'rules' | 'tiles' | 'styles' | 'export'>('rules');
   const [previewStatus, setPreviewStatus] = useState<TileProgressStatus | 'default'>('default');
@@ -63,7 +68,7 @@ export const SetupPage: React.FC = () => {
   const editor = useBoardEditor({
     eventId,
     events,
-    config,
+    config: effectiveConfig,
     tiles,
     tileOrder,
     isLoaded,
@@ -115,49 +120,31 @@ export const SetupPage: React.FC = () => {
     );
   }
 
-  const handleCreateEvent = async (newId: string, newTitle: string) => {
-    if (!policy.designer.canManageEvents || !newId.trim()) return;
+  const handleLifecycleChange = async (nextStatus: EventStatus, nextHidden?: boolean) => {
+    if (!policy.designer.canManageLifecycle) return;
     try {
-      const created = await createEvent({
-        id: newId,
-        title: newTitle || newId,
-        organizationName: draftConfig.organizationName,
-        status: 'draft',
-        creatorProfile: userProfile,
+      await updateEventLifecycle({
+        eventId,
+        status: nextStatus,
+        isHiddenFromHome: nextHidden,
       });
-      switchEvent(created.id);
       addToast({
         type: 'success',
-        title: 'Event Created',
-        message: `Switched to "${created.title}".`,
+        title: 'Event Visibility Updated',
+        message:
+          nextStatus === 'archived'
+            ? nextHidden
+              ? 'Event archived and hidden from non-staff.'
+              : 'Event archived (publicly viewable in read-only mode).'
+            : `Event status set to ${nextStatus}.`,
       });
     } catch (err) {
       addToast({
         type: 'error',
-        title: 'Create Event Failed',
-        message: err instanceof Error ? err.message : 'Unable to create event.',
+        title: 'Update Failed',
+        message: err instanceof Error ? err.message : 'Unable to update event status.',
       });
     }
-  };
-
-  const handleEventStatusChange = async (status: EventStatus) => {
-    if (!eventMeta || !policy.designer.canManageEvents) return;
-    await saveEventMeta({ ...eventMeta, status });
-    addToast({
-      type: 'success',
-      title: 'Event Status Updated',
-      message: `Event marked as ${status}.`,
-    });
-  };
-
-  const handleSetDefaultEvent = async () => {
-    if (!policy.designer.canManageEvents) return;
-    await setActiveEventId(eventId, draftConfig.pageTitle);
-    addToast({
-      type: 'success',
-      title: 'Site Default Event Updated',
-      message: `Default landing event is now "${draftConfig.pageTitle}".`,
-    });
   };
 
   const handleShapeAppliedBoardWide = (shape: TileShape) => {
@@ -208,7 +195,7 @@ export const SetupPage: React.FC = () => {
             {isArchived && <span className="badge badge-locked">Read-Only</span>}
           </div>
           <p style={{ color: 'var(--text-secondary)', margin: 0, fontSize: '0.85rem' }}>
-            Configure multi-event settings, rules, tiles, Level 1/3 styles, and legacy imports.
+            Configure event lifecycle, visibility, rules, tiles, Level 1/3 styles, and legacy imports.
           </p>
         </div>
 
@@ -301,18 +288,13 @@ export const SetupPage: React.FC = () => {
         <div>
           {activeTab === 'rules' && (
             <EventRulesTab
-              eventId={eventId}
-              defaultSiteEventId={defaultSiteEventId}
               eventMeta={eventMeta}
               config={draftConfig}
-              showMultiEventManager={policy.designer.showMultiEventManager}
-              canManageEvents={policy.designer.canManageEvents}
+              canManageLifecycle={policy.designer.canManageLifecycle}
               isReadOnly={isReadOnly}
               imageDims={imageDims}
               onDispatch={dispatch}
-              onCreateEvent={handleCreateEvent}
-              onEventStatusChange={handleEventStatusChange}
-              onSetDefaultEvent={handleSetDefaultEvent}
+              onLifecycleChange={handleLifecycleChange}
             />
           )}
 

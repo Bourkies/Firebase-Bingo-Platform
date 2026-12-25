@@ -25,7 +25,6 @@ import {
   subscribeUsers,
   subscribeEventMembers,
   preRegisterAndAssignMember,
-  updateUserSiteProfile,
   updateEventMemberRole,
   updateEventMemberIdentity,
   assignUserToTeam,
@@ -41,7 +40,6 @@ export const UsersPage: React.FC = () => {
   const addToast = useUIStore((s) => s.addToast);
   const policy = useEventAccessPolicy();
 
-  const siteAdmin = policy.isSiteAdmin;
   const hasAccess = policy.usersHub.canAccess;
   const isArchived = policy.isArchived;
   const isOffline = policy.isOffline;
@@ -109,8 +107,8 @@ export const UsersPage: React.FC = () => {
         va = ma?.teamId ? teams[ma.teamId]?.name || ma.teamId : 'Unassigned';
         vb = mb?.teamId ? teams[mb.teamId]?.name || mb.teamId : 'Unassigned';
       } else if (sortCol === 'role') {
-        va = a.isSiteAdmin ? '0_site_admin' : ma?.role || 'player';
-        vb = b.isSiteAdmin ? '0_site_admin' : mb?.role || 'player';
+        va = ma?.role || 'player';
+        vb = mb?.role || 'player';
       } else if (sortCol === 'status') {
         va = a.isLegacyAccount ? 'legacy' : a.hasLoggedIn ? 'linked' : 'prejoin';
         vb = b.isLegacyAccount ? 'legacy' : b.hasLoggedIn ? 'linked' : 'prejoin';
@@ -124,9 +122,9 @@ export const UsersPage: React.FC = () => {
       <div style={{ padding: '3rem 1.5rem', maxWidth: '800px', margin: '0 auto', textAlign: 'center' }}>
         <div className="card">
           <ShieldAlert size={48} color="var(--danger)" style={{ marginBottom: '1rem' }} />
-          <h2 style={{ fontSize: '1.5rem', marginBottom: '0.5rem' }}>Admin Access Required</h2>
+          <h2 style={{ fontSize: '1.5rem', marginBottom: '0.5rem' }}>Event Admin Access Required</h2>
           <p style={{ color: 'var(--text-secondary)' }}>
-            Only Site Admins and Event Admins can access Users &amp; Roles management.
+            Only Event Admins assigned to this event can access Users &amp; Roles management.
           </p>
         </div>
       </div>
@@ -446,7 +444,6 @@ export const UsersPage: React.FC = () => {
                   </button>
                 </th>
                 <th scope="col">Discord ID</th>
-                {siteAdmin && <th scope="col">Site Admin</th>}
                 <th scope="col" aria-sort={sortCol === 'role' ? sortDir : undefined}>
                   <button type="button" onClick={() => handleSort('role')}>
                     <span>Event Role</span>
@@ -466,7 +463,7 @@ export const UsersPage: React.FC = () => {
             <tbody>
               {rows.length === 0 ? (
                 <tr>
-                  <td colSpan={siteAdmin ? 8 : 7} style={{ textAlign: 'center', padding: '2rem', color: 'var(--text-muted)' }}>
+                  <td colSpan={7} style={{ textAlign: 'center', padding: '2rem', color: 'var(--text-muted)' }}>
                     No users match your filters.
                   </td>
                 </tr>
@@ -522,23 +519,6 @@ export const UsersPage: React.FC = () => {
                       <td style={{ fontFamily: 'var(--font-mono)', fontSize: '0.76rem', color: 'var(--text-secondary)' }}>
                         {u.discordId}
                       </td>
-                      {siteAdmin && (
-                        <td>
-                          <input
-                            type="checkbox"
-                            checked={u.isSiteAdmin}
-                            disabled={!policy.usersHub.canToggleSiteAdmin(u)}
-                            title={
-                              u.uid === policy.uid
-                                ? 'Cannot remove your own Site Admin status'
-                                : 'Toggle Site Admin'
-                            }
-                            onChange={async (e) => {
-                              await updateUserSiteProfile(u.uid, { isSiteAdmin: e.target.checked });
-                            }}
-                          />
-                        </td>
-                      )}
                       <td>
                         <select
                           className="input"

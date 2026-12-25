@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import type { ThemeMode, AppRoute, ToastMessage } from '@/types/ui';
+import { isEventRoute, type ThemeMode, type AppRoute, type ToastMessage } from '@/types/ui';
 
 interface UIState {
   theme: ThemeMode;
@@ -9,7 +9,7 @@ interface UIState {
   
   // Actions
   setTheme: (theme: ThemeMode) => void;
-  setCurrentRoute: (route: AppRoute) => void;
+  setCurrentRoute: (route: AppRoute, eventId?: string) => void;
   setLoading: (loading: boolean) => void;
   addToast: (toast: Omit<ToastMessage, 'id'>) => string;
   removeToast: (id: string) => void;
@@ -44,7 +44,7 @@ export const useUIStore = create<UIState>((set, get) => {
 
   return {
     theme: initialTheme,
-    currentRoute: 'board',
+    currentRoute: 'home',
     isLoading: false,
     toasts: [],
 
@@ -54,10 +54,22 @@ export const useUIStore = create<UIState>((set, get) => {
       set({ theme });
     },
 
-    setCurrentRoute: (currentRoute) => {
+    setCurrentRoute: (currentRoute, eventId) => {
       set({ currentRoute });
       if (typeof window !== 'undefined') {
-        window.location.hash = currentRoute === 'board' ? '' : currentRoute;
+        if (currentRoute === 'home') {
+          if (window.location.hash) {
+            window.history.replaceState(
+              null,
+              '',
+              `${window.location.pathname}${window.location.search}`
+            );
+          }
+        } else if (currentRoute === 'site-admin' || currentRoute === 'sandbox') {
+          window.location.hash = currentRoute;
+        } else if (isEventRoute(currentRoute) && eventId) {
+          window.location.hash = `event/${eventId}/${currentRoute}`;
+        }
       }
     },
 

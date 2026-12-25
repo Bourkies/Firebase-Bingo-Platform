@@ -35,8 +35,15 @@ rules_version = '2';
 // Fields:
 //   - id: string (optional, matches eventId)
 //   - title: string (optional, <= 120 chars)
+//   - description: string | null (optional, <= 1000 chars)
 //   - organizationName: string (optional, <= 120 chars)
+//   - coverImageUrl: string | null (optional, <= 500 chars)
+//   - previewImageUrl: string | null (optional, <= 500 chars)
 //   - status: string (optional, 'draft' | 'active' | 'archived')
+//   - setupModeEnabled: bool (optional)
+//   - censorTilesBeforeEvent: bool (optional)
+//   - enableOverviewPage: bool (optional)
+//   - isHiddenFromHome: bool (optional)
 //   - isLegacyImport: bool (optional)
 //   - startTime: number | timestamp | null (optional)
 //   - endTime: number | timestamp | null (optional)
@@ -44,8 +51,13 @@ rules_version = '2';
 //   - updatedAt: number | timestamp (optional)
 //
 // Subcollection: events/{eventId}/config
-// Document ID: main (or {docId})
-// Fields: EventConfig (boardVisibility, setupModeEnabled, discordGuildId, displayNamePreference, theme, styles, etc.)
+// Document ID: private
+// Fields:
+//   - boardImageUrl: string | null (optional, <= 500 chars)
+//   - updatedAt: number | timestamp (optional)
+//
+// Document ID: main (or {docId}, excluding 'private')
+// Fields: EventConfig (description, coverImageUrl, censoredBoardImageUrl, boardVisibility, setupModeEnabled, discordGuildId, displayNamePreference, theme, styles, etc.)
 //
 // Subcollection: events/{eventId}/board
 // Document ID: tiles (or {docId})
@@ -147,6 +159,23 @@ service cloud.firestore {
         get(eventDoc(eventId)).data.get('status', 'draft') == 'archived';
     }
 
+    function isEventDraft(eventId) {
+      return exists(eventDoc(eventId)) &&
+        get(eventDoc(eventId)).data.get('status', 'draft') == 'draft';
+    }
+
+    function isEventHiddenArchived(eventId) {
+      return exists(eventDoc(eventId)) &&
+        get(eventDoc(eventId)).data.get('status', 'draft') == 'archived' &&
+        get(eventDoc(eventId)).data.get('isHiddenFromHome', false) == true;
+    }
+
+    function isEventRestrictedFromPublic(eventId) {
+      return isEventDraft(eventId) ||
+        isSetupMode(eventId) ||
+        isEventHiddenArchived(eventId);
+    }
+
     function eventMemberDoc(eventId, uid) {
       return /databases/$(database)/documents/events/$(eventId)/members/$(uid);
     }
@@ -160,10 +189,8 @@ service cloud.firestore {
     }
 
     function isEventAdmin(eventId) {
-      return isSiteAdmin() || (
-        isEventMember(eventId) &&
-        getEventMember(eventId).get('role', 'player') == 'event_admin'
-      );
+      return isEventMember(eventId) &&
+        getEventMember(eventId).get('role', 'player') == 'event_admin';
     }
 
     function isEventMod(eventId) {
@@ -238,13 +265,23 @@ service cloud.firestore {
 
     function isValidEventMeta(data, eventId) {
       return data.keys().hasOnly([
-          'id', 'title', 'organizationName', 'status', 'isLegacyImport',
+          'id', 'title', 'description', 'organizationName',
+          'coverImageUrl', 'previewImageUrl', 'status',
+          'setupModeEnabled', 'censorTilesBeforeEvent',
+          'enableOverviewPage', 'isHiddenFromHome', 'isLegacyImport',
           'startTime', 'endTime', 'createdAt', 'updatedAt'
         ]) &&
         data.get('id', eventId) == eventId &&
         isOptionalString(data, 'title', 120) &&
+        isOptionalString(data, 'description', 1000) &&
         isOptionalString(data, 'organizationName', 120) &&
+        isOptionalString(data, 'coverImageUrl', 500) &&
+        isOptionalString(data, 'previewImageUrl', 500) &&
         data.get('status', 'draft') in ['draft', 'active', 'archived'] &&
+        isOptionalBool(data, 'setupModeEnabled') &&
+        isOptionalBool(data, 'censorTilesBeforeEvent') &&
+        isOptionalBool(data, 'enableOverviewPage') &&
+        isOptionalBool(data, 'isHiddenFromHome') &&
         isOptionalBool(data, 'isLegacyImport') &&
         isOptionalTimestampOrNumber(data, 'startTime') &&
         isOptionalTimestampOrNumber(data, 'endTime') &&
@@ -254,7 +291,8 @@ service cloud.firestore {
 
     function isValidEventConfig(data) {
       return data.keys().hasOnly([
-          'id', 'pageTitle', 'boardTitle', 'organizationName', 'boardImageUrl',
+          'id', 'pageTitle', 'boardTitle', 'description', 'organizationName',
+          'coverImageUrl', 'censoredBoardImageUrl', 'boardImageUrl',
           'virtualWidth', 'virtualHeight', 'boardVisibility', 'setupModeEnabled',
           'censorTilesBeforeEvent', 'scoreOnVerifiedOnly', 'unlockOnVerifiedOnly',
           'enableOverviewPage', 'adminPrivateViewPolicy', 'wikiApiUrl',
@@ -266,7 +304,10 @@ service cloud.firestore {
         isOptionalString(data, 'id', 64) &&
         isOptionalString(data, 'pageTitle', 150) &&
         isOptionalString(data, 'boardTitle', 150) &&
+        isOptionalString(data, 'description', 1000) &&
         isOptionalString(data, 'organizationName', 120) &&
+        isOptionalString(data, 'coverImageUrl', 500) &&
+        isOptionalString(data, 'censoredBoardImageUrl', 500) &&
         isOptionalString(data, 'boardImageUrl', 500) &&
         (!('virtualWidth' in data) || (data.virtualWidth is number && data.virtualWidth > 0 && data.virtualWidth <= 20000)) &&
         (!('virtualHeight' in data) || (data.virtualHeight is number && data.virtualHeight > 0 && data.virtualHeight <= 20000)) &&
@@ -294,6 +335,12 @@ service cloud.firestore {
         (!('statusStyles' in data) || data.statusStyles == null || (data.statusStyles is map && data.statusStyles.size() <= 20)) &&
         (!('themeOverrides' in data) || data.themeOverrides == null || (data.themeOverrides is map && data.themeOverrides.size() <= 50)) &&
         isOptionalTimestampOrNumber(data, 'createdAt') &&
+        isOptionalTimestampOrNumber(data, 'updatedAt');
+    }
+
+    function isValidEventPrivateConfig(data) {
+      return data.keys().hasOnly(['boardImageUrl', 'updatedAt']) &&
+        isOptionalString(data, 'boardImageUrl', 500) &&
         isOptionalTimestampOrNumber(data, 'updatedAt');
     }
 
@@ -507,42 +554,62 @@ service cloud.firestore {
     match /events/{eventId} {
       allow read: if true;
       allow create: if isSiteAdmin() && isValidEventMeta(request.resource.data, eventId);
-      allow update: if isValidEventMeta(request.resource.data, eventId) && (
-        isSiteAdmin() ||
-        (!isEventArchived(eventId) && isEventAdmin(eventId) && areImmutableFieldsUnchanged(['id', 'createdAt', 'isLegacyImport']))
-      );
-      allow delete: if isSiteAdmin();
+      allow update: if isValidEventMeta(request.resource.data, eventId) &&
+        isEventAdmin(eventId) &&
+        areImmutableFieldsUnchanged(['id', 'createdAt', 'isLegacyImport']) &&
+        (!isEventArchived(eventId) ||
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'status', 'isHiddenFromHome', 'previewImageUrl', 'updatedAt'
+          ]));
+      allow delete: if isSiteAdmin() && isEventDraft(eventId);
 
-      // Event Configuration (`events/{eventId}/config/{docId}`)
-      match /config/{docId} {
-        allow read: if true;
-        allow create, update: if isValidEventConfig(request.resource.data) && (
+      // Private Event Configuration (`events/{eventId}/config/private`)
+      // Placed before `config/{docId}` and excluded in the wildcard rule below so reads stay restricted.
+      match /config/private {
+        allow read: if isEventMod(eventId);
+        allow create: if isValidEventPrivateConfig(request.resource.data) && (
           isSiteAdmin() ||
           (!isEventArchived(eventId) && isEventAdmin(eventId))
         );
-        allow delete: if isSiteAdmin() || (!isEventArchived(eventId) && isEventAdmin(eventId));
+        allow update: if isValidEventPrivateConfig(request.resource.data) &&
+          !isEventArchived(eventId) && isEventAdmin(eventId);
+        allow delete: if (isSiteAdmin() && isEventDraft(eventId)) ||
+          (!isEventArchived(eventId) && isEventAdmin(eventId));
+      }
+
+      // Event Configuration (`events/{eventId}/config/{docId}`)
+      match /config/{docId} {
+        allow read: if docId != 'private';
+        allow create: if docId != 'private' && isValidEventConfig(request.resource.data) && (
+          isSiteAdmin() ||
+          (!isEventArchived(eventId) && isEventAdmin(eventId))
+        );
+        allow update: if docId != 'private' && isValidEventConfig(request.resource.data) &&
+          !isEventArchived(eventId) && isEventAdmin(eventId);
+        allow delete: if docId != 'private' && (
+          (isSiteAdmin() && isEventDraft(eventId)) ||
+          (!isEventArchived(eventId) && isEventAdmin(eventId))
+        );
       }
 
       // Bundled Board Tiles (`events/{eventId}/board/{docId}`)
       match /board/{docId} {
-        allow read: if isEventMod(eventId) || !isSetupMode(eventId);
-        allow create, update: if isValidBoardDoc(request.resource.data) && (
+        allow read: if isEventMod(eventId) || !isEventRestrictedFromPublic(eventId);
+        allow create: if isValidBoardDoc(request.resource.data) && (
           isSiteAdmin() ||
           (!isEventArchived(eventId) && isEventAdmin(eventId))
         );
-        allow delete: if isSiteAdmin() || (!isEventArchived(eventId) && isEventAdmin(eventId));
+        allow update: if isValidBoardDoc(request.resource.data) &&
+          !isEventArchived(eventId) && isEventAdmin(eventId);
+        allow delete: if (isSiteAdmin() && isEventDraft(eventId)) ||
+          (!isEventArchived(eventId) && isEventAdmin(eventId));
       }
 
       // Event Membership & Roles (`events/{eventId}/members/{memberUid}`)
       match /members/{memberUid} {
-        allow read: if isEventMod(eventId) || isOwner(memberUid);
+        allow read: if isSiteAdmin() || isEventMod(eventId) || isOwner(memberUid);
 
-        allow create: if isValidEventMember(request.resource.data, eventId, memberUid) && (
-          isSiteAdmin() ||
-          (!isEventArchived(eventId) && isEventAdmin(eventId))
-        );
-
-        allow update: if isValidEventMember(request.resource.data, eventId, memberUid) && (
+        allow create, update: if isValidEventMember(request.resource.data, eventId, memberUid) && (
           isSiteAdmin() ||
           (!isEventArchived(eventId) && isEventAdmin(eventId))
         );
@@ -553,39 +620,36 @@ service cloud.firestore {
       // Teams Registry (`events/{eventId}/teams/{teamId}`)
       match /teams/{teamId} {
         allow read: if true;
-        allow create: if isValidTeam(request.resource.data, teamId) && (
-          isSiteAdmin() ||
-          (!isEventArchived(eventId) && isEventAdmin(eventId))
-        );
-        allow update: if isValidTeam(request.resource.data, teamId) && (
-          isSiteAdmin() ||
-          (
-            !isEventArchived(eventId) &&
-            isEventAdmin(eventId) &&
-            areImmutableFieldsUnchanged(['id', 'createdAt'])
-          ) ||
-          (
-            !isEventArchived(eventId) &&
-            isEventCaptainOfTeam(eventId, teamId) &&
-            request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-              'name', 'color', 'primaryColor', 'secondaryColor', 'iconUrl', 'bannerUrl', 'updatedAt'
-            ])
-          )
-        );
-        allow delete: if isSiteAdmin() || (!isEventArchived(eventId) && isEventAdmin(eventId));
+        allow create: if isValidTeam(request.resource.data, teamId) &&
+          !isEventArchived(eventId) && isEventAdmin(eventId);
+        allow update: if isValidTeam(request.resource.data, teamId) &&
+          !isEventArchived(eventId) && (
+            (
+              isEventAdmin(eventId) &&
+              areImmutableFieldsUnchanged(['id', 'createdAt'])
+            ) ||
+            (
+              isEventCaptainOfTeam(eventId, teamId) &&
+              request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                'name', 'color', 'primaryColor', 'secondaryColor', 'iconUrl', 'bannerUrl', 'updatedAt'
+              ])
+            )
+          );
+        allow delete: if (isSiteAdmin() && isEventDraft(eventId)) ||
+          (!isEventArchived(eventId) && isEventAdmin(eventId));
       }
 
       // Team Progress (`events/{eventId}/progress/{teamId}`)
       match /progress/{teamId} {
         allow read: if isEventMod(eventId) || (
-          !isSetupMode(eventId) &&
+          !isEventRestrictedFromPublic(eventId) &&
           (!isPrivateBoard(eventId) || isEventTeamMember(eventId, teamId))
         );
-        allow create, update: if isValidTeamProgress(request.resource.data, teamId) && (
-          isSiteAdmin() ||
-          (!isEventArchived(eventId) && (isEventMod(eventId) || isEventTeamMember(eventId, teamId)))
-        );
-        allow delete: if isSiteAdmin() || (!isEventArchived(eventId) && isEventAdmin(eventId));
+        allow create, update: if isValidTeamProgress(request.resource.data, teamId) &&
+          !isEventArchived(eventId) &&
+          (isEventMod(eventId) || isEventTeamMember(eventId, teamId));
+        allow delete: if (isSiteAdmin() && isEventDraft(eventId)) ||
+          (!isEventArchived(eventId) && isEventAdmin(eventId));
       }
 
       // Submissions (`events/{eventId}/submissions/{subId}`)
@@ -593,27 +657,20 @@ service cloud.firestore {
         allow read: if isEventMod(eventId) ||
           isEventTeamMember(eventId, resource.data.get('teamId', ''));
 
-        allow create: if isValidSubmission(request.resource.data, eventId, subId) && (
-          isSiteAdmin() ||
-          (
-            !isEventArchived(eventId) && (
-              isEventMod(eventId) ||
-              isValidMemberSubmissionCreate(eventId, request.resource.data)
-            )
-          )
-        );
+        allow create: if isValidSubmission(request.resource.data, eventId, subId) &&
+          !isEventArchived(eventId) && (
+            isEventMod(eventId) ||
+            isValidMemberSubmissionCreate(eventId, request.resource.data)
+          );
 
-        allow update: if isValidSubmission(request.resource.data, eventId, subId) && (
-          isSiteAdmin() ||
-          (
-            !isEventArchived(eventId) && (
-              isEventMod(eventId) ||
-              isValidMemberSubmissionUpdate(eventId, resource.data, request.resource.data)
-            )
-          )
-        );
+        allow update: if isValidSubmission(request.resource.data, eventId, subId) &&
+          !isEventArchived(eventId) && (
+            isEventMod(eventId) ||
+            isValidMemberSubmissionUpdate(eventId, resource.data, request.resource.data)
+          );
 
-        allow delete: if isSiteAdmin() || (!isEventArchived(eventId) && isEventAdmin(eventId));
+        allow delete: if (isSiteAdmin() && isEventDraft(eventId)) ||
+          (!isEventArchived(eventId) && isEventAdmin(eventId));
       }
     }
 

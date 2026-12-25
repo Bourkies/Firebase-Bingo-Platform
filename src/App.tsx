@@ -3,7 +3,8 @@ import { useUIStore } from '@/stores/uiStore';
 import { useAuthStore } from '@/stores/authStore';
 import { useEventStore } from '@/stores/eventStore';
 import { useTeamStore } from '@/stores/teamStore';
-import type { AppRoute } from '@/types/ui';
+import { isEventRoute, type AppRoute } from '@/types/ui';
+import { isEventMod } from '@/types/user';
 import { Navbar } from '@/components/layout/Navbar';
 import { ConnectionRibbon } from '@/components/layout/ConnectionRibbon';
 import { Footer } from '@/components/layout/Footer';
@@ -15,6 +16,8 @@ const DevLogDock = import.meta.env.DEV
     )
   : null;
 
+import { HomePage } from '@/features/home/HomePage';
+import { SiteAdminPage } from '@/features/siteAdmin/SiteAdminPage';
 import { BoardPage } from '@/features/board/BoardPage';
 import { ScoreboardPage } from '@/features/scoreboard/ScoreboardPage';
 import { AdminPage } from '@/features/admin/AdminPage';
@@ -29,6 +32,8 @@ const SandboxPage = import.meta.env.DEV
   : null;
 
 const VALID_ROUTES: AppRoute[] = [
+  'home',
+  'site-admin',
   'board',
   'overview',
   'admin',
@@ -48,13 +53,20 @@ export const App: React.FC = () => {
   const subscribeEventMembership = useAuthStore((state) => state.subscribeEventMembership);
   const handleOAuthCode = useAuthStore((state) => state.handleOAuthCode);
   const userProfile = useAuthStore((state) => state.userProfile);
+  const eventMember = useAuthStore((state) => state.eventMember);
 
   const activeEventId = useEventStore((state) => state.eventId);
+  const defaultSiteEventId = useEventStore((state) => state.defaultSiteEventId);
+  const siteTitle = useEventStore((state) => state.siteTitle);
   const config = useEventStore((state) => state.config);
   const switchEvent = useEventStore((state) => state.switchEvent);
   const subscribeEventRegistry = useEventStore((state) => state.subscribeEventRegistry);
   const subscribeToEvent = useEventStore((state) => state.subscribeToEvent);
+  const subscribePrivateConfig = useEventStore((state) => state.subscribePrivateConfig);
   const subscribeToTeams = useTeamStore((state) => state.subscribeToTeams);
+
+  const inEventView = isEventRoute(currentRoute);
+  const isStaffOfActiveEvent = isEventMod(userProfile, eventMember);
 
   // Initialize Auth & Global Event Registry once at root
   useEffect(() => {
@@ -92,36 +104,74 @@ export const App: React.FC = () => {
     };
   }, [initializeAuth, subscribeEventRegistry, handleOAuthCode, addToast]);
 
-  // Subscribe globally to active event config, board tiles, teams, progress, and user event membership
+  // Subscribe to active event config, board tiles, teams, progress, and user event membership when inside an event
   useEffect(() => {
+    if (!inEventView) return;
     const unsubEvent = subscribeToEvent(activeEventId);
     const unsubTeams = subscribeToTeams(activeEventId);
     return () => {
       unsubEvent();
       unsubTeams();
     };
-  }, [activeEventId, subscribeToEvent, subscribeToTeams]);
+  }, [inEventView, activeEventId, subscribeToEvent, subscribeToTeams]);
 
   useEffect(() => {
+    if (!inEventView) return;
     const unsubMember = subscribeEventMembership(activeEventId, userProfile?.uid);
     return () => {
       unsubMember();
     };
-  }, [activeEventId, userProfile?.uid, subscribeEventMembership]);
+  }, [inEventView, activeEventId, userProfile?.uid, subscribeEventMembership]);
 
-  // Sync page document title with active event title
+  // Subscribe to staff-only private config ONLY for assigned Event Admins/Mods (0 extra reads for players)
   useEffect(() => {
-    if (config.pageTitle) {
-      document.title = config.pageTitle;
-    }
-  }, [config.pageTitle]);
+    if (!inEventView || !isStaffOfActiveEvent) return;
+    const unsubPrivate = subscribePrivateConfig(activeEventId);
+    return () => {
+      unsubPrivate();
+    };
+  }, [inEventView, isStaffOfActiveEvent, activeEventId, subscribePrivateConfig]);
 
-  // Sync route (and optional #event/<eventId>/<route>) with URL hash
+  // Sync page document title with current context
+  useEffect(() => {
+    if (inEventView) {
+      document.title = config.pageTitle || siteTitle || 'OSRS Clan Bingo';
+    } else if (currentRoute === 'site-admin') {
+      document.title = `Site Admin — ${siteTitle || 'OSRS Clan Bingo'}`;
+    } else {
+      document.title = siteTitle || 'OSRS Clan Bingo';
+    }
+  }, [inEventView, currentRoute, config.pageTitle, siteTitle]);
+
+  // Sync URL hash for event routes when activeEventId resolves
+  useEffect(() => {
+    if (!inEventView || !activeEventId) return;
+    const desiredHash = `#event/${activeEventId}/${currentRoute}`;
+    if (window.location.hash !== desiredHash) {
+      window.history.replaceState(
+        null,
+        '',
+        `${window.location.pathname}${window.location.search}${desiredHash}`
+      );
+    }
+  }, [inEventView, activeEventId, currentRoute]);
+
+  // Sync route (and #event/<eventId>/<route>) with URL hash
   useEffect(() => {
     const handleHashChange = () => {
       const rawHash = window.location.hash.replace(/^#\/?/, '');
-      if (!rawHash) {
-        setCurrentRoute('board');
+      if (!rawHash || rawHash === 'home') {
+        setCurrentRoute('home');
+        return;
+      }
+
+      if (rawHash === 'site-admin') {
+        setCurrentRoute('site-admin');
+        return;
+      }
+
+      if (rawHash === 'sandbox') {
+        setCurrentRoute(import.meta.env.DEV ? 'sandbox' : 'home');
         return;
       }
 
@@ -129,35 +179,48 @@ export const App: React.FC = () => {
         const parts = rawHash.split('/');
         const targetEvent = parts[1];
         const rawTargetRoute = parts[2] === 'captain' ? 'teams' : parts[2] || 'board';
-        const targetRoute = rawTargetRoute as AppRoute;
+        const targetRoute = (
+          isEventRoute(rawTargetRoute as AppRoute) ? rawTargetRoute : 'board'
+        ) as AppRoute;
         if (targetEvent && targetEvent !== useEventStore.getState().eventId) {
           switchEvent(targetEvent);
         }
-        if (VALID_ROUTES.includes(targetRoute)) {
-          setCurrentRoute(targetRoute);
-        }
+        setCurrentRoute(targetRoute, targetEvent || useEventStore.getState().eventId);
         return;
       }
 
       const normalizedHash = rawHash === 'captain' ? 'teams' : rawHash;
-      if (VALID_ROUTES.includes(normalizedHash as AppRoute)) {
-        if (normalizedHash === 'sandbox' && !import.meta.env.DEV) {
-          setCurrentRoute('board');
-          return;
+      if (isEventRoute(normalizedHash as AppRoute)) {
+        const state = useEventStore.getState();
+        const fallbackEventId =
+          state.defaultSiteEventId && state.defaultSiteEventId !== 'default'
+            ? state.defaultSiteEventId
+            : state.events.find((e) => e.status === 'active')?.id || state.eventId;
+        if (fallbackEventId && fallbackEventId !== state.eventId) {
+          switchEvent(fallbackEventId);
         }
+        setCurrentRoute(normalizedHash as AppRoute, fallbackEventId);
+        return;
+      }
+
+      if (VALID_ROUTES.includes(normalizedHash as AppRoute)) {
         setCurrentRoute(normalizedHash as AppRoute);
       } else {
-        setCurrentRoute('board');
+        setCurrentRoute('home');
       }
     };
 
     handleHashChange();
     window.addEventListener('hashchange', handleHashChange);
     return () => window.removeEventListener('hashchange', handleHashChange);
-  }, [setCurrentRoute, switchEvent]);
+  }, [setCurrentRoute, switchEvent, defaultSiteEventId]);
 
   const renderActiveView = () => {
     switch (currentRoute) {
+      case 'site-admin':
+        return <SiteAdminPage />;
+      case 'board':
+        return <BoardPage />;
       case 'overview':
         return <ScoreboardPage />;
       case 'admin':
@@ -174,11 +237,11 @@ export const App: React.FC = () => {
             <SandboxPage />
           </React.Suspense>
         ) : (
-          <BoardPage />
+          <HomePage />
         );
-      case 'board':
+      case 'home':
       default:
-        return <BoardPage />;
+        return <HomePage />;
     }
   };
 

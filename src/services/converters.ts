@@ -1,5 +1,6 @@
 import {
   collection,
+  collectionGroup,
   doc,
   type DocumentData,
   type FirestoreDataConverter,
@@ -23,6 +24,8 @@ import {
   type AppRegistryConfig,
   EventConfigSchema,
   type EventConfig,
+  EventPrivateConfigSchema,
+  type EventPrivateConfig,
   PackedTilesDocSchema,
   type PackedTilesDoc,
   TeamDefinitionSchema,
@@ -122,6 +125,10 @@ const appRegistryConverter = createZodConverter<AppRegistryConfig>(
   'AppRegistryConfig'
 );
 const eventConfigConverter = createZodConverter<EventConfig>(EventConfigSchema, 'EventConfig');
+const eventPrivateConfigConverter = createZodConverter<EventPrivateConfig>(
+  EventPrivateConfigSchema,
+  'EventPrivateConfig'
+);
 
 /**
  * Custom converter for PackedTilesDoc to handle Firestore's restriction against nested arrays.
@@ -213,6 +220,12 @@ export const eventMetaDocRef = (eventId: string = 'default') =>
 
 export const eventConfigDocRef = (eventId: string = 'default') =>
   doc(db, 'events', eventId, 'config', 'main').withConverter(eventConfigConverter);
+
+export const eventPrivateConfigDocRef = (eventId: string = 'default') =>
+  doc(db, 'events', eventId, 'config', 'private').withConverter(eventPrivateConfigConverter);
+
+export const membersCollectionGroupRef = () =>
+  collectionGroup(db, 'members').withConverter(eventMemberConverter);
 
 export const boardTilesDocRef = (eventId: string = 'default') =>
   doc(db, 'events', eventId, 'board', 'tiles').withConverter(packedTilesDocConverter);

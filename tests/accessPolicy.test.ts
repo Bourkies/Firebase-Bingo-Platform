@@ -71,7 +71,14 @@ const sampleEvents: EventMeta[] = [
     id: 'ev_active',
     title: 'Active Event',
     organizationName: 'Clan',
+    description: null,
+    coverImageUrl: null,
+    previewImageUrl: null,
     status: 'active',
+    setupModeEnabled: false,
+    censorTilesBeforeEvent: false,
+    enableOverviewPage: true,
+    isHiddenFromHome: false,
     isLegacyImport: false,
     startTime: null,
     endTime: null,
@@ -82,7 +89,14 @@ const sampleEvents: EventMeta[] = [
     id: 'ev_draft',
     title: 'Draft Event',
     organizationName: 'Clan',
+    description: null,
+    coverImageUrl: null,
+    previewImageUrl: null,
     status: 'draft',
+    setupModeEnabled: true,
+    censorTilesBeforeEvent: false,
+    enableOverviewPage: true,
+    isHiddenFromHome: false,
     isLegacyImport: false,
     startTime: null,
     endTime: null,
@@ -93,7 +107,14 @@ const sampleEvents: EventMeta[] = [
     id: 'ev_archived',
     title: 'Archived Event',
     organizationName: 'Clan',
+    description: null,
+    coverImageUrl: null,
+    previewImageUrl: null,
     status: 'archived',
+    setupModeEnabled: false,
+    censorTilesBeforeEvent: false,
+    enableOverviewPage: true,
+    isHiddenFromHome: false,
     isLegacyImport: false,
     startTime: null,
     endTime: null,
@@ -104,10 +125,11 @@ const sampleEvents: EventMeta[] = [
 
 describe('Event Access Policy', () => {
   describe('role matrix & navigation', () => {
-    it('gives spectators public read-only access and hides draft events unless active', () => {
+    it('gives spectators public read-only access and hides draft events from non-staff', () => {
       const p = resolveEventAccessPolicy(baseInput());
       expect(p.isAuthenticated).toBe(false);
       expect(p.roleBadgeLabel).toBe('Spectator');
+      expect(p.siteRoleBadgeLabel).toBe('Spectator');
       expect(p.godView.showToggle).toBe(false);
       expect(p.nav).toMatchObject({
         board: true,
@@ -125,12 +147,11 @@ describe('Event Access Policy', () => {
       ]);
       expect(p.nav.getVisibleEvents(sampleEvents, 'ev_draft').map((e) => e.id)).toEqual([
         'ev_active',
-        'ev_draft',
         'ev_archived',
       ]);
     });
 
-    it('lets signed-in players edit only their own unlocked/submitted/needs_action tiles', () => {
+    it('lets signed-in players edit only their own unlocked/submitted/needs_action tiles and hides drafts', () => {
       const p = resolveEventAccessPolicy(
         baseInput({
           userProfile: makeProfile(),
@@ -138,11 +159,11 @@ describe('Event Access Policy', () => {
         })
       );
       expect(p.roleBadgeLabel).toBe('Player');
+      expect(p.siteRoleBadgeLabel).toBe('Member');
       expect(p.godView.showToggle).toBe(false);
       expect(p.scoreboard.canSeeContributorNames).toBe(true);
       expect(p.nav.getVisibleEvents(sampleEvents, 'ev_active').map((e) => e.id)).toEqual([
         'ev_active',
-        'ev_draft',
         'ev_archived',
       ]);
       expect(p.submission.canEdit('team_a', 'unlocked')).toBe(true);
@@ -156,6 +177,50 @@ describe('Event Access Policy', () => {
       expect(p.nav.teams).toBe(false);
       expect(p.nav.users).toBe(false);
       expect(p.nav.designer).toBe(false);
+    });
+
+    it('decouples Site Admin from Event Admin inside events', () => {
+      const p = resolveEventAccessPolicy(
+        baseInput({
+          userProfile: makeProfile({ isSiteAdmin: true, privilegedViewMode: 'god_view' }),
+          eventMember: makeMember({ role: 'player', teamId: 'team_a' }),
+          privilegedViewMode: 'god_view',
+          eventMeta: { status: 'draft', isHiddenFromHome: false },
+        })
+      );
+      expect(p.isSiteAdmin).toBe(true);
+      expect(p.siteRoleBadgeLabel).toBe('Site Admin');
+      expect(p.roleBadgeLabel).toBe('Player');
+      expect(p.isEventAdmin).toBe(false);
+      expect(p.isEventMod).toBe(false);
+      expect(p.isEffectiveGodView).toBe(false);
+      expect(p.godView.showToggle).toBe(false);
+      expect(p.nav.designer).toBe(false);
+      expect(p.nav.reviewQueue).toBe(false);
+      expect(p.nav.users).toBe(false);
+      expect(p.siteAdmin.canAccess).toBe(true);
+      expect(p.siteAdmin.canManageSite).toBe(true);
+      expect(p.eventAccess).toEqual({ isBlocked: true, blockedReason: 'draft' });
+    });
+
+    it('blocks hidden archived events from non-staff while allowing event staff', () => {
+      const nonStaff = resolveEventAccessPolicy(
+        baseInput({
+          userProfile: makeProfile({ isSiteAdmin: true }),
+          eventMember: makeMember({ role: 'player', teamId: 'team_a' }),
+          eventMeta: { status: 'archived', isHiddenFromHome: true },
+        })
+      );
+      expect(nonStaff.eventAccess).toEqual({ isBlocked: true, blockedReason: 'hidden_archived' });
+
+      const staff = resolveEventAccessPolicy(
+        baseInput({
+          userProfile: makeProfile(),
+          eventMember: makeMember({ role: 'event_mod', teamId: null }),
+          eventMeta: { status: 'archived', isHiddenFromHome: true },
+        })
+      );
+      expect(staff.eventAccess).toEqual({ isBlocked: false, blockedReason: null });
     });
 
     it('grants captains branding-only access on their own team without roster or Users & Roles powers', () => {
@@ -431,17 +496,18 @@ describe('Event Access Policy', () => {
       ).toBe(false);
       expect(p.designer.isReadOnly).toBe(true);
 
-      // Preserved Site Admin controls
-      expect(p.designer.showMultiEventManager).toBe(true);
-      expect(p.designer.canManageEvents).toBe(true);
+      // Preserved Site Admin & Event Admin lifecycle controls
+      expect(p.designer.canManageLifecycle).toBe(true);
+      expect(p.siteAdmin.canAccess).toBe(true);
+      expect(p.siteAdmin.canManageSite).toBe(true);
       expect(
-        p.usersHub.canToggleSiteAdmin({ uid: 'discord_other', isLegacyAccount: false })
+        p.siteAdmin.canToggleSiteAdmin({ uid: 'discord_other', isLegacyAccount: false })
       ).toBe(true);
       expect(
-        p.usersHub.canToggleSiteAdmin({ uid: 'discord_siteadmin', isLegacyAccount: false })
+        p.siteAdmin.canToggleSiteAdmin({ uid: 'discord_siteadmin', isLegacyAccount: false })
       ).toBe(false);
       expect(
-        p.usersHub.canToggleSiteAdmin({ uid: 'legacy_old', isLegacyAccount: true })
+        p.siteAdmin.canToggleSiteAdmin({ uid: 'legacy_old', isLegacyAccount: true })
       ).toBe(false);
     });
 
@@ -466,9 +532,9 @@ describe('Event Access Policy', () => {
       expect(p.usersHub.canPreRegister).toBe(false);
       expect(p.usersHub.canEditMemberAdminName({ isLegacyAccount: false })).toBe(false);
       expect(
-        p.usersHub.canToggleSiteAdmin({ uid: 'discord_other', isLegacyAccount: false })
+        p.siteAdmin.canToggleSiteAdmin({ uid: 'discord_other', isLegacyAccount: false })
       ).toBe(false);
-      expect(p.designer.canManageEvents).toBe(false);
+      expect(p.designer.canManageLifecycle).toBe(false);
       expect(p.designer.isReadOnly).toBe(false);
     });
   });

@@ -110,7 +110,6 @@ export function isEventAdmin(
   member?: EventMember | null
 ): boolean {
   if (!profile) return false;
-  if (profile.isSiteAdmin) return true;
   return member?.role === 'event_admin';
 }
 

@@ -7,6 +7,7 @@ import {
   Clock,
   AlertTriangle,
   Archive,
+  Home,
 } from 'lucide-react';
 import { useEventStore } from '../../stores/eventStore';
 import { useTeamStore } from '../../stores/teamStore';
@@ -40,6 +41,7 @@ function formatCountdown(ms: number): string {
 export const BoardPage: React.FC = () => {
   const {
     config,
+    privateBoardImageUrl,
     tiles,
     tileOrder,
     selectedTileId,
@@ -122,6 +124,44 @@ export const BoardPage: React.FC = () => {
     if (!hoveredTile) return new Set<string>();
     return new Set(getDirectPrerequisiteIds(hoveredTile));
   }, [hoveredTile]);
+
+  // Direct-access gate for Draft or Hidden Archived events (non-staff)
+  if (policy.eventAccess.isBlocked) {
+    const isDraft = policy.eventAccess.blockedReason === 'draft';
+    return (
+      <div style={{ padding: '2rem 1.5rem', maxWidth: '720px', margin: '0 auto', width: '100%' }}>
+        <div
+          className="card"
+          style={{
+            textAlign: 'center',
+            padding: '3.5rem 2rem',
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            gap: '1rem',
+          }}
+        >
+          <Lock size={40} color="var(--text-muted)" />
+          <h2 style={{ fontSize: '1.5rem', margin: 0 }}>
+            {isDraft ? 'Event Not Published Yet' : 'Archived Event Hidden'}
+          </h2>
+          <p style={{ color: 'var(--text-secondary)', maxWidth: '460px', margin: 0, lineHeight: 1.6 }}>
+            {isDraft
+              ? 'This bingo event is still a draft and only accessible to assigned event staff.'
+              : 'This archived bingo event has been hidden from public viewing by its organizers.'}
+          </p>
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={() => setCurrentRoute('home')}
+          >
+            <Home size={15} />
+            <span>Back to Home</span>
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   // Setup mode gate for anyone not in effective God View
   if (policy.board.isBlockedBySetupMode) {
@@ -478,7 +518,13 @@ export const BoardPage: React.FC = () => {
       <VirtualCanvas
         virtualWidth={config.virtualWidth || 3000}
         virtualHeight={config.virtualHeight || 2000}
-        backgroundImageUrl={config.boardImageUrl}
+        backgroundImageUrl={
+          isCensored
+            ? config.censoredBoardImageUrl || null
+            : policy.isEventMod
+              ? privateBoardImageUrl ?? config.boardImageUrl ?? null
+              : config.boardImageUrl ?? null
+        }
       >
         {filteredTiles.map(({ tile, status }) => (
           <SvgTile

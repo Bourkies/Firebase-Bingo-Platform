@@ -53,9 +53,9 @@ export const DEV_PERSONAS: Record<MockPersonaKey, DevPersonaConfig> = {
     key: 'site_admin',
     label: 'Site Admin (Zezima)',
     badge: '👑 Site Admin',
-    roleSummary: 'Full platform, multi-event registry, site roles & God View',
+    roleSummary: 'Site Admin only — plays as normal player unless assigned event staff',
     discordId: '100000000000000001',
-    eventRole: 'event_admin',
+    eventRole: 'player',
     teamId: 'team_zamorak',
     isCaptain: false,
     profile: makePresetProfile({
@@ -64,7 +64,7 @@ export const DEV_PERSONAS: Record<MockPersonaKey, DevPersonaConfig> = {
       displayName: 'Zezima',
       avatarIndex: 0,
       isSiteAdmin: true,
-      privilegedViewMode: 'god_view',
+      privilegedViewMode: 'competitor',
     }),
   },
   event_admin: {

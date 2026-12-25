@@ -22,7 +22,14 @@ export const EventMetaSchema = z.object({
   id: z.string().min(1),
   title: z.string().default('OSRS Clan Bingo'),
   organizationName: z.string().default('Community Platform'),
+  description: z.string().nullable().default(null),
+  coverImageUrl: z.string().nullable().default(null),
+  previewImageUrl: z.string().nullable().default(null),
   status: EventStatusSchema.default('draft'),
+  setupModeEnabled: z.boolean().default(false),
+  censorTilesBeforeEvent: z.boolean().default(false),
+  enableOverviewPage: z.boolean().default(true),
+  isHiddenFromHome: z.boolean().default(false),
   isLegacyImport: z.boolean().default(false),
   startTime: z.number().nullable().default(null),
   endTime: z.number().nullable().default(null),
@@ -30,6 +37,12 @@ export const EventMetaSchema = z.object({
   updatedAt: z.number().default(() => Date.now()),
 });
 export type EventMeta = z.infer<typeof EventMetaSchema>;
+
+export const EventPrivateConfigSchema = z.object({
+  boardImageUrl: z.string().nullable().default(null),
+  updatedAt: z.number().default(() => Date.now()),
+});
+export type EventPrivateConfig = z.infer<typeof EventPrivateConfigSchema>;
 
 export const AppRegistryConfigSchema = z.object({
   activeEventId: z.string().default('default'),
@@ -74,6 +87,9 @@ export const EventConfigSchema = z.object({
   pageTitle: z.string().default('OSRS Community Bingo'),
   boardTitle: z.string().default('Main Bingo Board'),
   organizationName: z.string().default('Community Platform'),
+  description: z.string().nullable().default(null),
+  coverImageUrl: z.string().optional().nullable().default(null),
+  censoredBoardImageUrl: z.string().optional().nullable().default(null),
   boardImageUrl: z.string().optional().nullable(),
   virtualWidth: z.number().default(3000),
   virtualHeight: z.number().default(2000),

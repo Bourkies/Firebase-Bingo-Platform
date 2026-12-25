@@ -17,6 +17,7 @@ const getErrorMessage = (err: unknown, fallback: string): string =>
 export interface AuthState {
   userProfile: UserProfile | null;
   eventMember: EventMember | null;
+  userMemberships: Record<string, EventMember>;
   isLoading: boolean;
   isInitialized: boolean;
   isMockAuth: boolean;
@@ -38,6 +39,7 @@ export interface AuthState {
 export function createAuthStore(gateway: AuthSessionGateway) {
   let profileUnsubscribe: AuthUnsubscribe | null = null;
   let memberUnsubscribe: AuthUnsubscribe | null = null;
+  let membershipsUnsubscribe: AuthUnsubscribe | null = null;
   let authGeneration = 0;
   let memberGeneration = 0;
 
@@ -55,9 +57,17 @@ export function createAuthStore(gateway: AuthSessionGateway) {
     }
   };
 
+  const cleanupMembershipsListener = () => {
+    if (membershipsUnsubscribe) {
+      membershipsUnsubscribe();
+      membershipsUnsubscribe = null;
+    }
+  };
+
   return create<AuthState>((set, get) => ({
     userProfile: null,
     eventMember: null,
+    userMemberships: {},
     isLoading: true,
     isInitialized: false,
     isMockAuth: false,
@@ -71,6 +81,7 @@ export function createAuthStore(gateway: AuthSessionGateway) {
       const authUnsubscribe = gateway.subscribeAuthState((identity) => {
         const sessionGen = ++authGeneration;
         cleanupProfileListener();
+        cleanupMembershipsListener();
 
         if (!identity) {
           memberGeneration += 1;
@@ -79,6 +90,7 @@ export function createAuthStore(gateway: AuthSessionGateway) {
           set({
             userProfile: null,
             eventMember: null,
+            userMemberships: {},
             isLoading: false,
             isInitialized: true,
             isMockAuth: false,
@@ -93,9 +105,26 @@ export function createAuthStore(gateway: AuthSessionGateway) {
         const isSameUser = prevProfile?.uid === identity.uid;
         set({
           isLoading: true,
+          userMemberships: isSameUser ? get().userMemberships : {},
           isMockAuth: isSameUser ? get().isMockAuth : gateway.supportsEmulatorDevAuth && get().isMockAuth,
           mockPersonaKey: isSameUser ? get().mockPersonaKey : null,
         });
+
+        membershipsUnsubscribe = gateway.subscribeUserMemberships(
+          identity.uid,
+          (members) => {
+            if (sessionGen !== authGeneration) return;
+            const byEvent: Record<string, EventMember> = {};
+            for (const m of members) {
+              byEvent[m.eventId] = m;
+            }
+            set({ userMemberships: byEvent });
+          },
+          (err) => {
+            if (sessionGen !== authGeneration) return;
+            log.warn('User memberships listener error:', err);
+          }
+        );
 
         profileUnsubscribe = gateway.subscribeUserProfile(
           identity.uid,
@@ -142,6 +171,7 @@ export function createAuthStore(gateway: AuthSessionGateway) {
           memberGeneration += 1;
           cleanupProfileListener();
           cleanupMemberListener();
+          cleanupMembershipsListener();
         }
       };
     },
@@ -214,6 +244,7 @@ export function createAuthStore(gateway: AuthSessionGateway) {
       memberGeneration += 1;
       cleanupProfileListener();
       cleanupMemberListener();
+      cleanupMembershipsListener();
       try {
         await gateway.signOut();
       } catch (err: unknown) {
@@ -222,6 +253,7 @@ export function createAuthStore(gateway: AuthSessionGateway) {
       set({
         userProfile: null,
         eventMember: null,
+        userMemberships: {},
         isMockAuth: false,
         mockPersonaKey: null,
         privilegedViewMode: 'competitor',

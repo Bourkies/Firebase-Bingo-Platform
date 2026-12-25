@@ -15,19 +15,26 @@ import {
   type UserProfile,
 } from '../types/user';
 
+import {
+  canAccessEventDirectly,
+  canViewEventOnHome,
+} from './eventDirectory';
+
 export type ScoreboardBlockedReason = 'setup_mode' | 'censored' | 'disabled' | null;
 
 export type RoleBadgeLabel =
-  | 'Site Admin'
   | 'Event Admin'
   | 'Event Mod'
   | 'Captain'
   | 'Player'
   | 'Spectator';
 
+export type SiteRoleBadgeLabel = 'Site Admin' | 'Member' | 'Spectator';
+
 export interface EventAccessPolicyInput {
   userProfile: UserProfile | null | undefined;
   eventMember: EventMember | null | undefined;
+  userMemberships?: Record<string, EventMember | undefined>;
   privilegedViewMode: PrivilegedViewMode;
   config: Pick<
     EventConfig,
@@ -37,7 +44,8 @@ export interface EventAccessPolicyInput {
     | 'censorTilesBeforeEvent'
     | 'enableOverviewPage'
   >;
-  eventStatus: EventStatus | null | undefined;
+  eventMeta?: Pick<EventMeta, 'status' | 'isHiddenFromHome'> | null;
+  eventStatus?: EventStatus | null | undefined;
   isOnline: boolean;
   isDbConnected: boolean;
 }
@@ -52,6 +60,13 @@ export interface EventAccessPolicy {
   isEventMod: boolean;
   isEventCaptain: boolean;
   roleBadgeLabel: RoleBadgeLabel;
+  siteRoleBadgeLabel: SiteRoleBadgeLabel;
+
+  // Direct event access (draft / archived+hidden gates)
+  eventAccess: {
+    isBlocked: boolean;
+    blockedReason: 'draft' | 'hidden_archived' | null;
+  };
 
   // Environment
   isArchived: boolean;
@@ -130,7 +145,7 @@ export interface EventAccessPolicy {
     canRemoveMember: () => boolean;
   };
 
-  // Users & Roles Hub (UsersPage) — strictly Event Admin / Site Admin only
+  // Users & Roles Hub (UsersPage) — strictly Event Admin only
   usersHub: {
     canAccess: boolean;
     canPreRegister: boolean;
@@ -142,6 +157,12 @@ export interface EventAccessPolicy {
       targetMember?: Pick<EventMember, 'teamId'> | null
     ) => boolean;
     canEditMemberAdminName: (targetUser: Pick<UserProfile, 'isLegacyAccount'>) => boolean;
+  };
+
+  // Site Admin Hub (SiteAdminPage) — strictly Site Admin only
+  siteAdmin: {
+    canAccess: boolean;
+    canManageSite: boolean;
     canToggleSiteAdmin: (targetUser: Pick<UserProfile, 'uid' | 'isLegacyAccount'>) => boolean;
   };
 
@@ -149,8 +170,7 @@ export interface EventAccessPolicy {
   designer: {
     canAccess: boolean;
     isReadOnly: boolean;
-    showMultiEventManager: boolean;
-    canManageEvents: boolean;
+    canManageLifecycle: boolean;
   };
 }
 
@@ -171,8 +191,10 @@ export function resolveEventAccessPolicy(input: EventAccessPolicyInput): EventAc
   const {
     userProfile,
     eventMember,
+    userMemberships,
     privilegedViewMode,
     config,
+    eventMeta,
     eventStatus,
     isOnline,
     isDbConnected,
@@ -187,19 +209,37 @@ export function resolveEventAccessPolicy(input: EventAccessPolicyInput): EventAc
   const isEventMod = checkEventMod(userProfile, eventMember);
   const isEventCaptain = checkEventCaptain(userProfile, eventMember);
 
+  // Event-scoped badge: never shows Site Admin inside an event
   const roleBadgeLabel: RoleBadgeLabel = !isAuthenticated
+    ? 'Spectator'
+    : isEventAdmin
+      ? 'Event Admin'
+      : isEventMod
+        ? 'Event Mod'
+        : isEventCaptain
+          ? 'Captain'
+          : 'Player';
+
+  const siteRoleBadgeLabel: SiteRoleBadgeLabel = !isAuthenticated
     ? 'Spectator'
     : isSiteAdmin
       ? 'Site Admin'
-      : isEventAdmin
-        ? 'Event Admin'
-        : isEventMod
-          ? 'Event Mod'
-          : isEventCaptain
-            ? 'Captain'
-            : 'Player';
+      : 'Member';
 
-  const isArchived = eventStatus === 'archived';
+  const effectiveEventStatus = eventMeta?.status ?? eventStatus ?? null;
+  const effectiveEventMeta =
+    eventMeta ??
+    (effectiveEventStatus
+      ? { status: effectiveEventStatus, isHiddenFromHome: false }
+      : null);
+
+  const directAccess = canAccessEventDirectly(effectiveEventMeta, eventMember);
+  const eventAccess = {
+    isBlocked: !directAccess.allowed,
+    blockedReason: directAccess.reason,
+  };
+
+  const isArchived = effectiveEventStatus === 'archived';
   const isOffline = !isOnline || !isDbConnected;
   const isPrivateBoard = config.boardVisibility === 'private';
   const policyMode: AdminPrivateViewPolicy = config.adminPrivateViewPolicy ?? 'allow_toggle';
@@ -260,7 +300,7 @@ export function resolveEventAccessPolicy(input: EventAccessPolicyInput): EventAc
     Boolean(isAuthenticated && userTeamId && teamId && userTeamId === teamId);
 
   const myCaptainTeamId = !isEventAdmin && isEventCaptain ? userTeamId : null;
-  const canAccessUsersHub = isSiteAdmin || isEventAdmin;
+  const canAccessUsersHub = isEventAdmin;
   const canAdminMutateEvent = isEventAdmin && !isArchived && !isOffline;
   const canAccessTeamsHub = isEventAdmin || isEventCaptain;
 
@@ -273,6 +313,8 @@ export function resolveEventAccessPolicy(input: EventAccessPolicyInput): EventAc
     isEventMod,
     isEventCaptain,
     roleBadgeLabel,
+    siteRoleBadgeLabel,
+    eventAccess,
 
     isArchived,
     isOffline,
@@ -288,10 +330,13 @@ export function resolveEventAccessPolicy(input: EventAccessPolicyInput): EventAc
       teams: canAccessTeamsHub,
       users: canAccessUsersHub,
       designer: isEventAdmin,
-      getVisibleEvents: (events: EventMeta[], currentEventId: string) =>
-        isAuthenticated
-          ? events
-          : events.filter((ev) => ev.status !== 'draft' || ev.id === currentEventId),
+      getVisibleEvents: (events: EventMeta[], _currentEventId: string) =>
+        events.filter((ev) => {
+          const memberForEvent =
+            userMemberships?.[ev.id] ??
+            (eventMember && eventMember.eventId === ev.id ? eventMember : undefined);
+          return canViewEventOnHome(ev, memberForEvent);
+        }),
     },
 
     board: {
@@ -358,6 +403,11 @@ export function resolveEventAccessPolicy(input: EventAccessPolicyInput): EventAc
       canToggleCaptain: (targetUser, targetMember) =>
         canAdminMutateEvent && !targetUser.isLegacyAccount && Boolean(targetMember?.teamId),
       canEditMemberAdminName: (targetUser) => canAdminMutateEvent && !targetUser.isLegacyAccount,
+    },
+
+    siteAdmin: {
+      canAccess: isSiteAdmin,
+      canManageSite: isSiteAdmin && !isOffline,
       canToggleSiteAdmin: (targetUser) =>
         isSiteAdmin && !isOffline && !targetUser.isLegacyAccount && targetUser.uid !== uid,
     },
@@ -366,8 +416,7 @@ export function resolveEventAccessPolicy(input: EventAccessPolicyInput): EventAc
       canAccess: isEventAdmin,
       // Offline local-draft board editing stays available on non-archived events.
       isReadOnly: isArchived,
-      showMultiEventManager: isSiteAdmin,
-      canManageEvents: isSiteAdmin && !isOffline,
+      canManageLifecycle: isEventAdmin && !isOffline,
     },
   };
 }

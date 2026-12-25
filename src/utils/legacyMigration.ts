@@ -335,6 +335,18 @@ export function convertLegacyBoardToModern2(
     pageTitle: rawConfig.pageTitle || rawConfig.projectTitle || base?.pageTitle || 'Imported Clan Bingo',
     boardTitle: rawConfig.boardTitle || base?.boardTitle || 'Main Bingo Board',
     organizationName: rawConfig.organizationName || base?.organizationName || 'Community Platform',
+    description:
+      rawConfig.description !== undefined
+        ? rawConfig.description || null
+        : base?.description ?? null,
+    coverImageUrl:
+      rawConfig.coverImageUrl !== undefined
+        ? rawConfig.coverImageUrl || null
+        : base?.coverImageUrl ?? null,
+    censoredBoardImageUrl:
+      rawConfig.censoredBoardImageUrl !== undefined
+        ? rawConfig.censoredBoardImageUrl || null
+        : base?.censoredBoardImageUrl ?? null,
     boardImageUrl:
       rawConfig.boardImageUrl !== undefined
         ? rawConfig.boardImageUrl || null

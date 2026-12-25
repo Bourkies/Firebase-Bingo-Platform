@@ -46,6 +46,11 @@ export interface AuthSessionGateway {
     onUpdate: (member: EventMember | null) => void,
     onError: (error: Error) => void
   ): AuthUnsubscribe;
+  subscribeUserMemberships(
+    uid: string,
+    onUpdate: (members: EventMember[]) => void,
+    onError: (error: Error) => void
+  ): AuthUnsubscribe;
   updatePrivilegedViewMode(uid: string, mode: PrivilegedViewMode): Promise<void>;
   initiateDiscordLogin(redirectUriOverride?: string): void;
   redirectRefreshDiscordProfile(redirectUriOverride?: string): void;
@@ -135,7 +140,24 @@ export function createInMemoryAuthGateway(
   const authListeners = new Set<(identity: AuthSessionIdentity | null) => void>();
   const profileListeners = new Map<string, Set<ProfileListenerEntry>>();
   const memberListeners = new Map<string, Set<MemberListenerEntry>>();
+  const userMembershipsListeners = new Map<
+    string,
+    Set<{
+      onUpdate: (members: EventMember[]) => void;
+      onError: (error: Error) => void;
+    }>
+  >();
   const nextFailures = new Map<InMemoryAuthFailureMethod, Error>();
+
+  const collectMembersForUid = (uid: string): EventMember[] => {
+    const list: EventMember[] = [];
+    for (const member of members.values()) {
+      if (member && member.uid === uid) {
+        list.push(member);
+      }
+    }
+    return list;
+  };
 
   const calls: InMemoryAuthGatewayCalls = {
     initiateDiscordLogin: [],
@@ -186,9 +208,17 @@ export function createInMemoryAuthGateway(
     const key = memberKey(eventId, uid);
     members.set(key, member);
     const entries = memberListeners.get(key);
-    if (!entries) return;
-    for (const entry of Array.from(entries)) {
-      entry.onUpdate(member);
+    if (entries) {
+      for (const entry of Array.from(entries)) {
+        entry.onUpdate(member);
+      }
+    }
+    const userEntries = userMembershipsListeners.get(uid);
+    if (userEntries) {
+      const snapshot = collectMembersForUid(uid);
+      for (const entry of Array.from(userEntries)) {
+        entry.onUpdate(snapshot);
+      }
     }
   };
 
@@ -242,6 +272,25 @@ export function createInMemoryAuthGateway(
         set.delete(entry);
         if (set.size === 0) {
           memberListeners.delete(key);
+        }
+      };
+    },
+
+    subscribeUserMemberships(uid, onUpdate, onError) {
+      const entry = { onUpdate, onError };
+      let entries = userMembershipsListeners.get(uid);
+      if (!entries) {
+        entries = new Set();
+        userMembershipsListeners.set(uid, entries);
+      }
+      entries.add(entry);
+      onUpdate(collectMembersForUid(uid));
+      return () => {
+        const set = userMembershipsListeners.get(uid);
+        if (!set) return;
+        set.delete(entry);
+        if (set.size === 0) {
+          userMembershipsListeners.delete(uid);
         }
       };
     },
@@ -417,6 +466,9 @@ export function createInMemoryAuthGateway(
       }
       let memberCount = 0;
       for (const set of memberListeners.values()) {
+        memberCount += set.size;
+      }
+      for (const set of userMembershipsListeners.values()) {
         memberCount += set.size;
       }
       return {

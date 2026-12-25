@@ -3,6 +3,7 @@ import {
   getDocs,
   setDoc,
   updateDoc,
+  deleteDoc,
   runTransaction,
   writeBatch,
   onSnapshot,
@@ -21,9 +22,11 @@ import {
   userDocRef,
   usersCollectionRef,
   eventConfigDocRef,
+  eventPrivateConfigDocRef,
   boardTilesDocRef,
   eventMembersCollectionRef,
   eventMemberDocRef,
+  membersCollectionGroupRef,
   teamsCollectionRef,
   teamDocRef,
   teamProgressCollectionRef,
@@ -31,6 +34,11 @@ import {
   submissionsCollectionRef,
   submissionDocRef,
 } from './converters';
+import {
+  isEventBoardProtected,
+  resolveEventPreviewImage,
+  slugifyEventId,
+} from '../domain/eventDirectory';
 import { buildTeamProgress } from '../domain/scoring';
 import {
   prepareTeamSubmission,
@@ -68,6 +76,7 @@ import {
   type EventStatus,
   type AppRegistryConfig,
   type EventConfig,
+  type EventPrivateConfig,
   type PackedTilesDoc,
   type TeamDefinition,
   type TeamProgress,
@@ -107,18 +116,25 @@ export function subscribeAppRegistry(
   );
 }
 
-export async function setActiveEventId(eventId: string, siteTitle?: string): Promise<void> {
+export async function updateAppRegistry(params: {
+  activeEventId?: string;
+  siteTitle?: string;
+}): Promise<void> {
   const existing = await getAppRegistry();
   await setDoc(
     appRegistryDocRef(),
     {
-      activeEventId: eventId,
-      siteTitle: siteTitle ?? existing?.siteTitle ?? 'OSRS Clan Bingo',
+      activeEventId: params.activeEventId ?? existing?.activeEventId ?? 'default',
+      siteTitle: params.siteTitle?.trim() || existing?.siteTitle || 'OSRS Clan Bingo',
       updatedAt: Date.now(),
     },
     { merge: true }
   );
-  log.info(`Active site event set to [${eventId}]`);
+  log.info('Updated global app registry config/app');
+}
+
+export async function setActiveEventId(eventId: string, siteTitle?: string): Promise<void> {
+  await updateAppRegistry({ activeEventId: eventId, siteTitle });
 }
 
 export function subscribeEvents(
@@ -152,27 +168,48 @@ export async function saveEventMeta(meta: EventMeta): Promise<void> {
   );
 }
 
+export interface InitialEventAdminInput {
+  uid: string;
+  discordId: string;
+  displayName: string;
+  avatarUrl?: string | null;
+}
+
 export async function createEvent(params: {
   id: string;
   title: string;
   organizationName?: string;
+  description?: string | null;
   status?: EventStatus;
   isLegacyImport?: boolean;
-  creatorProfile?: UserProfile | null;
+  initialAdmins?: InitialEventAdminInput[];
   setAsActive?: boolean;
 }): Promise<EventMeta> {
   const now = Date.now();
-  const cleanId = params.id
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9_-]+/g, '_');
-  if (!cleanId) throw new Error('Event ID is required');
+  const cleanId = slugifyEventId(params.id);
+  if (!cleanId) throw new Error('Event ID is required (letters, numbers, dashes, underscores).');
+
+  const existingMeta = await getDoc(eventMetaDocRef(cleanId));
+  if (existingMeta.exists()) {
+    throw new Error(`An event with ID "${cleanId}" already exists.`);
+  }
+
+  const status: EventStatus = params.status || 'draft';
+  const setupModeEnabled = status === 'draft';
+  const cleanDescription = params.description?.trim() || null;
 
   const meta: EventMeta = {
     id: cleanId,
     title: params.title.trim() || 'New Bingo Event',
     organizationName: params.organizationName?.trim() || 'Community Platform',
-    status: params.status || 'draft',
+    description: cleanDescription,
+    coverImageUrl: null,
+    previewImageUrl: null,
+    status,
+    setupModeEnabled,
+    censorTilesBeforeEvent: false,
+    enableOverviewPage: true,
+    isHiddenFromHome: false,
     isLegacyImport: Boolean(params.isLegacyImport),
     startTime: null,
     endTime: null,
@@ -180,18 +217,19 @@ export async function createEvent(params: {
     updatedAt: now,
   };
 
-  await setDoc(eventMetaDocRef(cleanId), meta);
-
   const initialConfig: EventConfig = {
     id: cleanId,
     pageTitle: meta.title,
     boardTitle: `${meta.title} Board`,
     organizationName: meta.organizationName,
+    description: cleanDescription,
+    coverImageUrl: null,
+    censoredBoardImageUrl: null,
     boardImageUrl: null,
     virtualWidth: 3000,
     virtualHeight: 2000,
     boardVisibility: 'public',
-    setupModeEnabled: meta.status === 'draft',
+    setupModeEnabled,
     censorTilesBeforeEvent: false,
     scoreOnVerifiedOnly: true,
     unlockOnVerifiedOnly: false,
@@ -215,31 +253,45 @@ export async function createEvent(params: {
     updatedAt: now,
   };
 
-  await saveBoardAtomically({
+  // Write EventMeta first so Firestore rules see the event status for subsequent subdoc creates
+  await setDoc(eventMetaDocRef(cleanId), meta);
+
+  const batch = writeBatch(db);
+  batch.set(eventConfigDocRef(cleanId), initialConfig);
+  batch.set(eventPrivateConfigDocRef(cleanId), {
+    boardImageUrl: null,
+    updatedAt: now,
+  });
+  batch.set(boardTilesDocRef(cleanId), {
     eventId: cleanId,
-    document: {
-      config: initialConfig,
-      tiles: {},
-      tileOrder: [],
-    },
+    tiles: {},
+    tileOrder: [],
+    version: 2,
     updatedAt: now,
   });
 
-  if (params.creatorProfile) {
-    await saveEventMember(cleanId, {
-      uid: params.creatorProfile.uid,
-      discordId: params.creatorProfile.discordId,
-      eventId: cleanId,
-      role: 'event_admin',
-      teamId: null,
-      isCaptain: false,
-      adminName: null,
-      forceAdminName: false,
-      displayName: params.creatorProfile.displayName,
-      avatarUrl: params.creatorProfile.avatarUrl ?? null,
-      updatedAt: now,
-    });
+  if (params.initialAdmins && params.initialAdmins.length > 0) {
+    const seen = new Set<string>();
+    for (const admin of params.initialAdmins) {
+      if (seen.has(admin.uid)) continue;
+      seen.add(admin.uid);
+      batch.set(eventMemberDocRef(cleanId, admin.uid), {
+        uid: admin.uid,
+        discordId: admin.discordId,
+        eventId: cleanId,
+        role: 'event_admin',
+        teamId: null,
+        isCaptain: false,
+        adminName: null,
+        forceAdminName: false,
+        displayName: admin.displayName,
+        avatarUrl: admin.avatarUrl ?? null,
+        updatedAt: now,
+      });
+    }
   }
+
+  await batch.commit();
 
   if (params.setAsActive) {
     await setActiveEventId(cleanId);
@@ -247,6 +299,156 @@ export async function createEvent(params: {
 
   log.info(`Created event [${cleanId}] (${meta.title})`);
   return meta;
+}
+
+export async function deleteDraftEvent(eventId: string): Promise<void> {
+  const metaSnap = await getDoc(eventMetaDocRef(eventId));
+  if (!metaSnap.exists()) {
+    throw new Error(`Event "${eventId}" does not exist.`);
+  }
+  const meta = metaSnap.data();
+  if (meta.status !== 'draft') {
+    throw new Error('Only draft events can be permanently deleted. Archive active events instead.');
+  }
+
+  const [membersSnap, teamsSnap] = await Promise.all([
+    getDocs(eventMembersCollectionRef(eventId)),
+    getDocs(teamsCollectionRef(eventId)),
+  ]);
+
+  const ops: Array<(batch: WriteBatch) => void> = [];
+  for (const mDoc of membersSnap.docs) {
+    ops.push((batch) => batch.delete(mDoc.ref));
+  }
+  for (const tDoc of teamsSnap.docs) {
+    ops.push((batch) => batch.delete(tDoc.ref));
+    ops.push((batch) => batch.delete(teamProgressDocRef(eventId, tDoc.id)));
+  }
+
+  ops.push((batch) => batch.delete(eventConfigDocRef(eventId)));
+  ops.push((batch) => batch.delete(eventPrivateConfigDocRef(eventId)));
+  ops.push((batch) => batch.delete(boardTilesDocRef(eventId)));
+  await commitInChunks(ops);
+
+  // Delete parent event doc last while isEventDraft(eventId) still evaluates true for subdoc deletes
+  await deleteDoc(eventMetaDocRef(eventId));
+  log.info(`Deleted draft event [${eventId}]`);
+}
+
+export async function updateEventLifecycle(params: {
+  eventId: string;
+  status: EventStatus;
+  isHiddenFromHome?: boolean;
+}): Promise<void> {
+  const { eventId, status } = params;
+  const now = Date.now();
+  const nextHidden = status === 'archived' ? Boolean(params.isHiddenFromHome) : false;
+
+  const [metaSnap, configSnap, privateSnap] = await Promise.all([
+    getDoc(eventMetaDocRef(eventId)),
+    getDoc(eventConfigDocRef(eventId)),
+    getDoc(eventPrivateConfigDocRef(eventId)).catch(() => null),
+  ]);
+
+  if (!metaSnap.exists()) {
+    throw new Error(`Event "${eventId}" not found.`);
+  }
+
+  const existingMeta = metaSnap.data();
+  const config = configSnap.exists() ? configSnap.data() : null;
+  const privateConfig = privateSnap && privateSnap.exists() ? privateSnap.data() : null;
+  const realBoardImageUrl = privateConfig?.boardImageUrl ?? config?.boardImageUrl ?? null;
+
+  const setupModeEnabled = config?.setupModeEnabled ?? existingMeta.setupModeEnabled ?? false;
+  const censorTilesBeforeEvent =
+    config?.censorTilesBeforeEvent ?? existingMeta.censorTilesBeforeEvent ?? false;
+  const coverImageUrl = config?.coverImageUrl ?? existingMeta.coverImageUrl ?? null;
+  const censoredBoardImageUrl = config?.censoredBoardImageUrl ?? null;
+
+  const protectedBoard = isEventBoardProtected({
+    status,
+    setupModeEnabled,
+    censorTilesBeforeEvent,
+  });
+
+  const nextPreviewImageUrl = resolveEventPreviewImage({
+    coverImageUrl,
+    censoredBoardImageUrl,
+    boardImageUrl: realBoardImageUrl,
+    status,
+    setupModeEnabled,
+    censorTilesBeforeEvent,
+  });
+
+  // Update EventMeta FIRST so unarchiving clears isEventArchived() before updating config/main
+  await updateDoc(eventMetaDocRef(eventId), {
+    status,
+    isHiddenFromHome: nextHidden,
+    previewImageUrl: nextPreviewImageUrl,
+    updatedAt: now,
+  });
+
+  if (status !== 'archived' && configSnap.exists()) {
+    await updateDoc(eventConfigDocRef(eventId), {
+      boardImageUrl: protectedBoard ? null : realBoardImageUrl,
+      updatedAt: now,
+    });
+  }
+
+  log.info(`Updated lifecycle for [${eventId}]: status=${status}, hidden=${nextHidden}`);
+}
+
+export function subscribeEventPrivateConfig(
+  eventId: string,
+  onUpdate: (privateConfig: EventPrivateConfig | null) => void,
+  onError?: (err: Error) => void
+): Unsubscribe {
+  return onSnapshot(
+    eventPrivateConfigDocRef(eventId),
+    (snap) => {
+      useConnectionStore.getState().recordSync();
+      onUpdate(snap.exists() ? snap.data() : null);
+    },
+    (err) => {
+      log.warn(`Private config listener error [${eventId}]:`, err);
+      onError?.(err);
+    }
+  );
+}
+
+export function subscribeUserMemberships(
+  uid: string,
+  onUpdate: (members: EventMember[]) => void,
+  onError?: (err: Error) => void
+): Unsubscribe {
+  const q = query(membersCollectionGroupRef(), where('uid', '==', uid));
+  return onSnapshot(
+    q,
+    (snap) => {
+      useConnectionStore.getState().recordSync();
+      onUpdate(snap.docs.map((d) => d.data()));
+    },
+    (err) => {
+      log.warn(`User memberships listener error [${uid}]:`, err);
+      onError?.(err);
+    }
+  );
+}
+
+export async function removeEventStaffRole(eventId: string, uid: string): Promise<void> {
+  const memberRef = eventMemberDocRef(eventId, uid);
+  const snap = await getDoc(memberRef);
+  if (!snap.exists()) return;
+  const member = snap.data();
+  if (member.teamId) {
+    await updateDoc(memberRef, {
+      role: 'player',
+      updatedAt: Date.now(),
+    });
+  } else {
+    await deleteDoc(memberRef);
+  }
+  log.info(`Removed staff role for [${uid}] on event [${eventId}]`);
 }
 
 // ============================================================================
@@ -807,19 +1009,45 @@ export async function saveBoardAtomically(params: SaveBoardParams): Promise<void
   );
 
   let metaExists = false;
+  let effectiveStatus: EventStatus = 'active';
   try {
     const metaSnap = await getDoc(eventMetaDocRef(eventId));
-    metaExists = metaSnap.exists();
+    const metaData = metaSnap.exists() ? metaSnap.data() : null;
+    if (metaData) {
+      metaExists = true;
+      effectiveStatus = metaData.status;
+    }
   } catch (err) {
     log.warn(`Could not check EventMeta for [${eventId}] before atomic save:`, err);
   }
 
+  const protectedBoard = isEventBoardProtected({
+    status: effectiveStatus,
+    setupModeEnabled: config.setupModeEnabled,
+    censorTilesBeforeEvent: config.censorTilesBeforeEvent,
+  });
+
+  const realBoardImageUrl = config.boardImageUrl ?? null;
+  const previewImageUrl = resolveEventPreviewImage({
+    coverImageUrl: config.coverImageUrl,
+    censoredBoardImageUrl: config.censoredBoardImageUrl,
+    boardImageUrl: realBoardImageUrl,
+    status: effectiveStatus,
+    setupModeEnabled: config.setupModeEnabled,
+    censorTilesBeforeEvent: config.censorTilesBeforeEvent,
+  });
+
   const batch = writeBatch(db);
+  batch.set(eventPrivateConfigDocRef(eventId), {
+    boardImageUrl: realBoardImageUrl,
+    updatedAt: now,
+  });
   batch.set(
     eventConfigDocRef(eventId),
     {
       ...config,
       id: eventId,
+      boardImageUrl: protectedBoard ? null : realBoardImageUrl,
       updatedAt: now,
     },
     { merge: true }
@@ -836,6 +1064,12 @@ export async function saveBoardAtomically(params: SaveBoardParams): Promise<void
     batch.update(eventMetaDocRef(eventId), {
       title: config.pageTitle,
       organizationName: config.organizationName,
+      description: config.description ?? null,
+      coverImageUrl: config.coverImageUrl ?? null,
+      previewImageUrl,
+      setupModeEnabled: Boolean(config.setupModeEnabled),
+      censorTilesBeforeEvent: Boolean(config.censorTilesBeforeEvent),
+      enableOverviewPage: config.enableOverviewPage !== false,
       startTime: config.startTime ?? null,
       endTime: config.endTime ?? null,
       updatedAt: now,
@@ -847,7 +1081,14 @@ export async function saveBoardAtomically(params: SaveBoardParams): Promise<void
         id: eventId,
         title: config.pageTitle || eventId,
         organizationName: config.organizationName || 'Community Platform',
+        description: config.description ?? null,
+        coverImageUrl: config.coverImageUrl ?? null,
+        previewImageUrl,
         status: 'active',
+        setupModeEnabled: Boolean(config.setupModeEnabled),
+        censorTilesBeforeEvent: Boolean(config.censorTilesBeforeEvent),
+        enableOverviewPage: config.enableOverviewPage !== false,
+        isHiddenFromHome: false,
         isLegacyImport: false,
         startTime: config.startTime ?? null,
         endTime: config.endTime ?? null,
@@ -878,7 +1119,14 @@ async function importLegacySubmissionsBatch(
         id: eventId,
         title: ensureEventMeta.config.pageTitle || eventId,
         organizationName: ensureEventMeta.config.organizationName || 'Community Platform',
+        description: ensureEventMeta.config.description ?? null,
+        coverImageUrl: ensureEventMeta.config.coverImageUrl ?? null,
+        previewImageUrl: null,
         status: 'active',
+        setupModeEnabled: Boolean(ensureEventMeta.config.setupModeEnabled),
+        censorTilesBeforeEvent: Boolean(ensureEventMeta.config.censorTilesBeforeEvent),
+        enableOverviewPage: ensureEventMeta.config.enableOverviewPage !== false,
+        isHiddenFromHome: false,
         isLegacyImport: false,
         startTime: ensureEventMeta.config.startTime ?? null,
         endTime: ensureEventMeta.config.endTime ?? null,
