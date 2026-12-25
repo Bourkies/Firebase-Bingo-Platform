@@ -1,7 +1,9 @@
-import { setDoc, type WriteBatch } from 'firebase/firestore';
+import { getDoc, setDoc, type WriteBatch } from 'firebase/firestore';
 import {
+  adjustmentDocRef,
   eventMemberDocRef,
   submissionDocRef,
+  teamAccessDocRef,
   teamDocRef,
 } from '../services/converters';
 import { commitInChunks } from '../services/firestore/shared';
@@ -17,7 +19,9 @@ import { buildDefaultEventConfig } from '../domain/eventLifecycle';
 import { TEAM_COLOR_PALETTE } from '../domain/teamColors';
 import type { DevSignInPayload } from '../domain/authSession';
 import type {
+  BoardIndexEntry,
   EventMember,
+  ScoreAdjustment,
   Submission,
   TeamDefinition,
   TileDefinition,
@@ -85,13 +89,16 @@ export interface SeedFullTestDatabaseParams {
   ) => Promise<UserProfile>;
 }
 
+export const STANDARD_SEED_EVENT_ID = 'event_2026_test';
+export const MULTI_BOARD_SEED_EVENT_ID = 'event_expedition_race_test';
+
 export async function seedFullTestDatabase({
   isCurrentUserSiteAdmin,
   signInAsDevUser,
 }: SeedFullTestDatabaseParams): Promise<{ seedEventId: string }> {
   assertDevMode();
 
-  const seedEventId = 'event_2026_test';
+  const seedEventId = STANDARD_SEED_EVENT_ID;
   const archivedEventId = 'event_2025_archive';
   const draftEventId = 'event_2027_draft';
   const now = Date.now();
@@ -565,4 +572,658 @@ export async function seedFullTestDatabase({
   });
 
   return { seedEventId };
+}
+
+/**
+ * Seeds a 3-board spoiler-gated race preset (`event_expedition_race_test`) sharing the same
+ * persona accounts and team IDs (`team_zamorak`, `team_saradomin`, `team_guthix`).
+ */
+export async function seedMultiBoardRaceEvent({
+  isCurrentUserSiteAdmin,
+  signInAsDevUser,
+}: SeedFullTestDatabaseParams): Promise<{ seedEventId: string }> {
+  assertDevMode();
+
+  const raceEventId = MULTI_BOARD_SEED_EVENT_ID;
+  const now = Date.now();
+
+  if (!isCurrentUserSiteAdmin) {
+    await signInAsDevUser(
+      buildDevPersonaSignInPayload('site_admin', raceEventId),
+      'site_admin'
+    );
+  }
+
+  const eventAdminPersona = DEV_PERSONAS.event_admin.profile!;
+  const eventModPersona = DEV_PERSONAS.event_mod.profile!;
+
+  try {
+    await createEvent({
+      id: raceEventId,
+      title: 'Gielinor Expedition Race (Multi-Board)',
+      organizationName: 'Dev Sandbox Clan',
+      description:
+        '3-board spoiler-gated race preset with auto-bonus tiles, captain-only submissions, and Standings Only scoreboard.',
+      status: 'active',
+      initialAdmins: [
+        {
+          uid: eventAdminPersona.uid,
+          discordId: eventAdminPersona.discordId,
+          displayName: eventAdminPersona.displayName,
+          avatarUrl: eventAdminPersona.avatarUrl,
+        },
+      ],
+    });
+  } catch (err) {
+    if (!(err instanceof Error && err.message.includes('already exists'))) {
+      throw err;
+    }
+  }
+
+  await seedEventMember(raceEventId, {
+    uid: eventModPersona.uid,
+    discordId: eventModPersona.discordId,
+    eventId: raceEventId,
+    role: 'event_mod',
+    teamId: null,
+    isCaptain: false,
+    adminName: null,
+    forceAdminName: false,
+    displayName: eventModPersona.displayName,
+    avatarUrl: eventModPersona.avatarUrl ?? null,
+    updatedAt: now,
+  });
+
+  await signInAsDevUser(
+    buildDevPersonaSignInPayload('event_admin', raceEventId),
+    'event_admin'
+  );
+
+  const boards: BoardIndexEntry[] = [
+    {
+      id: 'tier_1',
+      order: 0,
+      title: 'Lumbridge Foothills',
+      hideTitleUntilUnlocked: false,
+      coverImageUrl: null,
+      censoredBoardImageUrl: null,
+      unlockConditions: [],
+    },
+    {
+      id: 'tier_2',
+      order: 1,
+      title: 'Morytania Depths',
+      hideTitleUntilUnlocked: true,
+      coverImageUrl: null,
+      censoredBoardImageUrl: null,
+      unlockConditions: [
+        {
+          allOf: [
+            { type: 'board_points', boardIds: ['tier_1'], minPoints: 10 },
+            { type: 'tile', tileId: 'F_GATE' },
+          ],
+        },
+      ],
+    },
+    {
+      id: 'tier_3',
+      order: 2,
+      title: 'Wilderness Summit',
+      hideTitleUntilUnlocked: true,
+      coverImageUrl: null,
+      censoredBoardImageUrl: null,
+      unlockConditions: [
+        {
+          allOf: [
+            { type: 'board_points', boardIds: ['tier_2'], minPoints: 15 },
+            { type: 'tile', tileId: 'D_GATE' },
+          ],
+        },
+      ],
+    },
+  ];
+
+  const raceConfig = buildDefaultEventConfig({
+    id: raceEventId,
+    pageTitle: 'Gielinor Expedition Race (Multi-Board)',
+    boardTitle: 'Lumbridge Foothills',
+    organizationName: 'Dev Sandbox Clan',
+    description:
+      '3-board spoiler-gated race preset with auto-bonus tiles, captain-only submissions, and Standings Only scoreboard.',
+    boardVisibility: 'private',
+    scoreboardVisibility: 'public',
+    scoringMode: 'board_race',
+    captainOnlySubmissions: true,
+    scoreOnVerifiedOnly: true,
+    boardUnlockOnVerifiedOnly: true,
+    unlockOnVerifiedOnly: false,
+    setupModeEnabled: false,
+    censorTilesBeforeEvent: false,
+    enableOverviewPage: true,
+    boards,
+    raceFinishConditions: [{ allOf: [{ type: 'tile', tileId: 'S_FINISH' }] }],
+    startTime: now - 86400000 * 2,
+    endTime: now + 86400000 * 5,
+    welcomeMessage:
+      'Captains submit screenshots. Reach each board point threshold and clear the gate tile to advance.',
+  });
+
+  const makeTile = (
+    opts: Pick<TileDefinition, 'id' | 'boardId' | 'name' | 'description' | 'points' | 'shape'> & {
+      x: number;
+      y: number;
+      isBonusTile?: boolean;
+      autoCompleteOnUnlock?: boolean;
+      unlockConditions?: TileDefinition['unlockConditions'];
+    }
+  ): TileDefinition => ({
+    id: opts.id,
+    docId: opts.id,
+    boardId: opts.boardId,
+    name: opts.name,
+    description: opts.description,
+    points: opts.points,
+    shape: opts.shape,
+    polygonPoints: [],
+    bounds: { x: opts.x, y: opts.y, width: 340, height: 270 },
+    rotation: 0,
+    prerequisites: [],
+    unlockConditions: opts.unlockConditions ?? [],
+    isBonusTile: Boolean(opts.isBonusTile),
+    autoCompleteOnUnlock: Boolean(opts.autoCompleteOnUnlock),
+    overrides: null,
+    iconUrl: null,
+    wikiUrl: null,
+    tier: opts.isBonusTile ? 'bonus' : 'standard',
+    category: opts.isBonusTile ? 'bonus' : 'pvm',
+    isCensored: false,
+    customStyles: null,
+  });
+
+  const raceTiles: Record<string, TileDefinition> = {
+    // Tier 1: Lumbridge Foothills
+    F1: makeTile({
+      id: 'F1',
+      boardId: 'tier_1',
+      name: 'Goblin Mail',
+      description: 'Obtain a Goblin Mail drop with chat timestamp visible.',
+      points: 3,
+      shape: 'hexagon',
+      x: 320,
+      y: 420,
+    }),
+    F2: makeTile({
+      id: 'F2',
+      boardId: 'tier_1',
+      name: 'Cowhide Stack',
+      description: 'Collect 250 cowhides during the event window.',
+      points: 3,
+      shape: 'hexagon',
+      x: 820,
+      y: 420,
+    }),
+    F3: makeTile({
+      id: 'F3',
+      boardId: 'tier_1',
+      name: 'Mithril Scimitar',
+      description: 'Obtain a Mithril Scimitar as a monster drop.',
+      points: 4,
+      shape: 'diamond',
+      x: 1320,
+      y: 420,
+    }),
+    F_GATE: makeTile({
+      id: 'F_GATE',
+      boardId: 'tier_1',
+      name: 'Expedition Gate I',
+      description: 'Mandatory gate tile to unlock Morytania Depths (0 pts).',
+      points: 0,
+      shape: 'circle',
+      x: 1840,
+      y: 420,
+    }),
+    F_BONUS: makeTile({
+      id: 'F_BONUS',
+      boardId: 'tier_1',
+      name: 'Foothills Clear Bonus',
+      description: 'Auto-completes (+5 pts) when all standard tiles on this board are complete.',
+      points: 5,
+      shape: 'diamond',
+      x: 1070,
+      y: 960,
+      isBonusTile: true,
+      autoCompleteOnUnlock: true,
+      unlockConditions: [
+        { allOf: [{ type: 'all_standard_tiles', boardId: 'tier_1' }] },
+      ],
+    }),
+
+    // Tier 2: Morytania Depths
+    D1: makeTile({
+      id: 'D1',
+      boardId: 'tier_2',
+      name: 'Barrows Armour Piece',
+      description: 'Obtain any Barrows armour piece from the chest.',
+      points: 5,
+      shape: 'hexagon',
+      x: 420,
+      y: 460,
+    }),
+    D2: makeTile({
+      id: 'D2',
+      boardId: 'tier_2',
+      name: 'Abyssal Whip',
+      description: 'Obtain an Abyssal Whip drop from Abyssal Demons.',
+      points: 10,
+      shape: 'hexagon',
+      x: 980,
+      y: 460,
+    }),
+    D_GATE: makeTile({
+      id: 'D_GATE',
+      boardId: 'tier_2',
+      name: 'Expedition Gate II',
+      description: 'Mandatory gate tile to unlock Wilderness Summit (0 pts).',
+      points: 0,
+      shape: 'circle',
+      x: 1560,
+      y: 460,
+    }),
+    D_BONUS: makeTile({
+      id: 'D_BONUS',
+      boardId: 'tier_2',
+      name: 'Depths Clear Bonus',
+      description: 'Auto-completes (+5 pts) when all standard tiles on this board are complete.',
+      points: 5,
+      shape: 'diamond',
+      x: 980,
+      y: 1020,
+      isBonusTile: true,
+      autoCompleteOnUnlock: true,
+      unlockConditions: [
+        { allOf: [{ type: 'all_standard_tiles', boardId: 'tier_2' }] },
+      ],
+    }),
+
+    // Tier 3: Wilderness Summit
+    S1: makeTile({
+      id: 'S1',
+      boardId: 'tier_3',
+      name: 'Dragon Pickaxe',
+      description: 'Obtain a Dragon Pickaxe drop.',
+      points: 10,
+      shape: 'hexagon',
+      x: 780,
+      y: 560,
+    }),
+    S_FINISH: makeTile({
+      id: 'S_FINISH',
+      boardId: 'tier_3',
+      name: 'Summit Flag',
+      description: 'Mandatory final tile that finishes the expedition race.',
+      points: 0,
+      shape: 'circle',
+      x: 1460,
+      y: 560,
+    }),
+  };
+
+  const raceTileOrder = Object.keys(raceTiles);
+
+  await firestoreBoardPersistence.saveBoard({
+    eventId: raceEventId,
+    document: {
+      config: raceConfig,
+      tiles: raceTiles,
+      tileOrder: raceTileOrder,
+    },
+    updatedAt: now,
+  });
+
+  // Pre-register and assign the exact same shared persona accounts & team IDs
+  const zamCapt = await preRegisterUser({
+    discordId: '100000000000000004',
+    createdForEventId: raceEventId,
+  });
+  const zamP1 = await preRegisterUser({
+    discordId: '100000000000000005',
+    createdForEventId: raceEventId,
+  });
+  const siteAdminPlayer = await preRegisterUser({
+    discordId: '100000000000000001',
+    createdForEventId: raceEventId,
+  });
+  const saraCapt = await preRegisterUser({
+    discordId: '100000000000000006',
+    createdForEventId: raceEventId,
+  });
+  const guthCapt = await preRegisterUser({
+    discordId: '100000000000000013',
+    createdForEventId: raceEventId,
+  });
+
+  const crimson = TEAM_COLOR_PALETTE[0].hex;
+  const gold = TEAM_COLOR_PALETTE[2].hex;
+  const emerald = TEAM_COLOR_PALETTE[4].hex;
+  const blue = TEAM_COLOR_PALETTE[6].hex;
+
+  const raceTeams: TeamDefinition[] = [
+    {
+      id: 'team_zamorak',
+      name: 'Order of Zamorak',
+      primaryColor: crimson,
+      secondaryColor: gold,
+      color: crimson,
+      captainId: zamCapt.uid,
+      captainName: 'ChaosLord',
+      iconUrl: null,
+      bannerUrl: null,
+      members: ['ChaosLord', 'BloodMage', 'Zezima'],
+      roster: [
+        { uid: zamCapt.uid, discordId: zamCapt.discordId, displayName: 'ChaosLord', avatarUrl: zamCapt.avatarUrl, isCaptain: true, isLegacyAccount: false, hasLoggedIn: zamCapt.hasLoggedIn },
+        { uid: zamP1.uid, discordId: zamP1.discordId, displayName: 'BloodMage', avatarUrl: zamP1.avatarUrl, isCaptain: false, isLegacyAccount: false, hasLoggedIn: zamP1.hasLoggedIn },
+        { uid: siteAdminPlayer.uid, discordId: siteAdminPlayer.discordId, displayName: 'Zezima', avatarUrl: siteAdminPlayer.avatarUrl, isCaptain: false, isLegacyAccount: false, hasLoggedIn: siteAdminPlayer.hasLoggedIn },
+      ],
+      createdAt: now,
+      updatedAt: now,
+    },
+    {
+      id: 'team_saradomin',
+      name: 'Saradomin Knights',
+      primaryColor: blue,
+      secondaryColor: blue,
+      color: blue,
+      captainId: saraCapt.uid,
+      captainName: 'HolyPaladin',
+      iconUrl: null,
+      bannerUrl: null,
+      members: ['HolyPaladin'],
+      roster: [
+        { uid: saraCapt.uid, discordId: saraCapt.discordId, displayName: 'HolyPaladin', avatarUrl: saraCapt.avatarUrl, isCaptain: true, isLegacyAccount: false, hasLoggedIn: saraCapt.hasLoggedIn },
+      ],
+      createdAt: now,
+      updatedAt: now,
+    },
+    {
+      id: 'team_guthix',
+      name: 'Guthix Druids',
+      primaryColor: emerald,
+      secondaryColor: gold,
+      color: emerald,
+      captainId: guthCapt.uid,
+      captainName: 'NatureWarden',
+      iconUrl: null,
+      bannerUrl: null,
+      members: ['NatureWarden'],
+      roster: [
+        { uid: guthCapt.uid, discordId: guthCapt.discordId, displayName: 'NatureWarden', avatarUrl: null, isCaptain: true, isLegacyAccount: false, hasLoggedIn: false },
+      ],
+      createdAt: now,
+      updatedAt: now,
+    },
+  ];
+
+  for (const t of raceTeams) {
+    await seedTeam(t, raceEventId);
+    for (const r of t.roster) {
+      await seedEventMember(raceEventId, {
+        uid: r.uid,
+        discordId: r.discordId,
+        eventId: raceEventId,
+        role: 'player',
+        teamId: t.id,
+        isCaptain: r.isCaptain,
+        adminName: r.displayName,
+        forceAdminName: false,
+        displayName: r.displayName,
+        avatarUrl: r.avatarUrl,
+        updatedAt: now,
+      });
+    }
+  }
+
+  const makeVerifiedSub = (opts: {
+    id: string;
+    tileId: string;
+    teamId: string;
+    teamName: string;
+    submitter: UserProfile;
+    note: string;
+    offsetMs: number;
+  }): Submission => ({
+    id: opts.id,
+    eventId: raceEventId,
+    tileId: opts.tileId,
+    tileName: raceTiles[opts.tileId]?.name ?? opts.tileId,
+    teamId: opts.teamId,
+    teamName: opts.teamName,
+    submittedBy: {
+      uid: opts.submitter.uid,
+      discordId: opts.submitter.discordId,
+      displayName: opts.submitter.displayName,
+    },
+    contributingPlayerIds: [opts.submitter.uid],
+    contributingPlayers: [opts.submitter.displayName],
+    evidence: [{ id: `ev_${opts.id}`, label: 'Screenshot', url: 'https://i.imgur.com/5j2jEla.jpeg' }],
+    evidenceUrl: 'https://i.imgur.com/5j2jEla.jpeg',
+    notes: opts.note,
+    status: 'verified',
+    adminFeedback: null,
+    reviewedBy: { discordId: eventModPersona.discordId, displayName: eventModPersona.displayName },
+    reviewedAt: now - opts.offsetMs + 600000,
+    submittedAt: now - opts.offsetMs,
+    completedAt: now - opts.offsetMs,
+    isArchived: false,
+    history: [
+      {
+        timestamp: now - opts.offsetMs,
+        action: 'Create Submission',
+        actorId: opts.submitter.uid,
+        actorName: opts.submitter.displayName,
+        changes: [{ field: 'Status', from: 'N/A', to: 'submitted' }],
+      },
+      {
+        timestamp: now - opts.offsetMs + 600000,
+        action: 'Admin: verified',
+        actorId: eventModPersona.uid,
+        actorName: eventModPersona.displayName,
+        changes: [{ field: 'Status', from: 'submitted', to: 'verified' }],
+      },
+    ],
+  });
+
+  const raceSubmissions: Submission[] = [
+    // Zamorak: 10 pts verified on tier_1 + F_GATE pending review (1 approval unlocks tier_2 + F_BONUS!)
+    makeVerifiedSub({
+      id: 'race_sub_zam_f1',
+      tileId: 'F1',
+      teamId: 'team_zamorak',
+      teamName: 'Order of Zamorak',
+      submitter: zamCapt,
+      note: 'Goblin mail obtained early.',
+      offsetMs: 3600000 * 22,
+    }),
+    makeVerifiedSub({
+      id: 'race_sub_zam_f2',
+      tileId: 'F2',
+      teamId: 'team_zamorak',
+      teamName: 'Order of Zamorak',
+      submitter: zamCapt,
+      note: 'Cowhide stack done.',
+      offsetMs: 3600000 * 19,
+    }),
+    makeVerifiedSub({
+      id: 'race_sub_zam_f3',
+      tileId: 'F3',
+      teamId: 'team_zamorak',
+      teamName: 'Order of Zamorak',
+      submitter: zamCapt,
+      note: 'Mithril scimitar drop verified.',
+      offsetMs: 3600000 * 15,
+    }),
+    {
+      id: 'race_sub_zam_gate1',
+      eventId: raceEventId,
+      tileId: 'F_GATE',
+      tileName: raceTiles.F_GATE.name,
+      teamId: 'team_zamorak',
+      teamName: 'Order of Zamorak',
+      submittedBy: {
+        uid: zamCapt.uid,
+        discordId: zamCapt.discordId,
+        displayName: zamCapt.displayName,
+      },
+      contributingPlayerIds: [zamCapt.uid, zamP1.uid],
+      contributingPlayers: [zamCapt.displayName, zamP1.displayName],
+      evidence: [{ id: 'ev_gate1', label: 'Gate Proof', url: 'https://i.imgur.com/7JFMvzR.jpeg' }],
+      evidenceUrl: 'https://i.imgur.com/7JFMvzR.jpeg',
+      notes: 'Ready for mod review — approving unlocks Morytania Depths and Foothills Clear Bonus!',
+      status: 'submitted',
+      adminFeedback: null,
+      reviewedBy: null,
+      reviewedAt: null,
+      submittedAt: now - 3600000 * 2,
+      completedAt: now - 3600000 * 2,
+      isArchived: false,
+      history: [],
+    },
+
+    // Saradomin: locked on tier_1 with a needs_action tile
+    makeVerifiedSub({
+      id: 'race_sub_sara_f1',
+      tileId: 'F1',
+      teamId: 'team_saradomin',
+      teamName: 'Saradomin Knights',
+      submitter: saraCapt,
+      note: 'First tile complete.',
+      offsetMs: 3600000 * 20,
+    }),
+    {
+      id: 'race_sub_sara_f2',
+      eventId: raceEventId,
+      tileId: 'F2',
+      tileName: raceTiles.F2.name,
+      teamId: 'team_saradomin',
+      teamName: 'Saradomin Knights',
+      submittedBy: {
+        uid: saraCapt.uid,
+        discordId: saraCapt.discordId,
+        displayName: saraCapt.displayName,
+      },
+      contributingPlayerIds: [saraCapt.uid],
+      contributingPlayers: [saraCapt.displayName],
+      evidence: [{ id: 'ev_sara_f2', label: 'Missing Chatbox', url: 'https://i.imgur.com/5j2jEla.jpeg' }],
+      evidenceUrl: 'https://i.imgur.com/5j2jEla.jpeg',
+      notes: 'Initial screenshot uploaded.',
+      status: 'needs_action',
+      adminFeedback: 'Please include full chatbox with event keyword visible.',
+      reviewedBy: { discordId: eventModPersona.discordId, displayName: eventModPersona.displayName },
+      reviewedAt: now - 3600000 * 3,
+      submittedAt: now - 3600000 * 6,
+      completedAt: null,
+      isArchived: false,
+      history: [],
+    },
+
+    // Guthix: already on tier_2 leading Standings Only scoreboard
+    makeVerifiedSub({
+      id: 'race_sub_guth_f1',
+      tileId: 'F1',
+      teamId: 'team_guthix',
+      teamName: 'Guthix Druids',
+      submitter: guthCapt,
+      note: 'Goblin mail complete.',
+      offsetMs: 3600000 * 36,
+    }),
+    makeVerifiedSub({
+      id: 'race_sub_guth_f2',
+      tileId: 'F2',
+      teamId: 'team_guthix',
+      teamName: 'Guthix Druids',
+      submitter: guthCapt,
+      note: 'Cowhide stack complete.',
+      offsetMs: 3600000 * 34,
+    }),
+    makeVerifiedSub({
+      id: 'race_sub_guth_f3',
+      tileId: 'F3',
+      teamId: 'team_guthix',
+      teamName: 'Guthix Druids',
+      submitter: guthCapt,
+      note: 'Mithril scimitar complete.',
+      offsetMs: 3600000 * 31,
+    }),
+    makeVerifiedSub({
+      id: 'race_sub_guth_gate1',
+      tileId: 'F_GATE',
+      teamId: 'team_guthix',
+      teamName: 'Guthix Druids',
+      submitter: guthCapt,
+      note: 'Cleared gate I to enter Morytania Depths.',
+      offsetMs: 3600000 * 28,
+    }),
+    makeVerifiedSub({
+      id: 'race_sub_guth_d1',
+      tileId: 'D1',
+      teamId: 'team_guthix',
+      teamName: 'Guthix Druids',
+      submitter: guthCapt,
+      note: 'Karil top from chest.',
+      offsetMs: 3600000 * 10,
+    }),
+  ];
+
+  await seedSubmissionsBatch(raceEventId, raceSubmissions);
+
+  // Idempotent score adjustment write (core adjustment fields are immutable on update)
+  const adjId = 'seed_adj_guthix_daily';
+  const adjRef = adjustmentDocRef(raceEventId, adjId);
+  const existingAdj = await getDoc(adjRef);
+  if (!existingAdj.exists()) {
+    const adjustment: ScoreAdjustment = {
+      id: adjId,
+      eventId: raceEventId,
+      teamId: 'team_guthix',
+      scope: 'event',
+      boardId: null,
+      delta: 3,
+      reason: 'Daily side-objective bonus',
+      actorUid: eventAdminPersona.uid,
+      actorName: eventAdminPersona.displayName,
+      createdAt: now - 3600000 * 8,
+      isRevoked: false,
+      revokedAt: null,
+      revokedByUid: null,
+      revokedByName: null,
+      revokeReason: null,
+    };
+    await setDoc(adjRef, adjustment);
+  }
+
+  // Initial teamAccess docs so spoiler-gated unlocks work immediately even before triggers settle
+  await setDoc(teamAccessDocRef(raceEventId, 'team_zamorak'), {
+    teamId: 'team_zamorak',
+    unlockedBoardIds: ['tier_1'],
+    manualUnlockedBoardIds: [],
+    manualLockedBoardIds: [],
+    updatedAt: now,
+  });
+  await setDoc(teamAccessDocRef(raceEventId, 'team_saradomin'), {
+    teamId: 'team_saradomin',
+    unlockedBoardIds: ['tier_1'],
+    manualUnlockedBoardIds: [],
+    manualLockedBoardIds: [],
+    updatedAt: now,
+  });
+  await setDoc(teamAccessDocRef(raceEventId, 'team_guthix'), {
+    teamId: 'team_guthix',
+    unlockedBoardIds: ['tier_1', 'tier_2'],
+    manualUnlockedBoardIds: [],
+    manualLockedBoardIds: [],
+    updatedAt: now,
+  });
+
+  await recalculateAllEventProgress(raceEventId);
+
+  return { seedEventId: raceEventId };
 }

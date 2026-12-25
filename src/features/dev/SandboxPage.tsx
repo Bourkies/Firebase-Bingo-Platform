@@ -6,12 +6,16 @@ import {
   buildDevPersonaSignInPayload,
   type MockPersonaKey,
 } from '@/dev/personas';
-import { seedFullTestDatabase } from '@/dev/seedFirestore';
+import {
+  seedFullTestDatabase,
+  seedMultiBoardRaceEvent,
+} from '@/dev/seedFirestore';
+import { DevQaChecklist } from '@/components/ui/DevQaChecklist';
 import { useEventStore } from '@/stores/eventStore';
 import { useTeamStore } from '@/stores/teamStore';
 import { recalculateAllEventProgress } from '@/services/firestore/submission';
 import { type EventRole } from '@/types/user';
-import { Database, RefreshCw, UserCheck, Sparkles, Check, Calculator, UserPlus } from 'lucide-react';
+import { Database, RefreshCw, UserCheck, Sparkles, Check, Calculator, UserPlus, Layers } from 'lucide-react';
 
 export const SandboxPage: React.FC = () => {
   const addToast = useUIStore((state) => state.addToast);
@@ -29,6 +33,7 @@ export const SandboxPage: React.FC = () => {
   const teams = useTeamStore((state) => state.teams);
 
   const [isSeeding, setIsSeeding] = useState(false);
+  const [isSeedingRace, setIsSeedingRace] = useState(false);
   const [isRecalculating, setIsRecalculating] = useState(false);
 
   // Quick Custom Account
@@ -67,6 +72,35 @@ export const SandboxPage: React.FC = () => {
       });
     } finally {
       setIsSeeding(false);
+    }
+  };
+
+  const handleSeedMultiBoardRace = async () => {
+    setIsSeedingRace(true);
+    try {
+      const { seedEventId } = await seedMultiBoardRaceEvent({
+        isCurrentUserSiteAdmin: Boolean(userProfile?.isSiteAdmin),
+        signInAsDevUser,
+      });
+      switchEvent(seedEventId);
+
+      addToast({
+        type: 'success',
+        title: 'Multi-Board Race Seeded!',
+        message:
+          'Created Gielinor Expedition Race (3 spoiler-gated boards, auto-bonus, captain-only, Standings Only) using shared personas.',
+      });
+    } catch (err: unknown) {
+      addToast({
+        type: 'error',
+        title: 'Multi-Board Seeder Error',
+        message:
+          err instanceof Error
+            ? err.message
+            : 'Make sure Firebase Emulators (Auth, Firestore, Functions) are running.',
+      });
+    } finally {
+      setIsSeedingRace(false);
     }
   };
 
@@ -142,12 +176,17 @@ export const SandboxPage: React.FC = () => {
             </div>
           </div>
           <p style={{ fontSize: '0.84rem', color: 'var(--text-secondary)', margin: 0 }}>
-            Creates <code>event_2026_test</code> with 16 polygon tiles, DNF prerequisites, 4 teams, 8 Discord accounts (including 2 pre-join stubs), and submissions in every status.
+            <strong>Standard:</strong> <code>event_2026_test</code> (16 polygon tiles, 4 teams, public board + archived/draft events).{' '}
+            <strong>Multi-Board Race:</strong> <code>event_expedition_race_test</code> (3 spoiler-gated boards, auto-bonus, captain-only, Standings Only). Both share the 8 personas below.
           </p>
           <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginTop: 'auto' }}>
-            <button onClick={handleSeedDatabase} disabled={isSeeding} className="btn btn-primary" style={{ flex: 1 }}>
+            <button onClick={handleSeedDatabase} disabled={isSeeding || isSeedingRace} className="btn btn-primary" style={{ flex: 1 }}>
               <RefreshCw size={15} />
-              <span>{isSeeding ? 'Seeding Firestore...' : 'Seed Full Test Event'}</span>
+              <span>{isSeeding ? 'Seeding...' : 'Seed Standard Event'}</span>
+            </button>
+            <button onClick={handleSeedMultiBoardRace} disabled={isSeeding || isSeedingRace} className="btn btn-primary" style={{ flex: 1 }}>
+              <Layers size={15} />
+              <span>{isSeedingRace ? 'Seeding...' : 'Seed Multi-Board Race'}</span>
             </button>
             <button onClick={handleRecalculate} disabled={isRecalculating} className="btn btn-secondary">
               <Calculator size={15} />
@@ -304,6 +343,11 @@ export const SandboxPage: React.FC = () => {
             );
           })}
         </div>
+      </div>
+
+      {/* Interactive Local QA Smoke Test Checklist */}
+      <div style={{ marginTop: '2rem' }} className="card">
+        <DevQaChecklist mode="full" />
       </div>
     </div>
   );

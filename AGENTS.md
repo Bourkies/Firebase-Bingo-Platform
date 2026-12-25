@@ -41,7 +41,7 @@ Firebase-Bingo-Platform/
 │   │   ├── ui/                 # Buttons, inputs, modals, toast, persona switcher, dev log dock
 │   │   ├── board/              # Virtual resolution canvas, SVG tile renderer, zoom controls
 │   │   └── layout/             # Navbar, connection ribbon, footer, page shells
-│   ├── dev/                    # DEV-only emulator personas & Firestore seeder (isolated from prod bundle)
+│   ├── dev/                    # DEV-only emulator personas, Standard/Multi-Board seeders & QA checklist (isolated from prod bundle)
 │   ├── domain/                 # Pure in-process domain modules (scoring, submission, roster, board, lifecycle, navigation)
 │   ├── features/               # Feature-specific pages & modules
 │   │   ├── board/              # Board view, submission modal, tile info dialog
@@ -148,6 +148,7 @@ Every AI agent starting a new turn or session **MUST** follow this protocol:
 2. **Consult Schema:** Ensure all new Firestore reads/writes adhere to the optimized data contracts defined in `src/types/`.
 3. **Execute & Test:** Build modular, clean code; write unit tests where appropriate.
 4. **Update Status:** Before ending your session, update [`PROJECT_STATUS.md`](./PROJECT_STATUS.md) by checking off completed tasks and adding notes for the next agent session.
+5. **Keep Dev QA Tools Current:** Whenever adding or modifying user-facing features, workflows, or schemas, update [`src/dev/smokeTestChecklist.ts`](./src/dev/smokeTestChecklist.ts) and [`src/dev/seedFirestore.ts`](./src/dev/seedFirestore.ts) so the local QA checklist and 1-click emulator presets stay aligned with the app.
 
 ### Preferred Skills & Workflows
 

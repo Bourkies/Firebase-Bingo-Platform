@@ -233,6 +233,7 @@
 - [x] **Milestone 3:** Moderation Hub Upgrades (`<HelpTip>` toggletip, audited `completedAt` datetime editor, Score Adjustments tab & manual board overrides — 257/257 passing, clean builds)
 - [x] **Milestone 4:** Board Designer Multi-Board Strip, Unified `<ConditionBuilder>`, Bonus Tile Controls, 4-Level Scoreboard Visibility, 3 Scoring Modes & `<HelpTip>` Tooltips (259/259 passing, clean builds)
 - [x] **Milestone 5:** Board Locked-Stage Preview, Header Breakdown Pill & Race / No-Points / Standings-Only Scoreboard (260/260 passing, clean `functions` & `vite build`)
+- [x] **Dev QA Tooling:** Added 1-click **Multi-Board Race** preset (`seedMultiBoardRaceEvent` → `event_expedition_race_test`, using generic OSRS names & shared personas) in [`src/dev/seedFirestore.ts`](./src/dev/seedFirestore.ts) and interactive DEV-only **Local QA Smoke Checklist** ([`src/dev/smokeTestChecklist.ts`](./src/dev/smokeTestChecklist.ts), [`src/components/ui/DevQaChecklist.tsx`](./src/components/ui/DevQaChecklist.tsx)) synced between `#dev` and the bottom-left dev dock with `localStorage` persistence, UX ratings, notes, and 1-click Markdown export.
 
 ---
 

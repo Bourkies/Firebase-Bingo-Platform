@@ -7,6 +7,7 @@ import {
   ChevronUp,
   ChevronDown,
   Download,
+  ClipboardList,
 } from 'lucide-react';
 import {
   clearDevLogs,
@@ -17,6 +18,13 @@ import {
   type CapturedLogLevel,
   type DevSessionContext,
 } from '@/utils/devConsoleCapture';
+import {
+  SMOKE_TEST_ITEMS,
+  getQaChecklistState,
+  subscribeQaChecklist,
+  type QaChecklistState,
+} from '@/dev/smokeTestChecklist';
+import { DevQaChecklist } from './DevQaChecklist';
 import { useUIStore } from '@/stores/uiStore';
 import { useEventStore } from '@/stores/eventStore';
 import { useAuthStore } from '@/stores/authStore';
@@ -64,7 +72,8 @@ const LEVEL_COLORS: Record<CapturedLogLevel, { text: string; bg: string }> = {
 
 export const DevLogDock: React.FC = () => {
   const [logs, setLogs] = useState<CapturedLogEntry[]>(() => getDevLogs());
-  const [isOpen, setIsOpen] = useState(false);
+  const [qaState, setQaState] = useState<QaChecklistState>(() => getQaChecklistState());
+  const [activeDrawer, setActiveDrawer] = useState<'none' | 'logs' | 'qa'>('none');
   const [levelFilter, setLevelFilter] = useState<LevelFilter>('ALL');
   const [searchTerm, setSearchTerm] = useState('');
   const [copied, setCopied] = useState(false);
@@ -84,6 +93,13 @@ export const DevLogDock: React.FC = () => {
     setLogs(getDevLogs());
     return subscribeDevLogs(() => {
       setLogs(getDevLogs());
+    });
+  }, []);
+
+  useEffect(() => {
+    setQaState(getQaChecklistState());
+    return subscribeQaChecklist(() => {
+      setQaState(getQaChecklistState());
     });
   }, []);
 
@@ -125,6 +141,13 @@ export const DevLogDock: React.FC = () => {
 
   const errorCount = logs.filter((e) => e.level === 'ERROR').length;
   const warnCount = logs.filter((e) => e.level === 'WARN').length;
+  const qaCheckedCount = SMOKE_TEST_ITEMS.filter((item) => {
+    const status = qaState.items[item.id]?.status;
+    return status === 'pass' || status === 'fail' || status === 'skip';
+  }).length;
+  const qaFailCount = SMOKE_TEST_ITEMS.filter(
+    (item) => qaState.items[item.id]?.status === 'fail'
+  ).length;
 
   const filteredLogs = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
@@ -179,10 +202,10 @@ export const DevLogDock: React.FC = () => {
         left: '1rem',
         zIndex: 9998,
         maxWidth: 'calc(100vw - 2rem)',
-        width: isOpen ? 'min(780px, calc(100vw - 2rem))' : 'auto',
+        width: activeDrawer !== 'none' ? 'min(780px, calc(100vw - 2rem))' : 'auto',
       }}
     >
-      {!isOpen ? (
+      {activeDrawer === 'none' ? (
         <div
           className="glass-panel"
           style={{
@@ -191,14 +214,15 @@ export const DevLogDock: React.FC = () => {
             gap: '6px',
             padding: '0.35rem 0.55rem',
             boxShadow: 'var(--shadow-lg)',
-            borderColor: errorCount > 0 ? 'rgba(239, 68, 68, 0.55)' : 'var(--border-strong)',
+            borderColor:
+              errorCount > 0 || qaFailCount > 0 ? 'rgba(239, 68, 68, 0.55)' : 'var(--border-strong)',
           }}
         >
           <button
             type="button"
             className="btn btn-ghost"
             style={{ padding: '0.25rem 0.45rem', fontSize: '0.76rem' }}
-            onClick={() => setIsOpen(true)}
+            onClick={() => setActiveDrawer('logs')}
             title="Expand captured console feed"
           >
             <Terminal size={14} color="var(--accent-primary)" />
@@ -236,6 +260,34 @@ export const DevLogDock: React.FC = () => {
 
           <button
             type="button"
+            className="btn btn-ghost"
+            style={{ padding: '0.25rem 0.45rem', fontSize: '0.76rem' }}
+            onClick={() => setActiveDrawer('qa')}
+            title="Open local QA smoke test checklist"
+          >
+            <ClipboardList size={14} color="var(--accent-primary)" />
+            <span>
+              QA ({qaCheckedCount}/{SMOKE_TEST_ITEMS.length})
+            </span>
+            {qaFailCount > 0 && (
+              <span
+                style={{
+                  backgroundColor: '#ef4444',
+                  color: '#fff',
+                  borderRadius: '999px',
+                  padding: '0 6px',
+                  fontSize: '0.68rem',
+                  fontWeight: 700,
+                }}
+              >
+                {qaFailCount} fail
+              </span>
+            )}
+            <ChevronUp size={13} />
+          </button>
+
+          <button
+            type="button"
             className="btn btn-primary"
             style={{ padding: '0.25rem 0.55rem', fontSize: '0.75rem' }}
             onClick={() => handleCopySession(logs)}
@@ -244,6 +296,20 @@ export const DevLogDock: React.FC = () => {
             {copied ? <Check size={13} /> : <Copy size={13} />}
             <span>{copied ? 'Copied!' : 'Copy Log'}</span>
           </button>
+        </div>
+      ) : activeDrawer === 'qa' ? (
+        <div
+          className="glass-panel"
+          style={{
+            display: 'flex',
+            flexDirection: 'column',
+            maxHeight: '62vh',
+            boxShadow: 'var(--shadow-lg)',
+            borderColor: 'var(--border-strong)',
+            overflow: 'hidden',
+          }}
+        >
+          <DevQaChecklist mode="compact" onClose={() => setActiveDrawer('none')} />
         </div>
       ) : (
         <div
@@ -337,7 +403,7 @@ export const DevLogDock: React.FC = () => {
                 type="button"
                 className="btn btn-ghost btn-icon"
                 style={{ padding: '4px' }}
-                onClick={() => setIsOpen(false)}
+                onClick={() => setActiveDrawer('none')}
                 title="Collapse log drawer"
                 aria-label="Collapse log drawer"
               >
