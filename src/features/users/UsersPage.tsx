@@ -28,7 +28,7 @@ import {
   updateEventMemberRole,
   updateEventMemberIdentity,
   assignUserToTeam,
-} from '../../services/firestore';
+} from '../../services/firestore/roster';
 
 type SortCol = 'displayName' | 'status' | 'team' | 'role';
 

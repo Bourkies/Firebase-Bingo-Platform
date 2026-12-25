@@ -22,7 +22,7 @@ import { useEventStore } from '../../stores/eventStore';
 import { useUIStore } from '../../stores/uiStore';
 import { useEventAccessPolicy } from '../../hooks/useEventAccessPolicy';
 import { useLiveSubmissionGuard } from '../../hooks/useLiveSubmissionGuard';
-import { subscribeTeamTileSubmission, saveTeamSubmission } from '../../services/firestore';
+import { subscribeTeamTileSubmission, saveTeamSubmission } from '../../services/firestore/submission';
 import {
   isPreviewableImageUrl,
   resolveContributors,

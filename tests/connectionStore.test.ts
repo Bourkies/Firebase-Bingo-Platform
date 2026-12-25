@@ -53,6 +53,7 @@ describe('createConnectionStore & startConnectionMonitor', () => {
       getHostname: () => 'localhost',
       fetchFn,
       eventTarget: target,
+      registerSyncListener: () => () => {},
     });
 
     await vi.advanceTimersByTimeAsync(20000);
@@ -72,6 +73,7 @@ describe('createConnectionStore & startConnectionMonitor', () => {
       getHostname: () => 'localhost',
       fetchFn,
       eventTarget: target,
+      registerSyncListener: () => () => {},
       initialProbeDelayMs: 100,
       pollIntervalMs: 8000,
     });
@@ -130,6 +132,7 @@ describe('createConnectionStore & startConnectionMonitor', () => {
       getHostname: () => 'localhost',
       fetchFn,
       eventTarget: target,
+      registerSyncListener: () => () => {},
       initialProbeDelayMs: 50,
       pollIntervalMs: 8000,
     });
@@ -156,5 +159,58 @@ describe('createConnectionStore & startConnectionMonitor', () => {
     rejectFetch?.(new Error('aborted'));
     await Promise.resolve();
     expect(store.getState().isDbConnected).toBe(false);
+  });
+
+  it('registers sync listener once across double-mounts, records syncs, and unregisters on final teardown', () => {
+    const target = makeEventTarget();
+    const fetchFn = vi.fn<typeof fetch>().mockResolvedValue(new Response());
+
+    let activeListener: (() => void) | null = null;
+    const unregister = vi.fn(() => {
+      activeListener = null;
+    });
+    const registerSyncListener = vi.fn((listener: () => void) => {
+      activeListener = listener;
+      return unregister;
+    });
+
+    const store = createConnectionStore({
+      isUsingEmulators: true,
+      getNavigatorOnline: () => true,
+      getHostname: () => 'localhost',
+      fetchFn,
+      eventTarget: target,
+      registerSyncListener,
+      initialProbeDelayMs: 1000,
+      pollIntervalMs: 8000,
+    });
+
+    expect(registerSyncListener).not.toHaveBeenCalled();
+
+    const stop1 = store.getState().startConnectionMonitor();
+    const stop2 = store.getState().startConnectionMonitor();
+    expect(registerSyncListener).toHaveBeenCalledTimes(1);
+
+    store.getState().setIsReconnecting(true);
+    activeListener?.();
+    expect(store.getState().isDbConnected).toBe(true);
+    expect(store.getState().isReconnecting).toBe(false);
+    const firstSyncTime = store.getState().lastSyncTime;
+    expect(firstSyncTime).not.toBeNull();
+
+    // First teardown keeps sync listener attached
+    stop1();
+    expect(unregister).not.toHaveBeenCalled();
+
+    // Final teardown unregisters sync listener
+    stop2();
+    expect(unregister).toHaveBeenCalledTimes(1);
+
+    store.getState().setIsDbConnected(false);
+    store.getState().setIsReconnecting(true);
+    activeListener?.();
+    expect(store.getState().isDbConnected).toBe(false);
+    expect(store.getState().isReconnecting).toBe(true);
+    expect(store.getState().lastSyncTime).toBe(firstSyncTime);
   });
 });

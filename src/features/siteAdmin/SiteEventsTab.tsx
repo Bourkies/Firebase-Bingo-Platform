@@ -16,7 +16,7 @@ import {
   createEvent,
   deleteDraftEvent,
   updateSiteSettings,
-} from '@/services/firestore';
+} from '@/services/firestore/eventLifecycle';
 import { navigate } from '@/stores/navigation';
 import { useUIStore } from '@/stores/uiStore';
 import type { EventMeta, UserProfile } from '@/types';

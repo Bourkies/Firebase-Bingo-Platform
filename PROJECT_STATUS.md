@@ -20,7 +20,7 @@
 | **Phase 5D** | **Moderation Hub & Feedback Alert Loop** | 🟢 **Complete** | Review queue, structured rejection/needs_action feedback dialog, append-only audit trail, resubmit alert |
 | **Phase 6** | **Feature Completeness, Polish & Expansion** | 🟢 **Complete** | Multi-event architecture, pre-join Discord snowflake registration, site-wide display name hierarchy, Scoreboard SVG chart/tie-breakers/MVPs, Captain & Users hubs, Board Designer drag/resize & Level 1/3 style overrides, Dev Sandbox seeder, Dev Console Log Capture Dock |
 | **Phase 7** | **Dev Quality Assurance & Full Smoke Test** | 🟢 **Complete** | Automated Vitest suite (9 files, 52/52 tests passing), legacy dataset migration verification, live Auth/Firestore/Functions Emulator RBAC & persona smoke test passing |
-| **Pass 2** | **Architecture Deepening (Pass 2)** | 🟡 **In Progress** | 5/6 complete (`#1` Event Lifecycle, `#2` Board Import, `#3` Functions Auth, `#4` Navigation/Session, `#5` Submission Seam done; `#6` queued: Firestore Adapters) |
+| **Pass 2** | **Architecture Deepening (Pass 2)** | 🟢 **Complete** | 6/6 complete (`#1` Event Lifecycle, `#2` Board Import, `#3` Functions Auth, `#4` Navigation/Session, `#5` Submission Seam, `#6` Firestore Adapters) |
 | **Phase 8** | **GitHub Actions CI/CD Pipeline** | ⚪ Not Started | Automated test + build + deploy workflow on merge to `main` |
 
 ---
@@ -57,7 +57,7 @@
 * **Logging Rollout Status Matrix:**
   * [x] `src/utils/logger.ts` (Core engine created with multi-module color codes & test suite)
   * [x] `src/domain/boardImport.ts` (Unified 2.0 & legacy CSV/JSON import/export logging; replaced `src/utils/legacyMigration.ts`)
-  * [x] `src/services/firestore.ts` (Firestore reads/writes/subscriptions)
+  * [x] `src/services/firestore/*` (Cycle-free Firestore primitives & domain adapters)
   * [x] `src/stores/authStore.ts` (Discord token exchange & session lifecycle)
   * [x] `src/stores/connectionStore.ts` (Online/offline state & emulator health probes)
   * [x] `src/stores/eventStore.ts` (Board tile packing & listener triggers)
@@ -214,7 +214,7 @@
   * **Deepening Direction:** Add a two-adapter `SubmissionStore` seam (Firestore + in-memory) to `src/domain/submission.ts` owning transactional save, moderation, **Team Progress** sync, and shared-read `recalculateAllEventProgress`. Extract one pure live-snapshot reconciliation reducer + thin shared hook consumed by both `SubmissionModal` and `AdminPage`, and fix the stale Site Admin copy.
   * **Verification:** In-memory Vitest concurrency tests (player-vs-player, player-vs-mod, revision mismatch recovery, shared-read count assertion on recalculation, dirty vs clean snapshot reconciliation), plus `npm run test` and `tsc -b`.
 
-- [ ] **Pass 2 Candidate #6: Split `src/services/firestore.ts` into Domain Adapters** (`Worth exploring` · `ports & adapters` · Culminates ADR-0003/0005/0007/0008 — *run last*)
+- [x] **Pass 2 Candidate #6: Split `src/services/firestore.ts` into Domain Adapters** (`Worth exploring` · `ports & adapters` · Culminates ADR-0003/0005/0007/0008 — *run last*)
   * **Files:** `src/services/firestore.ts`, `src/stores/connectionStore.ts`, `src/features/dev/SandboxPage.tsx`.
   * **Concrete Friction & Bugs:**
     1. *Monolith & `services → stores` import cycle*: `firestore.ts` (1,507 lines, 34 exports) has 11+ duplicated `onSnapshot` wrappers directly calling `useConnectionStore.getState().recordSync()`, creating a dependency cycle back into `stores/` and pulling `connectionStore`'s import-time timers into any persistence import.
@@ -231,7 +231,7 @@
 ## 📌 Handoff Notes for Future Agent Sessions
 
 ### Current System State:
-1. **Build & Tests:** All **218 / 218 Vitest unit tests** (23 test files) pass, `functions` (`firebase-functions@^6.6.0` + `tsc`) builds cleanly, `tsc -b` reports 0 errors, `vite build` bundles cleanly into `dist/` with zero dev-persona, sandbox, or dev-log-dock leakage, and live Firebase Emulator smoke testing (`auth,firestore,functions`) passes end-to-end.
+1. **Build & Tests:** All **228 / 228 Vitest unit tests** (24 test files) pass, `functions` (`firebase-functions@^6.6.0` + `tsc`) builds cleanly, `tsc -b` reports 0 errors, `vite build` bundles cleanly into `dist/` with zero dev-persona, dev-seeder, sandbox, or dev-log-dock leakage, and live Firebase Emulator smoke testing (`auth,firestore,functions`) passes end-to-end.
 2. **Local Development Workflow:**
    * Terminal 1: `firebase emulators:start` (Auth `:9099`, Functions `:5001`, Firestore `:8080`, UI `:4000`).
    * Terminal 2: `npm run dev` (automatically connects to local emulators and enables the Dev Persona Switcher + Dev Sandbox Seeder).
@@ -285,4 +285,9 @@
     * Updated `recalculateAllEventProgress` to short-circuit on 0 teams, share 1 `board/tiles` + `config/main` read context and 1 event-wide active-submissions query, and write all **Team Progress** docs in a single chunked batch; single-team `saveTeamSubmission` / `moderateSubmission` continue using team-scoped queries to match `firestore.rules`.
     * Implemented `firestoreSubmissionStore` in [`src/services/firestore.ts`](./src/services/firestore.ts) with hoisted `export async function` wrappers (`saveTeamSubmission`, `moderateSubmission`, `recalculateAllEventProgress`) and pruned redundant inline imports/helpers.
     * Added pure Live Revision Guard reducer (`createInitialLiveSubmissionGuardState`, `reduceLiveSubmissionGuard`) in [`src/domain/submission.ts`](./src/domain/submission.ts) and thin shared hook [`src/hooks/useLiveSubmissionGuard.ts`](./src/hooks/useLiveSubmissionGuard.ts). Refactored [`SubmissionModal.tsx`](./src/features/board/SubmissionModal.tsx) (`allow_empty` mode) and [`AdminPage.tsx`](./src/features/admin/AdminPage.tsx) (`require_existing` mode, keeping open review modal with non-destructive remote-archival banner & disabled actions while suppressing self-archive latency flash).
-    * Fixed stale ADR-0008 Site Admin copy in [`AdminPage.tsx`](./src/features/admin/AdminPage.tsx) and [`TeamsPage.tsx`](./src/features/teams/TeamsPage.tsx), updated [ADR-0002](./docs/adr/0002-submission-moderation-workflow-and-concurrency.md) in place (left `GLOSSARY.md` unchanged), and expanded [`tests/submission.test.ts`](./tests/submission.test.ts) with 11 new concurrency, shared-read, and live-guard tests (**218 / 218 passing** across 23 files). Next up: **Pass 2 Candidate #6 (Split `src/services/firestore.ts` into Domain Adapters)** (`#6`).
+    * Fixed stale ADR-0008 Site Admin copy in [`AdminPage.tsx`](./src/features/admin/AdminPage.tsx) and [`TeamsPage.tsx`](./src/features/teams/TeamsPage.tsx), updated [ADR-0002](./docs/adr/0002-submission-moderation-workflow-and-concurrency.md) in place (left `GLOSSARY.md` unchanged), and expanded [`tests/submission.test.ts`](./tests/submission.test.ts) with 11 new concurrency, shared-read, and live-guard tests (**218 / 218 passing** across 23 files).
+12. **Pass 2 Candidate #6 — Split `src/services/firestore.ts` into Domain Adapters (2026-12-25):**
+    * Replaced the `src/services/firestore.ts` monolith, pass-through `src/services/eventSession.ts`, and dead `src/services/index.ts` barrel with 6 focused modules under `src/services/firestore/`: cycle-free [`shared.ts`](./src/services/firestore/shared.ts) (`FIRESTORE_BATCH_LIMIT`, `commitInChunks`, `observeDoc`, `observeQuery`, `registerFirestoreSyncListener`), [`eventSession.ts`](./src/services/firestore/eventSession.ts), [`eventLifecycle.ts`](./src/services/firestore/eventLifecycle.ts), [`submission.ts`](./src/services/firestore/submission.ts), [`board.ts`](./src/services/firestore/board.ts), and [`roster.ts`](./src/services/firestore/roster.ts) (deduplicating `runTeamAssignmentTransaction` across `preRegisterAndAssignMember` and `assignUserToTeam`).
+    * Eliminated the `services → stores` import cycle in both `src/services/firestore/*` and [`src/services/auth.ts`](./src/services/auth.ts) by routing snapshot sync telemetry through `registerFirestoreSyncListener`, wired into `startConnectionMonitor()` in [`src/stores/connectionStore.ts`](./src/stores/connectionStore.ts) (with injectable `registerSyncListener` dep and clean teardown).
+    * Extracted guarded DEV-only raw writers (`seedTeam`, `seedEventMember`, `seedSubmissionsBatch`) and `seedFullTestDatabase(...)` into [`src/dev/seedFirestore.ts`](./src/dev/seedFirestore.ts), slimming [`src/features/dev/SandboxPage.tsx`](./src/features/dev/SandboxPage.tsx) and removing all `catch (err: any)` casts.
+    * Added [`tests/firestorePrimitives.test.ts`](./tests/firestorePrimitives.test.ts) (chunking boundaries, sync listener registry, `observeDoc`/`observeQuery`, static architectural guardrails asserting zero `stores/` or `dev/` imports in `src/services/` and absence of deleted monolith files) and sync-listener lifecycle test in [`tests/connectionStore.test.ts`](./tests/connectionStore.test.ts) (**228 / 228 passing** across 24 files, `tsc -b` 0 errors, `functions` build clean, `vite build` clean with 0 dev leaks). All **6/6 Pass 2 Architecture Deepening** candidates are complete; next up: **Phase 8 (GitHub Actions CI/CD Pipeline)**.

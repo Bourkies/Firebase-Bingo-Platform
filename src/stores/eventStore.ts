@@ -3,7 +3,7 @@ import type { EventConfig, EventMeta, PackedTilesDoc, TileDefinition } from '../
 import { buildDefaultEventConfig } from '../domain/eventLifecycle';
 import { resolveFallbackEventId } from '../domain/navigation';
 import type { EventSessionGateway } from '../domain/eventSession';
-import { firestoreEventSessionGateway } from '../services/eventSession';
+import { firestoreEventSessionGateway } from '../services/firestore/eventSession';
 import { useConnectionStore } from './connectionStore';
 import { useUIStore } from './uiStore';
 import { createLogger } from '../utils/logger';

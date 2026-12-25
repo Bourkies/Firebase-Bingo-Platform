@@ -23,7 +23,7 @@ import { useTeamStore } from '../../stores/teamStore';
 import { useUIStore } from '../../stores/uiStore';
 import { useEventAccessPolicy } from '../../hooks/useEventAccessPolicy';
 import { useLiveSubmissionGuard } from '../../hooks/useLiveSubmissionGuard';
-import { subscribeReviewQueue, moderateSubmission } from '../../services/firestore';
+import { subscribeReviewQueue, moderateSubmission } from '../../services/firestore/submission';
 import {
   MODERATION_FEEDBACK_PRESETS,
   filterAndSortReviewQueue,

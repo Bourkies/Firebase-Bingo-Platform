@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { UserPlus, Search } from 'lucide-react';
-import { preRegisterUser, setUserSiteAdmin } from '@/services/firestore';
+import { preRegisterUser, setUserSiteAdmin } from '@/services/firestore/eventLifecycle';
 import { useUIStore } from '@/stores/uiStore';
 import { isValidDiscordSnowflake, type UserProfile } from '@/types';
 

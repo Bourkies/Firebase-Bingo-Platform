@@ -9,7 +9,7 @@ import {
 import { useEventStore } from '@/stores/eventStore';
 import { useTeamStore } from '@/stores/teamStore';
 import { useUIStore } from '@/stores/uiStore';
-import { subscribeUsers } from '@/services/firestore';
+import { subscribeUsers } from '@/services/firestore/roster';
 import { ModalDialog } from '@/components/ui/ModalDialog';
 import type { EventRole, UserProfile } from '@/types/user';
 import { Check, ShieldAlert, Sparkles, UserPlus, LogIn } from 'lucide-react';

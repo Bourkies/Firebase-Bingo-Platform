@@ -11,7 +11,7 @@ import { useEventStore } from '@/stores/eventStore';
 import { useAuthStore } from '@/stores/authStore';
 import { navigate } from '@/stores/navigation';
 import { useEventAccessPolicy } from '@/hooks/useEventAccessPolicy';
-import { subscribeEventMembers, subscribeUsers } from '@/services/firestore';
+import { subscribeEventMembers, subscribeUsers } from '@/services/firestore/roster';
 import type { EventMember, EventMeta, UserProfile } from '@/types';
 import { SiteEventsTab } from './SiteEventsTab';
 import { SiteAdminsTab } from './SiteAdminsTab';

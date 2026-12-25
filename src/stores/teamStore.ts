@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import type { TeamDefinition, TeamProgress } from '../types';
 import type { EventSessionGateway } from '../domain/eventSession';
-import { firestoreEventSessionGateway } from '../services/eventSession';
+import { firestoreEventSessionGateway } from '../services/firestore/eventSession';
 import { createLogger } from '../utils/logger';
 
 const log = createLogger('Teams');

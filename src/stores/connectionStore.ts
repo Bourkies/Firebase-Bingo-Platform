@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { isUsingEmulators as defaultIsUsingEmulators } from '../services/firebase';
+import { registerFirestoreSyncListener as defaultRegisterSyncListener } from '../services/firestore/shared';
 import { createLogger } from '../utils/logger';
 
 const log = createLogger('Connection');
@@ -15,6 +16,7 @@ export interface ConnectionStoreDeps {
   getHostname?: () => string | null;
   fetchFn?: typeof fetch;
   eventTarget?: ConnectionEventTarget | null;
+  registerSyncListener?: (listener: () => void) => () => void;
   initialProbeDelayMs?: number;
   pollIntervalMs?: number;
   probeTimeoutMs?: number;
@@ -50,6 +52,7 @@ export function createConnectionStore(deps: ConnectionStoreDeps = {}) {
   const fetchFn = deps.fetchFn ?? (typeof fetch === 'function' ? fetch : undefined);
   const getEventTarget = () =>
     'eventTarget' in deps ? (deps.eventTarget ?? null) : defaultEventTarget();
+  const registerSyncListener = deps.registerSyncListener ?? defaultRegisterSyncListener;
   const initialProbeDelayMs = deps.initialProbeDelayMs ?? 100;
   const pollIntervalMs = deps.pollIntervalMs ?? 8000;
   const probeTimeoutMs = deps.probeTimeoutMs ?? 1200;
@@ -62,6 +65,7 @@ export function createConnectionStore(deps: ConnectionStoreDeps = {}) {
   let boundTarget: ConnectionEventTarget | null = null;
   let handleOnline: EventListener | null = null;
   let handleOffline: EventListener | null = null;
+  let unregisterSyncListener: (() => void) | null = null;
 
   const cancelInFlightProbe = () => {
     probeGeneration += 1;
@@ -79,6 +83,11 @@ export function createConnectionStore(deps: ConnectionStoreDeps = {}) {
     boundTarget = null;
     handleOnline = null;
     handleOffline = null;
+
+    if (unregisterSyncListener) {
+      unregisterSyncListener();
+      unregisterSyncListener = null;
+    }
 
     if (initialTimerId !== null) {
       clearTimeout(initialTimerId);
@@ -205,6 +214,8 @@ export function createConnectionStore(deps: ConnectionStoreDeps = {}) {
           target.addEventListener('offline', handleOffline);
           boundTarget = target;
         }
+
+        unregisterSyncListener = registerSyncListener(() => get().recordSync());
 
         initialTimerId = setTimeout(() => {
           initialTimerId = null;

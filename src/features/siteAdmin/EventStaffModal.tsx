@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Users, UserPlus } from 'lucide-react';
 import { ModalDialog } from '@/components/ui/ModalDialog';
-import { assignEventStaff, removeEventStaff } from '@/services/firestore';
+import { assignEventStaff, removeEventStaff } from '@/services/firestore/eventLifecycle';
 import { useUIStore } from '@/stores/uiStore';
 import {
   isValidDiscordSnowflake,

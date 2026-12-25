@@ -16,7 +16,7 @@ import {
   serializeBoardExport,
   type ImportBatchInputItem,
 } from '../../domain/boardImport';
-import { firestoreBoardPersistence } from '../../services/firestore';
+import { firestoreBoardPersistence } from '../../services/firestore/board';
 import { useConnectionStore } from '../../stores/connectionStore';
 import { useUIStore } from '../../stores/uiStore';
 import type { EventConfig, EventMeta, TileBounds, TileDefinition } from '../../types';

@@ -41,7 +41,8 @@ Firebase-Bingo-Platform/
 │   │   ├── ui/                 # Buttons, inputs, modals, toast, persona switcher, dev log dock
 │   │   ├── board/              # Virtual resolution canvas, SVG tile renderer, zoom controls
 │   │   └── layout/             # Navbar, connection ribbon, footer, page shells
-│   ├── domain/                 # Pure in-process domain modules (scoring & progress engine)
+│   ├── dev/                    # DEV-only emulator personas & Firestore seeder (isolated from prod bundle)
+│   ├── domain/                 # Pure in-process domain modules (scoring, submission, roster, board, lifecycle, navigation)
 │   ├── features/               # Feature-specific pages & modules
 │   │   ├── board/              # Board view, submission modal, tile info dialog
 │   │   ├── scoreboard/         # Leaderboard table, tie-breaker display, points graph, MVPs
@@ -50,7 +51,11 @@ Firebase-Bingo-Platform/
 │   │   ├── users/              # Pre-join registration, event roles, site-wide name overrides
 │   │   ├── setup/              # Visual board designer, tile placer, multi-event & import/export
 │   │   └── dev/                # Dev sandbox, seeder tools, custom dev account creator
-│   ├── services/               # Firebase SDK wrappers, Firestore queries, Discord API
+│   ├── services/               # Firebase SDK init, Zod converters, auth gateway & Firestore adapters
+│   │   ├── firestore/          # Cycle-free shared primitives + domain adapters (board, eventLifecycle, eventSession, roster, submission)
+│   │   ├── auth.ts             # Firebase Auth / Discord OAuth / Cloud Functions gateway
+│   │   ├── converters.ts       # Strict Zod-validated FirestoreDataConverters
+│   │   └── firebase.ts         # Firebase app, Auth, Firestore (offline cache), Functions init
 │   ├── stores/                 # Zustand stores (authStore, connectionStore, eventStore, teamStore, uiStore)
 │   ├── types/                  # TypeScript interfaces & Zod validation schemas
 │   ├── utils/                  # Prerequisite graph math, SVG geometry, styles, migration, dev log capture

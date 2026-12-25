@@ -37,7 +37,7 @@ import {
   assignUserToTeam,
   removeUserFromTeam,
   preRegisterAndAssignMember,
-} from '../../services/firestore';
+} from '../../services/firestore/roster';
 import type { TeamDefinition } from '../../types';
 
 export const TeamsPage: React.FC = () => {

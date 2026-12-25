@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Save } from 'lucide-react';
-import { updateSiteSettings } from '@/services/firestore';
+import { updateSiteSettings } from '@/services/firestore/eventLifecycle';
 import { useUIStore } from '@/stores/uiStore';
 import type { EventMeta } from '@/types';
 

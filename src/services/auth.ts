@@ -1,14 +1,13 @@
 import { onAuthStateChanged, signInWithCustomToken, signOut as fbSignOut } from 'firebase/auth';
-import { onSnapshot } from 'firebase/firestore';
+import { query, updateDoc, where } from 'firebase/firestore';
 import { httpsCallable } from 'firebase/functions';
 import { auth, functions, isUsingEmulators } from './firebase';
-import { userDocRef } from './converters';
 import {
-  subscribeEventMember,
-  subscribeUserMemberships,
-  updateUserSiteProfile,
-} from './firestore';
-import { useConnectionStore } from '../stores/connectionStore';
+  eventMemberDocRef,
+  membersCollectionGroupRef,
+  userDocRef,
+} from './converters';
+import { observeDoc, observeQuery } from './firestore/shared';
 import { createOAuthStateNonce, saveOAuthPendingState } from '../domain/navigation';
 import type { AuthSessionGateway, DevSignInPayload } from '../domain/authSession';
 import type { UserProfile } from '../types/user';
@@ -132,26 +131,31 @@ export const firebaseAuthGateway: AuthSessionGateway = {
   },
 
   subscribeUserProfile(uid, onUpdate, onError) {
-    return onSnapshot(
-      userDocRef(uid),
-      (snap) => {
-        useConnectionStore.getState().recordSync();
-        onUpdate(snap.exists() ? snap.data() : null);
-      },
-      onError
-    );
+    return observeDoc(userDocRef(uid), onUpdate, { onError });
   },
 
   subscribeEventMember(eventId, uid, onUpdate, onError) {
-    return subscribeEventMember(eventId, uid, onUpdate, onError);
+    return observeDoc(eventMemberDocRef(eventId, uid), onUpdate, {
+      onError,
+      errorLevel: 'warn',
+      errorMessage: `Event member listener error [${eventId}/${uid}]:`,
+    });
   },
 
   subscribeUserMemberships(uid, onUpdate, onError) {
-    return subscribeUserMemberships(uid, onUpdate, onError);
+    const q = query(membersCollectionGroupRef(), where('uid', '==', uid));
+    return observeQuery(q, (snap) => snap.docs.map((d) => d.data()), onUpdate, {
+      onError,
+      errorLevel: 'warn',
+      errorMessage: `User memberships listener error [${uid}]:`,
+    });
   },
 
   updatePrivilegedViewMode(uid, mode) {
-    return updateUserSiteProfile(uid, { privilegedViewMode: mode });
+    return updateDoc(userDocRef(uid), {
+      privilegedViewMode: mode,
+      updatedAt: Date.now(),
+    });
   },
 
   initiateDiscordLogin(redirectUriOverride) {

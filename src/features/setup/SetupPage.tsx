@@ -21,7 +21,7 @@ import { useUIStore } from '../../stores/uiStore';
 import { useEventAccessPolicy } from '../../hooks/useEventAccessPolicy';
 import { VirtualCanvas } from '../../components/board/VirtualCanvas';
 import { SvgTile, type TileLabelMode } from '../../components/board/SvgTile';
-import { updateEventLifecycle } from '../../services/firestore';
+import { updateEventLifecycle } from '../../services/firestore/eventLifecycle';
 import { computePrereqLines } from '../../domain/boardEditor';
 import { resolveBoardBackgroundImageUrl } from '../../domain/eventLifecycle';
 import { STYLE_EDITOR_STATUS_ORDER, TILE_STATUS_META } from '../../domain/tileStyle';
