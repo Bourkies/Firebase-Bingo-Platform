@@ -231,7 +231,7 @@
 - [x] **Milestone 1:** Schemas, Unified Condition Engine, Multi-Board & Bonus/Adjustment Scoring Core (`src/types/condition.ts`, `src/types/board.ts`, `src/domain/conditions.ts`, `src/domain/scoring.ts`, `src/domain/accessPolicy.ts`, unit tests — 245/245 passing)
 - [x] **Milestone 2:** Firestore Security Rules (`firestore-rules-author`), Shared Progression Module (`functions/src/shared/progression.ts`), Firestore Adapters & Cloud Functions (`teamAccess/{teamId}` + `standings/summary` — 254/254 passing, `functions` & `vite build` clean)
 - [x] **Milestone 3:** Moderation Hub Upgrades (`<HelpTip>` toggletip, audited `completedAt` datetime editor, Score Adjustments tab & manual board overrides — 257/257 passing, clean builds)
-- [ ] **Milestone 4:** Board Designer Multi-Board Strip, Condition Builder, Bonus Tile Controls & `<HelpTip>` Tooltips
+- [x] **Milestone 4:** Board Designer Multi-Board Strip, Unified `<ConditionBuilder>`, Bonus Tile Controls, 4-Level Scoreboard Visibility, 3 Scoring Modes & `<HelpTip>` Tooltips (259/259 passing, clean builds)
 - [ ] **Milestone 5:** Board Locked-Stage Preview, Header Breakdown Pill & Race / No-Points / Standings-Only Scoreboard
 
 ---

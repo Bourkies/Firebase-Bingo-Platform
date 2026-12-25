@@ -18,12 +18,15 @@ import {
   buildEventMetaFromConfig,
   projectBoardStorage,
 } from '../../domain/eventLifecycle';
-import type {
-  BoardPersistenceAdapter,
-  ImportLegacySubmissionsParams,
-  LegacySubmissionsImportSummary,
-  SaveBoardParams,
+import {
+  filterBoardTiles,
+  getBoardCanvasMeta,
+  type BoardPersistenceAdapter,
+  type ImportLegacySubmissionsParams,
+  type LegacySubmissionsImportSummary,
+  type SaveBoardParams,
 } from '../../domain/boardEditor';
+import { resolveEventBoards } from '../../domain/conditions';
 import { DEFAULT_BOARD_ID, type BoardDoc, type EventMeta, type TeamAccessDoc } from '../../types';
 import { updateSiteSettings } from './eventLifecycle';
 import { recalculateAllEventProgress } from './submission';
@@ -71,9 +74,38 @@ async function saveBoardAtomically(params: SaveBoardParams): Promise<void> {
     updatedAt: now,
   });
 
-  // Mirror single-board events into `boards/board_1` so Cloud Functions and
-  // future multi-board readers share one canonical per-board collection.
-  if (!config.boards || config.boards.length <= 1) {
+  // Write per-board documents so Firestore rules can spoiler-gate locked boards.
+  if (config.boards && config.boards.length > 1) {
+    const orderedBoards = resolveEventBoards(config.boards, config.boardTitle || 'Main Board');
+    const keepIds = new Set(orderedBoards.map((b) => b.id));
+    for (const board of orderedBoards) {
+      const slice = filterBoardTiles(document, board.id);
+      const meta = getBoardCanvasMeta(document, board.id);
+      batch.set(boardDocRef(eventId, board.id), {
+        id: board.id,
+        eventId,
+        order: board.order,
+        title: board.title,
+        boardImageUrl: meta.boardImageUrl,
+        virtualWidth: meta.virtualWidth,
+        virtualHeight: meta.virtualHeight,
+        tiles: slice.tiles,
+        tileOrder: slice.tileOrder,
+        version: 3,
+        updatedAt: now,
+      });
+    }
+    try {
+      const existingBoardsSnap = await getDocs(boardsCollectionRef(eventId));
+      for (const docSnap of existingBoardsSnap.docs) {
+        if (!keepIds.has(docSnap.id)) {
+          batch.delete(docSnap.ref);
+        }
+      }
+    } catch (err) {
+      log.debug(`Could not prune removed board docs for [${eventId}]:`, err);
+    }
+  } else {
     const primaryBoardId = config.boards?.[0]?.id || DEFAULT_BOARD_ID;
     const primaryBoardTitle = config.boards?.[0]?.title || config.boardTitle || 'Main Board';
     batch.set(boardDocRef(eventId, primaryBoardId), {

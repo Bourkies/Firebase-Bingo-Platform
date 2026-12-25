@@ -1,11 +1,13 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import {
   createBoardEditorState,
+  hydrateBoardCanvasMeta,
   reconcileRemoteBoard,
   acceptRemoteBoard,
   dismissRemoteBoard,
   markBoardSaved,
   applyBoardCommand,
+  type BoardCanvasMeta,
   type BoardDocument,
   type BoardEditorCommand,
   type BoardEditorState,
@@ -16,7 +18,10 @@ import {
   serializeBoardExport,
   type ImportBatchInputItem,
 } from '../../domain/boardImport';
-import { firestoreBoardPersistence } from '../../services/firestore/board';
+import {
+  firestoreBoardPersistence,
+  listBoardDocs,
+} from '../../services/firestore/board';
 import { useConnectionStore } from '../../stores/connectionStore';
 import { useUIStore } from '../../stores/uiStore';
 import type { EventConfig, EventMeta, TileBounds, TileDefinition } from '../../types';
@@ -47,6 +52,7 @@ interface DragGestureState {
 
 const READ_ONLY_COMMANDS = new Set<BoardEditorCommand['type']>([
   'select_tile',
+  'select_board',
 ]);
 
 export function useBoardEditor(options: UseBoardEditorOptions) {
@@ -239,6 +245,35 @@ export function useBoardEditor(options: UseBoardEditorOptions) {
     getEnsureMetaOption,
     persistence,
   ]);
+
+  // Hydrate per-board real artwork/dimensions for multi-board events once on load
+  const hydratedMultiBoardEventRef = useRef<string | null>(null);
+  const isMultiBoard = Boolean(config.boards && config.boards.length > 1);
+  useEffect(() => {
+    if (!isLoaded || !isMultiBoard) return;
+    if (hydratedMultiBoardEventRef.current === eventId) return;
+    hydratedMultiBoardEventRef.current = eventId;
+    let cancelled = false;
+    void listBoardDocs(eventId)
+      .then((docs) => {
+        if (cancelled || docs.length === 0) return;
+        const metaById: Record<string, BoardCanvasMeta> = {};
+        for (const d of docs) {
+          metaById[d.id] = {
+            boardImageUrl: d.boardImageUrl ?? null,
+            virtualWidth: d.virtualWidth || 3000,
+            virtualHeight: d.virtualHeight || 2000,
+          };
+        }
+        commitState(hydrateBoardCanvasMeta(stateRef.current, metaById));
+      })
+      .catch((err) => {
+        log.warn(`Could not hydrate per-board canvas metadata for [${eventId}]:`, err);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [eventId, isLoaded, isMultiBoard, commitState]);
 
   // Update sync badge & resume save when reconnecting online
   useEffect(() => {

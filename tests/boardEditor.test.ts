@@ -10,6 +10,9 @@ import {
   applyBoardCommand,
   computePrereqLines,
   createInMemoryBoardPersistence,
+  filterBoardTiles,
+  getBoardCanvasMeta,
+  hydrateBoardCanvasMeta,
   type BoardDocument,
   type BoardEditorState,
 } from '../src/domain/boardEditor';
@@ -428,6 +431,141 @@ describe('Board Editor Engine', () => {
       expect(adapter.store.activeEventId).toBe('spring_2026');
       expect(adapter.store.eventMetas.spring_2026.title).toBe('Spring Bingo');
       expect(adapter.store.savedBoards.spring_2026.config.updatedAt).toBe(123456);
+    });
+  });
+
+  describe('ADR-0010 Multi-Board Commands & Condition Integrity', () => {
+    it('transitions single-board to multi-board, stamps boardId on new tiles, reorders, and isolates canvas meta', () => {
+      const initial = createBoardEditorState(
+        'krillion',
+        makeDoc(
+          { P1: makeTile('P1') },
+          { boardTitle: 'Plankton', boardImageUrl: 'https://example.com/p.png', virtualHeight: 1800 }
+        )
+      );
+
+      let state = mustApply(initial, { type: 'add_board', title: 'Too Clever' });
+      expect(state.document.config.boards).toHaveLength(2);
+      expect(state.document.config.boards?.[0].id).toBe('board_1');
+      expect(state.document.config.boards?.[0].title).toBe('Plankton');
+      expect(state.document.config.boards?.[1].id).toBe('board_2');
+      expect(state.document.config.boards?.[1].title).toBe('Too Clever');
+      expect(state.activeBoardId).toBe('board_2');
+      expect(state.document.tiles.P1.boardId).toBe('board_1');
+      expect(getBoardCanvasMeta(state.document, 'board_1').boardImageUrl).toBe(
+        'https://example.com/p.png'
+      );
+      expect(getBoardCanvasMeta(state.document, 'board_2').boardImageUrl).toBeNull();
+
+      state = mustApply(state, { type: 'add_tile' });
+      const b2TileId = state.selectedTileId;
+      expect(state.document.tiles[b2TileId].boardId).toBe('board_2');
+
+      expect(filterBoardTiles(state.document, 'board_1').tileOrder).toEqual(['P1']);
+      expect(filterBoardTiles(state.document, 'board_2').tileOrder).toEqual([b2TileId]);
+
+      state = mustApply(state, {
+        type: 'update_board',
+        boardId: 'board_2',
+        canvasUpdates: { boardImageUrl: 'https://example.com/t.png', virtualHeight: 2200 },
+      });
+      expect(getBoardCanvasMeta(state.document, 'board_2')).toEqual({
+        boardImageUrl: 'https://example.com/t.png',
+        virtualWidth: 3000,
+        virtualHeight: 2200,
+      });
+
+      // Hydrating canvas meta when clean keeps isDirty=false
+      const clean = markBoardSaved(state, state.document);
+      const hydrated = hydrateBoardCanvasMeta(clean, {
+        board_2: { boardImageUrl: 'https://example.com/t2.png', virtualWidth: 3000, virtualHeight: 2200 },
+      });
+      expect(hydrated.isDirty).toBe(false);
+      expect(getBoardCanvasMeta(hydrated.document, 'board_2').boardImageUrl).toBe(
+        'https://example.com/t2.png'
+      );
+
+      // Reorder board_2 up -> becomes order 0 and clears its unlockConditions
+      state = mustApply(state, {
+        type: 'update_board',
+        boardId: 'board_2',
+        updates: {
+          unlockConditions: [{ allOf: [{ type: 'tile', tileId: 'P1' }] }],
+        },
+      });
+      state = mustApply(state, { type: 'reorder_board', boardId: 'board_2', direction: 'up' });
+      expect(state.document.config.boards?.map((b) => b.id)).toEqual(['board_2', 'board_1']);
+      expect(state.document.config.boards?.[0].unlockConditions).toEqual([]);
+    });
+
+    it('rewrites and prunes unlockConditions & raceFinishConditions on tile rename, tile delete, and board delete', () => {
+      const initial = createBoardEditorState(
+        'krillion',
+        makeDoc(
+          {
+            P1: makeTile('P1', { boardId: 'board_1' }),
+            P_GATE: makeTile('P_GATE', { boardId: 'board_1' }),
+          },
+          {
+            boards: [
+              {
+                id: 'board_1',
+                order: 0,
+                title: 'Plankton',
+                hideTitleUntilUnlocked: false,
+                coverImageUrl: null,
+                censoredBoardImageUrl: null,
+                unlockConditions: [],
+              },
+              {
+                id: 'board_2',
+                order: 1,
+                title: 'Too Clever',
+                hideTitleUntilUnlocked: false,
+                coverImageUrl: null,
+                censoredBoardImageUrl: null,
+                unlockConditions: [
+                  {
+                    allOf: [
+                      { type: 'board_points', boardIds: ['board_1'], minPoints: 10 },
+                      { type: 'tile', tileId: 'P_GATE' },
+                    ],
+                  },
+                ],
+              },
+            ],
+            raceFinishConditions: [{ allOf: [{ type: 'tile', tileId: 'P_GATE' }] }],
+          }
+        )
+      );
+
+      // Rename P_GATE -> P_DESCENT rewrites conditions
+      let state = mustApply(initial, {
+        type: 'rename_tile_id',
+        oldId: 'P_GATE',
+        newId: 'P_DESCENT',
+      });
+      expect(state.document.config.boards?.[1].unlockConditions?.[0].allOf[1]).toEqual({
+        type: 'tile',
+        tileId: 'P_DESCENT',
+      });
+      expect(state.document.config.raceFinishConditions?.[0].allOf[0]).toEqual({
+        type: 'tile',
+        tileId: 'P_DESCENT',
+      });
+
+      // Delete P_DESCENT prunes it cleanly
+      state = mustApply(state, { type: 'delete_tile', tileId: 'P_DESCENT' });
+      expect(state.document.config.boards?.[1].unlockConditions?.[0].allOf).toEqual([
+        { type: 'board_points', boardIds: ['board_1'], minPoints: 10 },
+      ]);
+      expect(state.document.config.raceFinishConditions).toEqual([]);
+
+      // Cannot delete the last remaining board after deleting board_2
+      state = mustApply(state, { type: 'delete_board', boardId: 'board_2' });
+      expect(state.document.config.boards).toHaveLength(1);
+      const blocked = applyBoardCommand(state, { type: 'delete_board', boardId: 'board_1' });
+      expect(blocked.ok).toBe(false);
     });
   });
 });

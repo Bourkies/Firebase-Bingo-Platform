@@ -1,4 +1,7 @@
 import {
+  DEFAULT_BOARD_ID,
+  type BoardIndexEntry,
+  type ConditionExpression,
   type EventConfig,
   type EventMember,
   type EventMeta,
@@ -13,6 +16,11 @@ import {
   type UserProfile,
 } from '../types';
 import type { LegacySubmissionsResult } from './boardImport';
+import {
+  getReferencedTileIds,
+  getTileBoardId,
+  resolveEventBoards,
+} from './conditions';
 import { buildEventMetaFromConfig } from './eventLifecycle';
 import { buildTeamProgress } from './scoring';
 import {
@@ -151,10 +159,17 @@ export const STARTER_TEMPLATE_TILES: Record<string, TileDefinition> = {
   },
 };
 
+export interface BoardCanvasMeta {
+  boardImageUrl: string | null;
+  virtualWidth: number;
+  virtualHeight: number;
+}
+
 export interface BoardDocument {
   config: EventConfig;
   tiles: Record<string, TileDefinition>;
   tileOrder: string[];
+  boardMetaById?: Record<string, BoardCanvasMeta>;
 }
 
 export interface BoardImportWarning {
@@ -170,6 +185,7 @@ export interface BoardImportWarning {
 export interface BoardEditorState {
   eventId: string;
   document: BoardDocument;
+  activeBoardId: string;
   selectedTileId: string;
   past: BoardDocument[];
   future: BoardDocument[];
@@ -221,6 +237,16 @@ export class BoardEditorValidationError extends Error {
 
 export type BoardEditorCommand =
   | { type: 'select_tile'; tileId: string }
+  | { type: 'select_board'; boardId: string }
+  | { type: 'add_board'; title?: string }
+  | {
+      type: 'update_board';
+      boardId: string;
+      updates?: Partial<BoardIndexEntry>;
+      canvasUpdates?: Partial<BoardCanvasMeta>;
+    }
+  | { type: 'reorder_board'; boardId: string; direction: 'up' | 'down' }
+  | { type: 'delete_board'; boardId: string }
   | { type: 'undo' }
   | { type: 'redo' }
   | { type: 'update_config'; partial: Partial<EventConfig> }
@@ -306,12 +332,93 @@ function stableStringify(value: unknown): string {
  * `config.updatedAt` so our own save echoed back by Firestore `onSnapshot` never
  * triggers a false "Board updated remotely" banner.
  */
+export function getBoardCanvasMeta(
+  doc: BoardDocument,
+  boardId: string
+): BoardCanvasMeta {
+  const saved = doc.boardMetaById?.[boardId];
+  if (saved) return saved;
+  return {
+    boardImageUrl: doc.config.boardImageUrl ?? null,
+    virtualWidth: doc.config.virtualWidth || 3000,
+    virtualHeight: doc.config.virtualHeight || 2000,
+  };
+}
+
+export function filterBoardTiles(
+  doc: BoardDocument,
+  boardId: string
+): { tiles: Record<string, TileDefinition>; tileOrder: string[] } {
+  const boards = doc.config.boards;
+  if (!boards || boards.length <= 1) {
+    return { tiles: doc.tiles, tileOrder: doc.tileOrder };
+  }
+  const defaultBoardId = boards[0]?.id ?? DEFAULT_BOARD_ID;
+  const tiles: Record<string, TileDefinition> = {};
+  const tileOrder: string[] = [];
+  for (const id of doc.tileOrder) {
+    const tile = doc.tiles[id];
+    if (!tile) continue;
+    if (getTileBoardId(tile, defaultBoardId) === boardId) {
+      tiles[id] = tile;
+      tileOrder.push(id);
+    }
+  }
+  return { tiles, tileOrder };
+}
+
+function pruneConditionReferences(
+  condition: ConditionExpression | undefined,
+  removedTileIds: Set<string>,
+  removedBoardIds: Set<string>
+): ConditionExpression | undefined {
+  if (!condition) return undefined;
+  return condition
+    .map((group) => ({
+      allOf: (group.allOf || [])
+        .map((clause) => {
+          if (clause.type === 'tile') {
+            return removedTileIds.has(clause.tileId) ? null : clause;
+          }
+          if (clause.type === 'board_points' || clause.type === 'board_tiles') {
+            const remaining = clause.boardIds.filter((id) => !removedBoardIds.has(id));
+            return remaining.length > 0 ? { ...clause, boardIds: remaining } : null;
+          }
+          if (clause.type === 'all_standard_tiles') {
+            return removedBoardIds.has(clause.boardId) ? null : clause;
+          }
+          return clause;
+        })
+        .filter((c): c is NonNullable<typeof c> => c !== null),
+    }))
+    .filter((group) => group.allOf.length > 0);
+}
+
+function rewriteTileIdInCondition(
+  condition: ConditionExpression | undefined,
+  oldId: string,
+  newId: string
+): ConditionExpression | undefined {
+  if (!condition) return undefined;
+  return condition.map((group) => ({
+    allOf: (group.allOf || []).map((clause) =>
+      clause.type === 'tile' && clause.tileId === oldId
+        ? { ...clause, tileId: newId }
+        : clause
+    ),
+  }));
+}
+
 export function computeBoardSignature(doc: BoardDocument): string {
-  return stableStringify({
+  const payload: Record<string, unknown> = {
     config: { ...doc.config, updatedAt: 0 },
     tiles: doc.tiles,
     tileOrder: doc.tileOrder,
-  });
+  };
+  if (doc.boardMetaById && Object.keys(doc.boardMetaById).length > 0) {
+    payload.boardMetaById = doc.boardMetaById;
+  }
+  return stableStringify(payload);
 }
 
 export function createBoardEditorState(
@@ -319,9 +426,11 @@ export function createBoardEditorState(
   document: BoardDocument
 ): BoardEditorState {
   const cloned = cloneBoardDocument(document);
+  const boards = resolveEventBoards(cloned.config.boards, cloned.config.boardTitle);
   return {
     eventId,
     document: cloned,
+    activeBoardId: boards[0]?.id ?? DEFAULT_BOARD_ID,
     selectedTileId: cloned.tileOrder[0] || '',
     past: [],
     future: [],
@@ -329,6 +438,32 @@ export function createBoardEditorState(
     baseSignature: computeBoardSignature(cloned),
     remotePending: null,
     lastImportWarnings: [],
+  };
+}
+
+/**
+ * Hydrates per-board artwork/dimension metadata loaded from `events/{eventId}/boards/*`
+ * without marking the editor dirty or pushing an undo snapshot.
+ */
+export function hydrateBoardCanvasMeta(
+  state: BoardEditorState,
+  metaById: Record<string, BoardCanvasMeta>
+): BoardEditorState {
+  const mergedMeta = { ...(state.document.boardMetaById || {}), ...metaById };
+  const nextDoc: BoardDocument = {
+    ...state.document,
+    boardMetaById: mergedMeta,
+  };
+  if (state.isDirty) {
+    return {
+      ...state,
+      document: nextDoc,
+    };
+  }
+  return {
+    ...state,
+    document: nextDoc,
+    baseSignature: computeBoardSignature(nextDoc),
   };
 }
 
@@ -341,7 +476,12 @@ export function reconcileRemoteBoard(
     return createBoardEditorState(eventId, remoteDoc);
   }
 
-  const remoteSig = computeBoardSignature(remoteDoc);
+  const effectiveRemote: BoardDocument =
+    remoteDoc.boardMetaById === undefined && state.document.boardMetaById
+      ? { ...remoteDoc, boardMetaById: state.document.boardMetaById }
+      : remoteDoc;
+
+  const remoteSig = computeBoardSignature(effectiveRemote);
   const localSig = computeBoardSignature(state.document);
 
   if (remoteSig === state.baseSignature || remoteSig === localSig) {
@@ -354,7 +494,11 @@ export function reconcileRemoteBoard(
   }
 
   if (!state.isDirty) {
-    const cloned = cloneBoardDocument(remoteDoc);
+    const cloned = cloneBoardDocument(effectiveRemote);
+    const boards = resolveEventBoards(cloned.config.boards, cloned.config.boardTitle);
+    const nextActiveBoardId = boards.some((b) => b.id === state.activeBoardId)
+      ? state.activeBoardId
+      : boards[0]?.id ?? DEFAULT_BOARD_ID;
     const nextSelected =
       state.selectedTileId && cloned.tiles[state.selectedTileId]
         ? state.selectedTileId
@@ -362,6 +506,7 @@ export function reconcileRemoteBoard(
     return {
       ...state,
       document: cloned,
+      activeBoardId: nextActiveBoardId,
       selectedTileId: nextSelected,
       past: [],
       future: [],
@@ -372,7 +517,7 @@ export function reconcileRemoteBoard(
 
   return {
     ...state,
-    remotePending: cloneBoardDocument(remoteDoc),
+    remotePending: cloneBoardDocument(effectiveRemote),
   };
 }
 
@@ -596,17 +741,26 @@ export function computePrereqLines(
       : Object.values(tiles);
 
   for (const target of list) {
+    const seenSrc = new Set<string>();
     for (const group of getNormalizedPrereqGroups(target)) {
       for (const srcId of group) {
-        const src = tiles[srcId];
-        if (!src) continue;
-        lines.push({
-          x1: src.bounds.x + src.bounds.width / 2,
-          y1: src.bounds.y + src.bounds.height / 2,
-          x2: target.bounds.x + target.bounds.width / 2,
-          y2: target.bounds.y + target.bounds.height / 2,
-        });
+        seenSrc.add(srcId);
       }
+    }
+    if (target.unlockConditions && target.unlockConditions.length > 0) {
+      for (const srcId of getReferencedTileIds(target.unlockConditions)) {
+        seenSrc.add(srcId);
+      }
+    }
+    for (const srcId of seenSrc) {
+      const src = tiles[srcId];
+      if (!src) continue;
+      lines.push({
+        x1: src.bounds.x + src.bounds.width / 2,
+        y1: src.bounds.y + src.bounds.height / 2,
+        x2: target.bounds.x + target.bounds.width / 2,
+        y2: target.bounds.y + target.bounds.height / 2,
+      });
     }
   }
   return lines;
@@ -653,6 +807,7 @@ function commitDocument(
   nextDoc: BoardDocument,
   options: {
     recordHistory?: boolean;
+    activeBoardId?: string;
     selectedTileId?: string;
     lastImportWarnings?: BoardImportWarning[];
   } = {}
@@ -660,6 +815,13 @@ function commitDocument(
   const recordHistory = options.recordHistory ?? true;
   const past = recordHistory ? pushPast(state.past, state.document) : state.past;
   const future = recordHistory ? [] : state.future;
+  const boards = resolveEventBoards(nextDoc.config.boards, nextDoc.config.boardTitle);
+  const nextActiveBoardId =
+    options.activeBoardId !== undefined
+      ? options.activeBoardId
+      : boards.some((b) => b.id === state.activeBoardId)
+        ? state.activeBoardId
+        : boards[0]?.id ?? DEFAULT_BOARD_ID;
   const nextSelected =
     options.selectedTileId !== undefined
       ? options.selectedTileId
@@ -671,6 +833,7 @@ function commitDocument(
   return {
     ...state,
     document: nextDoc,
+    activeBoardId: nextActiveBoardId,
     selectedTileId: nextSelected,
     past,
     future,
@@ -701,6 +864,277 @@ export function applyBoardCommand(
       return {
         ok: true,
         state: { ...state, selectedTileId: command.tileId },
+      };
+    }
+
+    case 'select_board': {
+      const boardSlice = filterBoardTiles(doc, command.boardId);
+      const nextSelected =
+        state.selectedTileId && boardSlice.tiles[state.selectedTileId]
+          ? state.selectedTileId
+          : boardSlice.tileOrder[0] || '';
+      return {
+        ok: true,
+        state: {
+          ...state,
+          activeBoardId: command.boardId,
+          selectedTileId: nextSelected,
+        },
+      };
+    }
+
+    case 'add_board': {
+      const existingBoards = resolveEventBoards(
+        doc.config.boards,
+        doc.config.boardTitle || 'Main Board'
+      );
+      const existingIds = new Set(existingBoards.map((b) => b.id));
+      let idx = existingBoards.length + 1;
+      while (existingIds.has(`board_${idx}`)) {
+        idx++;
+      }
+      const newBoardId = `board_${idx}`;
+      const newBoard: BoardIndexEntry = {
+        id: newBoardId,
+        order: existingBoards.length,
+        title: command.title?.trim() || `Board ${existingBoards.length + 1}`,
+        hideTitleUntilUnlocked: false,
+        coverImageUrl: null,
+        censoredBoardImageUrl: null,
+        unlockConditions: [],
+      };
+
+      const nextMetaById: Record<string, BoardCanvasMeta> = {
+        ...(doc.boardMetaById || {}),
+      };
+      if (!nextMetaById[existingBoards[0].id]) {
+        nextMetaById[existingBoards[0].id] = {
+          boardImageUrl: doc.config.boardImageUrl ?? null,
+          virtualWidth: doc.config.virtualWidth || 3000,
+          virtualHeight: doc.config.virtualHeight || 2000,
+        };
+      }
+      nextMetaById[newBoardId] = {
+        boardImageUrl: null,
+        virtualWidth: doc.config.virtualWidth || 3000,
+        virtualHeight: doc.config.virtualHeight || 2000,
+      };
+
+      // Stamp boardId on existing unstamped tiles so multi-board filtering stays exact
+      const stampedTiles: Record<string, TileDefinition> = {};
+      const primaryBoardId = existingBoards[0].id;
+      for (const [id, tile] of Object.entries(doc.tiles)) {
+        stampedTiles[id] = tile.boardId ? tile : { ...tile, boardId: primaryBoardId };
+      }
+
+      return {
+        ok: true,
+        state: commitDocument(
+          state,
+          {
+            ...doc,
+            config: {
+              ...doc.config,
+              boards: [...existingBoards, newBoard],
+              boardUnlockOnVerifiedOnly: doc.config.boardUnlockOnVerifiedOnly ?? true,
+            },
+            tiles: stampedTiles,
+            boardMetaById: nextMetaById,
+          },
+          { activeBoardId: newBoardId, selectedTileId: '' }
+        ),
+      };
+    }
+
+    case 'update_board': {
+      const boards = resolveEventBoards(
+        doc.config.boards,
+        doc.config.boardTitle || 'Main Board'
+      );
+      const nextBoards = boards.map((b) =>
+        b.id === command.boardId && command.updates
+          ? { ...b, ...command.updates }
+          : b
+      );
+      const nextMetaById: Record<string, BoardCanvasMeta> = {
+        ...(doc.boardMetaById || {}),
+      };
+      let nextConfig: EventConfig = { ...doc.config, boards: nextBoards };
+
+      const targetBoard = nextBoards.find((b) => b.id === command.boardId);
+      if (targetBoard && targetBoard.order === 0 && command.updates?.title !== undefined) {
+        nextConfig = { ...nextConfig, boardTitle: targetBoard.title };
+      }
+
+      if (command.canvasUpdates) {
+        const currentMeta = getBoardCanvasMeta(doc, command.boardId);
+        const updatedMeta: BoardCanvasMeta = {
+          boardImageUrl:
+            command.canvasUpdates.boardImageUrl !== undefined
+              ? command.canvasUpdates.boardImageUrl
+              : currentMeta.boardImageUrl,
+          virtualWidth:
+            command.canvasUpdates.virtualWidth !== undefined
+              ? clampVirtualDimension(
+                  command.canvasUpdates.virtualWidth,
+                  currentMeta.virtualWidth
+                )
+              : currentMeta.virtualWidth,
+          virtualHeight:
+            command.canvasUpdates.virtualHeight !== undefined
+              ? clampVirtualDimension(
+                  command.canvasUpdates.virtualHeight,
+                  currentMeta.virtualHeight
+                )
+              : currentMeta.virtualHeight,
+        };
+        nextMetaById[command.boardId] = updatedMeta;
+        if (targetBoard && targetBoard.order === 0) {
+          nextConfig = {
+            ...nextConfig,
+            boardImageUrl: updatedMeta.boardImageUrl,
+            virtualWidth: updatedMeta.virtualWidth,
+            virtualHeight: updatedMeta.virtualHeight,
+          };
+        }
+      }
+
+      return {
+        ok: true,
+        state: commitDocument(state, {
+          ...doc,
+          config: nextConfig,
+          boardMetaById: nextMetaById,
+        }),
+      };
+    }
+
+    case 'reorder_board': {
+      const boards = resolveEventBoards(
+        doc.config.boards,
+        doc.config.boardTitle || 'Main Board'
+      );
+      const idx = boards.findIndex((b) => b.id === command.boardId);
+      if (idx < 0) return { ok: true, state };
+      const swapIdx = command.direction === 'up' ? idx - 1 : idx + 1;
+      if (swapIdx < 0 || swapIdx >= boards.length) return { ok: true, state };
+      const reordered = [...boards];
+      [reordered[idx], reordered[swapIdx]] = [reordered[swapIdx], reordered[idx]];
+      const normalized = reordered.map((b, i) => ({
+        ...b,
+        order: i,
+        unlockConditions: i === 0 ? [] : b.unlockConditions,
+      }));
+      return {
+        ok: true,
+        state: commitDocument(state, {
+          ...doc,
+          config: { ...doc.config, boards: normalized },
+        }),
+      };
+    }
+
+    case 'delete_board': {
+      const boards = resolveEventBoards(
+        doc.config.boards,
+        doc.config.boardTitle || 'Main Board'
+      );
+      if (boards.length <= 1) {
+        return { ok: false, error: 'Cannot delete the only board.', state };
+      }
+      if (!boards.some((b) => b.id === command.boardId)) {
+        return { ok: true, state };
+      }
+
+      const defaultBoardId = boards[0].id;
+      const removedTileIds = new Set<string>();
+      const remainingTiles: Record<string, TileDefinition> = {};
+      for (const [id, tile] of Object.entries(doc.tiles)) {
+        if (getTileBoardId(tile, defaultBoardId) === command.boardId) {
+          removedTileIds.add(id);
+        } else {
+          remainingTiles[id] = tile;
+        }
+      }
+      const removedBoardIds = new Set([command.boardId]);
+
+      // Prune deleted board and tiles from remaining tiles' prerequisites & unlockConditions
+      let prunedTiles = remainingTiles;
+      for (const tid of removedTileIds) {
+        prunedTiles = pruneDeletedTileFromPrerequisites(prunedTiles, tid);
+      }
+      const finalizedTiles: Record<string, TileDefinition> = {};
+      for (const [id, tile] of Object.entries(prunedTiles)) {
+        if (tile.unlockConditions && tile.unlockConditions.length > 0) {
+          finalizedTiles[id] = {
+            ...tile,
+            unlockConditions: pruneConditionReferences(
+              tile.unlockConditions,
+              removedTileIds,
+              removedBoardIds
+            ),
+          };
+        } else {
+          finalizedTiles[id] = tile;
+        }
+      }
+
+      const nextBoards = boards
+        .filter((b) => b.id !== command.boardId)
+        .map((b, i) => ({
+          ...b,
+          order: i,
+          unlockConditions:
+            i === 0
+              ? []
+              : pruneConditionReferences(
+                  b.unlockConditions,
+                  removedTileIds,
+                  removedBoardIds
+                ) || [],
+        }));
+
+      const nextMetaById = { ...(doc.boardMetaById || {}) };
+      delete nextMetaById[command.boardId];
+
+      const nextOrder = doc.tileOrder.filter((id) => !removedTileIds.has(id));
+      const nextActiveBoardId =
+        state.activeBoardId === command.boardId
+          ? nextBoards[0].id
+          : state.activeBoardId;
+      const nextSelected = removedTileIds.has(state.selectedTileId)
+        ? nextOrder.find(
+            (id) =>
+              getTileBoardId(finalizedTiles[id], nextBoards[0].id) === nextActiveBoardId
+          ) || ''
+        : state.selectedTileId;
+
+      const nextRaceFinish = doc.config.raceFinishConditions
+        ? pruneConditionReferences(
+            doc.config.raceFinishConditions,
+            removedTileIds,
+            removedBoardIds
+          )
+        : undefined;
+
+      return {
+        ok: true,
+        state: commitDocument(
+          state,
+          {
+            ...doc,
+            config: {
+              ...doc.config,
+              boards: nextBoards,
+              boardTitle: nextBoards[0].title,
+              raceFinishConditions: nextRaceFinish,
+            },
+            tiles: finalizedTiles,
+            tileOrder: nextOrder,
+            boardMetaById: nextMetaById,
+          },
+          { activeBoardId: nextActiveBoardId, selectedTileId: nextSelected }
+        ),
       };
     }
 
@@ -780,6 +1214,41 @@ export function applyBoardCommand(
           state,
         };
       }
+      const isMultiBoard = Boolean(doc.config.boards && doc.config.boards.length > 1);
+      if (isMultiBoard) {
+        const meta = getBoardCanvasMeta(doc, state.activeBoardId);
+        const newHeight = clampVirtualDimension(
+          Math.round(meta.virtualWidth * (command.imageHeight / command.imageWidth)),
+          meta.virtualHeight
+        );
+        if (newHeight === meta.virtualHeight) {
+          return { ok: true, state };
+        }
+        const activeSlice = filterBoardTiles(doc, state.activeBoardId);
+        const rescaledSlice = rescaleTilesToVirtualHeight(
+          activeSlice.tiles,
+          meta.virtualHeight,
+          newHeight
+        );
+        const nextTiles = { ...doc.tiles, ...rescaledSlice };
+        const nextMetaById = {
+          ...(doc.boardMetaById || {}),
+          [state.activeBoardId]: { ...meta, virtualHeight: newHeight },
+        };
+        const isFirstBoard = doc.config.boards?.[0]?.id === state.activeBoardId;
+        return {
+          ok: true,
+          state: commitDocument(state, {
+            ...doc,
+            config: isFirstBoard
+              ? { ...doc.config, virtualHeight: newHeight }
+              : doc.config,
+            tiles: nextTiles,
+            boardMetaById: nextMetaById,
+          }),
+        };
+      }
+
       const oldHeight = doc.config.virtualHeight || 2000;
       const virtualWidth = doc.config.virtualWidth || 3000;
       const newHeight = clampVirtualDimension(
@@ -793,6 +1262,7 @@ export function applyBoardCommand(
       return {
         ok: true,
         state: commitDocument(state, {
+          ...doc,
           config: { ...doc.config, virtualHeight: newHeight },
           tiles: rescaled,
           tileOrder: doc.tileOrder,
@@ -803,6 +1273,8 @@ export function applyBoardCommand(
     case 'add_tile': {
       const newId = generateUniqueTileId(doc.tiles, doc.tileOrder);
       const defaultShape = getConfigDefaultShape(doc.config) || 'hexagon';
+      const isMultiBoard = Boolean(doc.config.boards && doc.config.boards.length > 1);
+      const canvasMeta = getBoardCanvasMeta(doc, state.activeBoardId);
       const offsetIdx = doc.tileOrder.length % 5;
       const newTile: TileDefinition = {
         id: newId,
@@ -819,8 +1291,8 @@ export function applyBoardCommand(
             width: 240,
             height: 200,
           },
-          doc.config.virtualWidth || 3000,
-          doc.config.virtualHeight || 2000
+          canvasMeta.virtualWidth,
+          canvasMeta.virtualHeight
         ),
         rotation: 0,
         prerequisites: [],
@@ -831,6 +1303,7 @@ export function applyBoardCommand(
         category: 'pvm',
         isCensored: false,
         customStyles: null,
+        ...(isMultiBoard ? { boardId: state.activeBoardId } : {}),
       };
       return {
         ok: true,
@@ -908,7 +1381,43 @@ export function applyBoardCommand(
       if (!doc.tiles[command.tileId]) return { ok: true, state };
       const remaining = { ...doc.tiles };
       delete remaining[command.tileId];
-      const prunedTiles = pruneDeletedTileFromPrerequisites(remaining, command.tileId);
+      const removedIds = new Set([command.tileId]);
+      const emptyBoards = new Set<string>();
+      const prunedRaw = pruneDeletedTileFromPrerequisites(remaining, command.tileId);
+      const prunedTiles: Record<string, TileDefinition> = {};
+      for (const [k, t] of Object.entries(prunedRaw)) {
+        if (t.unlockConditions && t.unlockConditions.length > 0) {
+          prunedTiles[k] = {
+            ...t,
+            unlockConditions: pruneConditionReferences(
+              t.unlockConditions,
+              removedIds,
+              emptyBoards
+            ),
+          };
+        } else {
+          prunedTiles[k] = t;
+        }
+      }
+      const nextBoards = doc.config.boards?.map((b) => ({
+        ...b,
+        unlockConditions:
+          pruneConditionReferences(b.unlockConditions, removedIds, emptyBoards) || [],
+      }));
+      const nextRaceFinish = doc.config.raceFinishConditions
+        ? pruneConditionReferences(
+            doc.config.raceFinishConditions,
+            removedIds,
+            emptyBoards
+          )
+        : undefined;
+      const nextConfig: EventConfig = {
+        ...doc.config,
+        ...(nextBoards ? { boards: nextBoards } : {}),
+        ...(doc.config.raceFinishConditions
+          ? { raceFinishConditions: nextRaceFinish }
+          : {}),
+      };
       const nextOrder = doc.tileOrder.filter((id) => id !== command.tileId);
       const nextSelected =
         state.selectedTileId === command.tileId
@@ -918,7 +1427,7 @@ export function applyBoardCommand(
         ok: true,
         state: commitDocument(
           state,
-          { ...doc, tiles: prunedTiles, tileOrder: nextOrder },
+          { ...doc, config: nextConfig, tiles: prunedTiles, tileOrder: nextOrder },
           { selectedTileId: nextSelected }
         ),
       };
@@ -940,23 +1449,45 @@ export function applyBoardCommand(
         const updatedPrereqs = getNormalizedPrereqGroups(t).map((g) =>
           g.map((reqId) => (reqId === oldId ? nextId : reqId))
         );
+        const updatedUnlockConditions = t.unlockConditions
+          ? rewriteTileIdInCondition(t.unlockConditions, oldId, nextId)
+          : undefined;
+        const baseTile: TileDefinition = {
+          ...t,
+          prerequisites: updatedPrereqs,
+          ...(t.unlockConditions ? { unlockConditions: updatedUnlockConditions } : {}),
+        };
         if (k === oldId) {
           nextTiles[nextId] = {
-            ...t,
+            ...baseTile,
             id: nextId,
             docId: nextId,
-            prerequisites: updatedPrereqs,
           };
         } else {
-          nextTiles[k] = { ...t, prerequisites: updatedPrereqs };
+          nextTiles[k] = baseTile;
         }
       }
+      const nextBoards = doc.config.boards?.map((b) => ({
+        ...b,
+        unlockConditions:
+          rewriteTileIdInCondition(b.unlockConditions, oldId, nextId) || [],
+      }));
+      const nextRaceFinish = doc.config.raceFinishConditions
+        ? rewriteTileIdInCondition(doc.config.raceFinishConditions, oldId, nextId)
+        : undefined;
+      const nextConfig: EventConfig = {
+        ...doc.config,
+        ...(nextBoards ? { boards: nextBoards } : {}),
+        ...(doc.config.raceFinishConditions
+          ? { raceFinishConditions: nextRaceFinish }
+          : {}),
+      };
       const nextOrder = doc.tileOrder.map((id) => (id === oldId ? nextId : id));
       return {
         ok: true,
         state: commitDocument(
           state,
-          { ...doc, tiles: nextTiles, tileOrder: nextOrder },
+          { ...doc, config: nextConfig, tiles: nextTiles, tileOrder: nextOrder },
           { selectedTileId: nextId }
         ),
       };

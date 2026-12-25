@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
   Plus,
   Undo2,
@@ -9,22 +9,36 @@ import {
   Copy,
   Trash2,
 } from 'lucide-react';
+import { HelpTip } from '../../components/ui/HelpTip';
 import {
   type BoardCommandResult,
   type BoardEditorCommand,
 } from '../../domain/boardEditor';
+import {
+  getEffectiveTileConditions,
+  resolveEventBoards,
+} from '../../domain/conditions';
 import {
   CANONICAL_TILE_STATUSES,
   OVERRIDE_PROPERTY_KEYS,
   TILE_STATUS_META,
   normalizeTileStatus,
 } from '../../domain/tileStyle';
-import type { EventConfig, TileDefinition, TileShape } from '../../types';
+import type {
+  ConditionExpression,
+  EventConfig,
+  ScoringMode,
+  TileDefinition,
+  TileShape,
+} from '../../types';
+import { ConditionBuilder } from './ConditionBuilder';
 
 interface TileEditorTabProps {
   config: EventConfig;
   tiles: Record<string, TileDefinition>;
   tileOrder: string[];
+  allTiles?: Record<string, TileDefinition>;
+  allTileOrder?: string[];
   selectedTileId: string;
   canUndo: boolean;
   canRedo: boolean;
@@ -36,28 +50,52 @@ export const TileEditorTab: React.FC<TileEditorTabProps> = ({
   config,
   tiles,
   tileOrder,
+  allTiles,
+  allTileOrder,
   selectedTileId,
   canUndo,
   canRedo,
   isReadOnly,
   onDispatch,
 }) => {
-  const activeTile = selectedTileId ? tiles[selectedTileId] || null : null;
+  const effectiveAllTiles = allTiles || tiles;
+  const effectiveAllOrder = allTileOrder || tileOrder;
+  const activeTile = selectedTileId ? effectiveAllTiles[selectedTileId] || tiles[selectedTileId] || null : null;
+  const scoringMode: ScoringMode = config.scoringMode ?? 'total_points';
+  const hidePoints = scoringMode === 'tile_count';
+  const boards = useMemo(
+    () => resolveEventBoards(config.boards, config.boardTitle || 'Main Board'),
+    [config.boards, config.boardTitle]
+  );
 
   const [renameIdInput, setRenameIdInput] = useState(selectedTileId || '');
-  const [hasPendingOrGroup, setHasPendingOrGroup] = useState(false);
   const [newOverrideStatus, setNewOverrideStatus] = useState<string>('verified');
   const [newOverrideProp, setNewOverrideProp] = useState<string>('color');
   const [newOverrideVal, setNewOverrideVal] = useState<string>('#ffd700');
 
   useEffect(() => {
     setRenameIdInput(selectedTileId || '');
-    setHasPendingOrGroup(false);
   }, [selectedTileId]);
 
-  const currentPrereqGroups: string[][] = Array.isArray(activeTile?.prerequisites)
-    ? activeTile.prerequisites.map((g) => (Array.isArray(g) ? g : [String(g)]))
-    : [];
+  const handleConditionsChange = (next: ConditionExpression) => {
+    if (!activeTile || isReadOnly) return;
+    const onlyTileClauses = next.every((g) =>
+      (g.allOf || []).every((c) => c.type === 'tile')
+    );
+    const legacyPrereqs = onlyTileClauses
+      ? next.map((g) =>
+          (g.allOf || []).map((c) => (c.type === 'tile' ? c.tileId : '')).filter(Boolean)
+        )
+      : [];
+    onDispatch({
+      type: 'update_tile',
+      tileId: activeTile.id,
+      updates: {
+        unlockConditions: next,
+        prerequisites: legacyPrereqs,
+      },
+    });
+  };
 
   const handleRenameApply = () => {
     if (!activeTile || isReadOnly) return;
@@ -146,8 +184,15 @@ export const TileEditorTab: React.FC<TileEditorTabProps> = ({
 
       {activeTile ? (
         <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-          {/* Tile ID Rename + Points */}
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 110px', gap: '8px', alignItems: 'end' }}>
+          {/* Tile ID Rename + Points (hidden in tile_count mode) */}
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: hidePoints ? '1fr' : '1fr 110px',
+              gap: '8px',
+              alignItems: 'end',
+            }}
+          >
             <div>
               <label style={{ display: 'block', fontSize: '0.75rem', color: 'var(--text-secondary)', marginBottom: '3px' }}>
                 Tile ID
@@ -171,24 +216,26 @@ export const TileEditorTab: React.FC<TileEditorTabProps> = ({
                 </button>
               </div>
             </div>
-            <div>
-              <label style={{ display: 'block', fontSize: '0.75rem', color: 'var(--text-secondary)', marginBottom: '3px' }}>
-                Points
-              </label>
-              <input
-                type="number"
-                className="input"
-                disabled={isReadOnly}
-                value={activeTile.points}
-                onChange={(e) =>
-                  onDispatch({
-                    type: 'update_tile',
-                    tileId: activeTile.id,
-                    updates: { points: Number(e.target.value) },
-                  })
-                }
-              />
-            </div>
+            {!hidePoints && (
+              <div>
+                <label style={{ display: 'block', fontSize: '0.75rem', color: 'var(--text-secondary)', marginBottom: '3px' }}>
+                  Points
+                </label>
+                <input
+                  type="number"
+                  className="input"
+                  disabled={isReadOnly}
+                  value={activeTile.points}
+                  onChange={(e) =>
+                    onDispatch({
+                      type: 'update_tile',
+                      tileId: activeTile.id,
+                      updates: { points: Number(e.target.value) },
+                    })
+                  }
+                />
+              </div>
+            )}
           </div>
 
           <div>
@@ -208,6 +255,59 @@ export const TileEditorTab: React.FC<TileEditorTabProps> = ({
                 })
               }
             />
+          </div>
+
+          {/* Bonus Tile Options */}
+          <div
+            style={{
+              padding: '8px 10px',
+              borderRadius: '8px',
+              backgroundColor: 'var(--bg-surface-elevated)',
+              border: '1px solid var(--border-subtle)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '6px',
+            }}
+          >
+            <label style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', fontSize: '0.8rem', cursor: 'pointer' }}>
+              <input
+                type="checkbox"
+                disabled={isReadOnly}
+                checked={Boolean(activeTile.isBonusTile)}
+                onChange={(e) =>
+                  onDispatch({
+                    type: 'update_tile',
+                    tileId: activeTile.id,
+                    updates: { isBonusTile: e.target.checked },
+                  })
+                }
+              />
+              <span>Bonus Tile</span>
+              <HelpTip
+                label="About Bonus Tile"
+                text="Excluded from 'All Standard Tiles on Board' counts so you can award full-board completion bonuses without circular loops."
+              />
+            </label>
+
+            <label style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', fontSize: '0.8rem', cursor: 'pointer' }}>
+              <input
+                type="checkbox"
+                disabled={isReadOnly}
+                checked={Boolean(activeTile.autoCompleteOnUnlock)}
+                onChange={(e) =>
+                  onDispatch({
+                    type: 'update_tile',
+                    tileId: activeTile.id,
+                    updates: { autoCompleteOnUnlock: e.target.checked },
+                  })
+                }
+              />
+              <span>Auto-Complete When Unlocked</span>
+              <HelpTip
+                label="About Auto-Complete Bonus"
+                text="Automatically marks this tile complete and awards points the moment its Unlock Conditions are met — no manual submission needed."
+              />
+            </label>
           </div>
 
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
@@ -435,157 +535,37 @@ export const TileEditorTab: React.FC<TileEditorTabProps> = ({
             </div>
           </div>
 
-          {/* Prerequisites Editor (pending empty OR group stays UI-only) */}
+          {/* Unified Unlock Conditions Editor */}
           <div
             style={{
               padding: '10px',
               backgroundColor: 'var(--bg-surface-elevated)',
               borderRadius: '8px',
               border: '1px solid var(--border-subtle)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '8px',
             }}
           >
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
-              <span style={{ fontSize: '0.8rem', fontWeight: 600 }}>Prerequisites (OR / AND)</span>
-              <button
-                type="button"
-                className="btn btn-secondary"
-                style={{ fontSize: '0.72rem', padding: '2px 8px' }}
-                disabled={isReadOnly || hasPendingOrGroup}
-                onClick={() => setHasPendingOrGroup(true)}
-              >
-                + OR Group
-              </button>
+            <div style={{ fontSize: '0.8rem', fontWeight: 600, display: 'flex', alignItems: 'center' }}>
+              <span>Unlock Conditions (OR / AND)</span>
+              <HelpTip
+                label="About Unlock Conditions"
+                text="Combine completed tiles, board point sums, tile counts, or 'All Standard Tiles on Board'. Leave empty to unlock from the start."
+              />
             </div>
 
-            {currentPrereqGroups.length === 0 && !hasPendingOrGroup ? (
-              <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
-                No prerequisites (unlocked from start).
-              </div>
-            ) : (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                {currentPrereqGroups.map((group, gIdx) => (
-                  <div
-                    key={gIdx}
-                    style={{
-                      padding: '6px 8px',
-                      borderRadius: '6px',
-                      backgroundColor: 'rgba(0,0,0,0.2)',
-                      border: '1px dashed var(--border-subtle)',
-                    }}
-                  >
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
-                      <span style={{ fontSize: '0.72rem', color: 'var(--accent-primary)', fontWeight: 600 }}>
-                        {gIdx === 0 ? 'ALL of:' : 'OR ALL of:'}
-                      </span>
-                      <select
-                        className="input"
-                        style={{ width: 'auto', padding: '2px 6px', fontSize: '0.7rem' }}
-                        disabled={isReadOnly}
-                        value=""
-                        onChange={(e) => {
-                          if (e.target.value) {
-                            onDispatch({
-                              type: 'add_prereq',
-                              tileId: activeTile.id,
-                              groupIndex: gIdx,
-                              prereqId: e.target.value,
-                            });
-                          }
-                        }}
-                      >
-                        <option value="">+ Tile</option>
-                        {tileOrder
-                          .filter((id) => id !== activeTile.id && !group.includes(id))
-                          .map((id) => (
-                            <option key={id} value={id}>
-                              #{id} - {tiles[id]?.name || 'Unnamed'}
-                            </option>
-                          ))}
-                      </select>
-                    </div>
-                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px' }}>
-                      {group.map((reqId) => (
-                        <span key={reqId} className="badge badge-submitted" style={{ fontSize: '0.7rem' }}>
-                          #{reqId}
-                          <button
-                            type="button"
-                            disabled={isReadOnly}
-                            onClick={() =>
-                              onDispatch({
-                                type: 'remove_prereq',
-                                tileId: activeTile.id,
-                                groupIndex: gIdx,
-                                prereqId: reqId,
-                              })
-                            }
-                            style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 0, display: 'inline-flex' }}
-                          >
-                            <X size={11} />
-                          </button>
-                        </span>
-                      ))}
-                    </div>
-                  </div>
-                ))}
-
-                {hasPendingOrGroup && (
-                  <div
-                    style={{
-                      padding: '6px 8px',
-                      borderRadius: '6px',
-                      backgroundColor: 'rgba(0,0,0,0.16)',
-                      border: '1px dashed var(--accent-primary)',
-                    }}
-                  >
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px' }}>
-                      <span style={{ fontSize: '0.72rem', color: 'var(--accent-primary)', fontWeight: 600 }}>
-                        {currentPrereqGroups.length === 0 ? 'ALL of:' : 'OR ALL of:'}
-                      </span>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-                        <select
-                          className="input"
-                          style={{ width: 'auto', padding: '2px 6px', fontSize: '0.7rem' }}
-                          disabled={isReadOnly}
-                          value=""
-                          onChange={(e) => {
-                            if (e.target.value) {
-                              const res = onDispatch({
-                                type: 'add_prereq',
-                                tileId: activeTile.id,
-                                groupIndex: currentPrereqGroups.length,
-                                prereqId: e.target.value,
-                              });
-                              if (res.ok) setHasPendingOrGroup(false);
-                            }
-                          }}
-                        >
-                          <option value="">+ Choose Tile</option>
-                          {tileOrder
-                            .filter((id) => id !== activeTile.id)
-                            .map((id) => (
-                              <option key={id} value={id}>
-                                #{id} - {tiles[id]?.name || 'Unnamed'}
-                              </option>
-                            ))}
-                        </select>
-                        <button
-                          type="button"
-                          className="btn btn-ghost btn-icon"
-                          style={{ padding: '2px' }}
-                          title="Cancel empty OR group"
-                          onClick={() => setHasPendingOrGroup(false)}
-                        >
-                          <X size={12} />
-                        </button>
-                      </div>
-                    </div>
-                    <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', marginTop: '4px' }}>
-                      Pick a tile to create this group (empty groups are not saved).
-                    </div>
-                  </div>
-                )}
-              </div>
-            )}
+            <ConditionBuilder
+              value={getEffectiveTileConditions(activeTile)}
+              boards={boards}
+              tiles={effectiveAllTiles}
+              tileOrder={effectiveAllOrder}
+              scoringMode={scoringMode}
+              excludeTileId={activeTile.id}
+              isReadOnly={isReadOnly}
+              emptyLabel="No prerequisites (unlocked from start)."
+              onChange={handleConditionsChange}
+            />
           </div>
 
           {/* Level 3 Per-Tile Visual Overrides Drawer */}

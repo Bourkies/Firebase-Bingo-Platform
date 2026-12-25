@@ -22,7 +22,12 @@ import { useEventAccessPolicy } from '../../hooks/useEventAccessPolicy';
 import { VirtualCanvas } from '../../components/board/VirtualCanvas';
 import { SvgTile, type TileLabelMode } from '../../components/board/SvgTile';
 import { updateEventLifecycle } from '../../services/firestore/eventLifecycle';
-import { computePrereqLines } from '../../domain/boardEditor';
+import {
+  computePrereqLines,
+  filterBoardTiles,
+  getBoardCanvasMeta,
+} from '../../domain/boardEditor';
+import { getTileBoardId, resolveEventBoards } from '../../domain/conditions';
 import { resolveBoardBackgroundImageUrl } from '../../domain/eventLifecycle';
 import { STYLE_EDITOR_STATUS_ORDER, TILE_STATUS_META } from '../../domain/tileStyle';
 import type { EventStatus, TileProgressStatus, TileShape } from '../../types';
@@ -31,6 +36,7 @@ import { EventRulesTab } from './EventRulesTab';
 import { TileEditorTab } from './TileEditorTab';
 import { StatusStylesTab } from './StatusStylesTab';
 import { ImportExportTab } from './ImportExportTab';
+import { MultiBoardStrip } from './MultiBoardStrip';
 
 export const SetupPage: React.FC = () => {
   const {
@@ -102,14 +108,40 @@ export const SetupPage: React.FC = () => {
   const draftTiles = editorState.document.tiles;
   const draftOrder = editorState.document.tileOrder;
   const selectedTileId = editorState.selectedTileId;
+  const activeBoardId = editorState.activeBoardId;
+
+  const boards = useMemo(
+    () => resolveEventBoards(draftConfig.boards, draftConfig.boardTitle || 'Main Board'),
+    [draftConfig.boards, draftConfig.boardTitle]
+  );
+  const isMultiBoard = boards.length > 1;
+  const activeBoardMeta = useMemo(
+    () => getBoardCanvasMeta(editorState.document, activeBoardId),
+    [editorState.document, activeBoardId]
+  );
+  const activeBoardSlice = useMemo(
+    () => filterBoardTiles(editorState.document, activeBoardId),
+    [editorState.document, activeBoardId]
+  );
+  const tileCountsByBoard = useMemo(() => {
+    const counts: Record<string, number> = {};
+    const defaultId = boards[0]?.id || 'board_1';
+    for (const id of draftOrder) {
+      const t = draftTiles[id];
+      if (!t) continue;
+      const bid = getTileBoardId(t, defaultId);
+      counts[bid] = (counts[bid] || 0) + 1;
+    }
+    return counts;
+  }, [boards, draftOrder, draftTiles]);
 
   useEffect(() => {
     setImageDims(null);
-  }, [draftConfig.boardImageUrl]);
+  }, [activeBoardMeta.boardImageUrl]);
 
   const prereqLines = useMemo(
-    () => computePrereqLines(draftTiles, prereqVisMode, selectedTileId),
-    [prereqVisMode, selectedTileId, draftTiles]
+    () => computePrereqLines(activeBoardSlice.tiles, prereqVisMode, selectedTileId),
+    [prereqVisMode, selectedTileId, activeBoardSlice.tiles]
   );
 
   if (!adminAccess) {
@@ -281,6 +313,22 @@ export const SetupPage: React.FC = () => {
         </div>
       )}
 
+      {/* Multi-Board Switcher Strip (progressive disclosure: only when > 1 board) */}
+      {isMultiBoard && (
+        <MultiBoardStrip
+          boards={boards}
+          activeBoardId={activeBoardId}
+          activeBoardMeta={activeBoardMeta}
+          tileCountsByBoard={tileCountsByBoard}
+          allTiles={draftTiles}
+          allTileOrder={draftOrder}
+          scoringMode={draftConfig.scoringMode ?? 'total_points'}
+          imageDims={imageDims}
+          isReadOnly={isReadOnly}
+          onDispatch={dispatch}
+        />
+      )}
+
       {/* Main Split Layout */}
       <div
         style={{
@@ -296,6 +344,8 @@ export const SetupPage: React.FC = () => {
             <EventRulesTab
               eventMeta={eventMeta}
               config={draftConfig}
+              tiles={draftTiles}
+              tileOrder={draftOrder}
               canManageLifecycle={policy.designer.canManageLifecycle}
               isReadOnly={isReadOnly}
               imageDims={imageDims}
@@ -307,8 +357,10 @@ export const SetupPage: React.FC = () => {
           {activeTab === 'tiles' && (
             <TileEditorTab
               config={draftConfig}
-              tiles={draftTiles}
-              tileOrder={draftOrder}
+              tiles={activeBoardSlice.tiles}
+              tileOrder={activeBoardSlice.tileOrder}
+              allTiles={draftTiles}
+              allTileOrder={draftOrder}
               selectedTileId={selectedTileId}
               canUndo={editorState.past.length > 0}
               canRedo={editorState.future.length > 0}
@@ -415,9 +467,9 @@ export const SetupPage: React.FC = () => {
           </div>
 
           <VirtualCanvas
-            virtualWidth={draftConfig.virtualWidth || 3000}
-            virtualHeight={draftConfig.virtualHeight || 2000}
-            backgroundImageUrl={draftConfig.boardImageUrl}
+            virtualWidth={activeBoardMeta.virtualWidth || 3000}
+            virtualHeight={activeBoardMeta.virtualHeight || 2000}
+            backgroundImageUrl={activeBoardMeta.boardImageUrl}
             onImageDimensions={setImageDims}
             onCanvasPointerMove={handleCanvasPointerMove}
             onCanvasPointerUp={handleCanvasPointerUp}
@@ -437,8 +489,8 @@ export const SetupPage: React.FC = () => {
               />
             ))}
 
-            {draftOrder.map((id) => {
-              const tile = draftTiles[id];
+            {activeBoardSlice.tileOrder.map((id) => {
+              const tile = activeBoardSlice.tiles[id];
               if (!tile) return null;
               const renderedStatus: TileProgressStatus =
                 previewStatus !== 'default'
