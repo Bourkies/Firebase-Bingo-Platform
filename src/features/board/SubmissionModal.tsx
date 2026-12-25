@@ -21,10 +21,9 @@ import { useTeamStore } from '../../stores/teamStore';
 import { useEventStore } from '../../stores/eventStore';
 import { useUIStore } from '../../stores/uiStore';
 import { useEventAccessPolicy } from '../../hooks/useEventAccessPolicy';
+import { useLiveSubmissionGuard } from '../../hooks/useLiveSubmissionGuard';
 import { subscribeTeamTileSubmission, saveTeamSubmission } from '../../services/firestore';
 import {
-  getSubmissionLastActorName,
-  getSubmissionRevision,
   isPreviewableImageUrl,
   resolveContributors,
   SubmissionConflictError,
@@ -70,40 +69,20 @@ export const SubmissionModal: React.FC<SubmissionModalProps> = ({
   const currentProgress = teamProgress[teamId] || null;
   const tileState = tile && currentProgress ? currentProgress.tileStates[tile.id] : null;
 
-  const [existingSub, setExistingSub] = useState<Submission | null>(null);
-  const [loadingSub, setLoadingSub] = useState(false);
   const [evidenceItems, setEvidenceItems] = useState<EvidenceItem[]>([makeEmptyEvidence(1)]);
   const [selectedPlayerIds, setSelectedPlayerIds] = useState<string[]>([]);
   const [notes, setNotes] = useState('');
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const [loadedRevision, setLoadedRevision] = useState<string>('none');
-  const [remoteConflict, setRemoteConflict] = useState<{
-    sub: Submission | null;
-    actorName: string;
-  } | null>(null);
-
-  const isDirtyRef = useRef(false);
-  const loadedRevisionRef = useRef('none');
-  const hasHydratedRef = useRef(false);
   const tileStateRef = useRef(tileState);
   tileStateRef.current = tileState;
 
-  const effectiveStatus: TileProgressStatus = existingSub?.status ?? status;
-  const allowEdit = policy.submission.canEdit(teamId, effectiveStatus);
-
   const applySubmissionToForm = useCallback(
-    (sub: Submission | null, fallbackToTileState: boolean = false) => {
-      setExistingSub(sub);
-      const rev = getSubmissionRevision(sub);
-      setLoadedRevision(rev);
-      loadedRevisionRef.current = rev;
-      isDirtyRef.current = false;
-      setRemoteConflict(null);
+    (sub: Submission | null, kind: 'initial' | 'refresh') => {
       setError(null);
 
-      const stateFallback = fallbackToTileState ? tileStateRef.current : null;
+      const stateFallback = kind === 'initial' ? tileStateRef.current : null;
 
       if (sub) {
         setEvidenceItems(
@@ -138,15 +117,31 @@ export const SubmissionModal: React.FC<SubmissionModalProps> = ({
     [userProfile, isMyTeam]
   );
 
+  const guard = useLiveSubmissionGuard({
+    mode: 'allow_empty',
+    onHydrate: applySubmissionToForm,
+  });
+
+  const existingSub = guard.state.loadedSubmission;
+  const loadingSub = !guard.state.hydrated;
+  const loadedRevision = guard.state.loadedRevision;
+  const remoteConflict = guard.state.remoteConflict;
+  const { receiveSnapshot, receiveFallbackSnapshot, reset: resetGuard } = guard;
+
+  const effectiveStatus: TileProgressStatus = existingSub?.status ?? status;
+  const allowEdit = policy.submission.canEdit(teamId, effectiveStatus);
+
+  const entityKey = isOpen && tile && teamId ? `${eventId}:${teamId}:${tile.id}` : null;
+
   // Live 1-doc subscription while modal is open
   useEffect(() => {
-    if (!isOpen || !tile || !teamId) return;
+    if (!entityKey || !tile) {
+      resetGuard();
+      return;
+    }
     let active = true;
-    hasHydratedRef.current = false;
-    setLoadingSub(true);
+    resetGuard(entityKey);
     setError(null);
-    setRemoteConflict(null);
-    isDirtyRef.current = false;
 
     const unsubscribe = subscribeTeamTileSubmission(
       eventId,
@@ -154,36 +149,12 @@ export const SubmissionModal: React.FC<SubmissionModalProps> = ({
       tile.id,
       (sub) => {
         if (!active) return;
-        const incomingRev = getSubmissionRevision(sub);
-
-        if (!hasHydratedRef.current) {
-          hasHydratedRef.current = true;
-          applySubmissionToForm(sub, true);
-          setLoadingSub(false);
-          return;
-        }
-
-        if (incomingRev === loadedRevisionRef.current) {
-          return;
-        }
-
-        if (!isDirtyRef.current) {
-          applySubmissionToForm(sub, false);
-        } else {
-          setRemoteConflict({
-            sub,
-            actorName: getSubmissionLastActorName(sub),
-          });
-        }
+        receiveSnapshot(entityKey, sub);
       },
       (err) => {
         if (!active) return;
         log.warn('Could not subscribe to tile submission:', err);
-        if (!hasHydratedRef.current) {
-          hasHydratedRef.current = true;
-          applySubmissionToForm(null, true);
-          setLoadingSub(false);
-        }
+        receiveFallbackSnapshot(entityKey, null);
       }
     );
 
@@ -191,14 +162,14 @@ export const SubmissionModal: React.FC<SubmissionModalProps> = ({
       active = false;
       unsubscribe();
     };
-  }, [isOpen, eventId, teamId, tile?.id, applySubmissionToForm]);
+  }, [entityKey, eventId, teamId, tile?.id, resetGuard, receiveSnapshot, receiveFallbackSnapshot]);
 
   if (!isOpen || !tile) return null;
 
   const roster = currentTeam?.roster || [];
 
   const markDirty = () => {
-    isDirtyRef.current = true;
+    guard.markDirty();
   };
 
   const togglePlayerId = (uid: string) => {
@@ -228,8 +199,7 @@ export const SubmissionModal: React.FC<SubmissionModalProps> = ({
   };
 
   const handleLoadLatest = () => {
-    if (!remoteConflict) return;
-    applySubmissionToForm(remoteConflict.sub, false);
+    guard.acceptRemote();
   };
 
   const handleSave = async (
@@ -277,7 +247,7 @@ export const SubmissionModal: React.FC<SubmissionModalProps> = ({
         expectedRevision: loadedRevision,
       });
 
-      applySubmissionToForm(saved, false);
+      guard.commitSaved(saved);
       addToast({
         type: 'success',
         title: targetStatus === 'submitted' ? 'Evidence Submitted' : 'Draft Saved',
@@ -289,10 +259,7 @@ export const SubmissionModal: React.FC<SubmissionModalProps> = ({
       onClose();
     } catch (err: unknown) {
       if (err instanceof SubmissionConflictError) {
-        setRemoteConflict({
-          sub: err.latestSubmission,
-          actorName: err.actorName,
-        });
+        guard.recordSaveConflict(err.latestSubmission, err.actorName);
         setError(err.message);
       } else {
         log.error('Submission save failed:', err);
@@ -374,7 +341,13 @@ export const SubmissionModal: React.FC<SubmissionModalProps> = ({
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
               <AlertTriangle size={16} />
               <span>
-                Updated by <strong>{remoteConflict.actorName}</strong> while you were editing.
+                {remoteConflict.isRemoteRemoved ? (
+                  'This submission was archived or removed while you were editing.'
+                ) : (
+                  <>
+                    Updated by <strong>{remoteConflict.actorName}</strong> while you were editing.
+                  </>
+                )}
               </span>
             </div>
             <button

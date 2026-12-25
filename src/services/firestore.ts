@@ -40,14 +40,9 @@ import {
   type EventLifecycleStore,
   createEventLifecycleService,
 } from '../domain/eventLifecycle';
-import { buildTeamProgress } from '../domain/scoring';
 import {
-  prepareTeamSubmission,
-  prepareModerationAction,
-  getSubmissionRevision,
-  getSubmissionLastActorName,
-  SubmissionConflictError,
-  type CompletionTimePolicy,
+  createSubmissionService,
+  type SubmissionStore,
 } from '../domain/submission';
 import type {
   BoardPersistenceAdapter,
@@ -77,10 +72,7 @@ import type {
   PackedTilesDoc,
   TeamDefinition,
   TeamProgress,
-  EvidenceItem,
   Submission,
-  SubmissionStatus,
-  SubmissionReviewer,
 } from '../types';
 import {
   makeUserUid,
@@ -985,11 +977,6 @@ export async function saveTeam(
   );
 }
 
-async function getTeams(eventId: string = 'default'): Promise<TeamDefinition[]> {
-  const snap = await getDocs(teamsCollectionRef(eventId));
-  return snap.docs.map((d) => d.data());
-}
-
 export function subscribeTeams(
   eventId: string = 'default',
   onUpdate: (teams: TeamDefinition[]) => void,
@@ -1033,23 +1020,6 @@ export function subscribeAllTeamProgress(
 // ============================================================================
 // Full v1 Submissions Workflow & Progress Aggregation
 // ============================================================================
-
-async function getTeamTileSubmission(
-  eventId: string,
-  teamId: string,
-  tileId: string
-): Promise<Submission | null> {
-  const q = query(
-    submissionsCollectionRef(eventId),
-    where('teamId', '==', teamId),
-    where('tileId', '==', tileId),
-    where('isArchived', '==', false),
-    orderBy('submittedAt', 'desc'),
-    limit(1)
-  );
-  const snap = await getDocs(q);
-  return snap.empty ? null : snap.docs[0].data();
-}
 
 export function subscribeTeamTileSubmission(
   eventId: string,
@@ -1105,178 +1075,99 @@ export function subscribeReviewQueue(
   );
 }
 
-interface SaveTeamSubmissionParams {
-  eventId: string;
-  tileId: string;
-  tileName: string;
-  teamId: string;
-  teamName: string;
-  actor: { uid?: string; discordId: string; displayName: string; avatarUrl?: string | null };
-  contributingPlayerIds: string[];
-  contributingPlayers: string[];
-  evidence: EvidenceItem[];
-  notes: string | null;
-  targetStatus: 'partially_complete' | 'submitted';
-  actionLabel?: string;
-  existingSubmission?: Submission | null;
-  existingSubmissionId?: string | null;
-  expectedRevision?: string;
-}
+export const firestoreSubmissionStore: SubmissionStore = {
+  async findActiveTeamTileSubmission(eventId, teamId, tileId) {
+    const q = query(
+      submissionsCollectionRef(eventId),
+      where('teamId', '==', teamId),
+      where('tileId', '==', tileId),
+      where('isArchived', '==', false),
+      orderBy('submittedAt', 'desc'),
+      limit(1)
+    );
+    const snap = await getDocs(q);
+    return snap.empty ? null : snap.docs[0].data();
+  },
 
-export async function saveTeamSubmission(params: SaveTeamSubmissionParams): Promise<Submission> {
-  const now = Date.now();
-  let targetDocId = params.existingSubmissionId ?? params.existingSubmission?.id ?? null;
-
-  if (!targetDocId) {
-    const found = await getTeamTileSubmission(params.eventId, params.teamId, params.tileId);
-    if (found) {
-      if (
-        params.expectedRevision !== undefined &&
-        params.expectedRevision !== getSubmissionRevision(found)
-      ) {
-        throw new SubmissionConflictError(found, getSubmissionLastActorName(found));
+  async transactSubmission(eventId, targetDocId, compute) {
+    return runTransaction(db, async (tx) => {
+      let liveSub: Submission | null = null;
+      if (targetDocId) {
+        const snap = await tx.get(submissionDocRef(eventId, targetDocId));
+        liveSub = snap.exists() ? snap.data() : null;
       }
-      targetDocId = found.id;
-    }
-  }
 
-  const saved = await runTransaction(db, async (tx) => {
-    let liveSub: Submission | null = null;
-
-    if (targetDocId) {
-      const snap = await tx.get(submissionDocRef(params.eventId, targetDocId));
-      liveSub = snap.exists() ? snap.data() : null;
-    }
-
-    if (
-      params.expectedRevision !== undefined &&
-      getSubmissionRevision(liveSub) !== params.expectedRevision
-    ) {
-      throw new SubmissionConflictError(liveSub, getSubmissionLastActorName(liveSub));
-    }
-
-    const nextSubmission = prepareTeamSubmission({
-      eventId: params.eventId,
-      tileId: params.tileId,
-      tileName: params.tileName,
-      teamId: params.teamId,
-      teamName: params.teamName,
-      actor: params.actor,
-      contributingPlayerIds: params.contributingPlayerIds,
-      contributingPlayers: params.contributingPlayers,
-      evidence: params.evidence,
-      notes: params.notes,
-      targetStatus: params.targetStatus,
-      actionLabel: params.actionLabel,
-      existing: liveSub,
-      now,
+      const next = compute(liveSub);
+      tx.set(submissionDocRef(eventId, next.id), next);
+      return next;
     });
+  },
 
-    tx.set(submissionDocRef(params.eventId, nextSubmission.id), nextSubmission);
-    return nextSubmission;
-  });
+  async listActiveSubmissions(eventId, teamId) {
+    const q =
+      teamId !== undefined
+        ? query(
+            submissionsCollectionRef(eventId),
+            where('teamId', '==', teamId),
+            where('isArchived', '==', false)
+          )
+        : query(submissionsCollectionRef(eventId), where('isArchived', '==', false));
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => d.data());
+  },
 
-  await syncTeamProgressFromSubmissions(params.eventId, params.teamId);
+  async getBoardScoringContext(eventId) {
+    const [tilesDoc, config] = await Promise.all([
+      getBoardTiles(eventId),
+      getEventConfig(eventId),
+    ]);
+    return {
+      tiles: tilesDoc?.tiles || {},
+      scoreOnVerifiedOnly: config?.scoreOnVerifiedOnly ?? true,
+    };
+  },
 
+  async listTeamIds(eventId) {
+    const snap = await getDocs(teamsCollectionRef(eventId));
+    return snap.docs.map((d) => d.id);
+  },
+
+  async saveTeamProgress(eventId, progressList) {
+    if (progressList.length === 0) return;
+    if (progressList.length === 1) {
+      await setDoc(teamProgressDocRef(eventId, progressList[0].teamId), progressList[0]);
+      return;
+    }
+    const ops = progressList.map(
+      (progress) => (batch: WriteBatch) =>
+        batch.set(teamProgressDocRef(eventId, progress.teamId), progress)
+    );
+    await commitInChunks(ops);
+    log.info(`Saved progress batch for [${progressList.length}] teams in [${eventId}]`);
+  },
+};
+
+const submissionService = createSubmissionService(firestoreSubmissionStore);
+
+export async function saveTeamSubmission(
+  params: Parameters<typeof submissionService.saveTeamSubmission>[0]
+): Promise<Submission> {
+  const saved = await submissionService.saveTeamSubmission(params);
   log.info(`Saved team submission [${saved.id}] status=${params.targetStatus}`);
   return saved;
 }
 
-interface ModerateSubmissionParams {
-  submissionId: string;
-  eventId: string;
-  reviewer: SubmissionReviewer;
-  newStatus?: SubmissionStatus;
-  feedback?: string | null;
-  completionTimePolicy?: CompletionTimePolicy;
-  contributingPlayerIds?: string[];
-  contributingPlayers?: string[];
-  archive?: boolean;
-  expectedRevision?: string;
-}
-
-export async function moderateSubmission(params: ModerateSubmissionParams): Promise<Submission> {
-  const ref = submissionDocRef(params.eventId, params.submissionId);
-  const now = Date.now();
-
-  const updated = await runTransaction(db, async (tx) => {
-    const snap = await tx.get(ref);
-    if (!snap.exists()) {
-      throw new Error(`Submission ${params.submissionId} not found`);
-    }
-
-    const liveSub = snap.data();
-    if (
-      params.expectedRevision !== undefined &&
-      getSubmissionRevision(liveSub) !== params.expectedRevision
-    ) {
-      throw new SubmissionConflictError(liveSub, getSubmissionLastActorName(liveSub));
-    }
-
-    const next = prepareModerationAction({
-      existing: liveSub,
-      reviewer: params.reviewer,
-      newStatus: params.newStatus,
-      feedback: params.feedback,
-      completionTimePolicy: params.completionTimePolicy,
-      contributingPlayerIds: params.contributingPlayerIds,
-      contributingPlayers: params.contributingPlayers,
-      archive: params.archive,
-      now,
-    });
-
-    tx.set(ref, next);
-    return next;
-  });
-
-  await syncTeamProgressFromSubmissions(params.eventId, updated.teamId);
-
+export async function moderateSubmission(
+  params: Parameters<typeof submissionService.moderateSubmission>[0]
+): Promise<Submission> {
+  const updated = await submissionService.moderateSubmission(params);
   log.info(
     `Moderated submission [${params.submissionId}] -> ${updated.status} (archived=${updated.isArchived})`
   );
   return updated;
 }
 
-/**
- * Rebuilds `events/{eventId}/progress/{teamId}` deterministically from all active submissions
- * for that team, creating the progress doc if it doesn't exist yet.
- */
-async function syncTeamProgressFromSubmissions(
-  eventId: string,
-  teamId: string
-): Promise<TeamProgress> {
-  const [subsSnap, tilesDoc, config] = await Promise.all([
-    getDocs(
-      query(
-        submissionsCollectionRef(eventId),
-        where('teamId', '==', teamId),
-        where('isArchived', '==', false)
-      )
-    ),
-    getBoardTiles(eventId),
-    getEventConfig(eventId),
-  ]);
-
-  const progress = buildTeamProgress({
-    teamId,
-    submissions: subsSnap.docs.map((d) => d.data()),
-    tiles: tilesDoc?.tiles || {},
-    rules: {
-      scoreOnVerifiedOnly: config?.scoreOnVerifiedOnly ?? true,
-    },
-  });
-
-  await setDoc(teamProgressDocRef(eventId, teamId), progress);
-  return progress;
-}
-
-/**
- * Recalculate all teams' progress docs for an event.
- */
 export async function recalculateAllEventProgress(eventId: string): Promise<void> {
-  const teams = await getTeams(eventId);
-  for (const team of teams) {
-    await syncTeamProgressFromSubmissions(eventId, team.id);
-  }
-  log.info(`Recalculated progress for [${teams.length}] teams in [${eventId}]`);
+  await submissionService.recalculateAllEventProgress(eventId);
+  log.info(`Recalculated progress for event [${eventId}]`);
 }

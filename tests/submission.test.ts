@@ -2,6 +2,9 @@ import { describe, it, expect } from 'vitest';
 import {
   cleanEvidenceItems,
   computeSubmissionDiffs,
+  createInitialLiveSubmissionGuardState,
+  createInMemorySubmissionStore,
+  createSubmissionService,
   filterAndSortReviewQueue,
   getSubmissionLastActorName,
   getSubmissionLastEditedAt,
@@ -10,7 +13,9 @@ import {
   MODERATION_FEEDBACK_PRESETS,
   prepareModerationAction,
   prepareTeamSubmission,
+  reduceLiveSubmissionGuard,
   resolveContributors,
+  SubmissionConflictError,
   SubmissionValidationError,
   validateSubmissionEvidence,
 } from '../src/domain/submission';
@@ -541,6 +546,583 @@ describe('Submission & Moderation Workflow Domain Module', () => {
         sortDir: 'descending',
       });
       expect(searched.map((s) => s.tileId)).toEqual(['T10']);
+    });
+  });
+
+  describe('SubmissionStore Persistence Seam & Concurrency', () => {
+    const bobActor = {
+      uid: 'discord_2',
+      discordId: '2',
+      displayName: 'Bob',
+      avatarUrl: null,
+    };
+
+    const scoringTiles: Record<string, TileDefinition> = {
+      T1: { id: 'T1', name: 'Bandos Chestplate', points: 10 } as TileDefinition,
+      T2: { id: 'T2', name: 'Zulrah', points: 5 } as TileDefinition,
+    };
+
+    it('creates a submission and rebuilds TeamProgress respecting scoreOnVerifiedOnly', async () => {
+      let clock = 1000;
+      const store = createInMemorySubmissionStore({
+        teamIdsByEvent: { ev_test: ['team_a'] },
+        scoringContextByEvent: {
+          ev_test: { tiles: scoringTiles, scoreOnVerifiedOnly: true },
+        },
+      });
+      const service = createSubmissionService(store, { now: () => clock });
+
+      const saved = await service.saveTeamSubmission({
+        ...baseTeamParams,
+        targetStatus: 'submitted',
+        expectedRevision: 'none',
+      });
+      expect(saved.status).toBe('submitted');
+      expect(store.readCounts.findActiveTeamTileSubmission).toBe(1);
+      expect(store.readCounts.listActiveTeamSubmissions).toBe(1);
+      expect(store.readCounts.listAllActiveEventSubmissions).toBe(0);
+      expect(store.readCounts.progressBatchWrites).toBe(1);
+      expect(store.readCounts.progressDocsWritten).toBe(1);
+
+      const progressStrict = store.getProgress('ev_test', 'team_a');
+      expect(progressStrict?.totalScore).toBe(0);
+      expect(progressStrict?.tileStates.T1.status).toBe('submitted');
+
+      // Now verify as mod -> score becomes 10
+      clock = 2000;
+      const verified = await service.moderateSubmission({
+        submissionId: saved.id,
+        eventId: 'ev_test',
+        reviewer: modReviewer,
+        newStatus: 'verified',
+        feedback: null,
+        expectedRevision: getSubmissionRevision(saved),
+      });
+      expect(verified.status).toBe('verified');
+      expect(store.getProgress('ev_test', 'team_a')?.totalScore).toBe(10);
+
+      // Flip rule to scoreOnVerifiedOnly = false and recalculate -> submitted counts too
+      store.scoringContextByEvent.set('ev_test', {
+        tiles: scoringTiles,
+        scoreOnVerifiedOnly: false,
+      });
+      clock = 3000;
+      await service.saveTeamSubmission({
+        ...baseTeamParams,
+        tileId: 'T2',
+        tileName: 'Zulrah',
+        targetStatus: 'submitted',
+        expectedRevision: 'none',
+      });
+      expect(store.getProgress('ev_test', 'team_a')?.totalScore).toBe(15);
+    });
+
+    it('detects pre-tx player-vs-player create conflict and supports reload-and-retry', async () => {
+      let clock = 1000;
+      const store = createInMemorySubmissionStore({
+        teamIdsByEvent: { ev_test: ['team_a'] },
+        scoringContextByEvent: {
+          ev_test: { tiles: scoringTiles, scoreOnVerifiedOnly: true },
+        },
+      });
+      const service = createSubmissionService(store, { now: () => clock });
+
+      // Alice saves first on empty tile
+      const aliceSub = await service.saveTeamSubmission({
+        ...baseTeamParams,
+        targetStatus: 'partially_complete',
+        evidence: [],
+        expectedRevision: 'none',
+      });
+
+      // Bob still thinks tile has revision 'none' and omits existingSubmissionId
+      clock = 2000;
+      await expect(
+        service.saveTeamSubmission({
+          ...baseTeamParams,
+          actor: bobActor,
+          targetStatus: 'submitted',
+          expectedRevision: 'none',
+        })
+      ).rejects.toMatchObject({
+        name: 'SubmissionConflictError',
+        actorName: 'Alice',
+      });
+
+      try {
+        await service.saveTeamSubmission({
+          ...baseTeamParams,
+          actor: bobActor,
+          targetStatus: 'submitted',
+          expectedRevision: 'none',
+        });
+      } catch (err) {
+        expect(err).toBeInstanceOf(SubmissionConflictError);
+        const conflict = err as SubmissionConflictError;
+        expect(conflict.latestSubmission?.id).toBe(aliceSub.id);
+
+        // Reload latest and retry succeeds
+        const retried = await service.saveTeamSubmission({
+          ...baseTeamParams,
+          actor: bobActor,
+          targetStatus: 'submitted',
+          existingSubmissionId: conflict.latestSubmission?.id ?? null,
+          expectedRevision: getSubmissionRevision(conflict.latestSubmission),
+        });
+        expect(retried.id).toBe(aliceSub.id);
+        expect(retried.status).toBe('submitted');
+        expect(retried.history).toHaveLength(2);
+      }
+    });
+
+    it('detects in-tx player-vs-player conflict via before-transaction hook', async () => {
+      let clock = 1000;
+      const store = createInMemorySubmissionStore({
+        teamIdsByEvent: { ev_test: ['team_a'] },
+        scoringContextByEvent: {
+          ev_test: { tiles: scoringTiles, scoreOnVerifiedOnly: true },
+        },
+      });
+      const service = createSubmissionService(store, { now: () => clock });
+
+      const initial = await service.saveTeamSubmission({
+        ...baseTeamParams,
+        targetStatus: 'partially_complete',
+        evidence: [],
+        expectedRevision: 'none',
+      });
+      const staleRev = getSubmissionRevision(initial);
+
+      // Simulate Alice winning the race right after Bob's pre-tx check and before Bob's tx read
+      store.setBeforeTransactionHook(() => {
+        store.setBeforeTransactionHook(null);
+        const winning = prepareTeamSubmission({
+          ...baseTeamParams,
+          targetStatus: 'submitted',
+          existing: initial,
+          now: 2500,
+        });
+        store.submissions.set(`ev_test::${winning.id}`, winning);
+      });
+
+      clock = 3000;
+      await expect(
+        service.saveTeamSubmission({
+          ...baseTeamParams,
+          actor: bobActor,
+          existingSubmissionId: initial.id,
+          targetStatus: 'submitted',
+          expectedRevision: staleRev,
+        })
+      ).rejects.toThrow(SubmissionConflictError);
+    });
+
+    it('detects player-vs-mod and mod-vs-player revision conflicts', async () => {
+      let clock = 1000;
+      const store = createInMemorySubmissionStore({
+        teamIdsByEvent: { ev_test: ['team_a'] },
+        scoringContextByEvent: {
+          ev_test: { tiles: scoringTiles, scoreOnVerifiedOnly: true },
+        },
+      });
+      const service = createSubmissionService(store, { now: () => clock });
+
+      const sub = await service.saveTeamSubmission({
+        ...baseTeamParams,
+        targetStatus: 'submitted',
+        expectedRevision: 'none',
+      });
+      const rev1 = getSubmissionRevision(sub);
+
+      // Mod marks needs_action first
+      clock = 2000;
+      const modUpdated = await service.moderateSubmission({
+        submissionId: sub.id,
+        eventId: 'ev_test',
+        reviewer: modReviewer,
+        newStatus: 'needs_action',
+        feedback: 'Need clearer timestamp',
+        completionTimePolicy: 'keep',
+        expectedRevision: rev1,
+      });
+      expect(store.getProgress('ev_test', 'team_a')?.tileStates.T1.status).toBe('needs_action');
+
+      // Player with stale rev1 fails with conflict
+      clock = 2500;
+      await expect(
+        service.saveTeamSubmission({
+          ...baseTeamParams,
+          existingSubmissionId: sub.id,
+          targetStatus: 'submitted',
+          expectedRevision: rev1,
+        })
+      ).rejects.toMatchObject({
+        name: 'SubmissionConflictError',
+        actorName: 'HeadMod',
+      });
+
+      // Player reloads rev2 and saves, then Mod with stale rev2 fails with conflict
+      const rev2 = getSubmissionRevision(modUpdated);
+      clock = 3000;
+      await service.saveTeamSubmission({
+        ...baseTeamParams,
+        existingSubmissionId: sub.id,
+        targetStatus: 'submitted',
+        expectedRevision: rev2,
+      });
+
+      clock = 3500;
+      await expect(
+        service.moderateSubmission({
+          submissionId: sub.id,
+          eventId: 'ev_test',
+          reviewer: modReviewer,
+          newStatus: 'verified',
+          expectedRevision: rev2,
+        })
+      ).rejects.toMatchObject({
+        name: 'SubmissionConflictError',
+        actorName: 'Alice',
+      });
+    });
+
+    it('updates TeamProgress on archive and rejects moderating missing submission', async () => {
+      const store = createInMemorySubmissionStore({
+        teamIdsByEvent: { ev_test: ['team_a'] },
+        scoringContextByEvent: {
+          ev_test: { tiles: scoringTiles, scoreOnVerifiedOnly: true },
+        },
+      });
+      const service = createSubmissionService(store, { now: () => 1000 });
+
+      await expect(
+        service.moderateSubmission({
+          submissionId: 'missing_sub',
+          eventId: 'ev_test',
+          reviewer: modReviewer,
+          newStatus: 'verified',
+        })
+      ).rejects.toThrow('Submission missing_sub not found');
+
+      const sub = await service.saveTeamSubmission({
+        ...baseTeamParams,
+        targetStatus: 'submitted',
+        expectedRevision: 'none',
+      });
+      const verified = await service.moderateSubmission({
+        submissionId: sub.id,
+        eventId: 'ev_test',
+        reviewer: modReviewer,
+        newStatus: 'verified',
+        expectedRevision: getSubmissionRevision(sub),
+      });
+      expect(store.getProgress('ev_test', 'team_a')?.totalScore).toBe(10);
+
+      await service.moderateSubmission({
+        submissionId: sub.id,
+        eventId: 'ev_test',
+        reviewer: modReviewer,
+        archive: true,
+        expectedRevision: getSubmissionRevision(verified),
+      });
+      const afterArchive = store.getProgress('ev_test', 'team_a');
+      expect(afterArchive?.totalScore).toBe(0);
+      expect(afterArchive?.tileStates.T1).toBeUndefined();
+    });
+
+    it('uses 1 shared board context read, 1 event-wide submissions query, and 1 batch write in recalculateAllEventProgress', async () => {
+      const subA = prepareModerationAction({
+        existing: prepareTeamSubmission({
+          ...baseTeamParams,
+          teamId: 'team_a',
+          tileId: 'T1',
+          targetStatus: 'submitted',
+          existing: null,
+          now: 1000,
+        }),
+        reviewer: modReviewer,
+        newStatus: 'verified',
+        now: 1500,
+      });
+      const subB = prepareModerationAction({
+        existing: prepareTeamSubmission({
+          ...baseTeamParams,
+          teamId: 'team_b',
+          teamName: 'Team B',
+          tileId: 'T2',
+          targetStatus: 'submitted',
+          existing: null,
+          now: 2000,
+        }),
+        reviewer: modReviewer,
+        newStatus: 'verified',
+        now: 2500,
+      });
+      const archivedA = prepareModerationAction({
+        existing: prepareTeamSubmission({
+          ...baseTeamParams,
+          teamId: 'team_a',
+          tileId: 'T2',
+          targetStatus: 'submitted',
+          existing: null,
+          now: 1200,
+        }),
+        reviewer: modReviewer,
+        archive: true,
+        now: 1300,
+      });
+
+      const store = createInMemorySubmissionStore({
+        submissions: [subA, subB, archivedA],
+        teamIdsByEvent: { ev_test: ['team_a', 'team_b', 'team_c'] },
+        scoringContextByEvent: {
+          ev_test: { tiles: scoringTiles, scoreOnVerifiedOnly: true },
+        },
+      });
+      const service = createSubmissionService(store, { now: () => 5000 });
+
+      await service.recalculateAllEventProgress('ev_test');
+
+      expect(store.readCounts.listTeamIds).toBe(1);
+      expect(store.readCounts.boardScoringContext).toBe(1);
+      expect(store.readCounts.listAllActiveEventSubmissions).toBe(1);
+      expect(store.readCounts.listActiveTeamSubmissions).toBe(0);
+      expect(store.readCounts.progressBatchWrites).toBe(1);
+      expect(store.readCounts.progressDocsWritten).toBe(3);
+
+      expect(store.getProgress('ev_test', 'team_a')?.totalScore).toBe(10);
+      expect(store.getProgress('ev_test', 'team_b')?.totalScore).toBe(5);
+      expect(store.getProgress('ev_test', 'team_c')?.totalScore).toBe(0);
+    });
+
+    it('short-circuits recalculateAllEventProgress with 0 board/submission reads when event has 0 teams', async () => {
+      const store = createInMemorySubmissionStore({
+        teamIdsByEvent: { ev_empty: [] },
+        scoringContextByEvent: {
+          ev_empty: { tiles: scoringTiles, scoreOnVerifiedOnly: true },
+        },
+      });
+      const service = createSubmissionService(store);
+
+      await service.recalculateAllEventProgress('ev_empty');
+
+      expect(store.readCounts.listTeamIds).toBe(1);
+      expect(store.readCounts.boardScoringContext).toBe(0);
+      expect(store.readCounts.listAllActiveEventSubmissions).toBe(0);
+      expect(store.readCounts.listActiveTeamSubmissions).toBe(0);
+      expect(store.readCounts.progressBatchWrites).toBe(0);
+    });
+  });
+
+  describe('Live Revision Guard State Machine', () => {
+    const makeSub = (now: number, notes: string | null = null): Submission =>
+      prepareTeamSubmission({
+        ...baseTeamParams,
+        targetStatus: 'submitted',
+        notes,
+        existing: null,
+        now,
+      });
+
+    it('hydrates allow_empty mode, ignores same-revision echoes, refreshes when clean, and guards when dirty', () => {
+      const v1 = makeSub(1000, 'first');
+      const v2 = prepareModerationAction({
+        existing: v1,
+        reviewer: modReviewer,
+        contributingPlayerIds: ['discord_1'],
+        contributingPlayers: ['Alice'],
+        now: 2000,
+      });
+      const v3 = prepareModerationAction({
+        existing: v2,
+        reviewer: modReviewer,
+        newStatus: 'needs_action',
+        feedback: 'Check screenshot',
+        completionTimePolicy: 'keep',
+        now: 3000,
+      });
+
+      let state = createInitialLiveSubmissionGuardState('allow_empty');
+      state = reduceLiveSubmissionGuard(state, {
+        type: 'receive_snapshot',
+        entityKey: 'ev:team_a:T1',
+        submission: v1,
+      });
+      expect(state.hydrated).toBe(true);
+      expect(state.lastHydrationKind).toBe('initial');
+      expect(state.hydrationVersion).toBe(1);
+      expect(state.loadedRevision).toBe(getSubmissionRevision(v1));
+
+      // Fallback snapshot after hydration is a no-op
+      const afterFallback = reduceLiveSubmissionGuard(state, {
+        type: 'receive_fallback_snapshot',
+        entityKey: 'ev:team_a:T1',
+        submission: null,
+      });
+      expect(afterFallback).toBe(state);
+
+      // Same-revision echo is a no-op
+      const afterEcho = reduceLiveSubmissionGuard(state, {
+        type: 'receive_snapshot',
+        entityKey: 'ev:team_a:T1',
+        submission: v1,
+      });
+      expect(afterEcho).toBe(state);
+
+      // Clean live refresh advances hydrationVersion
+      state = reduceLiveSubmissionGuard(state, {
+        type: 'receive_snapshot',
+        entityKey: 'ev:team_a:T1',
+        submission: v2,
+      });
+      expect(state.lastHydrationKind).toBe('refresh');
+      expect(state.hydrationVersion).toBe(2);
+      expect(state.loadedRevision).toBe(getSubmissionRevision(v2));
+
+      // Dirty guard prevents overwriting edits
+      state = reduceLiveSubmissionGuard(state, { type: 'mark_dirty' });
+      const prevVersion = state.hydrationVersion;
+      state = reduceLiveSubmissionGuard(state, {
+        type: 'receive_snapshot',
+        entityKey: 'ev:team_a:T1',
+        submission: v3,
+      });
+      expect(state.hydrationVersion).toBe(prevVersion);
+      expect(state.loadedRevision).toBe(getSubmissionRevision(v2));
+      expect(state.remoteConflict?.actorName).toBe('HeadMod');
+      expect(state.remoteConflict?.isRemoteRemoved).toBe(false);
+
+      // Accepting remote loads v3 cleanly
+      state = reduceLiveSubmissionGuard(state, { type: 'accept_remote' });
+      expect(state.hydrationVersion).toBe(prevVersion + 1);
+      expect(state.loadedRevision).toBe(getSubmissionRevision(v3));
+      expect(state.isDirty).toBe(false);
+      expect(state.remoteConflict).toBeNull();
+    });
+
+    it('handles remote removal cleanly vs dirty in allow_empty mode', () => {
+      const v1 = makeSub(1000);
+      let cleanState = createInitialLiveSubmissionGuardState('allow_empty');
+      cleanState = reduceLiveSubmissionGuard(cleanState, {
+        type: 'receive_snapshot',
+        entityKey: 'ev:team_a:T1',
+        submission: v1,
+      });
+      cleanState = reduceLiveSubmissionGuard(cleanState, {
+        type: 'receive_snapshot',
+        entityKey: 'ev:team_a:T1',
+        submission: null,
+      });
+      expect(cleanState.loadedSubmission).toBeNull();
+      expect(cleanState.loadedRevision).toBe('none');
+      expect(cleanState.remoteConflict).toBeNull();
+      expect(cleanState.lastHydrationKind).toBe('refresh');
+
+      let dirtyState = createInitialLiveSubmissionGuardState('allow_empty');
+      dirtyState = reduceLiveSubmissionGuard(dirtyState, {
+        type: 'receive_snapshot',
+        entityKey: 'ev:team_a:T1',
+        submission: v1,
+      });
+      dirtyState = reduceLiveSubmissionGuard(dirtyState, { type: 'mark_dirty' });
+      dirtyState = reduceLiveSubmissionGuard(dirtyState, {
+        type: 'receive_snapshot',
+        entityKey: 'ev:team_a:T1',
+        submission: null,
+      });
+      expect(dirtyState.loadedSubmission?.id).toBe(v1.id);
+      expect(dirtyState.remoteConflict?.isRemoteRemoved).toBe(true);
+
+      // Load Latest resets dirty form to empty
+      dirtyState = reduceLiveSubmissionGuard(dirtyState, { type: 'accept_remote' });
+      expect(dirtyState.loadedSubmission).toBeNull();
+      expect(dirtyState.loadedRevision).toBe('none');
+      expect(dirtyState.isDirty).toBe(false);
+      expect(dirtyState.remoteConflict).toBeNull();
+    });
+
+    it('waits for existing doc and preserves snapshot on remote archival in require_existing mode', () => {
+      const v1 = makeSub(1000);
+      const archived = prepareModerationAction({
+        existing: v1,
+        reviewer: modReviewer,
+        archive: true,
+        now: 2000,
+      });
+
+      let state = createInitialLiveSubmissionGuardState('require_existing');
+      // Null before initial hydration waits without hydrating
+      state = reduceLiveSubmissionGuard(state, {
+        type: 'receive_snapshot',
+        entityKey: v1.id,
+        submission: null,
+      });
+      expect(state.hydrated).toBe(false);
+
+      // Hydrate v1
+      state = reduceLiveSubmissionGuard(state, {
+        type: 'receive_snapshot',
+        entityKey: v1.id,
+        submission: v1,
+      });
+      expect(state.hydrated).toBe(true);
+
+      // Remote removal (even when clean) keeps loadedSubmission intact and flags isRemotelyRemoved
+      state = reduceLiveSubmissionGuard(state, {
+        type: 'receive_snapshot',
+        entityKey: v1.id,
+        submission: null,
+      });
+      expect(state.loadedSubmission?.id).toBe(v1.id);
+      expect(state.isRemotelyRemoved).toBe(true);
+      expect(state.remoteConflict?.isRemoteRemoved).toBe(true);
+
+      // accept_remote is a no-op when remotely removed in require_existing mode
+      const afterAccept = reduceLiveSubmissionGuard(state, { type: 'accept_remote' });
+      expect(afterAccept).toBe(state);
+
+      // save_conflict carrying archived submission records actor name and marks remotely removed
+      let conflictState = createInitialLiveSubmissionGuardState('require_existing');
+      conflictState = reduceLiveSubmissionGuard(conflictState, {
+        type: 'receive_snapshot',
+        entityKey: v1.id,
+        submission: v1,
+      });
+      conflictState = reduceLiveSubmissionGuard(conflictState, {
+        type: 'save_conflict',
+        latestSubmission: archived,
+        actorName: 'HeadMod',
+      });
+      expect(conflictState.isRemotelyRemoved).toBe(true);
+      expect(conflictState.remoteConflict?.actorName).toBe('HeadMod');
+    });
+
+    it('suppresses echo after commit_saved', () => {
+      const v1 = makeSub(1000);
+      const v2 = prepareModerationAction({
+        existing: v1,
+        reviewer: modReviewer,
+        newStatus: 'verified',
+        now: 2000,
+      });
+
+      let state = createInitialLiveSubmissionGuardState('allow_empty');
+      state = reduceLiveSubmissionGuard(state, {
+        type: 'receive_snapshot',
+        entityKey: 'ev:team_a:T1',
+        submission: v1,
+      });
+      state = reduceLiveSubmissionGuard(state, { type: 'mark_dirty' });
+      state = reduceLiveSubmissionGuard(state, { type: 'commit_saved', submission: v2 });
+      expect(state.isDirty).toBe(false);
+      expect(state.loadedRevision).toBe(getSubmissionRevision(v2));
+
+      const afterEcho = reduceLiveSubmissionGuard(state, {
+        type: 'receive_snapshot',
+        entityKey: 'ev:team_a:T1',
+        submission: v2,
+      });
+      expect(afterEcho).toBe(state);
     });
   });
 });

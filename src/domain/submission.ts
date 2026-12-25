@@ -5,9 +5,11 @@ import type {
   SubmissionReviewer,
   SubmissionStatus,
   TeamDefinition,
+  TeamProgress,
   TeamRosterMember,
   TileDefinition,
 } from '../types';
+import { buildTeamProgress } from './scoring';
 
 export type CompletionTimePolicy = 'keep' | 'reset';
 export type FeedbackPresetCategory = 'minor_fix' | 'incomplete';
@@ -642,4 +644,599 @@ export function filterAndSortReviewQueue(params: {
             : b.tileId;
     return factor * collator.compare(valA, valB);
   });
+}
+
+// ============================================================================
+// Submission Persistence Seam & Service
+// ============================================================================
+
+export interface BoardScoringContext {
+  tiles: Record<string, TileDefinition>;
+  scoreOnVerifiedOnly: boolean;
+}
+
+export interface SaveTeamSubmissionInput {
+  eventId: string;
+  tileId: string;
+  tileName: string;
+  teamId: string;
+  teamName: string;
+  actor: {
+    uid?: string;
+    discordId: string;
+    displayName: string;
+    avatarUrl?: string | null;
+  };
+  contributingPlayerIds: string[];
+  contributingPlayers: string[];
+  evidence: EvidenceItem[];
+  notes: string | null;
+  targetStatus: 'partially_complete' | 'submitted';
+  actionLabel?: string;
+  existingSubmissionId?: string | null;
+  expectedRevision?: string;
+}
+
+export interface ModerateSubmissionInput {
+  submissionId: string;
+  eventId: string;
+  reviewer: SubmissionReviewer;
+  newStatus?: SubmissionStatus;
+  feedback?: string | null;
+  completionTimePolicy?: CompletionTimePolicy;
+  contributingPlayerIds?: string[];
+  contributingPlayers?: string[];
+  archive?: boolean;
+  expectedRevision?: string;
+}
+
+export interface SubmissionStore {
+  findActiveTeamTileSubmission(
+    eventId: string,
+    teamId: string,
+    tileId: string
+  ): Promise<Submission | null>;
+  transactSubmission(
+    eventId: string,
+    targetDocId: string | null,
+    compute: (liveSub: Submission | null) => Submission
+  ): Promise<Submission>;
+  listActiveSubmissions(eventId: string, teamId?: string): Promise<Submission[]>;
+  getBoardScoringContext(eventId: string): Promise<BoardScoringContext>;
+  listTeamIds(eventId: string): Promise<string[]>;
+  saveTeamProgress(eventId: string, progressList: TeamProgress[]): Promise<void>;
+}
+
+export interface SubmissionService {
+  saveTeamSubmission(params: SaveTeamSubmissionInput): Promise<Submission>;
+  moderateSubmission(params: ModerateSubmissionInput): Promise<Submission>;
+  recalculateAllEventProgress(eventId: string): Promise<void>;
+}
+
+export function createSubmissionService(
+  store: SubmissionStore,
+  options?: { now?: () => number }
+): SubmissionService {
+  const getNow = options?.now ?? Date.now;
+
+  async function syncTeamProgress(eventId: string, teamId: string): Promise<TeamProgress> {
+    const [submissions, scoringContext] = await Promise.all([
+      store.listActiveSubmissions(eventId, teamId),
+      store.getBoardScoringContext(eventId),
+    ]);
+
+    const progress = buildTeamProgress({
+      teamId,
+      submissions,
+      tiles: scoringContext.tiles,
+      rules: {
+        scoreOnVerifiedOnly: scoringContext.scoreOnVerifiedOnly,
+      },
+      updatedAt: getNow(),
+    });
+
+    await store.saveTeamProgress(eventId, [progress]);
+    return progress;
+  }
+
+  return {
+    async saveTeamSubmission(params: SaveTeamSubmissionInput): Promise<Submission> {
+      const now = getNow();
+      let targetDocId = params.existingSubmissionId ?? null;
+
+      if (!targetDocId) {
+        const found = await store.findActiveTeamTileSubmission(
+          params.eventId,
+          params.teamId,
+          params.tileId
+        );
+        if (found) {
+          if (
+            params.expectedRevision !== undefined &&
+            params.expectedRevision !== getSubmissionRevision(found)
+          ) {
+            throw new SubmissionConflictError(found, getSubmissionLastActorName(found));
+          }
+          targetDocId = found.id;
+        }
+      }
+
+      const saved = await store.transactSubmission(params.eventId, targetDocId, (liveSub) => {
+        if (
+          params.expectedRevision !== undefined &&
+          getSubmissionRevision(liveSub) !== params.expectedRevision
+        ) {
+          throw new SubmissionConflictError(liveSub, getSubmissionLastActorName(liveSub));
+        }
+
+        return prepareTeamSubmission({
+          eventId: params.eventId,
+          tileId: params.tileId,
+          tileName: params.tileName,
+          teamId: params.teamId,
+          teamName: params.teamName,
+          actor: params.actor,
+          contributingPlayerIds: params.contributingPlayerIds,
+          contributingPlayers: params.contributingPlayers,
+          evidence: params.evidence,
+          notes: params.notes,
+          targetStatus: params.targetStatus,
+          actionLabel: params.actionLabel,
+          existing: liveSub,
+          now,
+        });
+      });
+
+      await syncTeamProgress(params.eventId, params.teamId);
+      return saved;
+    },
+
+    async moderateSubmission(params: ModerateSubmissionInput): Promise<Submission> {
+      const now = getNow();
+
+      const updated = await store.transactSubmission(
+        params.eventId,
+        params.submissionId,
+        (liveSub) => {
+          if (!liveSub) {
+            throw new Error(`Submission ${params.submissionId} not found`);
+          }
+
+          if (
+            params.expectedRevision !== undefined &&
+            getSubmissionRevision(liveSub) !== params.expectedRevision
+          ) {
+            throw new SubmissionConflictError(liveSub, getSubmissionLastActorName(liveSub));
+          }
+
+          return prepareModerationAction({
+            existing: liveSub,
+            reviewer: params.reviewer,
+            newStatus: params.newStatus,
+            feedback: params.feedback,
+            completionTimePolicy: params.completionTimePolicy,
+            contributingPlayerIds: params.contributingPlayerIds,
+            contributingPlayers: params.contributingPlayers,
+            archive: params.archive,
+            now,
+          });
+        }
+      );
+
+      await syncTeamProgress(params.eventId, updated.teamId);
+      return updated;
+    },
+
+    async recalculateAllEventProgress(eventId: string): Promise<void> {
+      const teamIds = await store.listTeamIds(eventId);
+      if (teamIds.length === 0) {
+        return;
+      }
+
+      const [scoringContext, allActiveSubmissions] = await Promise.all([
+        store.getBoardScoringContext(eventId),
+        store.listActiveSubmissions(eventId),
+      ]);
+
+      const submissionsByTeam = new Map<string, Submission[]>();
+      for (const sub of allActiveSubmissions) {
+        const list = submissionsByTeam.get(sub.teamId);
+        if (list) {
+          list.push(sub);
+        } else {
+          submissionsByTeam.set(sub.teamId, [sub]);
+        }
+      }
+
+      const updatedAt = getNow();
+      const progressList = teamIds.map((teamId) =>
+        buildTeamProgress({
+          teamId,
+          submissions: submissionsByTeam.get(teamId) ?? [],
+          tiles: scoringContext.tiles,
+          rules: {
+            scoreOnVerifiedOnly: scoringContext.scoreOnVerifiedOnly,
+          },
+          updatedAt,
+        })
+      );
+
+      await store.saveTeamProgress(eventId, progressList);
+    },
+  };
+}
+
+// ============================================================================
+// In-Memory Submission Store Adapter (Testing)
+// ============================================================================
+
+export type BeforeTransactionHook = (context: {
+  eventId: string;
+  targetDocId: string | null;
+}) => void | Promise<void>;
+
+export interface SubmissionReadCounts {
+  findActiveTeamTileSubmission: number;
+  transactionReads: number;
+  listActiveTeamSubmissions: number;
+  listAllActiveEventSubmissions: number;
+  boardScoringContext: number;
+  listTeamIds: number;
+  progressBatchWrites: number;
+  progressDocsWritten: number;
+}
+
+export interface InMemorySubmissionStoreInitial {
+  submissions?: Submission[];
+  teamIdsByEvent?: Record<string, string[]>;
+  scoringContextByEvent?: Record<string, BoardScoringContext>;
+  progressByEvent?: Record<string, TeamProgress[]>;
+  onBeforeTransaction?: BeforeTransactionHook;
+}
+
+export interface InMemorySubmissionStore extends SubmissionStore {
+  submissions: Map<string, Submission>;
+  teamIdsByEvent: Map<string, string[]>;
+  scoringContextByEvent: Map<string, BoardScoringContext>;
+  progress: Map<string, TeamProgress>;
+  readCounts: SubmissionReadCounts;
+  setBeforeTransactionHook(hook: BeforeTransactionHook | null): void;
+  getProgress(eventId: string, teamId: string): TeamProgress | null;
+  getSubmission(eventId: string, submissionId: string): Submission | null;
+  resetReadCounts(): void;
+}
+
+function cloneValue<T>(value: T): T {
+  return structuredClone(value);
+}
+
+function eventSubKey(eventId: string, docId: string): string {
+  return `${eventId}::${docId}`;
+}
+
+export function createInMemorySubmissionStore(
+  initial?: InMemorySubmissionStoreInitial
+): InMemorySubmissionStore {
+  const submissions = new Map<string, Submission>();
+  for (const sub of initial?.submissions ?? []) {
+    submissions.set(eventSubKey(sub.eventId, sub.id), cloneValue(sub));
+  }
+
+  const teamIdsByEvent = new Map<string, string[]>();
+  for (const [eventId, ids] of Object.entries(initial?.teamIdsByEvent ?? {})) {
+    teamIdsByEvent.set(eventId, [...ids]);
+  }
+
+  const scoringContextByEvent = new Map<string, BoardScoringContext>();
+  for (const [eventId, ctx] of Object.entries(initial?.scoringContextByEvent ?? {})) {
+    scoringContextByEvent.set(eventId, cloneValue(ctx));
+  }
+
+  const progress = new Map<string, TeamProgress>();
+  for (const [eventId, list] of Object.entries(initial?.progressByEvent ?? {})) {
+    for (const entry of list) {
+      progress.set(eventSubKey(eventId, entry.teamId), cloneValue(entry));
+    }
+  }
+
+  let beforeTxHook: BeforeTransactionHook | null = initial?.onBeforeTransaction ?? null;
+
+  const readCounts: SubmissionReadCounts = {
+    findActiveTeamTileSubmission: 0,
+    transactionReads: 0,
+    listActiveTeamSubmissions: 0,
+    listAllActiveEventSubmissions: 0,
+    boardScoringContext: 0,
+    listTeamIds: 0,
+    progressBatchWrites: 0,
+    progressDocsWritten: 0,
+  };
+
+  return {
+    submissions,
+    teamIdsByEvent,
+    scoringContextByEvent,
+    progress,
+    readCounts,
+
+    setBeforeTransactionHook(hook) {
+      beforeTxHook = hook;
+    },
+
+    getProgress(eventId, teamId) {
+      const found = progress.get(eventSubKey(eventId, teamId));
+      return found ? cloneValue(found) : null;
+    },
+
+    getSubmission(eventId, submissionId) {
+      const found = submissions.get(eventSubKey(eventId, submissionId));
+      return found ? cloneValue(found) : null;
+    },
+
+    resetReadCounts() {
+      readCounts.findActiveTeamTileSubmission = 0;
+      readCounts.transactionReads = 0;
+      readCounts.listActiveTeamSubmissions = 0;
+      readCounts.listAllActiveEventSubmissions = 0;
+      readCounts.boardScoringContext = 0;
+      readCounts.listTeamIds = 0;
+      readCounts.progressBatchWrites = 0;
+      readCounts.progressDocsWritten = 0;
+    },
+
+    async findActiveTeamTileSubmission(eventId, teamId, tileId) {
+      readCounts.findActiveTeamTileSubmission += 1;
+      const matches = Array.from(submissions.values())
+        .filter(
+          (sub) =>
+            sub.eventId === eventId &&
+            sub.teamId === teamId &&
+            sub.tileId === tileId &&
+            !sub.isArchived
+        )
+        .sort((a, b) => b.submittedAt - a.submittedAt);
+
+      return matches.length > 0 ? cloneValue(matches[0]) : null;
+    },
+
+    async transactSubmission(eventId, targetDocId, compute) {
+      if (beforeTxHook) {
+        await beforeTxHook({ eventId, targetDocId });
+      }
+      readCounts.transactionReads += 1;
+      const liveSub = targetDocId
+        ? submissions.get(eventSubKey(eventId, targetDocId)) ?? null
+        : null;
+      const next = compute(liveSub ? cloneValue(liveSub) : null);
+      submissions.set(eventSubKey(eventId, next.id), cloneValue(next));
+      return cloneValue(next);
+    },
+
+    async listActiveSubmissions(eventId, teamId) {
+      if (teamId !== undefined) {
+        readCounts.listActiveTeamSubmissions += 1;
+      } else {
+        readCounts.listAllActiveEventSubmissions += 1;
+      }
+      return Array.from(submissions.values())
+        .filter(
+          (sub) =>
+            sub.eventId === eventId &&
+            !sub.isArchived &&
+            (teamId === undefined || sub.teamId === teamId)
+        )
+        .map((sub) => cloneValue(sub));
+    },
+
+    async getBoardScoringContext(eventId) {
+      readCounts.boardScoringContext += 1;
+      const ctx = scoringContextByEvent.get(eventId);
+      if (!ctx) {
+        return { tiles: {}, scoreOnVerifiedOnly: true };
+      }
+      return cloneValue(ctx);
+    },
+
+    async listTeamIds(eventId) {
+      readCounts.listTeamIds += 1;
+      return [...(teamIdsByEvent.get(eventId) ?? [])];
+    },
+
+    async saveTeamProgress(eventId, progressList) {
+      if (progressList.length === 0) return;
+      readCounts.progressBatchWrites += 1;
+      readCounts.progressDocsWritten += progressList.length;
+      for (const entry of progressList) {
+        progress.set(eventSubKey(eventId, entry.teamId), cloneValue(entry));
+      }
+    },
+  };
+}
+
+// ============================================================================
+// Pure Live Revision Guard State Machine
+// ============================================================================
+
+export type LiveSubmissionGuardMode = 'allow_empty' | 'require_existing';
+
+export type LiveSubmissionHydrationKind = 'none' | 'initial' | 'refresh';
+
+export interface LiveSubmissionConflict {
+  submission: Submission | null;
+  actorName: string;
+  isRemoteRemoved: boolean;
+}
+
+export interface LiveSubmissionGuardState {
+  entityKey: string | null;
+  mode: LiveSubmissionGuardMode;
+  hydrated: boolean;
+  loadedSubmission: Submission | null;
+  loadedRevision: string;
+  isDirty: boolean;
+  remoteConflict: LiveSubmissionConflict | null;
+  isRemotelyRemoved: boolean;
+  hydrationVersion: number;
+  lastHydrationKind: LiveSubmissionHydrationKind;
+}
+
+export type LiveSubmissionGuardAction =
+  | { type: 'reset'; entityKey?: string | null }
+  | { type: 'receive_snapshot'; entityKey: string; submission: Submission | null }
+  | { type: 'receive_fallback_snapshot'; entityKey: string; submission: Submission | null }
+  | { type: 'mark_dirty' }
+  | { type: 'save_conflict'; latestSubmission: Submission | null; actorName?: string }
+  | { type: 'accept_remote' }
+  | { type: 'commit_saved'; submission: Submission };
+
+export function createInitialLiveSubmissionGuardState(
+  mode: LiveSubmissionGuardMode = 'allow_empty'
+): LiveSubmissionGuardState {
+  return {
+    entityKey: null,
+    mode,
+    hydrated: false,
+    loadedSubmission: null,
+    loadedRevision: 'none',
+    isDirty: false,
+    remoteConflict: null,
+    isRemotelyRemoved: false,
+    hydrationVersion: 0,
+    lastHydrationKind: 'none',
+  };
+}
+
+function hydrateGuardState(
+  state: LiveSubmissionGuardState,
+  entityKey: string,
+  submission: Submission | null,
+  kind: 'initial' | 'refresh'
+): LiveSubmissionGuardState {
+  return {
+    ...state,
+    entityKey,
+    hydrated: true,
+    loadedSubmission: submission,
+    loadedRevision: getSubmissionRevision(submission),
+    isDirty: false,
+    remoteConflict: null,
+    isRemotelyRemoved: false,
+    hydrationVersion: state.hydrationVersion + 1,
+    lastHydrationKind: kind,
+  };
+}
+
+export function reduceLiveSubmissionGuard(
+  state: LiveSubmissionGuardState,
+  action: LiveSubmissionGuardAction
+): LiveSubmissionGuardState {
+  switch (action.type) {
+    case 'reset': {
+      return {
+        ...createInitialLiveSubmissionGuardState(state.mode),
+        entityKey: action.entityKey ?? null,
+        hydrationVersion: state.hydrationVersion,
+      };
+    }
+
+    case 'receive_fallback_snapshot': {
+      if (state.hydrated && state.entityKey === action.entityKey) {
+        return state;
+      }
+      return hydrateGuardState(state, action.entityKey, action.submission, 'initial');
+    }
+
+    case 'receive_snapshot': {
+      if (!state.hydrated || state.entityKey !== action.entityKey) {
+        if (state.mode === 'require_existing' && action.submission === null) {
+          return {
+            ...createInitialLiveSubmissionGuardState(state.mode),
+            entityKey: action.entityKey,
+            hydrationVersion: state.hydrationVersion,
+          };
+        }
+        return hydrateGuardState(state, action.entityKey, action.submission, 'initial');
+      }
+
+      if (
+        state.mode === 'require_existing' &&
+        (action.submission === null || action.submission.isArchived)
+      ) {
+        const actorName = state.remoteConflict?.isRemoteRemoved
+          ? state.remoteConflict.actorName
+          : action.submission
+            ? getSubmissionLastActorName(action.submission)
+            : 'another moderator';
+        return {
+          ...state,
+          isRemotelyRemoved: true,
+          remoteConflict: {
+            submission: action.submission,
+            actorName,
+            isRemoteRemoved: true,
+          },
+        };
+      }
+
+      const incomingRev = getSubmissionRevision(action.submission);
+      if (incomingRev === state.loadedRevision) {
+        return state;
+      }
+
+      if (!state.isDirty) {
+        return hydrateGuardState(state, action.entityKey, action.submission, 'refresh');
+      }
+
+      return {
+        ...state,
+        remoteConflict: {
+          submission: action.submission,
+          actorName: getSubmissionLastActorName(action.submission),
+          isRemoteRemoved: action.submission === null || action.submission.isArchived,
+        },
+      };
+    }
+
+    case 'mark_dirty': {
+      if (state.isDirty) return state;
+      return { ...state, isDirty: true };
+    }
+
+    case 'save_conflict': {
+      const isRemoved =
+        action.latestSubmission === null || action.latestSubmission.isArchived;
+      return {
+        ...state,
+        isRemotelyRemoved:
+          state.mode === 'require_existing' && isRemoved ? true : state.isRemotelyRemoved,
+        remoteConflict: {
+          submission: action.latestSubmission,
+          actorName: action.actorName || getSubmissionLastActorName(action.latestSubmission),
+          isRemoteRemoved: isRemoved,
+        },
+      };
+    }
+
+    case 'accept_remote': {
+      if (!state.remoteConflict) return state;
+      if (state.mode === 'require_existing' && state.remoteConflict.isRemoteRemoved) {
+        return state;
+      }
+      return hydrateGuardState(
+        state,
+        state.entityKey ?? '',
+        state.remoteConflict.submission,
+        'refresh'
+      );
+    }
+
+    case 'commit_saved': {
+      return hydrateGuardState(
+        state,
+        state.entityKey ?? action.submission.id,
+        action.submission,
+        'refresh'
+      );
+    }
+  }
 }

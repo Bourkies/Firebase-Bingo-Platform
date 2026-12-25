@@ -124,7 +124,7 @@ export const TeamsPage: React.FC = () => {
           <ShieldAlert size={48} color="var(--danger)" style={{ marginBottom: '1rem' }} />
           <h2 style={{ fontSize: '1.5rem', marginBottom: '0.5rem' }}>Captain or Admin Access Required</h2>
           <p style={{ color: 'var(--text-secondary)' }}>
-            Only Team Captains, Event Admins, or Site Admins can access Team Branding &amp; Management.
+            Only Team Captains or Event Admins for this event can access Team Branding &amp; Management.
           </p>
         </div>
       </div>

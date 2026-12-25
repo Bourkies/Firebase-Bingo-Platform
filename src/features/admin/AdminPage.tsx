@@ -22,13 +22,12 @@ import { useEventStore } from '../../stores/eventStore';
 import { useTeamStore } from '../../stores/teamStore';
 import { useUIStore } from '../../stores/uiStore';
 import { useEventAccessPolicy } from '../../hooks/useEventAccessPolicy';
+import { useLiveSubmissionGuard } from '../../hooks/useLiveSubmissionGuard';
 import { subscribeReviewQueue, moderateSubmission } from '../../services/firestore';
 import {
   MODERATION_FEEDBACK_PRESETS,
   filterAndSortReviewQueue,
-  getSubmissionLastActorName,
   getSubmissionLastEditedAt,
-  getSubmissionRevision,
   isSelfTeamReview,
   resolveContributors,
   SubmissionConflictError,
@@ -90,15 +89,7 @@ export const AdminPage: React.FC = () => {
   const [showNeedsActionForm, setShowNeedsActionForm] = useState<boolean>(false);
   const [actionInProgress, setActionInProgress] = useState<boolean>(false);
 
-  const [loadedRevision, setLoadedRevision] = useState<string>('none');
-  const [remoteConflict, setRemoteConflict] = useState<{
-    sub: Submission;
-    actorName: string;
-  } | null>(null);
-
-  const loadedSubIdRef = useRef<string | null>(null);
-  const loadedRevisionRef = useRef<string>('none');
-  const isDirtyRef = useRef<boolean>(false);
+  const selfArchivingRef = useRef<boolean>(false);
 
   // Lightbox State
   const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
@@ -120,54 +111,44 @@ export const AdminPage: React.FC = () => {
     [submissionsList, reviewSubId]
   );
 
-  const applyReviewSubmission = useCallback((sub: Submission, resetFormToggle: boolean) => {
-    const rev = getSubmissionRevision(sub);
-    loadedSubIdRef.current = sub.id;
-    loadedRevisionRef.current = rev;
-    isDirtyRef.current = false;
+  const applyReviewSubmission = useCallback(
+    (sub: Submission | null, kind: 'initial' | 'refresh') => {
+      if (!sub) return;
+      setEditedPlayerIds(sub.contributingPlayerIds || []);
+      setFeedbackNotes(sub.adminFeedback || '');
+      if (kind === 'initial') {
+        setFeedbackPresetId(DEFAULT_PRESET.id);
+        setCompletionTimePolicy(DEFAULT_PRESET.defaultCompletionTimePolicy);
+        setShowNeedsActionForm(false);
+      }
+    },
+    []
+  );
 
-    setLoadedRevision(rev);
-    setRemoteConflict(null);
-    setEditedPlayerIds(sub.contributingPlayerIds || []);
-    setFeedbackNotes(sub.adminFeedback || '');
-    if (resetFormToggle) {
-      setFeedbackPresetId(DEFAULT_PRESET.id);
-      setCompletionTimePolicy(DEFAULT_PRESET.defaultCompletionTimePolicy);
-      setShowNeedsActionForm(false);
-    }
-  }, []);
+  const guard = useLiveSubmissionGuard({
+    mode: 'require_existing',
+    onHydrate: applyReviewSubmission,
+  });
+
+  const { receiveSnapshot, reset: resetGuard } = guard;
+  const loadedRevision = guard.state.loadedRevision;
+  const remoteConflict = guard.state.remoteConflict;
+  const isRemotelyRemoved = guard.state.isRemotelyRemoved;
+  const displayReviewSub = reviewSubId ? guard.state.loadedSubmission ?? activeReviewSub : null;
 
   // Hydrate or live-refresh active review modal without clobbering unsaved edits
   useEffect(() => {
-    if (!activeReviewSub) {
-      if (reviewSubId === null) {
-        loadedSubIdRef.current = null;
-        loadedRevisionRef.current = 'none';
-        isDirtyRef.current = false;
-        setRemoteConflict(null);
-      }
+    if (!reviewSubId) {
+      resetGuard();
       return;
     }
 
-    const incomingRev = getSubmissionRevision(activeReviewSub);
-    if (loadedSubIdRef.current !== activeReviewSub.id) {
-      applyReviewSubmission(activeReviewSub, true);
+    if (selfArchivingRef.current && !activeReviewSub) {
       return;
     }
 
-    if (incomingRev === loadedRevisionRef.current) {
-      return;
-    }
-
-    if (!isDirtyRef.current) {
-      applyReviewSubmission(activeReviewSub, false);
-    } else {
-      setRemoteConflict({
-        sub: activeReviewSub,
-        actorName: getSubmissionLastActorName(activeReviewSub),
-      });
-    }
-  }, [activeReviewSub, reviewSubId, applyReviewSubmission]);
+    receiveSnapshot(reviewSubId, activeReviewSub);
+  }, [reviewSubId, activeReviewSub, receiveSnapshot, resetGuard]);
 
   const filteredAndSorted = useMemo(
     () =>
@@ -191,7 +172,7 @@ export const AdminPage: React.FC = () => {
           <ShieldAlert size={48} color="var(--danger)" style={{ marginBottom: '1rem' }} />
           <h2 style={{ fontSize: '1.5rem', marginBottom: '0.5rem' }}>Moderator Access Required</h2>
           <p style={{ color: 'var(--text-secondary)' }}>
-            You need Event Mod, Event Admin, or Site Admin permissions for this event to review submissions.
+            You need Event Mod or Event Admin permissions for this event to review submissions.
           </p>
         </div>
       </div>
@@ -199,7 +180,7 @@ export const AdminPage: React.FC = () => {
   }
 
   const markDirty = () => {
-    isDirtyRef.current = true;
+    guard.markDirty();
   };
 
   const handleSort = (col: ReviewSortColumn) => {
@@ -228,14 +209,20 @@ export const AdminPage: React.FC = () => {
   };
 
   const handleLoadLatest = () => {
-    if (!remoteConflict) return;
-    applyReviewSubmission(remoteConflict.sub, false);
+    guard.acceptRemote();
   };
 
-  const activeTeamRoster = activeReviewSub ? teams[activeReviewSub.teamId]?.roster || [] : [];
+  const canActOnReview = canModerate && !isRemotelyRemoved;
+  const activeTeamRoster = displayReviewSub ? teams[displayReviewSub.teamId]?.roster || [] : [];
   const selectedPreset =
     MODERATION_FEEDBACK_PRESETS.find((p) => p.id === feedbackPresetId) || DEFAULT_PRESET;
-  const selfTeamWarning = isSelfTeamReview(eventMember, activeReviewSub);
+  const selfTeamWarning = isSelfTeamReview(eventMember, displayReviewSub);
+
+  const handleCloseReview = () => {
+    selfArchivingRef.current = false;
+    resetGuard();
+    setReviewSubId(null);
+  };
 
   const handleModerate = async (
     targetStatus?: SubmissionStatus,
@@ -245,15 +232,18 @@ export const AdminPage: React.FC = () => {
       completionTimePolicy?: CompletionTimePolicy;
     }
   ) => {
-    if (!activeReviewSub || !userProfile || !canModerate) return;
+    if (!displayReviewSub || !userProfile || !canActOnReview) return;
     setActionInProgress(true);
+    if (options?.archive) {
+      selfArchivingRef.current = true;
+    }
     try {
       const { ids, names } = resolveContributors(editedPlayerIds, activeTeamRoster, {
-        existing: activeReviewSub,
+        existing: displayReviewSub,
       });
 
       await moderateSubmission({
-        submissionId: activeReviewSub.id,
+        submissionId: displayReviewSub.id,
         eventId,
         reviewer: {
           uid: userProfile.uid,
@@ -273,20 +263,14 @@ export const AdminPage: React.FC = () => {
         type: 'success',
         title: options?.archive ? 'Submission Archived' : 'Submission Updated',
         message: options?.archive
-          ? `${activeReviewSub.tileId} archived.`
-          : `${activeReviewSub.tileId} updated to ${targetStatus || activeReviewSub.status}.`,
+          ? `${displayReviewSub.tileId} archived.`
+          : `${displayReviewSub.tileId} updated to ${targetStatus || displayReviewSub.status}.`,
       });
-      isDirtyRef.current = false;
-      setRemoteConflict(null);
+      resetGuard();
       setReviewSubId(null);
     } catch (err: unknown) {
       if (err instanceof SubmissionConflictError) {
-        if (err.latestSubmission) {
-          setRemoteConflict({
-            sub: err.latestSubmission,
-            actorName: err.actorName,
-          });
-        }
+        guard.recordSaveConflict(err.latestSubmission, err.actorName);
         addToast({
           type: 'error',
           title: 'Conflict Detected',
@@ -300,6 +284,7 @@ export const AdminPage: React.FC = () => {
         });
       }
     } finally {
+      selfArchivingRef.current = false;
       setActionInProgress(false);
     }
   };
@@ -522,19 +507,19 @@ export const AdminPage: React.FC = () => {
       </div>
 
       {/* Detailed Review Modal */}
-      {activeReviewSub && (
+      {displayReviewSub && (
         <ModalDialog
-          isOpen={Boolean(activeReviewSub)}
-          onClose={() => setReviewSubId(null)}
+          isOpen={Boolean(displayReviewSub)}
+          onClose={handleCloseReview}
           maxWidth="760px"
           title={
             <>
-              <span className={`badge badge-${activeReviewSub.status.replace('_', '-')}`}>
-                {activeReviewSub.status.replace('_', ' ')}
+              <span className={`badge badge-${displayReviewSub.status.replace('_', '-')}`}>
+                {displayReviewSub.status.replace('_', ' ')}
               </span>
               <span>
-                {activeReviewSub.tileId}:{' '}
-                {tiles[activeReviewSub.tileId]?.name || activeReviewSub.tileName || activeReviewSub.tileId}
+                {displayReviewSub.tileId}:{' '}
+                {tiles[displayReviewSub.tileId]?.name || displayReviewSub.tileName || displayReviewSub.tileId}
               </span>
             </>
           }
@@ -542,13 +527,13 @@ export const AdminPage: React.FC = () => {
             <span>
               Team:{' '}
               <strong>
-                {teams[activeReviewSub.teamId]?.name || activeReviewSub.teamName || activeReviewSub.teamId}
+                {teams[displayReviewSub.teamId]?.name || displayReviewSub.teamName || displayReviewSub.teamId}
               </strong>{' '}
-              • Submitted by <strong>{activeReviewSub.submittedBy.displayName}</strong>
-              {activeReviewSub.completedAt && (
+              • Submitted by <strong>{displayReviewSub.submittedBy.displayName}</strong>
+              {displayReviewSub.completedAt && (
                 <>
                   {' '}
-                  • Completed: <strong>{formatDateTime(activeReviewSub.completedAt, useUtc)}</strong>
+                  • Completed: <strong>{formatDateTime(displayReviewSub.completedAt, useUtc)}</strong>
                 </>
               )}
             </span>
@@ -577,7 +562,30 @@ export const AdminPage: React.FC = () => {
               </div>
             )}
 
-            {remoteConflict && (
+            {isRemotelyRemoved && remoteConflict && (
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '8px',
+                  padding: '10px 12px',
+                  borderRadius: '8px',
+                  backgroundColor: 'rgba(239, 68, 68, 0.16)',
+                  border: '1px solid #ef4444',
+                  color: '#fca5a5',
+                  fontSize: '0.85rem',
+                }}
+              >
+                <Archive size={16} />
+                <span>
+                  This submission was archived or removed by{' '}
+                  <strong>{remoteConflict.actorName}</strong> while this review was open.
+                  Moderation actions are disabled.
+                </span>
+              </div>
+            )}
+
+            {!isRemotelyRemoved && remoteConflict && (
               <div
                 style={{
                   display: 'flex',
@@ -614,9 +622,9 @@ export const AdminPage: React.FC = () => {
             {/* Evidence List */}
             <div>
               <h3 style={{ fontSize: '0.92rem', marginBottom: '0.5rem' }}>Submitted Evidence</h3>
-              {activeReviewSub.evidence && activeReviewSub.evidence.length > 0 ? (
+              {displayReviewSub.evidence && displayReviewSub.evidence.length > 0 ? (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                  {activeReviewSub.evidence.map((ev, idx) => (
+                  {displayReviewSub.evidence.map((ev, idx) => (
                     <div
                       key={ev.id || idx}
                       style={{
@@ -671,7 +679,7 @@ export const AdminPage: React.FC = () => {
               )}
             </div>
 
-            {activeReviewSub.notes && (
+            {displayReviewSub.notes && (
               <div
                 style={{
                   padding: '8px 12px',
@@ -680,7 +688,7 @@ export const AdminPage: React.FC = () => {
                   fontSize: '0.85rem',
                 }}
               >
-                <strong>Player Notes:</strong> {activeReviewSub.notes}
+                <strong>Player Notes:</strong> {displayReviewSub.notes}
               </div>
             )}
 
@@ -698,7 +706,7 @@ export const AdminPage: React.FC = () => {
                       <button
                         key={m.uid}
                         type="button"
-                        disabled={!canModerate}
+                        disabled={!canActOnReview}
                         onClick={() => toggleRosterContributor(m.uid)}
                         className={`btn ${active ? 'btn-primary' : 'btn-secondary'}`}
                         style={{ padding: '4px 10px', fontSize: '0.78rem', borderRadius: 'var(--radius-full)' }}
@@ -710,15 +718,15 @@ export const AdminPage: React.FC = () => {
                 </div>
               ) : (
                 <div style={{ fontSize: '0.84rem', color: 'var(--text-secondary)' }}>
-                  {activeReviewSub.contributingPlayers?.length
-                    ? activeReviewSub.contributingPlayers.join(', ')
+                  {displayReviewSub.contributingPlayers?.length
+                    ? displayReviewSub.contributingPlayers.join(', ')
                     : 'None'}
                 </div>
               )}
             </div>
 
             {/* Needs Action Feedback Form */}
-            {showNeedsActionForm && canModerate && (
+            {showNeedsActionForm && canActOnReview && (
               <div
                 style={{
                   padding: '12px',
@@ -785,10 +793,10 @@ export const AdminPage: React.FC = () => {
                       Keep original Completion Time{' '}
                       <span style={{ color: 'var(--text-muted)' }}>
                         (
-                        {activeReviewSub.completedAt
-                          ? formatDateTime(activeReviewSub.completedAt, useUtc)
-                          : activeReviewSub.status === 'submitted' || activeReviewSub.status === 'verified'
-                            ? formatDateTime(activeReviewSub.submittedAt, useUtc)
+                        {displayReviewSub.completedAt
+                          ? formatDateTime(displayReviewSub.completedAt, useUtc)
+                          : displayReviewSub.status === 'submitted' || displayReviewSub.status === 'verified'
+                            ? formatDateTime(displayReviewSub.submittedAt, useUtc)
                             : 'none set'}
                         )
                       </span>
@@ -857,7 +865,7 @@ export const AdminPage: React.FC = () => {
                     type="button"
                     className="btn btn-primary"
                     style={{ background: '#10b981', color: '#042f2e' }}
-                    disabled={actionInProgress}
+                    disabled={actionInProgress || !canActOnReview}
                     onClick={() => handleModerate('verified', { feedback: null })}
                   >
                     <CheckCircle size={15} />
@@ -868,7 +876,7 @@ export const AdminPage: React.FC = () => {
                     type="button"
                     className="btn btn-secondary"
                     style={{ color: '#f59e0b' }}
-                    disabled={actionInProgress}
+                    disabled={actionInProgress || !canActOnReview}
                     onClick={() => setShowNeedsActionForm((v) => !v)}
                   >
                     <AlertTriangle size={15} />
@@ -878,7 +886,7 @@ export const AdminPage: React.FC = () => {
                   <button
                     type="button"
                     className="btn btn-secondary"
-                    disabled={actionInProgress}
+                    disabled={actionInProgress || !canActOnReview}
                     onClick={() => handleModerate('partially_complete')}
                   >
                     <RotateCcw size={15} />
@@ -888,7 +896,7 @@ export const AdminPage: React.FC = () => {
                   <button
                     type="button"
                     className="btn btn-secondary"
-                    disabled={actionInProgress}
+                    disabled={actionInProgress || !canActOnReview}
                     onClick={() => handleModerate(undefined)}
                   >
                     <span>Save Player Edits</span>
@@ -898,7 +906,7 @@ export const AdminPage: React.FC = () => {
                 <button
                   type="button"
                   className="btn btn-danger"
-                  disabled={actionInProgress}
+                  disabled={actionInProgress || !canActOnReview}
                   onClick={() => handleModerate(undefined, { archive: true })}
                 >
                   <Archive size={15} />
@@ -911,10 +919,10 @@ export const AdminPage: React.FC = () => {
             <div>
               <h3 style={{ fontSize: '0.92rem', marginBottom: '0.5rem', display: 'flex', alignItems: 'center', gap: '6px' }}>
                 <History size={15} />
-                <span>Audit Trail ({activeReviewSub.history?.length || 0})</span>
+                <span>Audit Trail ({displayReviewSub.history?.length || 0})</span>
               </h3>
               <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', maxHeight: '240px', overflowY: 'auto' }}>
-                {[...(activeReviewSub.history || [])]
+                {[...(displayReviewSub.history || [])]
                   .sort((a, b) => b.timestamp - a.timestamp)
                   .map((entry, idx) => (
                     <div
