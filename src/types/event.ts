@@ -5,7 +5,20 @@ import {
   parseStyleBoolean,
   parseStyleNumber,
 } from '../domain/tileStyle';
+import {
+  BoardIndexEntrySchema,
+  ScoreboardVisibilitySchema,
+  ScoringModeSchema,
+} from './board';
+import { ConditionExpressionSchema } from './condition';
 import type { DisplayNamePreference } from './user';
+
+export {
+  ScoreboardVisibilitySchema,
+  ScoringModeSchema,
+  type ScoreboardVisibility,
+  type ScoringMode,
+} from './board';
 
 export const BoardVisibilitySchema = z.enum(['public', 'private']);
 export type BoardVisibility = z.infer<typeof BoardVisibilitySchema>;
@@ -35,6 +48,12 @@ export const EventMetaSchema = z.object({
   endTime: z.number().nullable().default(null),
   createdAt: z.number().default(() => Date.now()),
   updatedAt: z.number().default(() => Date.now()),
+  scoringMode: ScoringModeSchema.optional(),
+  scoreboardVisibility: ScoreboardVisibilitySchema.optional(),
+  boardUnlockOnVerifiedOnly: z.boolean().optional(),
+  captainOnlySubmissions: z.boolean().optional(),
+  boards: z.array(BoardIndexEntrySchema).optional(),
+  raceFinishConditions: ConditionExpressionSchema.optional(),
 });
 export type EventMeta = z.infer<typeof EventMetaSchema>;
 
@@ -120,5 +139,11 @@ export const EventConfigSchema = z.object({
   themeOverrides: z.record(z.string()).optional().nullable(),
   createdAt: z.number().default(() => Date.now()),
   updatedAt: z.number().default(() => Date.now()),
+  scoringMode: ScoringModeSchema.optional(),
+  scoreboardVisibility: ScoreboardVisibilitySchema.optional(),
+  boardUnlockOnVerifiedOnly: z.boolean().optional(),
+  captainOnlySubmissions: z.boolean().optional(),
+  boards: z.array(BoardIndexEntrySchema).optional(),
+  raceFinishConditions: ConditionExpressionSchema.optional(),
 });
 export type EventConfig = z.infer<typeof EventConfigSchema>;

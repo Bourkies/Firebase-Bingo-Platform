@@ -17,8 +17,32 @@ A team's per-tile status and **Completion Time** snapshot cached per team so pub
 _Avoid_: bingo state, team cache
 
 **Standing**:
-A team's ranked leaderboard position ordered by highest total points, then earliest latest **Completion Time** among **Scored Tiles**, then most **Scored Tiles**.
+A team's ranked leaderboard position ordered according to the event's ranking mode (Total Points, Tile Count Only, or Board Progression Race).
 _Avoid_: rank entry, leaderboard row
+
+**Board**:
+An ordered stage within an event holding its own tile layout, artwork, and optional **Unlock Condition**. Standard events have one **Board**; progressive events chain multiple **Boards**.
+_Avoid_: stage page, sheet, tier
+
+**Unlock Condition**:
+A composable rule combining completed tiles, point sums across one or more **Boards**, tile counts, or completion of all standard tiles on a **Board**, used to gate **Boards**, tiles, **Bonus Tiles**, and the **Race Finish**.
+_Avoid_: threshold rule, gate expression
+
+**Bonus Tile**:
+A tile excluded from standard-tile completion counts so it can reward completing a set of tiles or optional side tasks—optionally auto-completing the moment its **Unlock Condition** is met.
+_Avoid_: mock tile, extra point tile
+
+**Score Adjustment**:
+An audited manual bonus or penalty applied by an Event Admin or Event Mod to a team's total score or to a specific **Board**, carrying a mandatory reason and revocable status.
+_Avoid_: manual points, bounty edit
+
+**Race Finish**:
+The event-level **Unlock Condition** whose satisfaction timestamp determines when a team completed a Board Progression Race.
+_Avoid_: final tile time, event end
+
+**Standings Summary**:
+A spoiler-free leaderboard snapshot containing only team ranks, current **Board**, point totals, and finish timestamps—never tile states or evidence.
+_Avoid_: public leaderboard, summary doc
 
 **MVP Credit**:
 A player's share of points (`tile points / contributors`) and count of **Scored Tiles** on a team, tracked by player identity rather than display name.

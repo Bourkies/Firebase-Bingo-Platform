@@ -87,5 +87,14 @@ export const TeamProgressSchema = z.object({
     firstToFinalTileTime: null,
   }),
   updatedAt: z.number().default(() => Date.now()),
+  boardScores: z.record(z.number()).optional(),
+  boardTileCounts: z.record(z.number()).optional(),
+  boardStandardTileCounts: z.record(z.number()).optional(),
+  bonusTileScore: z.number().optional(),
+  adjustmentScore: z.number().optional(),
+  unlockedBoardIds: z.array(z.string()).optional(),
+  furthestBoardId: z.string().nullable().optional(),
+  furthestBoardOrder: z.number().optional(),
+  finishedAt: z.number().nullable().optional(),
 });
 export type TeamProgress = z.infer<typeof TeamProgressSchema>;

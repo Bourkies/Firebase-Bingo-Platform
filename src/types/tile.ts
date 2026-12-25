@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { normalizeTileOverridesMap } from '../domain/tileStyle';
+import { ConditionExpressionSchema } from './condition';
 
 export const TileShapeSchema = z.enum([
   'rectangle',
@@ -72,6 +73,10 @@ export const TileDefinitionSchema = z.object({
   category: z.string().optional().nullable(),
   isCensored: z.boolean().default(false),
   customStyles: z.record(z.string()).optional().nullable(),
+  boardId: z.string().min(1).optional(),
+  unlockConditions: ConditionExpressionSchema.optional(),
+  isBonusTile: z.boolean().optional(),
+  autoCompleteOnUnlock: z.boolean().optional(),
 });
 
 export type TileDefinition = z.infer<typeof TileDefinitionSchema>;

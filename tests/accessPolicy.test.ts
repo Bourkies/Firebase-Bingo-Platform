@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   resolveEventAccessPolicy,
+  resolveScoreboardVisibility,
   type EventAccessPolicyInput,
 } from '../src/domain/accessPolicy';
 import type { EventMeta } from '../src/types';
@@ -312,7 +313,11 @@ describe('Event Access Policy', () => {
 
       // Review Queue always open
       expect(p.nav.reviewQueue).toBe(true);
-      expect(p.reviewQueue).toEqual({ canAccess: true, canModerate: true });
+      expect(p.reviewQueue).toEqual({
+        canAccess: true,
+        canModerate: true,
+        canManageAdjustments: true,
+      });
 
       // No Designer / Teams / Users
       expect(p.nav.designer).toBe(false);
@@ -566,6 +571,116 @@ describe('Event Access Policy', () => {
       ).toBe(false);
       expect(p.designer.canManageLifecycle).toBe(false);
       expect(p.designer.isReadOnly).toBe(false);
+    });
+  });
+
+  describe('ADR-0010 Scoreboard Visibility, Standings-Only, Captain-Only Submissions & Adjustments', () => {
+    it('derives resolveScoreboardVisibility from legacy enableOverviewPage and explicit settings', () => {
+      expect(
+        resolveScoreboardVisibility({ boardVisibility: 'public', enableOverviewPage: true })
+      ).toBe('public');
+      expect(
+        resolveScoreboardVisibility({ boardVisibility: 'private', enableOverviewPage: true })
+      ).toBe('own_team_only');
+      expect(
+        resolveScoreboardVisibility({ boardVisibility: 'public', enableOverviewPage: false })
+      ).toBe('disabled');
+      expect(
+        resolveScoreboardVisibility({
+          boardVisibility: 'private',
+          enableOverviewPage: true,
+          scoreboardVisibility: 'public',
+        })
+      ).toBe('public');
+      expect(
+        resolveScoreboardVisibility({
+          boardVisibility: 'public',
+          enableOverviewPage: true,
+          scoreboardVisibility: 'own_team_only',
+        })
+      ).toBe('public');
+    });
+
+    it('enables standings-only view on private boards with public/members_only scoreboardVisibility', () => {
+      const spectator = resolveEventAccessPolicy(
+        baseInput({
+          config: {
+            ...baseConfig,
+            boardVisibility: 'private',
+            scoreboardVisibility: 'public',
+          },
+        })
+      );
+      expect(spectator.scoreboard.visibility).toBe('public');
+      expect(spectator.scoreboard.isStandingsOnly).toBe(true);
+      expect(spectator.scoreboard.blockedReason).toBeNull();
+      expect(spectator.nav.scoreboard).toBe(true);
+
+      const spectatorMembersOnly = resolveEventAccessPolicy(
+        baseInput({
+          config: {
+            ...baseConfig,
+            boardVisibility: 'private',
+            scoreboardVisibility: 'members_only',
+          },
+        })
+      );
+      expect(spectatorMembersOnly.scoreboard.blockedReason).toBe('auth_required');
+      expect(spectatorMembersOnly.nav.scoreboard).toBe(false);
+
+      const memberMembersOnly = resolveEventAccessPolicy(
+        baseInput({
+          userProfile: makeProfile(),
+          eventMember: makeMember({ role: 'player', teamId: 'team_a' }),
+          config: {
+            ...baseConfig,
+            boardVisibility: 'private',
+            scoreboardVisibility: 'members_only',
+          },
+        })
+      );
+      expect(memberMembersOnly.scoreboard.blockedReason).toBeNull();
+      expect(memberMembersOnly.scoreboard.isStandingsOnly).toBe(true);
+      expect(memberMembersOnly.nav.scoreboard).toBe(true);
+    });
+
+    it('enforces captainOnlySubmissions and grants reviewQueue.canManageAdjustments to Mods/Admins', () => {
+      const regularPlayer = resolveEventAccessPolicy(
+        baseInput({
+          userProfile: makeProfile(),
+          eventMember: makeMember({ role: 'player', teamId: 'team_a', isCaptain: false }),
+          config: { ...baseConfig, captainOnlySubmissions: true },
+        })
+      );
+      expect(regularPlayer.submission.canEdit('team_a', 'unlocked')).toBe(false);
+      expect(regularPlayer.reviewQueue.canManageAdjustments).toBe(false);
+
+      const captain = resolveEventAccessPolicy(
+        baseInput({
+          userProfile: makeProfile(),
+          eventMember: makeMember({ role: 'player', teamId: 'team_a', isCaptain: true }),
+          config: { ...baseConfig, captainOnlySubmissions: true },
+        })
+      );
+      expect(captain.submission.canEdit('team_a', 'unlocked')).toBe(true);
+      expect(captain.submission.canEdit('team_b', 'unlocked')).toBe(false);
+
+      const mod = resolveEventAccessPolicy(
+        baseInput({
+          userProfile: makeProfile(),
+          eventMember: makeMember({ role: 'event_mod', teamId: null }),
+        })
+      );
+      expect(mod.reviewQueue.canManageAdjustments).toBe(true);
+
+      const archivedMod = resolveEventAccessPolicy(
+        baseInput({
+          userProfile: makeProfile(),
+          eventMember: makeMember({ role: 'event_mod', teamId: null }),
+          eventStatus: 'archived',
+        })
+      );
+      expect(archivedMod.reviewQueue.canManageAdjustments).toBe(false);
     });
   });
 });

@@ -1,6 +1,17 @@
 import { describe, it, expect } from 'vitest';
-import { buildTeamProgress, buildScoreboard } from '../src/domain/scoring';
-import type { Submission, TeamDefinition, TeamProgress, TileDefinition } from '../src/types';
+import {
+  buildTeamProgress,
+  buildScoreboard,
+  buildStandingsSummary,
+} from '../src/domain/scoring';
+import type {
+  BoardIndexEntry,
+  ScoreAdjustment,
+  Submission,
+  TeamDefinition,
+  TeamProgress,
+  TileDefinition,
+} from '../src/types';
 
 function makeTile(overrides: Partial<TileDefinition> & { id: string }): TileDefinition {
   return {
@@ -502,5 +513,300 @@ describe('Scoring & Progress Engine', () => {
     expect(snapshot.teamMvps[0].teamId).toBe('team_a');
     expect(snapshot.activityFeed).toHaveLength(1);
     expect(snapshot.activityFeed[0].tileId).toBe('T2');
+  });
+
+  describe('ADR-0010 Bonuses, Adjustments, Ranking Modes & Standings Summary', () => {
+    const makeAdj = (
+      overrides: Partial<ScoreAdjustment> & { id: string; teamId: string; delta: number }
+    ): ScoreAdjustment => ({
+      eventId: 'ev_krillion',
+      scope: 'event',
+      boardId: null,
+      reason: 'Manual adjustment',
+      actorUid: 'discord_1',
+      actorName: 'Admin',
+      createdAt: 500,
+      isRevoked: false,
+      revokedAt: null,
+      revokedByUid: null,
+      revokedByName: null,
+      revokeReason: null,
+      ...overrides,
+    });
+
+    it('awards auto-complete Bonus Tiles and applies board/event Score Adjustments with floor >= 0', () => {
+      const boards: BoardIndexEntry[] = [
+        {
+          id: 'plankton',
+          order: 0,
+          title: 'Plankton',
+          hideTitleUntilUnlocked: false,
+          coverImageUrl: null,
+          censoredBoardImageUrl: null,
+          unlockConditions: [],
+        },
+        {
+          id: 'too_clever',
+          order: 1,
+          title: 'Too Clever',
+          hideTitleUntilUnlocked: false,
+          coverImageUrl: null,
+          censoredBoardImageUrl: null,
+          unlockConditions: [
+            { allOf: [{ type: 'board_points', boardIds: ['plankton'], minPoints: 10 }] },
+          ],
+        },
+      ];
+
+      const tiles: Record<string, TileDefinition> = {
+        P1: makeTile({ id: 'P1', boardId: 'plankton', points: 4 }),
+        P2: makeTile({ id: 'P2', boardId: 'plankton', points: 4 }),
+        P_BONUS: makeTile({
+          id: 'P_BONUS',
+          boardId: 'plankton',
+          points: 5,
+          isBonusTile: true,
+          autoCompleteOnUnlock: true,
+          unlockConditions: [{ allOf: [{ type: 'all_standard_tiles', boardId: 'plankton' }] }],
+        }),
+      };
+
+      const adjustments: ScoreAdjustment[] = [
+        // +2 on board unlocks nothing extra by itself but boosts plankton subtotal from 13 to 15
+        makeAdj({ id: 'a1', teamId: 'team_a', scope: 'board', boardId: 'plankton', delta: 2 }),
+        // +3 event-only bonus boosts total only (not plankton subtotal)
+        makeAdj({ id: 'a2', teamId: 'team_a', scope: 'event', delta: 3 }),
+        // Revoked adjustment is ignored
+        makeAdj({
+          id: 'a3',
+          teamId: 'team_a',
+          scope: 'event',
+          delta: 99,
+          isRevoked: true,
+        }),
+        // Huge penalty on team_b clamps totalScore and boardScores at 0
+        makeAdj({ id: 'b1', teamId: 'team_b', scope: 'board', boardId: 'plankton', delta: -50 }),
+      ];
+
+      const progressA = buildTeamProgress({
+        teamId: 'team_a',
+        submissions: [
+          makeSubmission({ id: 's1', teamId: 'team_a', tileId: 'P1', status: 'verified', completedAt: 100 }),
+          makeSubmission({ id: 's2', teamId: 'team_a', tileId: 'P2', status: 'verified', completedAt: 200 }),
+        ],
+        tiles,
+        rules: { scoreOnVerifiedOnly: true, boards, boardUnlockOnVerifiedOnly: true },
+        adjustments,
+        updatedAt: 999,
+      });
+
+      expect(progressA.bonusTileScore).toBe(5);
+      expect(progressA.adjustmentScore).toBe(5);
+      expect(progressA.boardScores?.plankton).toBe(15);
+      expect(progressA.totalScore).toBe(18);
+      expect(progressA.unlockedBoardIds).toEqual(['plankton', 'too_clever']);
+
+      const progressB = buildTeamProgress({
+        teamId: 'team_b',
+        submissions: [
+          makeSubmission({ id: 's3', teamId: 'team_b', tileId: 'P1', status: 'verified', completedAt: 100 }),
+        ],
+        tiles,
+        rules: { scoreOnVerifiedOnly: true, boards, boardUnlockOnVerifiedOnly: true },
+        adjustments,
+        updatedAt: 999,
+      });
+
+      expect(progressB.boardScores?.plankton).toBe(0);
+      expect(progressB.totalScore).toBe(0);
+      expect(progressB.adjustmentScore).toBe(-50);
+    });
+
+    it('ranks teams by completed tile count in tile_count mode', () => {
+      const tiles: Record<string, TileDefinition> = {
+        T1: makeTile({ id: 'T1', points: 100 }),
+        T2: makeTile({ id: 'T2', points: 1 }),
+        T3: makeTile({ id: 'T3', points: 1 }),
+      };
+      const teams: Record<string, TeamDefinition> = {
+        team_pts: makeTeam({ id: 'team_pts', name: 'High Points' }),
+        team_cnt: makeTeam({ id: 'team_cnt', name: 'More Tiles' }),
+      };
+
+      const progressPts = buildTeamProgress({
+        teamId: 'team_pts',
+        submissions: [
+          makeSubmission({ id: 'p1', teamId: 'team_pts', tileId: 'T1', status: 'verified', completedAt: 100 }),
+        ],
+        tiles,
+        rules: { scoreOnVerifiedOnly: true, scoringMode: 'tile_count' },
+      });
+      const progressCnt = buildTeamProgress({
+        teamId: 'team_cnt',
+        submissions: [
+          makeSubmission({ id: 'c1', teamId: 'team_cnt', tileId: 'T2', status: 'verified', completedAt: 200 }),
+          makeSubmission({ id: 'c2', teamId: 'team_cnt', tileId: 'T3', status: 'verified', completedAt: 300 }),
+        ],
+        tiles,
+        rules: { scoreOnVerifiedOnly: true, scoringMode: 'tile_count' },
+      });
+
+      const snapshot = buildScoreboard({
+        teams,
+        teamProgress: { team_pts: progressPts, team_cnt: progressCnt },
+        tiles,
+        rules: { scoreOnVerifiedOnly: true, scoringMode: 'tile_count' },
+      });
+
+      expect(snapshot.standings.map((s) => s.team.id)).toEqual(['team_cnt', 'team_pts']);
+    });
+
+    it('ranks board_race with finishers, furthest board, uncapped board pts, total pts, and 3rd-place points leader', () => {
+      const boards: BoardIndexEntry[] = [
+        {
+          id: 'b1',
+          order: 0,
+          title: 'Plankton',
+          hideTitleUntilUnlocked: false,
+          coverImageUrl: null,
+          censoredBoardImageUrl: null,
+          unlockConditions: [],
+        },
+        {
+          id: 'b2',
+          order: 1,
+          title: 'Rare',
+          hideTitleUntilUnlocked: false,
+          coverImageUrl: null,
+          censoredBoardImageUrl: null,
+          unlockConditions: [
+            {
+              allOf: [
+                { type: 'board_points', boardIds: ['b1'], minPoints: 10 },
+                { type: 'tile', tileId: 'B1_GATE' },
+              ],
+            },
+          ],
+        },
+        {
+          id: 'b3',
+          order: 2,
+          title: 'Krillion',
+          hideTitleUntilUnlocked: false,
+          coverImageUrl: null,
+          censoredBoardImageUrl: null,
+          unlockConditions: [
+            { allOf: [{ type: 'board_points', boardIds: ['b2'], minPoints: 20 }] },
+          ],
+        },
+      ];
+
+      const tiles: Record<string, TileDefinition> = {
+        B1_10: makeTile({ id: 'B1_10', boardId: 'b1', points: 10 }),
+        B1_GATE: makeTile({ id: 'B1_GATE', boardId: 'b1', points: 0 }),
+        B1_EXTRA: makeTile({ id: 'B1_EXTRA', boardId: 'b1', points: 50 }),
+        B2_20: makeTile({ id: 'B2_20', boardId: 'b2', points: 20 }),
+        B2_EXTRA: makeTile({ id: 'B2_EXTRA', boardId: 'b2', points: 12 }),
+        B3_FINISH: makeTile({ id: 'B3_FINISH', boardId: 'b3', points: 0 }),
+      };
+
+      const rules = {
+        scoreOnVerifiedOnly: true,
+        scoringMode: 'board_race' as const,
+        boards,
+        boardUnlockOnVerifiedOnly: true,
+        raceFinishConditions: [{ allOf: [{ type: 'tile', tileId: 'B3_FINISH' }] }],
+      };
+
+      const teams: Record<string, TeamDefinition> = {
+        fin_fast: makeTeam({ id: 'fin_fast', name: 'Fast Finisher' }),
+        fin_slow: makeTeam({ id: 'fin_slow', name: 'Slow Finisher' }),
+        b2_high: makeTeam({ id: 'b2_high', name: 'B2 High' }),
+        b2_low: makeTeam({ id: 'b2_low', name: 'B2 Low' }),
+        b1_farmer: makeTeam({ id: 'b1_farmer', name: 'B1 Points Farmer' }),
+      };
+
+      const teamProgress: Record<string, TeamProgress> = {
+        // Fastest finisher (lower points than fin_slow, still 1st!)
+        fin_fast: buildTeamProgress({
+          teamId: 'fin_fast',
+          submissions: [
+            makeSubmission({ id: 'ff1', teamId: 'fin_fast', tileId: 'B1_10', status: 'verified', completedAt: 100 }),
+            makeSubmission({ id: 'ff1g', teamId: 'fin_fast', tileId: 'B1_GATE', status: 'verified', completedAt: 110 }),
+            makeSubmission({ id: 'ff2', teamId: 'fin_fast', tileId: 'B2_20', status: 'verified', completedAt: 200 }),
+            makeSubmission({ id: 'ff3', teamId: 'fin_fast', tileId: 'B3_FINISH', status: 'verified', completedAt: 300 }),
+          ],
+          tiles,
+          rules,
+        }),
+        // Slower finisher (higher points, 2nd place)
+        fin_slow: buildTeamProgress({
+          teamId: 'fin_slow',
+          submissions: [
+            makeSubmission({ id: 'fs1', teamId: 'fin_slow', tileId: 'B1_10', status: 'verified', completedAt: 100 }),
+            makeSubmission({ id: 'fs1g', teamId: 'fin_slow', tileId: 'B1_GATE', status: 'verified', completedAt: 110 }),
+            makeSubmission({ id: 'fs2', teamId: 'fin_slow', tileId: 'B1_EXTRA', status: 'verified', completedAt: 150 }),
+            makeSubmission({ id: 'fs3', teamId: 'fin_slow', tileId: 'B2_20', status: 'verified', completedAt: 250 }),
+            makeSubmission({ id: 'fs4', teamId: 'fin_slow', tileId: 'B3_FINISH', status: 'verified', completedAt: 400 }),
+          ],
+          tiles,
+          rules,
+        }),
+        // Reached b2 with 12 uncapped pts on b2 (3rd place)
+        b2_high: buildTeamProgress({
+          teamId: 'b2_high',
+          submissions: [
+            makeSubmission({ id: 'bh1', teamId: 'b2_high', tileId: 'B1_10', status: 'verified', completedAt: 100 }),
+            makeSubmission({ id: 'bh1g', teamId: 'b2_high', tileId: 'B1_GATE', status: 'verified', completedAt: 110 }),
+            makeSubmission({ id: 'bh2', teamId: 'b2_high', tileId: 'B2_EXTRA', status: 'verified', completedAt: 200 }),
+          ],
+          tiles,
+          rules,
+        }),
+        // Reached b2 with 0 pts on b2 (4th place)
+        b2_low: buildTeamProgress({
+          teamId: 'b2_low',
+          submissions: [
+            makeSubmission({ id: 'bl1', teamId: 'b2_low', tileId: 'B1_10', status: 'verified', completedAt: 100 }),
+            makeSubmission({ id: 'bl1g', teamId: 'b2_low', tileId: 'B1_GATE', status: 'verified', completedAt: 110 }),
+          ],
+          tiles,
+          rules,
+        }),
+        // Stuck on b1 (no B1_GATE!) but farmed 50 total points (5th place, wins overallPointsLeaderExclTop2!)
+        b1_farmer: buildTeamProgress({
+          teamId: 'b1_farmer',
+          submissions: [
+            makeSubmission({ id: 'bf1', teamId: 'b1_farmer', tileId: 'B1_EXTRA', status: 'verified', completedAt: 100 }),
+          ],
+          tiles,
+          rules,
+        }),
+      };
+
+      const snapshot = buildScoreboard({ teams, teamProgress, tiles, rules });
+      expect(snapshot.standings.map((s) => s.team.id)).toEqual([
+        'fin_fast',
+        'fin_slow',
+        'b2_high',
+        'b2_low',
+        'b1_farmer',
+      ]);
+      expect(snapshot.overallPointsLeaderExclTop2TeamId).toBe('b1_farmer');
+
+      const summary = buildStandingsSummary({
+        eventId: 'ev_krillion',
+        snapshot,
+        scoringMode: 'board_race',
+        updatedAt: 9999,
+      });
+      expect(summary.eventId).toBe('ev_krillion');
+      expect(summary.scoringMode).toBe('board_race');
+      expect(summary.entries).toHaveLength(5);
+      expect(summary.entries[0].rank).toBe(1);
+      expect(summary.entries[0].teamId).toBe('fin_fast');
+      expect(summary.entries[0].finishedAt).toBe(300);
+      expect('tileStates' in summary.entries[0]).toBe(false);
+    });
   });
 });

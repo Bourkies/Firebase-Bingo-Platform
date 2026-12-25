@@ -22,6 +22,7 @@
 | **Phase 7** | **Dev Quality Assurance & Full Smoke Test** | 🟢 **Complete** | Automated Vitest suite (9 files, 52/52 tests passing), legacy dataset migration verification, live Auth/Firestore/Functions Emulator RBAC & persona smoke test passing |
 | **Pass 2** | **Architecture Deepening (Pass 2)** | 🟢 **Complete** | 6/6 complete (`#1` Event Lifecycle, `#2` Board Import, `#3` Functions Auth, `#4` Navigation/Session, `#5` Submission Seam, `#6` Firestore Adapters) |
 | **Phase 8** | **GitHub Actions CI/CD Pipeline** | ⚪ Not Started | Automated test + build + deploy workflow on merge to `main` |
+| **Phase 9** | **Multi-Board Progression, Unified Conditions, Bonuses & Race Mode (ADR-0010)** | 🟡 **In Progress** | Ordered boards, spoiler-protected unlocks, unified AND/OR conditions, bonus tiles, score adjustments, race mode, `<HelpTip>` UX |
 
 ---
 
@@ -225,6 +226,13 @@
 
 ### Phase 8: Deployment Automation
 - [ ] Configure GitHub Actions workflow (`.github/workflows/deploy.yml`) for automated build and deploy on merge.
+
+### Phase 9: Multi-Board Progression, Unified Conditions, Bonuses & Race Mode ([ADR-0010](./docs/adr/0010-multi-board-progression-conditions-and-adjustments.md))
+- [x] **Milestone 1:** Schemas, Unified Condition Engine, Multi-Board & Bonus/Adjustment Scoring Core (`src/types/condition.ts`, `src/types/board.ts`, `src/domain/conditions.ts`, `src/domain/scoring.ts`, `src/domain/accessPolicy.ts`, unit tests — 245/245 passing)
+- [ ] **Milestone 2:** Firestore Security Rules (`firestore-rules-author`), Firestore Adapters & Cloud Functions (`teamAccess/{teamId}` + `standings/summary`)
+- [ ] **Milestone 3:** Moderation Hub Upgrades (audited `completedAt` datetime editor & Score Adjustments tab)
+- [ ] **Milestone 4:** Board Designer Multi-Board Strip, Condition Builder, Bonus Tile Controls & `<HelpTip>` Tooltips
+- [ ] **Milestone 5:** Board Locked-Stage Preview, Header Breakdown Pill & Race / No-Points / Standings-Only Scoreboard
 
 ---
 

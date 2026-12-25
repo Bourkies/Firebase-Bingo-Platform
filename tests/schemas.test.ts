@@ -15,6 +15,11 @@ import {
   TeamProgressSchema,
   SubmissionSchema,
   EventConfigSchema,
+  ConditionExpressionSchema,
+  BoardDocSchema,
+  TeamAccessDocSchema,
+  ScoreAdjustmentSchema,
+  StandingsSummaryDocSchema,
 } from '../src/types';
 
 describe('Zod Schema Validation & Multi-Event RBAC Tests', () => {
@@ -254,6 +259,93 @@ describe('Zod Schema Validation & Multi-Event RBAC Tests', () => {
       expect(config.unlockOnVerifiedOnly).toBe(true);
       expect(config.discordGuildId).toBe('999888777666555444');
       expect(config.displayNamePreference).toBe('admin');
+    });
+  });
+
+  describe('ADR-0010 Multi-Board, Condition, Access, Adjustment & Standings Schemas', () => {
+    it('validates ConditionExpressionSchema with Firestore-safe allOf objects', () => {
+      const expr = ConditionExpressionSchema.parse([
+        {
+          allOf: [
+            { type: 'board_points', boardIds: ['b1', 'b2'], minPoints: 25 },
+            { type: 'tile', tileId: 'P_DESCENT' },
+          ],
+        },
+        {
+          allOf: [{ type: 'all_standard_tiles', boardId: 'b1' }],
+        },
+      ]);
+      expect(expr).toHaveLength(2);
+      expect(expr[0].allOf).toHaveLength(2);
+    });
+
+    it('validates BoardDoc, TeamAccessDoc, ScoreAdjustment, and StandingsSummaryDoc', () => {
+      const boardDoc = BoardDocSchema.parse({
+        id: 'plankton',
+        eventId: 'krillion_2027',
+        order: 0,
+        title: 'Plankton',
+        tiles: {
+          P1: {
+            id: 'P1',
+            name: 'Dragon defender',
+            points: 1,
+            boardId: 'plankton',
+            isBonusTile: false,
+          },
+        },
+        tileOrder: ['P1'],
+      });
+      expect(boardDoc.version).toBe(3);
+      expect(boardDoc.tiles.P1.boardId).toBe('plankton');
+
+      const access = TeamAccessDocSchema.parse({ teamId: 'team_a' });
+      expect(access.unlockedBoardIds).toEqual(['board_1']);
+      expect(access.manualLockedBoardIds).toEqual([]);
+
+      const adj = ScoreAdjustmentSchema.parse({
+        id: 'adj_1',
+        teamId: 'team_a',
+        scope: 'board',
+        boardId: 'plankton',
+        delta: 5,
+        reason: 'Daily bounty winner',
+        actorUid: 'discord_1',
+        actorName: 'Admin',
+      });
+      expect(adj.isRevoked).toBe(false);
+      expect(adj.delta).toBe(5);
+
+      const summary = StandingsSummaryDocSchema.parse({
+        eventId: 'krillion_2027',
+        scoringMode: 'board_race',
+        entries: [
+          {
+            teamId: 'team_a',
+            rank: 1,
+            score: 42,
+            completedCount: 8,
+            furthestBoardId: 'schooler',
+            furthestBoardOrder: 2,
+          },
+        ],
+      });
+      expect(summary.entries[0].rank).toBe(1);
+      expect(summary.scoringMode).toBe('board_race');
+    });
+
+    it('preserves backwards compatibility on legacy EventConfig, TileDefinition, and TeamProgress', () => {
+      const config = EventConfigSchema.parse({ pageTitle: 'Legacy' });
+      expect(config.scoringMode).toBeUndefined();
+      expect(config.boards).toBeUndefined();
+
+      const tile = TileDefinitionSchema.parse({ id: 'L1', name: 'Legacy Tile' });
+      expect(tile.boardId).toBeUndefined();
+      expect(tile.isBonusTile).toBeUndefined();
+
+      const progress = TeamProgressSchema.parse({ teamId: 'team_legacy' });
+      expect(progress.boardScores).toBeUndefined();
+      expect(progress.unlockedBoardIds).toBeUndefined();
     });
   });
 });

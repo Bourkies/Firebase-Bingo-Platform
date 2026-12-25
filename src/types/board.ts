@@ -1,0 +1,118 @@
+import { z } from 'zod';
+import { ConditionExpressionSchema } from './condition';
+import { TileDefinitionSchema } from './tile';
+
+export const DEFAULT_BOARD_ID = 'board_1';
+
+export const ScoringModeSchema = z.enum(['total_points', 'tile_count', 'board_race']);
+export type ScoringMode = z.infer<typeof ScoringModeSchema>;
+
+export const ScoreboardVisibilitySchema = z.enum([
+  'public',
+  'members_only',
+  'own_team_only',
+  'disabled',
+]);
+export type ScoreboardVisibility = z.infer<typeof ScoreboardVisibilitySchema>;
+
+/**
+ * Spoiler-safe board index entry stored on `events/{eventId}/config/main`.
+ * Never holds the real `boardImageUrl` or tile definitions.
+ */
+export const BoardIndexEntrySchema = z.object({
+  id: z.string().min(1, 'Board ID is required'),
+  order: z.number().int().min(0).default(0),
+  title: z.string().default('Main Board'),
+  hideTitleUntilUnlocked: z.boolean().default(false),
+  coverImageUrl: z.string().nullable().default(null),
+  censoredBoardImageUrl: z.string().nullable().default(null),
+  unlockConditions: ConditionExpressionSchema.default([]),
+});
+export type BoardIndexEntry = z.infer<typeof BoardIndexEntrySchema>;
+
+/**
+ * Full per-board document stored at `events/{eventId}/boards/{boardId}`.
+ * Gated in Firestore rules by `events/{eventId}/teamAccess/{teamId}.unlockedBoardIds`.
+ */
+export const BoardDocSchema = z.object({
+  id: z.string().min(1, 'Board ID is required'),
+  eventId: z.string().default('default'),
+  order: z.number().int().min(0).default(0),
+  title: z.string().default('Main Board'),
+  boardImageUrl: z.string().nullable().default(null),
+  virtualWidth: z.number().positive().default(3000),
+  virtualHeight: z.number().positive().default(2000),
+  tiles: z.record(TileDefinitionSchema).default({}),
+  tileOrder: z.array(z.string()).default([]),
+  version: z.number().int().default(3),
+  updatedAt: z.number().default(() => Date.now()),
+});
+export type BoardDoc = z.infer<typeof BoardDocSchema>;
+
+/**
+ * Server/staff-trusted unlock document stored at `events/{eventId}/teamAccess/{teamId}`.
+ * Players can read their own team's doc but never write it.
+ */
+export const TeamAccessDocSchema = z.object({
+  teamId: z.string().min(1, 'Team ID is required'),
+  unlockedBoardIds: z.array(z.string()).default([DEFAULT_BOARD_ID]),
+  manualUnlockedBoardIds: z.array(z.string()).default([]),
+  manualLockedBoardIds: z.array(z.string()).default([]),
+  updatedAt: z.number().default(() => Date.now()),
+});
+export type TeamAccessDoc = z.infer<typeof TeamAccessDocSchema>;
+
+export const ScoreAdjustmentScopeSchema = z.enum(['event', 'board']);
+export type ScoreAdjustmentScope = z.infer<typeof ScoreAdjustmentScopeSchema>;
+
+/**
+ * Audited manual bonus/penalty record stored at `events/{eventId}/adjustments/{adjId}`.
+ */
+export const ScoreAdjustmentSchema = z.object({
+  id: z.string().min(1, 'Adjustment ID is required'),
+  eventId: z.string().default('default'),
+  teamId: z.string().min(1, 'Team ID is required'),
+  scope: ScoreAdjustmentScopeSchema.default('event'),
+  boardId: z.string().nullable().default(null),
+  delta: z.number(),
+  reason: z.string().min(1, 'Adjustment reason is required'),
+  actorUid: z.string().min(1),
+  actorName: z.string().min(1),
+  createdAt: z.number().default(() => Date.now()),
+  isRevoked: z.boolean().default(false),
+  revokedAt: z.number().nullable().default(null),
+  revokedByUid: z.string().nullable().default(null),
+  revokedByName: z.string().nullable().default(null),
+  revokeReason: z.string().nullable().default(null),
+});
+export type ScoreAdjustment = z.infer<typeof ScoreAdjustmentSchema>;
+
+/**
+ * Spoiler-free leaderboard entry stored in `events/{eventId}/standings/summary`.
+ * Never includes `tileStates`, player names, or submission evidence.
+ */
+export const StandingsSummaryEntrySchema = z.object({
+  teamId: z.string().min(1),
+  rank: z.number().int().min(1),
+  score: z.number(),
+  completedCount: z.number().int().min(0),
+  furthestBoardId: z.string().nullable().default(null),
+  furthestBoardOrder: z.number().int().min(0).default(0),
+  furthestBoardScore: z.number().default(0),
+  furthestBoardTileCount: z.number().int().min(0).default(0),
+  finishedAt: z.number().nullable().default(null),
+  lastCompletionTime: z.number().default(0),
+  boardScores: z.record(z.number()).default({}),
+  boardTileCounts: z.record(z.number()).default({}),
+  bonusTileScore: z.number().default(0),
+  adjustmentScore: z.number().default(0),
+});
+export type StandingsSummaryEntry = z.infer<typeof StandingsSummaryEntrySchema>;
+
+export const StandingsSummaryDocSchema = z.object({
+  eventId: z.string().default('default'),
+  scoringMode: ScoringModeSchema.default('total_points'),
+  entries: z.array(StandingsSummaryEntrySchema).default([]),
+  updatedAt: z.number().default(() => Date.now()),
+});
+export type StandingsSummaryDoc = z.infer<typeof StandingsSummaryDocSchema>;

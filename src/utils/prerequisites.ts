@@ -4,6 +4,11 @@ import type {
   TileProgressStatus,
   TilePrerequisites,
 } from '../types';
+import {
+  evaluateCondition,
+  getReferencedTileIds,
+  type ConditionEvalContext,
+} from '../domain/conditions';
 import { isSubmissionStatus, normalizeTileStatus } from '../domain/tileStyle';
 
 export interface PrerequisiteContext {
@@ -11,6 +16,7 @@ export interface PrerequisiteContext {
   unlockOnVerifiedOnly?: boolean;
   isCensored?: boolean;
   isAdminGodView?: boolean;
+  conditionContext?: ConditionEvalContext;
 }
 
 /**
@@ -53,6 +59,7 @@ export function computeTileStatus(
     teamTileStates,
     unlockOnVerifiedOnly = false,
     isAdminGodView = false,
+    conditionContext,
   } = context;
 
   const teamState = teamTileStates[tile.id];
@@ -68,6 +75,15 @@ export function computeTileStatus(
     return 'unlocked';
   }
 
+  if (tile.unlockConditions && tile.unlockConditions.length > 0 && conditionContext) {
+    const evalResult = evaluateCondition(tile.unlockConditions, {
+      ...conditionContext,
+      tileStates: teamTileStates,
+      requireVerified: unlockOnVerifiedOnly,
+    });
+    return evalResult.satisfied ? 'unlocked' : 'locked';
+  }
+
   const isSatisfied = arePrerequisitesMet(
     tile.prerequisites,
     teamTileStates,
@@ -81,17 +97,27 @@ export function computeTileStatus(
  * Flatten all direct prerequisite tile IDs referenced by a tile (for hover highlighting).
  */
 export function getDirectPrerequisiteIds(tile?: TileDefinition | null): string[] {
-  if (!tile || !Array.isArray(tile.prerequisites)) return [];
+  if (!tile) return [];
   const ids = new Set<string>();
-  tile.prerequisites.forEach((group) => {
-    if (Array.isArray(group)) {
-      group.forEach((id) => {
-        if (id) ids.add(String(id));
-      });
-    } else if (group) {
-      ids.add(String(group));
+
+  if (Array.isArray(tile.prerequisites)) {
+    tile.prerequisites.forEach((group) => {
+      if (Array.isArray(group)) {
+        group.forEach((id) => {
+          if (id) ids.add(String(id));
+        });
+      } else if (group) {
+        ids.add(String(group));
+      }
+    });
+  }
+
+  if (tile.unlockConditions && tile.unlockConditions.length > 0) {
+    for (const id of getReferencedTileIds(tile.unlockConditions)) {
+      ids.add(id);
     }
-  });
+  }
+
   return Array.from(ids);
 }
 

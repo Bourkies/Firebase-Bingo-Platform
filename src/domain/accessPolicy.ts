@@ -3,6 +3,7 @@ import type {
   EventConfig,
   EventMeta,
   EventStatus,
+  ScoreboardVisibility,
   TileProgressStatus,
 } from '../types';
 import {
@@ -20,7 +21,33 @@ import {
   canViewEventOnHome,
 } from './eventLifecycle';
 
-export type ScoreboardBlockedReason = 'setup_mode' | 'censored' | 'disabled' | null;
+export type ScoreboardBlockedReason =
+  | 'setup_mode'
+  | 'censored'
+  | 'disabled'
+  | 'auth_required'
+  | null;
+
+export function resolveScoreboardVisibility(
+  config: Pick<
+    EventConfig,
+    'boardVisibility' | 'enableOverviewPage' | 'scoreboardVisibility'
+  >
+): ScoreboardVisibility {
+  if (config.scoreboardVisibility) {
+    if (
+      config.boardVisibility === 'public' &&
+      config.scoreboardVisibility === 'own_team_only'
+    ) {
+      return 'public';
+    }
+    return config.scoreboardVisibility;
+  }
+  if (config.enableOverviewPage === false) {
+    return 'disabled';
+  }
+  return config.boardVisibility === 'private' ? 'own_team_only' : 'public';
+}
 
 export type RoleBadgeLabel =
   | 'Event Admin'
@@ -43,6 +70,8 @@ export interface EventAccessPolicyInput {
     | 'setupModeEnabled'
     | 'censorTilesBeforeEvent'
     | 'enableOverviewPage'
+    | 'scoreboardVisibility'
+    | 'captainOnlySubmissions'
   >;
   eventMeta?: Pick<EventMeta, 'status' | 'isHiddenFromHome'> | null;
   eventStatus?: EventStatus | null | undefined;
@@ -110,6 +139,8 @@ export interface EventAccessPolicy {
 
   // ScoreboardPage gates & team visibility
   scoreboard: {
+    visibility: ScoreboardVisibility;
+    isStandingsOnly: boolean;
     blockedReason: ScoreboardBlockedReason;
     showSetupModeWarning: boolean;
     canBypassGatesWithGodView: boolean;
@@ -129,6 +160,7 @@ export interface EventAccessPolicy {
   reviewQueue: {
     canAccess: boolean;
     canModerate: boolean;
+    canManageAdjustments: boolean;
   };
 
   // Teams & Branding Hub (TeamsPage)
@@ -286,15 +318,23 @@ export function resolveEventAccessPolicy(input: EventAccessPolicyInput): EventAc
   const isCensored = Boolean(config.censorTilesBeforeEvent && !isEffectiveGodView);
   const canClickLockedTiles = isEffectiveGodView;
 
+  const scoreboardVisibility = resolveScoreboardVisibility(config);
+  const isStandingsOnly =
+    isPrivateBoard &&
+    !canViewAllTeams &&
+    (scoreboardVisibility === 'public' || scoreboardVisibility === 'members_only');
+
   const scoreboardBlockedReason: ScoreboardBlockedReason = isEffectiveGodView
     ? null
     : config.setupModeEnabled
       ? 'setup_mode'
       : config.censorTilesBeforeEvent
         ? 'censored'
-        : config.enableOverviewPage === false
+        : scoreboardVisibility === 'disabled'
           ? 'disabled'
-          : null;
+          : scoreboardVisibility === 'members_only' && !eventMember
+            ? 'auth_required'
+            : null;
 
   const isOwnTeam = (teamId: string | null | undefined): boolean =>
     Boolean(isAuthenticated && userTeamId && teamId && userTeamId === teamId);
@@ -325,7 +365,10 @@ export function resolveEventAccessPolicy(input: EventAccessPolicyInput): EventAc
 
     nav: {
       board: true,
-      scoreboard: config.enableOverviewPage !== false || isEffectiveGodView,
+      scoreboard:
+        (scoreboardVisibility !== 'disabled' &&
+          (scoreboardVisibility !== 'members_only' || Boolean(eventMember))) ||
+        isEffectiveGodView,
       reviewQueue: isEventMod,
       teams: canAccessTeamsHub,
       users: canAccessUsersHub,
@@ -355,6 +398,8 @@ export function resolveEventAccessPolicy(input: EventAccessPolicyInput): EventAc
     },
 
     scoreboard: {
+      visibility: scoreboardVisibility,
+      isStandingsOnly,
       blockedReason: scoreboardBlockedReason,
       showSetupModeWarning,
       canBypassGatesWithGodView,
@@ -374,12 +419,14 @@ export function resolveEventAccessPolicy(input: EventAccessPolicyInput): EventAc
         !isCensored &&
         status !== 'verified' &&
         status !== 'locked' &&
-        isOwnTeam(teamId),
+        isOwnTeam(teamId) &&
+        (!config.captainOnlySubmissions || eventMember?.isCaptain === true),
     },
 
     reviewQueue: {
       canAccess: isEventMod,
       canModerate: isEventMod && !isArchived && !isOffline,
+      canManageAdjustments: isEventMod && !isArchived && !isOffline,
     },
 
     teamsHub: {
