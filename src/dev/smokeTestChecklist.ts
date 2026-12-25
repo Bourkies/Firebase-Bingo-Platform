@@ -99,11 +99,11 @@ export const SMOKE_TEST_ITEMS: QaCheckItem[] = [
     section: 'Multi-Board Race & Permissions',
     title: 'Reverting gate tile re-locks Morytania Depths live',
     instructions:
-      'Revert Zamorak\'s Expedition Gate I from verified to needs_action in #admin, then check #board as Zamorak captain to verify Tier 2 re-locks.',
+      'As Event Mod in #admin, revert Zamorak\'s Expedition Gate I from verified to needs_action, then check #board as Zamorak captain to verify Tier 2 re-locks.',
     preset: 'multiboard',
     targetEventId: MULTI_BOARD_SEED_EVENT_ID,
-    persona: 'captain_zamorak',
-    route: 'board',
+    persona: 'event_mod',
+    route: 'admin',
   },
 
   // Section 2: Board Designer & Setup

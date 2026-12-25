@@ -6,6 +6,13 @@ import { createLogger } from '../utils/logger';
 
 const log = createLogger('Teams');
 
+export type TeamProgressScope = 'all' | 'own_team' | 'none';
+
+export interface SubscribeTeamsOptions {
+  progressScope?: TeamProgressScope;
+  ownTeamId?: string | null;
+}
+
 export interface TeamState {
   teams: Record<string, TeamDefinition>;
   teamProgress: Record<string, TeamProgress>;
@@ -14,7 +21,7 @@ export interface TeamState {
   error: string | null;
 
   setSelectedTeamId: (teamId: string | null) => void;
-  subscribeToTeams: (eventId?: string) => () => void;
+  subscribeToTeams: (eventId?: string, options?: SubscribeTeamsOptions) => () => void;
 }
 
 export function createTeamStore(gateway: EventSessionGateway) {
@@ -29,9 +36,11 @@ export function createTeamStore(gateway: EventSessionGateway) {
 
     setSelectedTeamId: (selectedTeamId) => set({ selectedTeamId }),
 
-    subscribeToTeams: (eventId = 'default') => {
+    subscribeToTeams: (eventId = 'default', options?: SubscribeTeamsOptions) => {
       const gen = ++teamGeneration;
-      log.debug(`Subscribing to teams and progress for [${eventId}]...`);
+      const progressScope: TeamProgressScope = options?.progressScope ?? 'all';
+      const ownTeamId = options?.ownTeamId ?? null;
+      log.debug(`Subscribing to teams and progress (${progressScope}) for [${eventId}]...`);
       set({ teams: {}, teamProgress: {}, selectedTeamId: null, error: null });
 
       const unsubTeams = gateway.subscribeTeams(
@@ -60,25 +69,49 @@ export function createTeamStore(gateway: EventSessionGateway) {
         }
       );
 
-      const unsubProgress = gateway.subscribeAllTeamProgress(
-        eventId,
-        (progressList: TeamProgress[]) => {
-          if (gen !== teamGeneration) return;
-          const progressMap: Record<string, TeamProgress> = {};
-          progressList.forEach((p: TeamProgress) => {
-            progressMap[p.teamId] = p;
-          });
-          log.debug(
-            `Team progress snapshot updated: ${Object.keys(progressMap).length} progress docs`
-          );
-          set({ teamProgress: progressMap });
-        },
-        (err: Error) => {
-          if (gen !== teamGeneration) return;
-          log.warn('Progress subscription error:', err);
-          set({ error: err.message });
-        }
-      );
+      let unsubProgress: () => void = () => {};
+      if (progressScope === 'all') {
+        unsubProgress = gateway.subscribeAllTeamProgress(
+          eventId,
+          (progressList: TeamProgress[]) => {
+            if (gen !== teamGeneration) return;
+            const progressMap: Record<string, TeamProgress> = {};
+            progressList.forEach((p: TeamProgress) => {
+              progressMap[p.teamId] = p;
+            });
+            log.debug(
+              `Team progress snapshot updated: ${Object.keys(progressMap).length} progress docs`
+            );
+            set({ teamProgress: progressMap });
+          },
+          (err: Error) => {
+            if (gen !== teamGeneration) return;
+            log.warn('Progress subscription error:', err);
+            set({ error: err.message });
+          }
+        );
+      } else if (
+        progressScope === 'own_team' &&
+        ownTeamId &&
+        gateway.subscribeTeamProgressDoc
+      ) {
+        unsubProgress = gateway.subscribeTeamProgressDoc(
+          eventId,
+          ownTeamId,
+          (doc: TeamProgress | null) => {
+            if (gen !== teamGeneration) return;
+            log.debug(
+              `Own-team progress snapshot updated [${ownTeamId}]: exists=${Boolean(doc)}`
+            );
+            set({ teamProgress: doc ? { [doc.teamId]: doc } : {} });
+          },
+          (err: Error) => {
+            if (gen !== teamGeneration) return;
+            log.warn('Progress subscription error:', err);
+            set({ error: err.message });
+          }
+        );
+      }
 
       return () => {
         log.debug(`Cleaning up teams subscriptions for [${eventId}]`);

@@ -45,6 +45,32 @@ import {
   type TileDefinition,
 } from '../types';
 
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (typeof value !== 'object' || value === null) return false;
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+/**
+ * Recursively strips `undefined` object keys from plain objects and arrays before Firestore writes,
+ * leaving `null`, primitives, `Date`, and Firestore `Timestamp`/`FieldValue` instances untouched.
+ */
+export function stripUndefinedDeep<T>(value: T): T {
+  if (Array.isArray(value)) {
+    return value.map((item) => stripUndefinedDeep(item)) as unknown as T;
+  }
+  if (isPlainObject(value)) {
+    const out: Record<string, unknown> = {};
+    for (const [key, val] of Object.entries(value)) {
+      if (val !== undefined) {
+        out[key] = stripUndefinedDeep(val);
+      }
+    }
+    return out as T;
+  }
+  return value;
+}
+
 export class FirestoreSchemaError extends Error {
   readonly direction: 'read' | 'write';
   readonly target: string;
@@ -141,7 +167,7 @@ export function createZodConverter<T extends DocumentData>(
       if (!result.success) {
         throw new FirestoreSchemaError('write', label, result.error.issues);
       }
-      return result.data;
+      return stripUndefinedDeep(result.data) as DocumentData;
     },
     fromFirestore(snapshot: QueryDocumentSnapshot, options?: SnapshotOptions): T {
       const data = snapshot.data(options);
@@ -188,13 +214,13 @@ export const packedTilesDocConverter: FirestoreDataConverter<PackedTilesDoc> = {
     }
 
     const valid = parsed.data;
-    return {
+    return stripUndefinedDeep({
       eventId: valid.eventId,
       tiles: serializeTilesForFirestore(valid.tiles),
       tileOrder: valid.tileOrder,
       version: valid.version,
       updatedAt: valid.updatedAt,
-    };
+    });
   },
   fromFirestore(snapshot: QueryDocumentSnapshot, options?: SnapshotOptions): PackedTilesDoc {
     const data = snapshot.data(options);
@@ -225,7 +251,7 @@ export const boardDocConverter: FirestoreDataConverter<BoardDoc> = {
     }
 
     const valid = parsed.data;
-    return {
+    return stripUndefinedDeep({
       id: valid.id,
       eventId: valid.eventId,
       order: valid.order,
@@ -237,7 +263,7 @@ export const boardDocConverter: FirestoreDataConverter<BoardDoc> = {
       tileOrder: valid.tileOrder,
       version: valid.version,
       updatedAt: valid.updatedAt,
-    };
+    });
   },
   fromFirestore(snapshot: QueryDocumentSnapshot, options?: SnapshotOptions): BoardDoc {
     const data = snapshot.data(options);

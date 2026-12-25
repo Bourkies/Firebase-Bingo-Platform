@@ -1253,5 +1253,27 @@ describe('Submission & Moderation Workflow Domain Module', () => {
       expect(progress?.tileStates.T1.completedAt).toBe(earlierDiscordTs);
       expect(progress?.lastCompletionTime).toBe(earlierDiscordTs);
     });
+
+    it('stores null (never undefined) for empty history entry notes on submit and approve', () => {
+      const created = prepareTeamSubmission({
+        ...baseTeamParams,
+        notes: null,
+        targetStatus: 'submitted',
+        existing: null,
+        now: 1000,
+      });
+      expect(created.history[0].notes).toBeNull();
+      expect(Object.is(created.history[0].notes, undefined)).toBe(false);
+
+      const approved = prepareModerationAction({
+        existing: created,
+        reviewer: modReviewer,
+        newStatus: 'verified',
+        feedback: null,
+        now: 2000,
+      });
+      expect(approved.history[1].notes).toBeNull();
+      expect(Object.is(approved.history[1].notes, undefined)).toBe(false);
+    });
   });
 });

@@ -48,6 +48,12 @@ export interface EventSessionGateway {
     onUpdate: (progress: TeamProgress[]) => void,
     onError: (error: Error) => void
   ): EventSessionUnsubscribe;
+  subscribeTeamProgressDoc?(
+    eventId: string,
+    teamId: string,
+    onUpdate: (progress: TeamProgress | null) => void,
+    onError: (error: Error) => void
+  ): EventSessionUnsubscribe;
   subscribeBoardDoc?(
     eventId: string,
     boardId: string,
@@ -225,6 +231,10 @@ export function createInMemoryEventSessionGateway(
   const tilesListeners = new Map<string, Set<ListenerEntry<PackedTilesDoc | null>>>();
   const teamsListeners = new Map<string, Set<ListenerEntry<TeamDefinition[]>>>();
   const progressListeners = new Map<string, Set<ListenerEntry<TeamProgress[]>>>();
+  const teamProgressDocListeners = new Map<
+    string,
+    Set<ListenerEntry<TeamProgress | null>>
+  >();
   const boardDocListeners = new Map<string, Set<ListenerEntry<BoardDoc | null>>>();
   const teamAccessListeners = new Map<string, Set<ListenerEntry<TeamAccessDoc | null>>>();
   const standingsSummaryListeners = new Map<
@@ -297,6 +307,17 @@ export function createInMemoryEventSessionGateway(
       const unsub = addMapListener(progressListeners, eventId, entry);
       if (!defer && progressMap.has(eventId)) {
         onUpdate([...(progressMap.get(eventId) ?? [])]);
+      }
+      return unsub;
+    },
+
+    subscribeTeamProgressDoc(eventId, teamId, onUpdate, onError) {
+      const key = `${eventId}:${teamId}`;
+      const entry: ListenerEntry<TeamProgress | null> = { onUpdate, onError };
+      const unsub = addMapListener(teamProgressDocListeners, key, entry);
+      if (!defer && progressMap.has(eventId)) {
+        const match = (progressMap.get(eventId) ?? []).find((p) => p.teamId === teamId) ?? null;
+        onUpdate(match);
       }
       return unsub;
     },
@@ -406,10 +427,22 @@ export function createInMemoryEventSessionGateway(
     emitTeamProgress(eventId, progress) {
       progressMap.set(eventId, [...progress]);
       emitMapValue(progressListeners, eventId, [...progress]);
+      const prefix = `${eventId}:`;
+      for (const key of Array.from(teamProgressDocListeners.keys())) {
+        if (!key.startsWith(prefix)) continue;
+        const teamId = key.slice(prefix.length);
+        const match = progress.find((p) => p.teamId === teamId) ?? null;
+        emitMapValue(teamProgressDocListeners, key, match);
+      }
     },
 
     emitTeamProgressError(eventId, error) {
       emitMapError(progressListeners, eventId, error);
+      const prefix = `${eventId}:`;
+      for (const key of Array.from(teamProgressDocListeners.keys())) {
+        if (!key.startsWith(prefix)) continue;
+        emitMapError(teamProgressDocListeners, key, error);
+      }
     },
 
     getListenerCounts() {
@@ -420,7 +453,8 @@ export function createInMemoryEventSessionGateway(
         eventPrivateConfig: countMapListeners(privateConfigListeners),
         boardTiles: countMapListeners(tilesListeners),
         teams: countMapListeners(teamsListeners),
-        teamProgress: countMapListeners(progressListeners),
+        teamProgress:
+          countMapListeners(progressListeners) + countMapListeners(teamProgressDocListeners),
         boardDocs: countMapListeners(boardDocListeners),
         teamAccess: countMapListeners(teamAccessListeners),
         standingsSummary: countMapListeners(standingsSummaryListeners),

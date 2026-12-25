@@ -8,6 +8,7 @@ import {
 import {
   ScoreAdjustmentSchema,
   StandingsSummaryDocSchema,
+  SubmissionSchema,
   TeamAccessDocSchema,
   TeamDefinitionSchema,
 } from '../src/types';
@@ -204,5 +205,47 @@ describe('Converters & Submission Diffs', () => {
         data: () => ({ scoringMode: 'invalid_mode' }),
       } as Parameters<typeof standingsConv.fromFirestore>[0])
     ).toThrow(FirestoreSchemaError);
+  });
+
+  it('strips nested undefined keys in createZodConverter.toFirestore (including submission history notes)', () => {
+    const subConverter = createZodConverter(SubmissionSchema, 'Submission');
+    const serialized = subConverter.toFirestore({
+      id: 'sub_undef_test',
+      eventId: 'ev_test',
+      tileId: 'T1',
+      teamId: 'team_a',
+      submittedBy: {
+        uid: 'discord_1',
+        discordId: '1',
+        displayName: 'ChaosLord',
+        avatarUrl: undefined,
+      },
+      contributingPlayerIds: ['discord_1'],
+      contributingPlayers: ['ChaosLord'],
+      evidence: [],
+      evidenceUrl: null,
+      notes: undefined,
+      status: 'verified',
+      adminFeedback: null,
+      reviewedBy: null,
+      reviewedAt: 1000,
+      submittedAt: 1000,
+      completedAt: 1000,
+      isArchived: false,
+      history: [
+        {
+          timestamp: 1000,
+          action: 'Admin: verified',
+          actorId: 'discord_99',
+          actorName: 'Mod',
+          notes: undefined,
+          changes: [{ field: 'Status', from: 'submitted', to: 'verified' }],
+        },
+      ],
+    } as Parameters<typeof subConverter.toFirestore>[0]);
+
+    expect('notes' in serialized).toBe(false);
+    expect('avatarUrl' in serialized.submittedBy).toBe(false);
+    expect('notes' in serialized.history[0]).toBe(false);
   });
 });

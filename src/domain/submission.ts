@@ -518,7 +518,7 @@ export function prepareTeamSubmission(params: PrepareTeamSubmissionParams): Subm
     action,
     actorId: params.actor.uid || params.actor.discordId,
     actorName: params.actor.displayName,
-    notes: params.notes || undefined,
+    notes: params.notes || null,
     changes,
   };
 
@@ -641,7 +641,7 @@ export function prepareModerationAction(params: PrepareModerationParams): Submis
     action: actionName,
     actorId: reviewer.uid || reviewer.discordId,
     actorName: reviewer.displayName,
-    notes: nextFeedback || undefined,
+    notes: nextFeedback || null,
     changes,
   };
 

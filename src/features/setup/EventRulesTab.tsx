@@ -365,14 +365,21 @@ export const EventRulesTab: React.FC<EventRulesTabProps> = ({
           </>
         )}
 
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
-          <div>
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(185px, 1fr))',
+            gap: '8px',
+          }}
+        >
+          <div style={{ minWidth: 0 }}>
             <label style={{ display: 'block', fontSize: '0.78rem', color: 'var(--text-secondary)', marginBottom: '4px' }}>
               Event Start Time
             </label>
             <input
               type="datetime-local"
               className="input"
+              style={{ width: '100%', boxSizing: 'border-box' }}
               disabled={isReadOnly}
               value={toDateTimeLocalString(config.startTime)}
               onChange={(e) =>
@@ -385,13 +392,14 @@ export const EventRulesTab: React.FC<EventRulesTabProps> = ({
               }
             />
           </div>
-          <div>
+          <div style={{ minWidth: 0 }}>
             <label style={{ display: 'block', fontSize: '0.78rem', color: 'var(--text-secondary)', marginBottom: '4px' }}>
               Event End Time
             </label>
             <input
               type="datetime-local"
               className="input"
+              style={{ width: '100%', boxSizing: 'border-box' }}
               disabled={isReadOnly}
               value={toDateTimeLocalString(config.endTime)}
               onChange={(e) =>

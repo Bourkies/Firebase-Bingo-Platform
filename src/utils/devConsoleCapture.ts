@@ -26,8 +26,10 @@ let nextEntryId = 1;
 let entries: CapturedLogEntry[] = [];
 const listeners = new Set<() => void>();
 let activeUninstall: (() => void) | null = null;
+let notifyScheduled = false;
 
-function notifyListeners(): void {
+function flushListeners(): void {
+  notifyScheduled = false;
   listeners.forEach((fn) => {
     try {
       fn();
@@ -35,6 +37,16 @@ function notifyListeners(): void {
       // Prevent listener errors from cascading through console capture
     }
   });
+}
+
+function notifyListeners(): void {
+  if (notifyScheduled) return;
+  notifyScheduled = true;
+  if (typeof queueMicrotask === 'function') {
+    queueMicrotask(flushListeners);
+  } else {
+    void Promise.resolve().then(flushListeners);
+  }
 }
 
 function safeJsonStringify(value: unknown): string {

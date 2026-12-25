@@ -176,6 +176,13 @@ export const AdminPage: React.FC = () => {
     [submissionsList, statusFilters, teamFilter, searchTerm, tiles, teams, sortCol, sortDir]
   );
 
+  const pendingQueueCount = useMemo(
+    () =>
+      submissionsList.filter((s) => s.status === 'submitted' || s.status === 'needs_action')
+        .length,
+    [submissionsList]
+  );
+
   if (!modAccess) {
     return (
       <div style={{ padding: '3rem 1.5rem', maxWidth: '800px', margin: '0 auto', textAlign: 'center' }}>
@@ -309,13 +316,6 @@ export const AdminPage: React.FC = () => {
       setActionInProgress(false);
     }
   };
-
-  const pendingQueueCount = useMemo(
-    () =>
-      submissionsList.filter((s) => s.status === 'submitted' || s.status === 'needs_action')
-        .length,
-    [submissionsList]
-  );
 
   return (
     <div style={{ padding: '1.5rem', maxWidth: '1450px', margin: '0 auto', width: '100%' }}>
@@ -547,7 +547,17 @@ export const AdminPage: React.FC = () => {
                         {formatDateTime(getSubmissionLastEditedAt(sub), useUtc)}
                       </td>
                       <td style={{ fontSize: '0.82rem' }}>
-                        {sub.contributingPlayers?.length ? sub.contributingPlayers.join(', ') : '—'}
+                        {(() => {
+                          const roster = teamObj?.roster || [];
+                          const byUid = new Map(roster.map((m) => [m.uid, m.displayName]));
+                          const ids = sub.contributingPlayerIds || [];
+                          const fallbackNames = sub.contributingPlayers || [];
+                          const names =
+                            ids.length > 0
+                              ? ids.map((id, idx) => byUid.get(id) || fallbackNames[idx] || id)
+                              : fallbackNames;
+                          return names.length ? names.join(', ') : '—';
+                        })()}
                       </td>
                       <td>
                         <button
@@ -591,7 +601,19 @@ export const AdminPage: React.FC = () => {
               <strong>
                 {teams[displayReviewSub.teamId]?.name || displayReviewSub.teamName || displayReviewSub.teamId}
               </strong>{' '}
-              • Submitted by <strong>{displayReviewSub.submittedBy.displayName}</strong>
+              • Submitted by{' '}
+              <strong>
+                {(() => {
+                  const roster = teams[displayReviewSub.teamId]?.roster || [];
+                  const match = roster.find(
+                    (m) =>
+                      (displayReviewSub.submittedBy.uid &&
+                        m.uid === displayReviewSub.submittedBy.uid) ||
+                      m.discordId === displayReviewSub.submittedBy.discordId
+                  );
+                  return match?.displayName || displayReviewSub.submittedBy.displayName;
+                })()}
+              </strong>
               {displayReviewSub.completedAt && (
                 <>
                   {' '}

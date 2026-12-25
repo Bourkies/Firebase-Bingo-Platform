@@ -228,4 +228,37 @@ describe('EventStore & TeamStore via EventSessionGateway Seam', () => {
       adjustments: 0,
     });
   });
+
+  it('uses single-doc progress subscription for own_team scope and zero progress listeners for none', () => {
+    const gateway = createInMemoryEventSessionGateway();
+    const allSpy = vi.spyOn(gateway, 'subscribeAllTeamProgress');
+    const docSpy = vi.spyOn(gateway, 'subscribeTeamProgressDoc');
+    const teamStore = createTeamStore(gateway);
+
+    const unsubOwn = teamStore.getState().subscribeToTeams('ev_priv', {
+      progressScope: 'own_team',
+      ownTeamId: 'team_a',
+    });
+    expect(allSpy).not.toHaveBeenCalled();
+    expect(docSpy).toHaveBeenCalledTimes(1);
+    expect(docSpy).toHaveBeenCalledWith(
+      'ev_priv',
+      'team_a',
+      expect.any(Function),
+      expect.any(Function)
+    );
+
+    gateway.emitTeamProgress('ev_priv', [makeProgress('team_a'), makeProgress('team_b')]);
+    expect(Object.keys(teamStore.getState().teamProgress)).toEqual(['team_a']);
+    unsubOwn();
+    expect(gateway.getListenerCounts().teamProgress).toBe(0);
+
+    const unsubNone = teamStore.getState().subscribeToTeams('ev_priv', {
+      progressScope: 'none',
+    });
+    expect(allSpy).not.toHaveBeenCalled();
+    expect(docSpy).toHaveBeenCalledTimes(1);
+    expect(gateway.getListenerCounts().teamProgress).toBe(0);
+    unsubNone();
+  });
 });

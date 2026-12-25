@@ -265,7 +265,7 @@ export const SvgTile: React.FC<SvgTileProps> = ({
       {/* Resize Handle in Board Designer Unlocked Mode */}
       {isEditable && isSelected && onResizeStart && (
         <g
-          transform={`translate(${width - 14}, ${height - 14})`}
+          transform={`translate(${width - 24}, ${height - 24})`}
           style={{ cursor: 'nwse-resize' }}
           onPointerDown={(e) => {
             e.stopPropagation();
@@ -273,11 +273,18 @@ export const SvgTile: React.FC<SvgTileProps> = ({
           }}
         >
           <rect
+            x={-5}
+            y={-5}
+            width={36}
+            height={36}
+            fill="transparent"
+          />
+          <rect
             x={0}
             y={0}
-            width={16}
-            height={16}
-            rx={3}
+            width={26}
+            height={26}
+            rx={4}
             fill="#38bdf8"
             stroke="#0f172a"
             strokeWidth={2}

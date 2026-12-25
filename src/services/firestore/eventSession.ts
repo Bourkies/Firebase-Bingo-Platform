@@ -9,6 +9,7 @@ import {
   standingsSummaryDocRef,
   teamAccessDocRef,
   teamProgressCollectionRef,
+  teamProgressDocRef,
   teamsCollectionRef,
 } from '../converters';
 import { subscribeAdjustments } from './adjustments';
@@ -94,6 +95,14 @@ export const firestoreEventSessionGateway: EventSessionGateway = {
         errorMessage: 'Error listening to team progress collection:',
       }
     );
+  },
+
+  subscribeTeamProgressDoc(eventId, teamId, onUpdate, onError) {
+    return observeDoc(teamProgressDocRef(eventId, teamId), onUpdate, {
+      onError,
+      errorLevel: 'warn',
+      errorMessage: `Error listening to team progress [${eventId}/${teamId}]:`,
+    });
   },
 
   subscribeBoardDoc(eventId, boardId, onUpdate, onError) {

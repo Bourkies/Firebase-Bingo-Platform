@@ -809,4 +809,52 @@ describe('Scoring & Progress Engine', () => {
       expect('tileStates' in summary.entries[0]).toBe(false);
     });
   });
+
+  it('resolves live team roster display names over stale snapshot names in activityItems', () => {
+    const tiles: Record<string, TileDefinition> = {
+      T1: makeTile({ id: 'T1', name: 'Goblin Mail', points: 3 }),
+    };
+    const teams: Record<string, TeamDefinition> = {
+      team_zamorak: makeTeam({
+        id: 'team_zamorak',
+        name: 'Order of Zamorak',
+        roster: [
+          {
+            uid: 'discord_100000000000000004',
+            discordId: '100000000000000004',
+            displayName: 'ChaosLord',
+            avatarUrl: null,
+            isCaptain: true,
+            isLegacyAccount: false,
+            hasLoggedIn: true,
+          },
+        ],
+      }),
+    };
+    const progress = buildTeamProgress({
+      teamId: 'team_zamorak',
+      submissions: [
+        makeSubmission({
+          id: 's1',
+          teamId: 'team_zamorak',
+          tileId: 'T1',
+          status: 'verified',
+          contributingPlayerIds: ['discord_100000000000000004'],
+          contributingPlayers: ['User #0004'],
+          completedAt: 1000,
+        }),
+      ],
+      tiles,
+      rules: { scoreOnVerifiedOnly: true },
+    });
+
+    const snapshot = buildScoreboard({
+      teams,
+      teamProgress: { team_zamorak: progress },
+      tiles,
+      rules: { scoreOnVerifiedOnly: true },
+    });
+    expect(snapshot.activityFeed).toHaveLength(1);
+    expect(snapshot.activityFeed[0].players).toEqual(['ChaosLord']);
+  });
 });

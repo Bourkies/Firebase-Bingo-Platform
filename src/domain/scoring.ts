@@ -505,6 +505,14 @@ export function buildScoreboard(params: BuildScoreboardParams): ScoreboardSnapsh
       }
 
       if (includeInFiltered) {
+        const uniqueContributors = dedupePlayerIds(state.playerIds || [], state.players || []);
+        const resolvedPlayers =
+          uniqueContributors.length > 0
+            ? uniqueContributors.map((c) =>
+                resolvePlayerDisplayName(c.uid, c.fallbackName, rosterByUid)
+              )
+            : state.players || [];
+
         activityItems.push({
           teamId: team.id,
           teamName: team.name,
@@ -515,12 +523,11 @@ export function buildScoreboard(params: BuildScoreboardParams): ScoreboardSnapsh
           tileName: tile?.name || tileId,
           status: state.status,
           timestamp: compTs,
-          players: state.players || [],
+          players: resolvedPlayers,
           playerIds: state.playerIds || [],
           evidenceUrl: state.evidenceUrl || state.evidence?.[0]?.url || null,
         });
 
-        const uniqueContributors = dedupePlayerIds(state.playerIds || [], state.players || []);
         if (uniqueContributors.length > 0) {
           const splitPts = pts / uniqueContributors.length;
           for (const contributor of uniqueContributors) {

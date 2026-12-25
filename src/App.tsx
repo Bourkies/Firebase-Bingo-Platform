@@ -2,7 +2,7 @@ import React, { useEffect } from 'react';
 import { useUIStore } from '@/stores/uiStore';
 import { useAuthStore } from '@/stores/authStore';
 import { useEventStore } from '@/stores/eventStore';
-import { useTeamStore } from '@/stores/teamStore';
+import { useTeamStore, type TeamProgressScope } from '@/stores/teamStore';
 import { startConnectionMonitor } from '@/stores/connectionStore';
 import {
   applyParsedLocation,
@@ -133,6 +133,7 @@ export const App: React.FC = () => {
   const eventMember = useAuthStore((state) => state.eventMember);
 
   const activeEventId = useEventStore((state) => state.eventId);
+  const isEventLoaded = useEventStore((state) => state.isLoaded);
   const isRegistrySettled = useEventStore((state) => state.isRegistrySettled);
   const isEventsSettled = useEventStore((state) => state.isEventsSettled);
   const siteTitle = useEventStore((state) => state.siteTitle);
@@ -227,16 +228,41 @@ export const App: React.FC = () => {
     }
   }, [pendingBareRoute, isRegistrySettled, isEventsSettled]);
 
-  // Subscribe to active event config, board tiles, teams, progress, and user event membership when inside an event
+  // Subscribe to active event config & board tiles independently of auth/membership changes
   useEffect(() => {
     if (!inEventView || pendingBareRoute) return;
     const unsubEvent = subscribeToEvent(activeEventId);
-    const unsubTeams = subscribeToTeams(activeEventId);
     return () => {
       unsubEvent();
+    };
+  }, [inEventView, pendingBareRoute, activeEventId, subscribeToEvent]);
+
+  // Subscribe to teams + properly scoped progress once event config is loaded (prevents permission-denied list on private boards)
+  const progressScope: TeamProgressScope =
+    config.boardVisibility === 'private' && !isStaffOfActiveEvent
+      ? eventMember?.teamId
+        ? 'own_team'
+        : 'none'
+      : 'all';
+
+  useEffect(() => {
+    if (!inEventView || pendingBareRoute || !isEventLoaded) return;
+    const unsubTeams = subscribeToTeams(activeEventId, {
+      progressScope,
+      ownTeamId: eventMember?.teamId ?? null,
+    });
+    return () => {
       unsubTeams();
     };
-  }, [inEventView, pendingBareRoute, activeEventId, subscribeToEvent, subscribeToTeams]);
+  }, [
+    inEventView,
+    pendingBareRoute,
+    isEventLoaded,
+    activeEventId,
+    progressScope,
+    eventMember?.teamId,
+    subscribeToTeams,
+  ]);
 
   useEffect(() => {
     if (!inEventView || pendingBareRoute) return;
