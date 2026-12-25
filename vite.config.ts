@@ -19,6 +19,26 @@ export default defineConfig({
     sourcemap: true,
     rollupOptions: {
       input: 'index.html',
+      output: {
+        manualChunks(id) {
+          const normalized = id.replace(/\\/g, '/');
+          if (!normalized.includes('/node_modules/')) return undefined;
+          if (normalized.includes('/firebase/') || normalized.includes('/@firebase/')) {
+            return 'vendor-firebase';
+          }
+          if (
+            normalized.includes('/react/') ||
+            normalized.includes('/react-dom/') ||
+            normalized.includes('/scheduler/')
+          ) {
+            return 'vendor-react';
+          }
+          if (normalized.includes('/zod/')) {
+            return 'vendor-zod';
+          }
+          return undefined;
+        },
+      },
     },
   },
   server: {

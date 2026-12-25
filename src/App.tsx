@@ -27,19 +27,98 @@ const DevLogDock = import.meta.env.DEV
   : null;
 
 import { HomePage } from '@/features/home/HomePage';
-import { SiteAdminPage } from '@/features/siteAdmin/SiteAdminPage';
 import { BoardPage } from '@/features/board/BoardPage';
 import { ScoreboardPage } from '@/features/scoreboard/ScoreboardPage';
-import { AdminPage } from '@/features/admin/AdminPage';
-import { TeamsPage } from '@/features/teams/TeamsPage';
-import { UsersPage } from '@/features/users/UsersPage';
-import { SetupPage } from '@/features/setup/SetupPage';
+
+const SiteAdminPage = React.lazy(() =>
+  import('@/features/siteAdmin/SiteAdminPage').then((m) => ({ default: m.SiteAdminPage }))
+);
+const AdminPage = React.lazy(() =>
+  import('@/features/admin/AdminPage').then((m) => ({ default: m.AdminPage }))
+);
+const TeamsPage = React.lazy(() =>
+  import('@/features/teams/TeamsPage').then((m) => ({ default: m.TeamsPage }))
+);
+const UsersPage = React.lazy(() =>
+  import('@/features/users/UsersPage').then((m) => ({ default: m.UsersPage }))
+);
+const SetupPage = React.lazy(() =>
+  import('@/features/setup/SetupPage').then((m) => ({ default: m.SetupPage }))
+);
 
 const SandboxPage = import.meta.env.DEV
   ? React.lazy(() =>
       import('@/features/dev/SandboxPage').then((m) => ({ default: m.SandboxPage }))
     )
   : null;
+
+const RoutePlaceholder: React.FC<{ label: string }> = ({ label }) => (
+  <div
+    style={{
+      padding: '3rem 1.5rem',
+      maxWidth: '640px',
+      margin: '0 auto',
+      width: '100%',
+      textAlign: 'center',
+    }}
+  >
+    <div className="card" style={{ padding: '2.5rem 1.5rem' }}>
+      <p style={{ margin: 0, color: 'var(--text-secondary)', fontSize: '0.95rem' }}>{label}</p>
+    </div>
+  </div>
+);
+
+interface RouteErrorBoundaryProps {
+  children: React.ReactNode;
+}
+
+interface RouteErrorBoundaryState {
+  hasError: boolean;
+}
+
+class RouteErrorBoundary extends React.Component<RouteErrorBoundaryProps, RouteErrorBoundaryState> {
+  state: RouteErrorBoundaryState = { hasError: false };
+
+  static getDerivedStateFromError(): RouteErrorBoundaryState {
+    return { hasError: true };
+  }
+
+  componentDidCatch(error: Error): void {
+    console.error('Failed to load route view:', error);
+  }
+
+  render(): React.ReactNode {
+    if (this.state.hasError) {
+      return (
+        <div
+          style={{
+            padding: '3rem 1.5rem',
+            maxWidth: '640px',
+            margin: '0 auto',
+            width: '100%',
+            textAlign: 'center',
+          }}
+        >
+          <div className="card" style={{ padding: '2.5rem 1.5rem' }}>
+            <h2 style={{ margin: '0 0 0.5rem', fontSize: '1.15rem' }}>Unable to load this view</h2>
+            <p style={{ margin: '0 0 1.25rem', color: 'var(--text-secondary)', fontSize: '0.9rem' }}>
+              Check your connection or reload the page to fetch the latest version of the app.
+            </p>
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => window.location.reload()}
+            >
+              Reload Page
+            </button>
+          </div>
+        </div>
+      );
+    }
+
+    return this.props.children;
+  }
+}
 
 export const App: React.FC = () => {
   const currentRoute = useUIStore((state) => state.currentRoute);
@@ -193,23 +272,7 @@ export const App: React.FC = () => {
 
   const renderActiveView = () => {
     if (pendingBareRoute) {
-      return (
-        <div
-          style={{
-            padding: '3rem 1.5rem',
-            maxWidth: '640px',
-            margin: '0 auto',
-            width: '100%',
-            textAlign: 'center',
-          }}
-        >
-          <div className="card" style={{ padding: '2.5rem 1.5rem' }}>
-            <p style={{ margin: 0, color: 'var(--text-secondary)', fontSize: '0.95rem' }}>
-              Loading event...
-            </p>
-          </div>
-        </div>
-      );
+      return <RoutePlaceholder label="Loading event..." />;
     }
 
     switch (currentRoute) {
@@ -228,13 +291,7 @@ export const App: React.FC = () => {
       case 'setup':
         return <SetupPage />;
       case 'sandbox':
-        return SandboxPage ? (
-          <React.Suspense fallback={null}>
-            <SandboxPage />
-          </React.Suspense>
-        ) : (
-          <HomePage />
-        );
+        return SandboxPage ? <SandboxPage /> : <HomePage />;
       case 'home':
       default:
         return <HomePage />;
@@ -247,7 +304,11 @@ export const App: React.FC = () => {
       <ConnectionRibbon />
       <Navbar />
       <main style={{ flex: 1, display: 'flex', flexDirection: 'column' }}>
-        {renderActiveView()}
+        <RouteErrorBoundary key={currentRoute}>
+          <React.Suspense fallback={<RoutePlaceholder label="Loading view..." />}>
+            {renderActiveView()}
+          </React.Suspense>
+        </RouteErrorBoundary>
       </main>
       <Footer />
       <ToastContainer />
