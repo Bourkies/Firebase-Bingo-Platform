@@ -1,26 +1,63 @@
 import { onDocumentWritten } from 'firebase-functions/v2/firestore';
 import { createProductionProgressionSync } from './adapters/progressionAdmin';
-import { hasManualAccessOverridesChanged } from './core/progressionSync';
+import {
+  hasManualAccessOverridesChanged,
+  shouldRunAdjustmentProgressionSync,
+  shouldRunSubmissionProgressionSync,
+} from './core/progressionSync';
+
+async function syncForTeamChange(
+  eventId: string,
+  before: Record<string, unknown> | undefined,
+  after: Record<string, unknown> | undefined
+): Promise<void> {
+  const beforeTeam =
+    typeof before?.teamId === 'string' && before.teamId ? before.teamId : null;
+  const afterTeam =
+    typeof after?.teamId === 'string' && after.teamId ? after.teamId : null;
+  const sync = createProductionProgressionSync();
+
+  if (beforeTeam && afterTeam && beforeTeam !== afterTeam) {
+    await sync.syncEventProgression(eventId);
+    return;
+  }
+  const targetTeam = afterTeam || beforeTeam;
+  if (targetTeam) {
+    await sync.syncTeamProgression(eventId, targetTeam);
+    return;
+  }
+  await sync.syncEventProgression(eventId);
+}
 
 /**
  * Recomputes server-trusted `teamAccess/{teamId}` and spoiler-free `standings/summary`
- * whenever a submission is created, updated, or deleted.
+ * whenever a progression-relevant submission change occurs.
  */
 export const onSubmissionWritten = onDocumentWritten(
   'events/{eventId}/submissions/{subId}',
   async (event) => {
-    await createProductionProgressionSync().syncEventProgression(event.params.eventId);
+    const before = event.data?.before.data();
+    const after = event.data?.after.data();
+    if (!shouldRunSubmissionProgressionSync(before, after)) {
+      return;
+    }
+    await syncForTeamChange(event.params.eventId, before, after);
   }
 );
 
 /**
  * Recomputes `teamAccess/{teamId}` and `standings/summary` whenever a manual
- * Score Adjustment is created or revoked.
+ * Score Adjustment is created, changed, or revoked.
  */
 export const onAdjustmentWritten = onDocumentWritten(
   'events/{eventId}/adjustments/{adjId}',
   async (event) => {
-    await createProductionProgressionSync().syncEventProgression(event.params.eventId);
+    const before = event.data?.before.data();
+    const after = event.data?.after.data();
+    if (!shouldRunAdjustmentProgressionSync(before, after)) {
+      return;
+    }
+    await syncForTeamChange(event.params.eventId, before, after);
   }
 );
 
@@ -46,6 +83,9 @@ export const onTeamAccessOverrideUpdated = onDocumentWritten(
     if (!hasManualAccessOverridesChanged(before, after)) {
       return;
     }
-    await createProductionProgressionSync().syncEventProgression(event.params.eventId);
+    await createProductionProgressionSync().syncTeamProgression(
+      event.params.eventId,
+      event.params.teamId
+    );
   }
 );

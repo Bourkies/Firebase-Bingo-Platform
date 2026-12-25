@@ -22,6 +22,9 @@ import {
 
 export interface StoredProgressionConfig {
   boardTitle?: string;
+  boardVisibility?: 'public' | 'private';
+  scoreboardVisibility?: 'public' | 'members_only' | 'own_team_only' | 'disabled';
+  enableOverviewPage?: boolean;
   scoringMode?: ScoringModeLike;
   scoreOnVerifiedOnly?: boolean;
   boardUnlockOnVerifiedOnly?: boolean;
@@ -64,11 +67,15 @@ export interface ProgressionCommitPayload {
 export interface ProgressionStore {
   getEventStatus(eventId: string): Promise<string | null>;
   getEventConfig(eventId: string): Promise<StoredProgressionConfig | null>;
+  getStandingsSummary(eventId: string): Promise<StandingsSummaryDocLike | null>;
+  getTeamAccess(eventId: string, teamId: string): Promise<StoredTeamAccessDoc | null>;
   listBoards(eventId: string): Promise<StoredBoardEntry[]>;
   getLegacyBoardTiles(eventId: string): Promise<Record<string, TileDefinitionLike>>;
   listTeamIds(eventId: string): Promise<string[]>;
   listActiveSubmissions(eventId: string): Promise<StoredSubmissionLike[]>;
+  listTeamActiveSubmissions(eventId: string, teamId: string): Promise<StoredSubmissionLike[]>;
   listActiveAdjustments(eventId: string): Promise<ScoreAdjustmentLike[]>;
+  listTeamActiveAdjustments(eventId: string, teamId: string): Promise<ScoreAdjustmentLike[]>;
   listTeamAccess(eventId: string): Promise<Record<string, StoredTeamAccessDoc>>;
   commitProgressionUpdates(
     eventId: string,
@@ -77,7 +84,7 @@ export interface ProgressionStore {
 }
 
 export type ProgressionSyncResult =
-  | { skipped: true; reason: 'archived' | 'missing_config' }
+  | { skipped: true; reason: 'archived' | 'missing_config' | 'not_required' }
   | {
       skipped: false;
       teamAccessUpdatedCount: number;
@@ -133,6 +140,9 @@ export function hasProgressionConfigChanged(
   if (!before) return true;
   const keys = [
     'boards',
+    'boardVisibility',
+    'scoreboardVisibility',
+    'enableOverviewPage',
     'scoringMode',
     'scoreOnVerifiedOnly',
     'boardUnlockOnVerifiedOnly',
@@ -144,6 +154,179 @@ export function hasProgressionConfigChanged(
     }
   }
   return false;
+}
+
+/**
+ * Returns `true` only when the event relies on server-maintained `teamAccess` (multi-board)
+ * or spoiler-free `standings/summary` (private board with public/members-only scoreboard).
+ */
+export function needsServerProgressionSync(config: StoredProgressionConfig): boolean {
+  const boards = resolveEventBoards(config.boards, config.boardTitle || 'Main Board');
+  if (boards.length > 1) {
+    return true;
+  }
+
+  let effective: 'public' | 'members_only' | 'own_team_only' | 'disabled';
+  if (config.scoreboardVisibility) {
+    effective =
+      config.boardVisibility === 'public' && config.scoreboardVisibility === 'own_team_only'
+        ? 'public'
+        : config.scoreboardVisibility;
+  } else if (config.enableOverviewPage === false) {
+    effective = 'disabled';
+  } else {
+    effective = config.boardVisibility === 'private' ? 'own_team_only' : 'public';
+  }
+
+  return (
+    config.boardVisibility === 'private' &&
+    (effective === 'public' || effective === 'members_only')
+  );
+}
+
+function toMillisLike(val: unknown): number {
+  if (typeof val === 'number' && Number.isFinite(val)) return val;
+  if (typeof val === 'object' && val !== null) {
+    if ('toMillis' in val && typeof (val as { toMillis: unknown }).toMillis === 'function') {
+      const ms = (val as { toMillis: () => number }).toMillis();
+      return Number.isFinite(ms) ? ms : 0;
+    }
+    if ('seconds' in val && typeof (val as { seconds: unknown }).seconds === 'number') {
+      const seconds = (val as { seconds: number }).seconds;
+      const nanos =
+        'nanoseconds' in val && typeof (val as { nanoseconds: unknown }).nanoseconds === 'number'
+          ? (val as { nanoseconds: number }).nanoseconds
+          : 0;
+      const ms = seconds * 1000 + Math.floor(nanos / 1e6);
+      return Number.isFinite(ms) ? ms : 0;
+    }
+  }
+  return 0;
+}
+
+function toOptionalMillisLike(val: unknown): number | null {
+  if (val === null || val === undefined) return null;
+  const ms = toMillisLike(val);
+  return ms > 0 ? ms : null;
+}
+
+/**
+ * Detects legacy-imported submissions with zero Firestore reads so bulk imports do not
+ * trigger an N² Cloud Function storm.
+ */
+export function isLegacyImportedSubmission(
+  doc: Record<string, unknown> | undefined | null
+): boolean {
+  if (!doc) return false;
+  const submittedBy = doc.submittedBy;
+  if (typeof submittedBy === 'object' && submittedBy !== null && !Array.isArray(submittedBy)) {
+    const sb = submittedBy as Record<string, unknown>;
+    if (typeof sb.uid === 'string' && sb.uid.startsWith('legacy_')) return true;
+    if (typeof sb.discordId === 'string' && sb.discordId.startsWith('legacy_')) return true;
+  }
+  const history = doc.history;
+  if (Array.isArray(history) && history.length > 0) {
+    const first = history[0];
+    if (typeof first === 'object' && first !== null && !Array.isArray(first)) {
+      const entry = first as Record<string, unknown>;
+      if (entry.actorId === 'legacy_import' || entry.action === 'Legacy Import') {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+interface SubmissionProgressionFields {
+  status: string;
+  isArchived: boolean;
+  completedAt: number | null;
+  submittedAt: number;
+  reviewedAt: number | null;
+  tileId: string;
+  teamId: string;
+}
+
+function extractSubmissionFields(doc: Record<string, unknown>): SubmissionProgressionFields {
+  return {
+    status: normalizeTileStatusSimple(typeof doc.status === 'string' ? doc.status : 'submitted'),
+    isArchived: Boolean(doc.isArchived),
+    completedAt: toOptionalMillisLike(doc.completedAt),
+    submittedAt: toMillisLike(doc.submittedAt),
+    reviewedAt: toOptionalMillisLike(doc.reviewedAt),
+    tileId: typeof doc.tileId === 'string' ? doc.tileId : '',
+    teamId: typeof doc.teamId === 'string' ? doc.teamId : '',
+  };
+}
+
+function isInactiveDraft(rel: SubmissionProgressionFields): boolean {
+  return rel.isArchived || rel.status === 'partially_complete';
+}
+
+/**
+ * Zero-read guard for `onSubmissionWritten`. Skips legacy import creates, draft-only writes,
+ * and metadata-only edits that cannot affect scoring or board unlocks.
+ */
+export function shouldRunSubmissionProgressionSync(
+  before: Record<string, unknown> | undefined | null,
+  after: Record<string, unknown> | undefined | null
+): boolean {
+  if (!before && !after) return false;
+  if (!before && after) {
+    if (isLegacyImportedSubmission(after)) return false;
+    return !isInactiveDraft(extractSubmissionFields(after));
+  }
+  if (before && !after) {
+    return !isInactiveDraft(extractSubmissionFields(before));
+  }
+  const b = extractSubmissionFields(before!);
+  const a = extractSubmissionFields(after!);
+  if (isInactiveDraft(b) && isInactiveDraft(a)) return false;
+  return (
+    b.status !== a.status ||
+    b.isArchived !== a.isArchived ||
+    b.completedAt !== a.completedAt ||
+    b.submittedAt !== a.submittedAt ||
+    b.reviewedAt !== a.reviewedAt ||
+    b.tileId !== a.tileId ||
+    b.teamId !== a.teamId
+  );
+}
+
+/**
+ * Zero-read guard for `onAdjustmentWritten`. Skips already-revoked and no-op edits.
+ */
+export function shouldRunAdjustmentProgressionSync(
+  before: Record<string, unknown> | undefined | null,
+  after: Record<string, unknown> | undefined | null
+): boolean {
+  if (!before && !after) return false;
+  if (!before && after) return after.isRevoked !== true;
+  if (before && !after) return before.isRevoked !== true;
+
+  const bRevoked = before!.isRevoked === true;
+  const aRevoked = after!.isRevoked === true;
+  if (bRevoked && aRevoked) return false;
+
+  const bTeamId = typeof before!.teamId === 'string' ? before!.teamId : '';
+  const aTeamId = typeof after!.teamId === 'string' ? after!.teamId : '';
+  const bScope = before!.scope === 'board' ? 'board' : 'event';
+  const aScope = after!.scope === 'board' ? 'board' : 'event';
+  const bBoardId = typeof before!.boardId === 'string' ? before!.boardId : null;
+  const aBoardId = typeof after!.boardId === 'string' ? after!.boardId : null;
+  const bDelta = typeof before!.delta === 'number' ? before!.delta : 0;
+  const aDelta = typeof after!.delta === 'number' ? after!.delta : 0;
+  const bCreatedAt = toMillisLike(before!.createdAt);
+  const aCreatedAt = toMillisLike(after!.createdAt);
+
+  return (
+    bRevoked !== aRevoked ||
+    bTeamId !== aTeamId ||
+    bScope !== aScope ||
+    bBoardId !== aBoardId ||
+    bDelta !== aDelta ||
+    bCreatedAt !== aCreatedAt
+  );
 }
 
 function isTileScored(status: string, scoreOnVerifiedOnly: boolean): boolean {
@@ -163,212 +346,359 @@ export function createProgressionSyncModule(
 ) {
   const getNow = options?.now ?? Date.now;
 
-  return {
-    async syncEventProgression(eventId: string): Promise<ProgressionSyncResult> {
-      const status = await store.getEventStatus(eventId);
-      if (status === 'archived') {
-        return { skipped: true, reason: 'archived' };
-      }
-
-      const [config, boardDocs, teamIds, activeSubmissions, activeAdjustments, existingAccess] =
-        await Promise.all([
-          store.getEventConfig(eventId),
-          store.listBoards(eventId),
-          store.listTeamIds(eventId),
-          store.listActiveSubmissions(eventId),
-          store.listActiveAdjustments(eventId),
-          store.listTeamAccess(eventId),
-        ]);
-
-      if (!config) {
-        return { skipped: true, reason: 'missing_config' };
-      }
-
-      const boards = resolveEventBoards(config.boards, config.boardTitle || 'Main Board');
-      const defaultBoardId = boards[0]?.id;
-      const scoringMode: ScoringModeLike = config.scoringMode ?? 'total_points';
-      const scoreOnVerifiedOnly = config.scoreOnVerifiedOnly ?? true;
-      const boardUnlockOnVerifiedOnly = config.boardUnlockOnVerifiedOnly ?? true;
-      const raceFinishConditions = config.raceFinishConditions ?? [];
-
-      const mergedTiles: Record<string, TileDefinitionLike> = {};
-      if (boardDocs.length > 0) {
-        const sortedBoards = [...boardDocs].sort((a, b) => a.order - b.order);
-        for (const boardDoc of sortedBoards) {
-          for (const [tileId, tile] of Object.entries(boardDoc.tiles || {})) {
-            mergedTiles[tileId] = {
-              ...tile,
-              id: tile.id || tileId,
-              boardId: tile.boardId || boardDoc.id,
-            };
-          }
-        }
-      } else {
-        const legacyTiles = await store.getLegacyBoardTiles(eventId);
-        for (const [tileId, tile] of Object.entries(legacyTiles)) {
+  async function loadMergedTiles(
+    eventId: string,
+    boardDocs: StoredBoardEntry[],
+    defaultBoardId: string | undefined
+  ): Promise<Record<string, TileDefinitionLike>> {
+    const mergedTiles: Record<string, TileDefinitionLike> = {};
+    if (boardDocs.length > 0) {
+      const sortedBoards = [...boardDocs].sort((a, b) => a.order - b.order);
+      for (const boardDoc of sortedBoards) {
+        for (const [tileId, tile] of Object.entries(boardDoc.tiles || {})) {
           mergedTiles[tileId] = {
             ...tile,
             id: tile.id || tileId,
-            boardId: getTileBoardId(tile, defaultBoardId),
+            boardId: tile.boardId || boardDoc.id,
           };
         }
       }
-
-      const latestByTeam = new Map<string, Record<string, StoredSubmissionLike>>();
-      for (const sub of activeSubmissions) {
-        if (sub.isArchived) continue;
-        let map = latestByTeam.get(sub.teamId);
-        if (!map) {
-          map = {};
-          latestByTeam.set(sub.teamId, map);
-        }
-        const prev = map[sub.tileId];
-        if (!prev || sub.submittedAt >= prev.submittedAt) {
-          map[sub.tileId] = sub;
-        }
+    } else {
+      const legacyTiles = await store.getLegacyBoardTiles(eventId);
+      for (const [tileId, tile] of Object.entries(legacyTiles)) {
+        mergedTiles[tileId] = {
+          ...tile,
+          id: tile.id || tileId,
+          boardId: getTileBoardId(tile, defaultBoardId),
+        };
       }
+    }
+    return mergedTiles;
+  }
 
-      const adjustmentsByTeam = new Map<string, ScoreAdjustmentLike[]>();
-      for (const adj of activeAdjustments) {
-        if (adj.isRevoked) continue;
-        const list = adjustmentsByTeam.get(adj.teamId);
-        if (list) {
-          list.push(adj);
-        } else {
-          adjustmentsByTeam.set(adj.teamId, [adj]);
-        }
-      }
+  function evaluateTeamProgressionEntry(params: {
+    teamId: string;
+    boards: BoardIndexEntryLike[];
+    mergedTiles: Record<string, TileDefinitionLike>;
+    teamSubs: Record<string, StoredSubmissionLike>;
+    teamAdjustments: ScoreAdjustmentLike[];
+    currentAccess: StoredTeamAccessDoc | null | undefined;
+    scoreOnVerifiedOnly: boolean;
+    boardUnlockOnVerifiedOnly: boolean;
+    raceFinishConditions: ConditionExpressionLike;
+    now: number;
+  }): { entry: StandingsSummaryEntryLike; accessUpdate: StoredTeamAccessDoc | null } {
+    const {
+      teamId,
+      boards,
+      mergedTiles,
+      teamSubs,
+      teamAdjustments,
+      currentAccess,
+      scoreOnVerifiedOnly,
+      boardUnlockOnVerifiedOnly,
+      raceFinishConditions,
+      now,
+    } = params;
 
-      const now = getNow();
-      const teamAccessUpdates: StoredTeamAccessDoc[] = [];
-      const entries: StandingsSummaryEntryLike[] = [];
+    const baseTileStates: Record<string, TileProgressStateLike> = {};
+    for (const [tileId, sub] of Object.entries(teamSubs)) {
+      const tile = mergedTiles[tileId];
+      const points = tile?.points ?? 1;
+      const scored = isTileScored(sub.status, scoreOnVerifiedOnly);
+      const canonical = normalizeTileStatusSimple(sub.status);
+      const completedAt =
+        canonical === 'verified' || canonical === 'submitted'
+          ? sub.completedAt ?? sub.submittedAt
+          : null;
+      const verifiedAt =
+        canonical === 'verified'
+          ? sub.reviewedAt ?? sub.completedAt ?? sub.submittedAt
+          : null;
 
-      for (const teamId of teamIds) {
-        const teamSubs = latestByTeam.get(teamId) || {};
-        const baseTileStates: Record<string, TileProgressStateLike> = {};
+      baseTileStates[tileId] = {
+        status: canonical,
+        timestamp: sub.submittedAt,
+        completedAt,
+        verifiedAt,
+        verifiedBy: null,
+        playerIds: sub.contributingPlayerIds || [],
+        players: sub.contributingPlayers || [],
+        pointsAwarded: scored ? points : 0,
+        evidence: [],
+        evidenceUrl: null,
+        submissionId: sub.id,
+        adminFeedback: null,
+      };
+    }
 
-        for (const [tileId, sub] of Object.entries(teamSubs)) {
-          const tile = mergedTiles[tileId];
-          const points = tile?.points ?? 1;
-          const scored = isTileScored(sub.status, scoreOnVerifiedOnly);
-          const canonical = normalizeTileStatusSimple(sub.status);
-          const completedAt =
-            canonical === 'verified' || canonical === 'submitted'
-              ? sub.completedAt ?? sub.submittedAt
-              : null;
-          const verifiedAt =
-            canonical === 'verified'
-              ? sub.reviewedAt ?? sub.completedAt ?? sub.submittedAt
-              : null;
+    const manualUnlockedBoardIds = normalizeStringList(currentAccess?.manualUnlockedBoardIds);
+    const manualLockedBoardIds = normalizeStringList(currentAccess?.manualLockedBoardIds);
 
-          baseTileStates[tileId] = {
-            status: canonical,
-            timestamp: sub.submittedAt,
-            completedAt,
-            verifiedAt,
-            verifiedBy: null,
-            playerIds: sub.contributingPlayerIds || [],
-            players: sub.contributingPlayers || [],
-            pointsAwarded: scored ? points : 0,
-            evidence: [],
-            evidenceUrl: null,
-            submissionId: sub.id,
-            adminFeedback: null,
-          };
-        }
+    const progression = resolveTeamProgression({
+      boards,
+      tiles: mergedTiles,
+      baseTileStates,
+      adjustments: teamAdjustments,
+      scoreOnVerifiedOnly,
+      boardUnlockOnVerifiedOnly,
+      raceFinishConditions,
+      accessOverride: {
+        manualUnlockedBoardIds,
+        manualLockedBoardIds,
+      },
+    });
 
-        const currentAccess = existingAccess[teamId];
-        const manualUnlockedBoardIds = normalizeStringList(currentAccess?.manualUnlockedBoardIds);
-        const manualLockedBoardIds = normalizeStringList(currentAccess?.manualLockedBoardIds);
-
-        const progression = resolveTeamProgression({
-          boards,
-          tiles: mergedTiles,
-          baseTileStates,
-          adjustments: adjustmentsByTeam.get(teamId) || [],
-          scoreOnVerifiedOnly,
-          boardUnlockOnVerifiedOnly,
-          raceFinishConditions,
-          accessOverride: {
-            manualUnlockedBoardIds,
-            manualLockedBoardIds,
-          },
-        });
-
-        const nextUnlockedNormalized = normalizeStringList(progression.unlockedBoardIds);
-        const prevUnlockedNormalized = normalizeStringList(currentAccess?.unlockedBoardIds);
-        if (
-          !currentAccess ||
-          !stringListsEqual(prevUnlockedNormalized, nextUnlockedNormalized)
-        ) {
-          teamAccessUpdates.push({
+    const nextUnlockedNormalized = normalizeStringList(progression.unlockedBoardIds);
+    const prevUnlockedNormalized = normalizeStringList(currentAccess?.unlockedBoardIds);
+    const accessUpdate: StoredTeamAccessDoc | null =
+      !currentAccess || !stringListsEqual(prevUnlockedNormalized, nextUnlockedNormalized)
+        ? {
             teamId,
             unlockedBoardIds: progression.unlockedBoardIds,
             manualUnlockedBoardIds,
             manualLockedBoardIds,
             updatedAt: now,
-          });
-        }
-
-        let completedCount = 0;
-        let lastCompletionTime = 0;
-        for (const state of Object.values(progression.tileStates)) {
-          if (!isTileScored(state.status, scoreOnVerifiedOnly)) continue;
-          completedCount += 1;
-          const ts = resolveCompletionTime(state);
-          if (ts > lastCompletionTime) {
-            lastCompletionTime = ts;
           }
-        }
+        : null;
 
-        const furthestBoardId = progression.furthestBoardId ?? boards[0]?.id ?? null;
-        entries.push({
-          teamId,
-          rank: 1,
-          score: progression.totalScore,
-          completedCount,
-          furthestBoardId,
-          furthestBoardOrder: progression.furthestBoardOrder,
-          furthestBoardScore: furthestBoardId
-            ? progression.boardScores[furthestBoardId] ?? 0
-            : 0,
-          furthestBoardTileCount: furthestBoardId
-            ? progression.boardTileCounts[furthestBoardId] ?? 0
-            : 0,
-          finishedAt: progression.finishedAt,
-          lastCompletionTime,
-          boardScores: progression.boardScores,
-          boardTileCounts: progression.boardTileCounts,
-          bonusTileScore: progression.bonusTileScore,
-          adjustmentScore: progression.adjustmentScore,
-        });
+    let completedCount = 0;
+    let lastCompletionTime = 0;
+    for (const state of Object.values(progression.tileStates)) {
+      if (!isTileScored(state.status, scoreOnVerifiedOnly)) continue;
+      completedCount += 1;
+      const ts = resolveCompletionTime(state);
+      if (ts > lastCompletionTime) {
+        lastCompletionTime = ts;
       }
+    }
 
-      entries.sort((a, b) => compareStandingsSummaryEntries(a, b, scoringMode));
-      const rankedEntries = entries.map((entry, idx) => ({
-        ...entry,
-        rank: idx + 1,
-      }));
+    const furthestBoardId = progression.furthestBoardId ?? boards[0]?.id ?? null;
+    const entry: StandingsSummaryEntryLike = {
+      teamId,
+      rank: 1,
+      score: progression.totalScore,
+      completedCount,
+      furthestBoardId,
+      furthestBoardOrder: progression.furthestBoardOrder,
+      furthestBoardScore: furthestBoardId
+        ? progression.boardScores[furthestBoardId] ?? 0
+        : 0,
+      furthestBoardTileCount: furthestBoardId
+        ? progression.boardTileCounts[furthestBoardId] ?? 0
+        : 0,
+      finishedAt: progression.finishedAt,
+      lastCompletionTime,
+      boardScores: progression.boardScores,
+      boardTileCounts: progression.boardTileCounts,
+      bonusTileScore: progression.bonusTileScore,
+      adjustmentScore: progression.adjustmentScore,
+    };
 
-      const standingsSummary: StandingsSummaryDocLike = {
-        eventId,
-        scoringMode,
-        entries: rankedEntries,
-        updatedAt: now,
-      };
+    return { entry, accessUpdate };
+  }
 
-      await store.commitProgressionUpdates(eventId, {
-        teamAccessUpdates,
-        standingsSummary,
+  async function syncEventProgression(eventId: string): Promise<ProgressionSyncResult> {
+    const [status, config] = await Promise.all([
+      store.getEventStatus(eventId),
+      store.getEventConfig(eventId),
+    ]);
+    if (status === 'archived') {
+      return { skipped: true, reason: 'archived' };
+    }
+    if (!config) {
+      return { skipped: true, reason: 'missing_config' };
+    }
+    if (!needsServerProgressionSync(config)) {
+      return { skipped: true, reason: 'not_required' };
+    }
+
+    const [boardDocs, teamIds, activeSubmissions, activeAdjustments, existingAccess] =
+      await Promise.all([
+        store.listBoards(eventId),
+        store.listTeamIds(eventId),
+        store.listActiveSubmissions(eventId),
+        store.listActiveAdjustments(eventId),
+        store.listTeamAccess(eventId),
+      ]);
+
+    const boards = resolveEventBoards(config.boards, config.boardTitle || 'Main Board');
+    const defaultBoardId = boards[0]?.id;
+    const scoringMode: ScoringModeLike = config.scoringMode ?? 'total_points';
+    const scoreOnVerifiedOnly = config.scoreOnVerifiedOnly ?? true;
+    const boardUnlockOnVerifiedOnly = config.boardUnlockOnVerifiedOnly ?? true;
+    const raceFinishConditions = config.raceFinishConditions ?? [];
+    const mergedTiles = await loadMergedTiles(eventId, boardDocs, defaultBoardId);
+
+    const latestByTeam = new Map<string, Record<string, StoredSubmissionLike>>();
+    for (const sub of activeSubmissions) {
+      if (sub.isArchived) continue;
+      let map = latestByTeam.get(sub.teamId);
+      if (!map) {
+        map = {};
+        latestByTeam.set(sub.teamId, map);
+      }
+      const prev = map[sub.tileId];
+      if (!prev || sub.submittedAt >= prev.submittedAt) {
+        map[sub.tileId] = sub;
+      }
+    }
+
+    const adjustmentsByTeam = new Map<string, ScoreAdjustmentLike[]>();
+    for (const adj of activeAdjustments) {
+      if (adj.isRevoked) continue;
+      const list = adjustmentsByTeam.get(adj.teamId);
+      if (list) {
+        list.push(adj);
+      } else {
+        adjustmentsByTeam.set(adj.teamId, [adj]);
+      }
+    }
+
+    const now = getNow();
+    const teamAccessUpdates: StoredTeamAccessDoc[] = [];
+    const entries: StandingsSummaryEntryLike[] = [];
+
+    for (const teamId of teamIds) {
+      const { entry, accessUpdate } = evaluateTeamProgressionEntry({
+        teamId,
+        boards,
+        mergedTiles,
+        teamSubs: latestByTeam.get(teamId) || {},
+        teamAdjustments: adjustmentsByTeam.get(teamId) || [],
+        currentAccess: existingAccess[teamId],
+        scoreOnVerifiedOnly,
+        boardUnlockOnVerifiedOnly,
+        raceFinishConditions,
+        now,
       });
+      if (accessUpdate) {
+        teamAccessUpdates.push(accessUpdate);
+      }
+      entries.push(entry);
+    }
 
-      return {
-        skipped: false,
-        teamAccessUpdatedCount: teamAccessUpdates.length,
-        standingsCount: rankedEntries.length,
-        scoringMode,
-      };
-    },
+    entries.sort((a, b) => compareStandingsSummaryEntries(a, b, scoringMode));
+    const rankedEntries = entries.map((entry, idx) => ({
+      ...entry,
+      rank: idx + 1,
+    }));
+
+    const standingsSummary: StandingsSummaryDocLike = {
+      eventId,
+      scoringMode,
+      entries: rankedEntries,
+      updatedAt: now,
+    };
+
+    await store.commitProgressionUpdates(eventId, {
+      teamAccessUpdates,
+      standingsSummary,
+    });
+
+    return {
+      skipped: false,
+      teamAccessUpdatedCount: teamAccessUpdates.length,
+      standingsCount: rankedEntries.length,
+      scoringMode,
+    };
+  }
+
+  async function syncTeamProgression(
+    eventId: string,
+    teamId: string
+  ): Promise<ProgressionSyncResult> {
+    const [status, config] = await Promise.all([
+      store.getEventStatus(eventId),
+      store.getEventConfig(eventId),
+    ]);
+    if (status === 'archived') {
+      return { skipped: true, reason: 'archived' };
+    }
+    if (!config) {
+      return { skipped: true, reason: 'missing_config' };
+    }
+    if (!needsServerProgressionSync(config)) {
+      return { skipped: true, reason: 'not_required' };
+    }
+
+    const existingSummary = await store.getStandingsSummary(eventId);
+    if (!existingSummary || !existingSummary.entries.some((e) => e.teamId === teamId)) {
+      return syncEventProgression(eventId);
+    }
+
+    const [boardDocs, teamSubmissions, teamAdjustments, currentAccess] = await Promise.all([
+      store.listBoards(eventId),
+      store.listTeamActiveSubmissions(eventId, teamId),
+      store.listTeamActiveAdjustments(eventId, teamId),
+      store.getTeamAccess(eventId, teamId),
+    ]);
+
+    const boards = resolveEventBoards(config.boards, config.boardTitle || 'Main Board');
+    const defaultBoardId = boards[0]?.id;
+    const scoringMode: ScoringModeLike = config.scoringMode ?? 'total_points';
+    const scoreOnVerifiedOnly = config.scoreOnVerifiedOnly ?? true;
+    const boardUnlockOnVerifiedOnly = config.boardUnlockOnVerifiedOnly ?? true;
+    const raceFinishConditions = config.raceFinishConditions ?? [];
+    const mergedTiles = await loadMergedTiles(eventId, boardDocs, defaultBoardId);
+
+    const latestTeamSubs: Record<string, StoredSubmissionLike> = {};
+    for (const sub of teamSubmissions) {
+      if (sub.isArchived) continue;
+      const prev = latestTeamSubs[sub.tileId];
+      if (!prev || sub.submittedAt >= prev.submittedAt) {
+        latestTeamSubs[sub.tileId] = sub;
+      }
+    }
+
+    const activeTeamAdjustments = teamAdjustments.filter((adj) => !adj.isRevoked);
+    const now = getNow();
+    const { entry, accessUpdate } = evaluateTeamProgressionEntry({
+      teamId,
+      boards,
+      mergedTiles,
+      teamSubs: latestTeamSubs,
+      teamAdjustments: activeTeamAdjustments,
+      currentAccess,
+      scoreOnVerifiedOnly,
+      boardUnlockOnVerifiedOnly,
+      raceFinishConditions,
+      now,
+    });
+
+    const mergedEntries = existingSummary.entries.map((existing) =>
+      existing.teamId === teamId ? entry : existing
+    );
+    mergedEntries.sort((a, b) => compareStandingsSummaryEntries(a, b, scoringMode));
+    const rankedEntries = mergedEntries.map((item, idx) => ({
+      ...item,
+      rank: idx + 1,
+    }));
+
+    const teamAccessUpdates = accessUpdate ? [accessUpdate] : [];
+    const standingsSummary: StandingsSummaryDocLike = {
+      eventId,
+      scoringMode,
+      entries: rankedEntries,
+      updatedAt: now,
+    };
+
+    await store.commitProgressionUpdates(eventId, {
+      teamAccessUpdates,
+      standingsSummary,
+    });
+
+    return {
+      skipped: false,
+      teamAccessUpdatedCount: teamAccessUpdates.length,
+      standingsCount: rankedEntries.length,
+      scoringMode,
+    };
+  }
+
+  return {
+    syncEventProgression,
+    syncTeamProgression,
   };
 }
 
@@ -392,6 +722,8 @@ export interface InMemoryProgressionStore extends ProgressionStore {
   teamAccessByEvent: Map<string, Record<string, StoredTeamAccessDoc>>;
   commitCount: number;
   teamAccessWrites: number;
+  fullSubmissionListReads: number;
+  teamSubmissionListReads: number;
 }
 
 export function createInMemoryProgressionStore(
@@ -408,6 +740,8 @@ export function createInMemoryProgressionStore(
     teamAccessByEvent,
     commitCount: 0,
     teamAccessWrites: 0,
+    fullSubmissionListReads: 0,
+    teamSubmissionListReads: 0,
 
     async getEventStatus(eventId) {
       return initial.eventStatus?.[eventId] ?? 'active';
@@ -416,6 +750,16 @@ export function createInMemoryProgressionStore(
     async getEventConfig(eventId) {
       const cfg = initial.configs?.[eventId] ?? null;
       return cfg ? structuredClone(cfg) : null;
+    },
+
+    async getStandingsSummary(eventId) {
+      const summary = standingsByEvent.get(eventId) ?? null;
+      return summary ? structuredClone(summary) : null;
+    },
+
+    async getTeamAccess(eventId, teamId) {
+      const doc = teamAccessByEvent.get(eventId)?.[teamId] ?? null;
+      return doc ? structuredClone(doc) : null;
     },
 
     async listBoards(eventId) {
@@ -431,14 +775,32 @@ export function createInMemoryProgressionStore(
     },
 
     async listActiveSubmissions(eventId) {
+      store.fullSubmissionListReads += 1;
       return structuredClone(
         (initial.submissions?.[eventId] || []).filter((s) => !s.isArchived)
+      );
+    },
+
+    async listTeamActiveSubmissions(eventId, teamId) {
+      store.teamSubmissionListReads += 1;
+      return structuredClone(
+        (initial.submissions?.[eventId] || []).filter(
+          (s) => s.teamId === teamId && !s.isArchived
+        )
       );
     },
 
     async listActiveAdjustments(eventId) {
       return structuredClone(
         (initial.adjustments?.[eventId] || []).filter((a) => !a.isRevoked)
+      );
+    },
+
+    async listTeamActiveAdjustments(eventId, teamId) {
+      return structuredClone(
+        (initial.adjustments?.[eventId] || []).filter(
+          (a) => a.teamId === teamId && !a.isRevoked
+        )
       );
     },
 

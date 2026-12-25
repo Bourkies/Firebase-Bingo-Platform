@@ -106,6 +106,54 @@ async function commitInChunks(db, ops) {
         await batch.commit();
     }
 }
+function mapSubmissionDoc(docSnap) {
+    const d = docSnap.data() || {};
+    return {
+        id: docSnap.id,
+        teamId: typeof d.teamId === 'string' ? d.teamId : '',
+        tileId: typeof d.tileId === 'string' ? d.tileId : '',
+        status: typeof d.status === 'string' ? d.status : 'submitted',
+        submittedAt: toMillis(d.submittedAt),
+        completedAt: toOptionalMillis(d.completedAt),
+        reviewedAt: toOptionalMillis(d.reviewedAt),
+        isArchived: Boolean(d.isArchived),
+        contributingPlayerIds: Array.isArray(d.contributingPlayerIds)
+            ? d.contributingPlayerIds.map(String)
+            : [],
+        contributingPlayers: Array.isArray(d.contributingPlayers)
+            ? d.contributingPlayers.map(String)
+            : [],
+    };
+}
+function mapAdjustmentDoc(docSnap) {
+    const d = docSnap.data() || {};
+    if (d.isRevoked === true)
+        return null;
+    if (typeof d.teamId !== 'string' || typeof d.delta !== 'number')
+        return null;
+    return {
+        id: docSnap.id,
+        teamId: d.teamId,
+        scope: d.scope === 'board' ? 'board' : 'event',
+        boardId: typeof d.boardId === 'string' ? d.boardId : null,
+        delta: d.delta,
+        createdAt: toMillis(d.createdAt),
+        isRevoked: false,
+    };
+}
+function mapTeamAccessDoc(docId, d) {
+    return {
+        teamId: docId,
+        unlockedBoardIds: Array.isArray(d.unlockedBoardIds) ? d.unlockedBoardIds.map(String) : [],
+        manualUnlockedBoardIds: Array.isArray(d.manualUnlockedBoardIds)
+            ? d.manualUnlockedBoardIds.map(String)
+            : [],
+        manualLockedBoardIds: Array.isArray(d.manualLockedBoardIds)
+            ? d.manualLockedBoardIds.map(String)
+            : [],
+        updatedAt: toMillis(d.updatedAt),
+    };
+}
 function createFirebaseAdminProgressionStore(db = admin.firestore()) {
     return {
         async getEventStatus(eventId) {
@@ -125,8 +173,17 @@ function createFirebaseAdminProgressionStore(db = admin.firestore()) {
             if (!snap.exists)
                 return null;
             const data = snap.data() || {};
+            const scoreboardVisibility = data.scoreboardVisibility === 'public' ||
+                data.scoreboardVisibility === 'members_only' ||
+                data.scoreboardVisibility === 'own_team_only' ||
+                data.scoreboardVisibility === 'disabled'
+                ? data.scoreboardVisibility
+                : undefined;
             const config = {
                 boardTitle: typeof data.boardTitle === 'string' ? data.boardTitle : undefined,
+                boardVisibility: data.boardVisibility === 'private' ? 'private' : 'public',
+                scoreboardVisibility,
+                enableOverviewPage: typeof data.enableOverviewPage === 'boolean' ? data.enableOverviewPage : undefined,
                 scoringMode: data.scoringMode === 'tile_count' || data.scoringMode === 'board_race'
                     ? data.scoringMode
                     : 'total_points',
@@ -142,6 +199,41 @@ function createFirebaseAdminProgressionStore(db = admin.firestore()) {
                     : undefined,
             };
             return config;
+        },
+        async getStandingsSummary(eventId) {
+            const snap = await db
+                .collection('events')
+                .doc(eventId)
+                .collection('standings')
+                .doc('summary')
+                .get();
+            if (!snap.exists)
+                return null;
+            const d = snap.data() || {};
+            const scoringMode = d.scoringMode === 'tile_count' || d.scoringMode === 'board_race'
+                ? d.scoringMode
+                : 'total_points';
+            const entries = Array.isArray(d.entries)
+                ? d.entries
+                : [];
+            const summary = {
+                eventId: typeof d.eventId === 'string' ? d.eventId : eventId,
+                scoringMode,
+                entries,
+                updatedAt: toMillis(d.updatedAt),
+            };
+            return summary;
+        },
+        async getTeamAccess(eventId, teamId) {
+            const snap = await db
+                .collection('events')
+                .doc(eventId)
+                .collection('teamAccess')
+                .doc(teamId)
+                .get();
+            if (!snap.exists)
+                return null;
+            return mapTeamAccessDoc(snap.id, snap.data() || {});
         },
         async listBoards(eventId) {
             const snap = await db
@@ -185,26 +277,17 @@ function createFirebaseAdminProgressionStore(db = admin.firestore()) {
                 .collection('submissions')
                 .where('isArchived', '==', false)
                 .get();
-            const subs = snap.docs.map((docSnap) => {
-                const d = docSnap.data() || {};
-                return {
-                    id: docSnap.id,
-                    teamId: typeof d.teamId === 'string' ? d.teamId : '',
-                    tileId: typeof d.tileId === 'string' ? d.tileId : '',
-                    status: typeof d.status === 'string' ? d.status : 'submitted',
-                    submittedAt: toMillis(d.submittedAt),
-                    completedAt: toOptionalMillis(d.completedAt),
-                    reviewedAt: toOptionalMillis(d.reviewedAt),
-                    isArchived: Boolean(d.isArchived),
-                    contributingPlayerIds: Array.isArray(d.contributingPlayerIds)
-                        ? d.contributingPlayerIds.map(String)
-                        : [],
-                    contributingPlayers: Array.isArray(d.contributingPlayers)
-                        ? d.contributingPlayers.map(String)
-                        : [],
-                };
-            });
-            return subs;
+            return snap.docs.map(mapSubmissionDoc);
+        },
+        async listTeamActiveSubmissions(eventId, teamId) {
+            const snap = await db
+                .collection('events')
+                .doc(eventId)
+                .collection('submissions')
+                .where('teamId', '==', teamId)
+                .where('isArchived', '==', false)
+                .get();
+            return snap.docs.map(mapSubmissionDoc);
         },
         async listActiveAdjustments(eventId) {
             const snap = await db
@@ -214,20 +297,24 @@ function createFirebaseAdminProgressionStore(db = admin.firestore()) {
                 .get();
             const adjs = [];
             for (const docSnap of snap.docs) {
-                const d = docSnap.data() || {};
-                if (d.isRevoked === true)
-                    continue;
-                if (typeof d.teamId !== 'string' || typeof d.delta !== 'number')
-                    continue;
-                adjs.push({
-                    id: docSnap.id,
-                    teamId: d.teamId,
-                    scope: d.scope === 'board' ? 'board' : 'event',
-                    boardId: typeof d.boardId === 'string' ? d.boardId : null,
-                    delta: d.delta,
-                    createdAt: toMillis(d.createdAt),
-                    isRevoked: false,
-                });
+                const mapped = mapAdjustmentDoc(docSnap);
+                if (mapped)
+                    adjs.push(mapped);
+            }
+            return adjs;
+        },
+        async listTeamActiveAdjustments(eventId, teamId) {
+            const snap = await db
+                .collection('events')
+                .doc(eventId)
+                .collection('adjustments')
+                .where('teamId', '==', teamId)
+                .get();
+            const adjs = [];
+            for (const docSnap of snap.docs) {
+                const mapped = mapAdjustmentDoc(docSnap);
+                if (mapped)
+                    adjs.push(mapped);
             }
             return adjs;
         },
@@ -239,20 +326,7 @@ function createFirebaseAdminProgressionStore(db = admin.firestore()) {
                 .get();
             const result = {};
             for (const docSnap of snap.docs) {
-                const d = docSnap.data() || {};
-                result[docSnap.id] = {
-                    teamId: docSnap.id,
-                    unlockedBoardIds: Array.isArray(d.unlockedBoardIds)
-                        ? d.unlockedBoardIds.map(String)
-                        : [],
-                    manualUnlockedBoardIds: Array.isArray(d.manualUnlockedBoardIds)
-                        ? d.manualUnlockedBoardIds.map(String)
-                        : [],
-                    manualLockedBoardIds: Array.isArray(d.manualLockedBoardIds)
-                        ? d.manualLockedBoardIds.map(String)
-                        : [],
-                    updatedAt: toMillis(d.updatedAt),
-                };
+                result[docSnap.id] = mapTeamAccessDoc(docSnap.id, docSnap.data() || {});
             }
             return result;
         },

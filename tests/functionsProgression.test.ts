@@ -4,6 +4,10 @@ import {
   createProgressionSyncModule,
   hasManualAccessOverridesChanged,
   hasProgressionConfigChanged,
+  isLegacyImportedSubmission,
+  needsServerProgressionSync,
+  shouldRunAdjustmentProgressionSync,
+  shouldRunSubmissionProgressionSync,
 } from '../functions/src/core/progressionSync';
 import type { BoardIndexEntryLike } from '../functions/src/shared/progression';
 
@@ -212,6 +216,20 @@ describe('Cloud Functions Progression Sync Core', () => {
         { scoringMode: 'board_race' }
       )
     ).toBe(true);
+
+    expect(
+      hasProgressionConfigChanged(
+        { boardVisibility: 'public', scoreboardVisibility: 'public' },
+        { boardVisibility: 'private', scoreboardVisibility: 'public' }
+      )
+    ).toBe(true);
+
+    expect(
+      hasProgressionConfigChanged(
+        { boardVisibility: 'private', scoreboardVisibility: 'own_team_only' },
+        { boardVisibility: 'private', scoreboardVisibility: 'members_only' }
+      )
+    ).toBe(true);
   });
 
   it('skips archived events without writing anything', async () => {
@@ -232,6 +250,8 @@ describe('Cloud Functions Progression Sync Core', () => {
       configs: {
         ev_legacy: {
           boardTitle: 'Legacy Board',
+          boardVisibility: 'private',
+          scoreboardVisibility: 'public',
           scoringMode: 'total_points',
           scoreOnVerifiedOnly: true,
         },
@@ -255,5 +275,269 @@ describe('Cloud Functions Progression Sync Core', () => {
     const summary = store.standingsByEvent.get('ev_legacy')!;
     expect(summary.entries[0].score).toBe(7);
     expect(summary.entries[0].completedCount).toBe(1);
+  });
+
+  it('guards onSubmissionWritten against legacy imports, drafts, and metadata-only edits', () => {
+    // Empty create/delete
+    expect(shouldRunSubmissionProgressionSync(null, null)).toBe(false);
+
+    // Legacy import creates (submittedBy.uid or history[0].action)
+    const legacyByUid = {
+      teamId: 't1',
+      tileId: 'A1',
+      status: 'verified',
+      isArchived: false,
+      submittedAt: 100,
+      completedAt: 100,
+      submittedBy: { uid: 'legacy_zezima', discordId: 'legacy_zezima' },
+    };
+    const legacyByHistory = {
+      teamId: 't1',
+      tileId: 'A2',
+      status: 'verified',
+      isArchived: false,
+      submittedAt: 100,
+      completedAt: 100,
+      submittedBy: { uid: 'discord_123', discordId: '123' },
+      history: [{ action: 'Legacy Import', actorId: 'legacy_import' }],
+    };
+    expect(isLegacyImportedSubmission(legacyByUid)).toBe(true);
+    expect(isLegacyImportedSubmission(legacyByHistory)).toBe(true);
+    expect(shouldRunSubmissionProgressionSync(null, legacyByUid)).toBe(false);
+    expect(shouldRunSubmissionProgressionSync(null, legacyByHistory)).toBe(false);
+
+    // Subsequent admin review / archive edit of a legacy submission DOES run
+    expect(
+      shouldRunSubmissionProgressionSync(legacyByUid, {
+        ...legacyByUid,
+        status: 'rejected',
+      })
+    ).toBe(true);
+    expect(
+      shouldRunSubmissionProgressionSync(legacyByUid, {
+        ...legacyByUid,
+        isArchived: true,
+      })
+    ).toBe(true);
+
+    // Identical re-import overwrite skips
+    expect(
+      shouldRunSubmissionProgressionSync(legacyByUid, { ...legacyByUid })
+    ).toBe(false);
+
+    // Equivalent Timestamp-like objects vs numbers do not trigger false diffs
+    expect(
+      shouldRunSubmissionProgressionSync(
+        {
+          teamId: 't1',
+          tileId: 'A1',
+          status: 'verified',
+          isArchived: false,
+          submittedAt: 1000,
+          completedAt: 2000,
+          reviewedAt: 3000,
+        },
+        {
+          teamId: 't1',
+          tileId: 'A1',
+          status: 'verified',
+          isArchived: false,
+          submittedAt: { toMillis: () => 1000 },
+          completedAt: { seconds: 2, nanoseconds: 0 },
+          reviewedAt: { toMillis: () => 3000 },
+          notes: 'Updated notes only',
+        }
+      )
+    ).toBe(false);
+
+    // Draft-only creates/edits/deletes skip
+    const draft = {
+      teamId: 't1',
+      tileId: 'A1',
+      status: 'partially_complete',
+      isArchived: false,
+      submittedAt: 100,
+    };
+    expect(shouldRunSubmissionProgressionSync(null, draft)).toBe(false);
+    expect(
+      shouldRunSubmissionProgressionSync(draft, { ...draft, submittedAt: 200 })
+    ).toBe(false);
+    expect(shouldRunSubmissionProgressionSync(draft, null)).toBe(false);
+
+    // Real creates, status transitions, completedAt changes, and deletes run
+    const submitted = {
+      teamId: 't1',
+      tileId: 'A1',
+      status: 'submitted',
+      isArchived: false,
+      submittedAt: 100,
+      completedAt: 100,
+    };
+    expect(shouldRunSubmissionProgressionSync(null, submitted)).toBe(true);
+    expect(shouldRunSubmissionProgressionSync(draft, submitted)).toBe(true);
+    expect(
+      shouldRunSubmissionProgressionSync(submitted, { ...submitted, completedAt: 150 })
+    ).toBe(true);
+    expect(shouldRunSubmissionProgressionSync(submitted, null)).toBe(true);
+  });
+
+  it('guards onAdjustmentWritten against already-revoked and no-op updates', () => {
+    const active = {
+      teamId: 't1',
+      scope: 'event',
+      boardId: null,
+      delta: 5,
+      createdAt: 1000,
+      isRevoked: false,
+    };
+    const revoked = { ...active, isRevoked: true };
+
+    expect(shouldRunAdjustmentProgressionSync(null, null)).toBe(false);
+    expect(shouldRunAdjustmentProgressionSync(null, revoked)).toBe(false);
+    expect(shouldRunAdjustmentProgressionSync(revoked, null)).toBe(false);
+    expect(shouldRunAdjustmentProgressionSync(revoked, { ...revoked })).toBe(false);
+    expect(
+      shouldRunAdjustmentProgressionSync(active, { ...active, reason: 'typo fix' })
+    ).toBe(false);
+
+    expect(shouldRunAdjustmentProgressionSync(null, active)).toBe(true);
+    expect(shouldRunAdjustmentProgressionSync(active, revoked)).toBe(true);
+    expect(
+      shouldRunAdjustmentProgressionSync(active, { ...active, delta: 10 })
+    ).toBe(true);
+    expect(shouldRunAdjustmentProgressionSync(active, null)).toBe(true);
+  });
+
+  it('short-circuits single-board public and own-team-only private events before reading submissions', async () => {
+    const publicSingleBoard = {
+      boardTitle: 'Single Public',
+      boardVisibility: 'public' as const,
+      scoreboardVisibility: 'public' as const,
+    };
+    const privateOwnTeamOnly = {
+      boardTitle: 'Single Private Own Team',
+      boardVisibility: 'private' as const,
+      scoreboardVisibility: 'own_team_only' as const,
+    };
+    const privateStandingsOnly = {
+      boardTitle: 'Single Private Standings',
+      boardVisibility: 'private' as const,
+      scoreboardVisibility: 'public' as const,
+    };
+    const multiBoardPublic = {
+      boardTitle: 'Multi',
+      boardVisibility: 'public' as const,
+      boards: makeBoards(),
+    };
+
+    expect(needsServerProgressionSync(publicSingleBoard)).toBe(false);
+    expect(needsServerProgressionSync(privateOwnTeamOnly)).toBe(false);
+    expect(needsServerProgressionSync(privateStandingsOnly)).toBe(true);
+    expect(needsServerProgressionSync(multiBoardPublic)).toBe(true);
+
+    const store = createInMemoryProgressionStore({
+      configs: {
+        ev_pub: publicSingleBoard,
+        ev_priv_own: privateOwnTeamOnly,
+      },
+      teamIds: {
+        ev_pub: ['t1'],
+        ev_priv_own: ['t1'],
+      },
+      submissions: {
+        ev_pub: [
+          { id: 's1', teamId: 't1', tileId: 'A1', status: 'verified', submittedAt: 100 },
+        ],
+        ev_priv_own: [
+          { id: 's2', teamId: 't1', tileId: 'A1', status: 'verified', submittedAt: 100 },
+        ],
+      },
+    });
+
+    const sync = createProgressionSyncModule(store);
+    expect(await sync.syncEventProgression('ev_pub')).toEqual({
+      skipped: true,
+      reason: 'not_required',
+    });
+    expect(await sync.syncEventProgression('ev_priv_own')).toEqual({
+      skipped: true,
+      reason: 'not_required',
+    });
+    expect(store.fullSubmissionListReads).toBe(0);
+    expect(store.teamSubmissionListReads).toBe(0);
+    expect(store.commitCount).toBe(0);
+  });
+
+  it('bootstraps via full sync when standings summary is missing, then performs team-scoped syncs', async () => {
+    const submissions = [
+      { id: 'a1', teamId: 'team_a', tileId: 'P1', status: 'verified', submittedAt: 100, completedAt: 100 },
+      { id: 'b1', teamId: 'team_b', tileId: 'P1', status: 'verified', submittedAt: 100, completedAt: 100 },
+    ];
+    const store = createInMemoryProgressionStore({
+      configs: {
+        ev_scoped: {
+          scoringMode: 'total_points',
+          scoreOnVerifiedOnly: true,
+          boardUnlockOnVerifiedOnly: true,
+          boards: makeBoards(),
+        },
+      },
+      boards: {
+        ev_scoped: [
+          {
+            id: 'plankton',
+            order: 0,
+            tiles: {
+              P1: { id: 'P1', name: 'P1', points: 6 },
+              P2: { id: 'P2', name: 'P2', points: 4 },
+              P_DESCENT: { id: 'P_DESCENT', name: 'Begin Descent', points: 0 },
+            },
+          },
+          {
+            id: 'too_clever',
+            order: 1,
+            tiles: {
+              T1: { id: 'T1', name: 'T1', points: 15 },
+            },
+          },
+        ],
+      },
+      teamIds: { ev_scoped: ['team_a', 'team_b'] },
+      submissions: { ev_scoped: submissions },
+    });
+
+    const sync = createProgressionSyncModule(store, { now: () => 5000 });
+
+    // First call bootstraps standings/summary via full sync
+    const bootstrap = await sync.syncTeamProgression('ev_scoped', 'team_a');
+    expect(bootstrap.skipped).toBe(false);
+    expect(store.fullSubmissionListReads).toBe(1);
+    expect(store.teamSubmissionListReads).toBe(0);
+
+    // Mutate team_b so it overtakes team_a and unlocks too_clever
+    submissions.push(
+      { id: 'b2', teamId: 'team_b', tileId: 'P2', status: 'verified', submittedAt: 200, completedAt: 200 },
+      { id: 'b3', teamId: 'team_b', tileId: 'P_DESCENT', status: 'verified', submittedAt: 300, completedAt: 300 }
+    );
+
+    const targeted = await sync.syncTeamProgression('ev_scoped', 'team_b');
+    expect(targeted).toEqual({
+      skipped: false,
+      teamAccessUpdatedCount: 1,
+      standingsCount: 2,
+      scoringMode: 'total_points',
+    });
+    expect(store.fullSubmissionListReads).toBe(1);
+    expect(store.teamSubmissionListReads).toBe(1);
+
+    const access = store.teamAccessByEvent.get('ev_scoped')!;
+    expect(access.team_b.unlockedBoardIds).toEqual(['plankton', 'too_clever']);
+    expect(access.team_a.unlockedBoardIds).toEqual(['plankton']);
+
+    const summary = store.standingsByEvent.get('ev_scoped')!;
+    expect(summary.entries.map((e) => ({ teamId: e.teamId, rank: e.rank, score: e.score }))).toEqual([
+      { teamId: 'team_b', rank: 1, score: 10 },
+      { teamId: 'team_a', rank: 2, score: 6 },
+    ]);
   });
 });
