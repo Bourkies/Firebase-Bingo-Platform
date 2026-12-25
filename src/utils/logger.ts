@@ -62,6 +62,7 @@ export const MODULE_COLORS: Record<string, string> = {
   Setup: '#a855f7',
   Scoreboard: '#eab308',
   Captain: '#f97316',
+  UI: '#ec4899',
   Default: '#94a3b8',
 };
 

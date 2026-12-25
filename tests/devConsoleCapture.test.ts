@@ -6,6 +6,7 @@ import {
   getDevLogs,
   installDevConsoleCapture,
 } from '../src/utils/devConsoleCapture';
+import { useUIStore } from '../src/stores/uiStore';
 
 describe('Dev Console Log Capture (src/utils/devConsoleCapture.ts)', () => {
   let uninstall: (() => void) | null = null;
@@ -101,5 +102,50 @@ describe('Dev Console Log Capture (src/utils/devConsoleCapture.ts)', () => {
     expect(report).toContain('(errors: 0, warnings: 1)');
     expect(report).toContain('[INFO] Loaded board tiles');
     expect(report).toContain('[WARN] Slow network detected');
+  });
+
+  it('automatically logs error and warning toasts into console and dev log capture', () => {
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    uninstall = installDevConsoleCapture();
+
+    useUIStore.getState().addToast({
+      type: 'error',
+      title: 'Update Failed',
+      message: 'PERMISSION_DENIED',
+      duration: 0,
+    });
+    useUIStore.getState().addToast({
+      type: 'warning',
+      title: 'Heads Up',
+      message: 'Rate limited',
+      duration: 0,
+    });
+    useUIStore.getState().addToast({
+      type: 'success',
+      title: 'Saved',
+      message: 'All good',
+      duration: 0,
+    });
+    useUIStore.getState().addToast({
+      type: 'info',
+      title: 'Info',
+      message: 'Just FYI',
+      duration: 0,
+    });
+
+    expect(errSpy).toHaveBeenCalledTimes(1);
+    expect(warnSpy).toHaveBeenCalledTimes(1);
+
+    const logs = getDevLogs();
+    expect(logs).toHaveLength(2);
+    expect(logs[0].level).toBe('ERROR');
+    expect(logs[0].message).toContain('[UI][ERROR]');
+    expect(logs[0].message).toContain('Update Failed: PERMISSION_DENIED');
+    expect(logs[1].level).toBe('WARN');
+    expect(logs[1].message).toContain('[UI][WARN]');
+    expect(logs[1].message).toContain('Heads Up: Rate limited');
+
+    useUIStore.getState().clearToasts();
   });
 });

@@ -30,7 +30,10 @@ import {
 import { getTileBoardId, resolveEventBoards } from '../../domain/conditions';
 import { resolveBoardBackgroundImageUrl } from '../../domain/eventLifecycle';
 import { STYLE_EDITOR_STATUS_ORDER, TILE_STATUS_META } from '../../domain/tileStyle';
+import { createLogger } from '../../utils/logger';
 import type { EventStatus, TileProgressStatus, TileShape } from '../../types';
+
+const log = createLogger('Setup');
 import { useBoardEditor } from './useBoardEditor';
 import { EventRulesTab } from './EventRulesTab';
 import { TileEditorTab } from './TileEditorTab';
@@ -177,6 +180,7 @@ export const SetupPage: React.FC = () => {
             : `Event status set to ${nextStatus}.`,
       });
     } catch (err) {
+      log.error(`Failed to update lifecycle for [${eventId}]:`, err);
       addToast({
         type: 'error',
         title: 'Update Failed',

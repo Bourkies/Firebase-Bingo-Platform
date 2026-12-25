@@ -144,31 +144,33 @@ service cloud.firestore {
     }
 
     function isOptionalString(data, field, maxLen) {
-      return !(field in data) || data[field] == null ||
-        (data[field] is string && data[field].size() <= maxLen);
+      let v = data.get(field, null);
+      return v == null || (v is string && v.size() <= maxLen);
     }
 
     function isOptionalBool(data, field) {
-      return !(field in data) || data[field] == null || data[field] is bool;
+      let v = data.get(field, null);
+      return v == null || v is bool;
     }
 
     function isOptionalNumber(data, field) {
-      return !(field in data) || data[field] == null || data[field] is number;
+      let v = data.get(field, null);
+      return v == null || v is number;
     }
 
     function isOptionalMap(data, field, maxSize) {
-      return !(field in data) || data[field] == null ||
-        (data[field] is map && data[field].size() <= maxSize);
+      let v = data.get(field, null);
+      return v == null || (v is map && v.size() <= maxSize);
     }
 
     function isOptionalList(data, field, maxSize) {
-      return !(field in data) || data[field] == null ||
-        (data[field] is list && data[field].size() <= maxSize);
+      let v = data.get(field, null);
+      return v == null || (v is list && v.size() <= maxSize);
     }
 
     function isOptionalTimestampOrNumber(data, field) {
-      return !(field in data) || data[field] == null ||
-        data[field] is number || data[field] is timestamp;
+      let v = data.get(field, null);
+      return v == null || v is number || v is timestamp;
     }
 
     function areImmutableFieldsUnchanged(fields) {
@@ -414,47 +416,21 @@ service cloud.firestore {
           'captainOnlySubmissions', 'boards', 'raceFinishConditions',
           'createdAt', 'updatedAt'
         ]) &&
-        isOptionalString(data, 'id', 64) &&
-        isOptionalString(data, 'pageTitle', 150) &&
-        isOptionalString(data, 'boardTitle', 150) &&
-        isOptionalString(data, 'description', 1000) &&
-        isOptionalString(data, 'organizationName', 120) &&
-        isOptionalString(data, 'coverImageUrl', 500) &&
-        isOptionalString(data, 'censoredBoardImageUrl', 500) &&
-        isOptionalString(data, 'boardImageUrl', 500) &&
-        (!('virtualWidth' in data) || (data.virtualWidth is number && data.virtualWidth > 0 && data.virtualWidth <= 20000)) &&
-        (!('virtualHeight' in data) || (data.virtualHeight is number && data.virtualHeight > 0 && data.virtualHeight <= 20000)) &&
         data.get('boardVisibility', 'public') in ['public', 'private'] &&
+        (!('scoreboardVisibility' in data) || data.scoreboardVisibility == null || data.scoreboardVisibility in ['public', 'members_only', 'own_team_only', 'disabled']) &&
         isOptionalBool(data, 'setupModeEnabled') &&
         isOptionalBool(data, 'censorTilesBeforeEvent') &&
-        isOptionalBool(data, 'scoreOnVerifiedOnly') &&
-        isOptionalBool(data, 'unlockOnVerifiedOnly') &&
+        isOptionalBool(data, 'captainOnlySubmissions') &&
         isOptionalBool(data, 'enableOverviewPage') &&
         data.get('adminPrivateViewPolicy', 'allow_toggle') in ['allow_toggle', 'force_own_team_if_player', 'all_teams'] &&
-        isOptionalString(data, 'wikiApiUrl', 300) &&
-        isOptionalTimestampOrNumber(data, 'startTime') &&
-        isOptionalTimestampOrNumber(data, 'endTime') &&
-        isOptionalBool(data, 'showTileNames') &&
-        isOptionalBool(data, 'showScoreboard') &&
-        (!('maxPageWidth' in data) || data.maxPageWidth == null ||
-          (data.maxPageWidth is number && data.maxPageWidth > 0 && data.maxPageWidth <= 10000) ||
-          (data.maxPageWidth is string && data.maxPageWidth.size() <= 32)) &&
-        isOptionalString(data, 'welcomeMessage', 2000) &&
-        isOptionalString(data, 'evidenceFieldLabel', 100) &&
-        isOptionalBool(data, 'loadFirstTeamByDefault') &&
-        isOptionalString(data, 'discordGuildId', 64) &&
-        (!('displayNamePreference' in data) || data.displayNamePreference == null || data.displayNamePreference in ['discord', 'admin']) &&
-        isOptionalString(data, 'color', 32) &&
-        (!('statusStyles' in data) || data.statusStyles == null || (data.statusStyles is map && data.statusStyles.size() <= 20)) &&
-        (!('themeOverrides' in data) || data.themeOverrides == null || (data.themeOverrides is map && data.themeOverrides.size() <= 50)) &&
         (!('scoringMode' in data) || data.scoringMode == null || data.scoringMode in ['total_points', 'tile_count', 'board_race']) &&
-        (!('scoreboardVisibility' in data) || data.scoreboardVisibility == null || data.scoreboardVisibility in ['public', 'members_only', 'own_team_only', 'disabled']) &&
-        isOptionalBool(data, 'boardUnlockOnVerifiedOnly') &&
-        isOptionalBool(data, 'captainOnlySubmissions') &&
         isOptionalList(data, 'boards', 30) &&
         isOptionalList(data, 'raceFinishConditions', 20) &&
-        isOptionalTimestampOrNumber(data, 'createdAt') &&
-        isOptionalTimestampOrNumber(data, 'updatedAt');
+        isOptionalMap(data, 'statusStyles', 20) &&
+        isOptionalMap(data, 'themeOverrides', 50) &&
+        isOptionalBool(data, 'boardUnlockOnVerifiedOnly') &&
+        isOptionalBool(data, 'scoreOnVerifiedOnly') &&
+        isOptionalBool(data, 'unlockOnVerifiedOnly');
     }
 
     function isValidEventPrivateConfig(data) {
@@ -776,12 +752,14 @@ service cloud.firestore {
       // Event Configuration (`events/{eventId}/config/{docId}`)
       match /config/{docId} {
         allow read: if docId != 'private';
-        allow create: if docId != 'private' && isValidEventConfig(request.resource.data) && (
+        allow create: if docId != 'private' && (
           isSiteAdmin() ||
           (!isEventArchived(eventId) && isEventAdmin(eventId))
-        );
-        allow update: if docId != 'private' && isValidEventConfig(request.resource.data) &&
-          !isEventArchived(eventId) && isEventAdmin(eventId);
+        ) && isValidEventConfig(request.resource.data);
+        allow update: if docId != 'private' &&
+          !isEventArchived(eventId) &&
+          isEventAdmin(eventId) &&
+          isValidEventConfig(request.resource.data);
         allow delete: if docId != 'private' && (
           (isSiteAdmin() && isEventDraft(eventId)) ||
           (!isEventArchived(eventId) && isEventAdmin(eventId))

@@ -1,6 +1,9 @@
 import { create } from 'zustand';
 import type { EventAppRoute } from '@/domain/navigation';
 import type { ThemeMode, AppRoute, ToastMessage } from '@/types/ui';
+import { createLogger } from '@/utils/logger';
+
+const log = createLogger('UI');
 
 interface UIState {
   theme: ThemeMode;
@@ -65,6 +68,13 @@ export const useUIStore = create<UIState>((set, get) => {
     setLoading: (isLoading) => set({ isLoading }),
 
     addToast: (toast) => {
+      const summary = toast.message ? `${toast.title}: ${toast.message}` : toast.title;
+      if (toast.type === 'error') {
+        log.error(summary);
+      } else if (toast.type === 'warning') {
+        log.warn(summary);
+      }
+
       const id = 'toast_' + Math.random().toString(36).substring(2, 9);
       const newToast: ToastMessage = { ...toast, id };
 
