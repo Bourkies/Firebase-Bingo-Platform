@@ -11,35 +11,91 @@ import {
   Eye,
   AlertTriangle,
   Home,
+  Flag,
+  Scale,
 } from 'lucide-react';
 import { useEventStore } from '../../stores/eventStore';
 import { useTeamStore } from '../../stores/teamStore';
 import { useAuthStore } from '../../stores/authStore';
 import { navigate } from '../../stores/navigation';
 import { useEventAccessPolicy } from '../../hooks/useEventAccessPolicy';
+import { resolveEventBoards } from '../../domain/conditions';
 import { buildScoreboard } from '../../domain/scoring';
 import { resolveTeamColors } from '../../domain/teamColors';
+import { subscribeAdjustments } from '../../services/firestore/adjustments';
+import { firestoreEventSessionGateway } from '../../services/firestore/eventSession';
 import { TeamColorSwatch, TeamIcon } from '../../components/ui/TeamSwatch';
+import type { ScoreAdjustment, ScoringMode, StandingsSummaryDoc } from '../../types';
 
 export const ScoreboardPage: React.FC = () => {
-  const { config, tiles } = useEventStore();
+  const { eventId, config, tiles } = useEventStore();
   const { teams, teamProgress } = useTeamStore();
   const togglePrivilegedViewMode = useAuthStore((s) => s.togglePrivilegedViewMode);
   const policy = useEventAccessPolicy();
 
   const isTeamLockedToOwn = policy.scoreboard.isTeamLockedToOwn;
+  const isStandingsOnly = policy.scoreboard.isStandingsOnly;
   const userTeamId = policy.userTeamId;
+  const scoringMode: ScoringMode = config.scoringMode ?? 'total_points';
+  const hidePoints = scoringMode === 'tile_count';
+  const isRaceMode = scoringMode === 'board_race';
+
+  const boards = useMemo(
+    () => resolveEventBoards(config.boards, config.boardTitle || 'Main Board'),
+    [config.boards, config.boardTitle]
+  );
+  const isMultiBoard = boards.length > 1;
+  const boardTitleById = useMemo(
+    () => new Map(boards.map((b) => [b.id, b.title || b.id])),
+    [boards]
+  );
 
   const [selectedFilterTeam, setSelectedFilterTeam] = useState<string>('all');
   const [hoveredPointIdx, setHoveredPointIdx] = useState<number | null>(null);
+  const [standingsSummary, setStandingsSummary] = useState<StandingsSummaryDoc | null>(null);
+  const [adjustments, setAdjustments] = useState<ScoreAdjustment[]>([]);
 
   useEffect(() => {
-    if (isTeamLockedToOwn) {
+    if (isTeamLockedToOwn && !isStandingsOnly) {
       setSelectedFilterTeam(userTeamId || '');
     } else {
       setSelectedFilterTeam((prev) => prev || 'all');
     }
-  }, [isTeamLockedToOwn, userTeamId]);
+  }, [isTeamLockedToOwn, isStandingsOnly, userTeamId]);
+
+  // Subscribe to 1-read spoiler-free standings summary in Standings Only mode
+  useEffect(() => {
+    if (!isStandingsOnly || !firestoreEventSessionGateway.subscribeStandingsSummary) {
+      setStandingsSummary(null);
+      return;
+    }
+    const unsub = firestoreEventSessionGateway.subscribeStandingsSummary(
+      eventId,
+      (summary) => setStandingsSummary(summary),
+      () => setStandingsSummary(null)
+    );
+    return () => unsub();
+  }, [isStandingsOnly, eventId]);
+
+  // Subscribe to active score adjustments when not in Standings Only mode
+  useEffect(() => {
+    if (isStandingsOnly) {
+      setAdjustments([]);
+      return;
+    }
+    const isPrivateNonStaff = policy.isPrivateBoard && !policy.isEventMod;
+    if (isPrivateNonStaff && !userTeamId) {
+      setAdjustments([]);
+      return;
+    }
+    const unsub = subscribeAdjustments(
+      eventId,
+      isPrivateNonStaff ? userTeamId : null,
+      (items) => setAdjustments(items),
+      () => setAdjustments([])
+    );
+    return () => unsub();
+  }, [isStandingsOnly, eventId, policy.isPrivateBoard, policy.isEventMod, userTeamId]);
 
   const totalTilesCount = Object.keys(tiles).length || 1;
   const scoreOnVerifiedOnly = config.scoreOnVerifiedOnly !== false;
@@ -55,16 +111,45 @@ export const ScoreboardPage: React.FC = () => {
         teams: visibleTeamsRecord,
         teamProgress,
         tiles,
-        rules: { scoreOnVerifiedOnly },
+        rules: {
+          scoreOnVerifiedOnly,
+          scoringMode,
+          boards,
+          boardUnlockOnVerifiedOnly: config.boardUnlockOnVerifiedOnly,
+          raceFinishConditions: config.raceFinishConditions,
+        },
+        adjustments,
         filterTeamId: selectedFilterTeam !== 'all' ? selectedFilterTeam : null,
       }),
-    [visibleTeamsRecord, teamProgress, tiles, scoreOnVerifiedOnly, selectedFilterTeam]
+    [
+      visibleTeamsRecord,
+      teamProgress,
+      tiles,
+      scoreOnVerifiedOnly,
+      scoringMode,
+      boards,
+      config.boardUnlockOnVerifiedOnly,
+      config.raceFinishConditions,
+      adjustments,
+      selectedFilterTeam,
+    ]
   );
 
   const visibleRankedTeams = scoreboard.standings;
   const chartSeries = scoreboard.chartSeries;
   const teamMvps = scoreboard.teamMvps;
   const activityFeed = scoreboard.activityFeed;
+
+  const visibleActiveAdjustments = useMemo(
+    () =>
+      adjustments.filter(
+        (a) =>
+          !a.isRevoked &&
+          Boolean(visibleTeamsRecord[a.teamId]) &&
+          (selectedFilterTeam === 'all' || a.teamId === selectedFilterTeam)
+      ),
+    [adjustments, visibleTeamsRecord, selectedFilterTeam]
+  );
 
   const chartTeamIds = useMemo(() => {
     if (selectedFilterTeam && selectedFilterTeam !== 'all') {
@@ -98,11 +183,7 @@ export const ScoreboardPage: React.FC = () => {
               ? 'This bingo event is still a draft and only accessible to assigned event staff.'
               : 'This archived bingo event has been hidden from public viewing by its organizers.'}
           </p>
-          <button
-            type="button"
-            className="btn btn-primary"
-            onClick={() => navigate('home')}
-          >
+          <button type="button" className="btn btn-primary" onClick={() => navigate('home')}>
             <Home size={15} />
             <span>Back to Home</span>
           </button>
@@ -111,18 +192,23 @@ export const ScoreboardPage: React.FC = () => {
     );
   }
 
-  // Setup / Censored / Disabled Guards (enforced in Fair-Play mode too)
+  // Setup / Censored / Disabled / Auth Required Guards
   if (policy.scoreboard.blockedReason !== null) {
+    const reason = policy.scoreboard.blockedReason;
     const blockedTitle =
-      policy.scoreboard.blockedReason === 'setup_mode'
+      reason === 'setup_mode'
         ? 'Event Under Preparation'
-        : policy.scoreboard.blockedReason === 'censored'
+        : reason === 'censored'
           ? 'Event Not Started'
-          : 'Scoreboard Unavailable';
+          : reason === 'auth_required'
+            ? 'Event Members Only'
+            : 'Scoreboard Unavailable';
     const blockedMessage =
-      policy.scoreboard.blockedReason === 'disabled'
+      reason === 'disabled'
         ? 'The event administrator has disabled the overview page.'
-        : 'The scoreboard and activity feed are hidden until the event begins.';
+        : reason === 'auth_required'
+          ? 'Sign in with Discord as a registered member of this event to view the scoreboard.'
+          : 'The scoreboard and activity feed are hidden until the event begins.';
     return (
       <div style={{ padding: '2rem 1.5rem', maxWidth: '800px', margin: '0 auto', width: '100%' }}>
         <div
@@ -150,6 +236,238 @@ export const ScoreboardPage: React.FC = () => {
             </button>
           )}
         </div>
+      </div>
+    );
+  }
+
+  const modeSubtitle = isRaceMode
+    ? 'Board Progression Race — ranked by fastest Race Finish, furthest board, board points, then total points.'
+    : hidePoints
+      ? 'Ranked by total completed tiles, then earliest completion tie-breaker.'
+      : 'Standings ranked by total points, then earliest completion tie-breaker.';
+
+  const renderPointsBreakdownSub = (bonusPts: number, adjPts: number) => {
+    if (hidePoints || (bonusPts === 0 && adjPts === 0)) return null;
+    const parts: string[] = [];
+    if (bonusPts > 0) parts.push(`+${bonusPts} bonus`);
+    if (adjPts !== 0) parts.push(`${adjPts > 0 ? '+' : ''}${adjPts} adj`);
+    return (
+      <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', fontWeight: 400 }}>
+        {parts.join(' • ')}
+      </div>
+    );
+  };
+
+  // Spoiler-Free Standings-Only View (backed by 1-read `standings/summary`)
+  if (isStandingsOnly) {
+    const entries = standingsSummary?.entries || [];
+    const effectiveMode = standingsSummary?.scoringMode ?? scoringMode;
+    const summaryHidePoints = effectiveMode === 'tile_count';
+    const summaryRace = effectiveMode === 'board_race';
+
+    let exclTop2LeaderId: string | null = null;
+    if (summaryRace && entries.length > 2) {
+      const candidates = entries
+        .slice(2)
+        .filter((e) => e.score > 0)
+        .sort((a, b) => {
+          if (b.score !== a.score) return b.score - a.score;
+          return (a.lastCompletionTime || Infinity) - (b.lastCompletionTime || Infinity);
+        });
+      exclTop2LeaderId = candidates[0]?.teamId ?? null;
+    }
+
+    return (
+      <div style={{ padding: '1.5rem', maxWidth: '1450px', margin: '0 auto', width: '100%' }}>
+        <div
+          className="card"
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            flexWrap: 'wrap',
+            gap: '1rem',
+            marginBottom: '1rem',
+          }}
+        >
+          <div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', marginBottom: '0.2rem' }}>
+              <Trophy size={28} color="var(--accent-primary)" />
+              <h1 style={{ fontSize: '1.7rem', margin: 0 }}>Standings</h1>
+              <span className="badge badge-unlocked">Spoiler-Free</span>
+            </div>
+            <p style={{ color: 'var(--text-secondary)', margin: 0, fontSize: '0.9rem' }}>
+              {modeSubtitle}
+            </p>
+          </div>
+        </div>
+
+        <div
+          style={{
+            marginBottom: '1.25rem',
+            padding: '0.7rem 1rem',
+            borderRadius: 'var(--radius-sm)',
+            backgroundColor: 'rgba(56, 189, 248, 0.1)',
+            border: '1px solid rgba(56, 189, 248, 0.35)',
+            color: '#7dd3fc',
+            fontSize: '0.86rem',
+            display: 'flex',
+            alignItems: 'center',
+            gap: '8px',
+          }}
+        >
+          <Lock size={15} />
+          <span>
+            Spoiler-Free Standings — individual tile progress, charts, and activity feeds are hidden while boards are private.
+          </span>
+        </div>
+
+        {entries.length === 0 ? (
+          <div className="card" style={{ textAlign: 'center', padding: '3rem 2rem' }}>
+            <Trophy size={32} color="#f59e0b" style={{ marginBottom: '0.75rem' }} />
+            <h2 style={{ fontSize: '1.35rem', margin: '0 0 0.5rem 0' }}>Standings Pending</h2>
+            <p style={{ color: 'var(--text-secondary)', margin: 0 }}>
+              Spoiler-free standings will appear once the first progression sync runs.
+            </p>
+          </div>
+        ) : (
+          <>
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))',
+                gap: '1.25rem',
+                marginBottom: '1.5rem',
+              }}
+            >
+              {entries.slice(0, 3).map((entry, idx) => {
+                const team = teams[entry.teamId];
+                const tc = resolveTeamColors(team);
+                const titles = ['1st Place', '2nd Place', '3rd Place'];
+                const stageLabel = entry.furthestBoardId
+                  ? boardTitleById.get(entry.furthestBoardId) || entry.furthestBoardId
+                  : null;
+                return (
+                  <div
+                    key={entry.teamId}
+                    className="card rune-glow"
+                    style={{
+                      borderLeft: `6px solid ${tc.primary}`,
+                      borderTop: tc.isSolid ? undefined : `2px solid ${tc.secondary}`,
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem' }}>
+                      <span style={{ fontWeight: 700 }}>{titles[idx]}</span>
+                      <span className="badge badge-unlocked" style={{ fontSize: '1rem', padding: '4px 10px' }}>
+                        {summaryHidePoints ? `${entry.completedCount} TILES` : `${entry.score} PTS`}
+                      </span>
+                    </div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '0.35rem' }}>
+                      <TeamIcon team={team} size={26} />
+                      <h3 style={{ margin: 0, fontSize: '1.2rem' }}>{team?.name || entry.teamId}</h3>
+                    </div>
+                    {summaryRace && (
+                      <div style={{ fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
+                        {entry.finishedAt ? (
+                          <span style={{ color: '#34d399', fontWeight: 600 }}>
+                            <Flag size={13} style={{ verticalAlign: 'middle', marginRight: '4px' }} />
+                            Finished {new Date(entry.finishedAt).toLocaleString()}
+                          </span>
+                        ) : (
+                          <span>
+                            Stage: <strong>{stageLabel || '—'}</strong>
+                            {!summaryHidePoints && isMultiBoard ? ` (${entry.furthestBoardScore} pts)` : ''}
+                          </span>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+
+            {exclTop2LeaderId && (
+              <div
+                className="card"
+                style={{
+                  marginBottom: '1.25rem',
+                  padding: '0.85rem 1.25rem',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  flexWrap: 'wrap',
+                  gap: '0.75rem',
+                  borderColor: 'rgba(245, 158, 11, 0.4)',
+                }}
+              >
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', fontWeight: 600 }}>
+                  <Flame size={18} color="#f59e0b" />
+                  <span>Most Total Points (Excl. 1st &amp; 2nd)</span>
+                </span>
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+                  <TeamIcon team={teams[exclTop2LeaderId]} size={20} />
+                  <strong>{teams[exclTop2LeaderId]?.name || exclTop2LeaderId}</strong>
+                  <span className="badge badge-unlocked">
+                    {entries.find((e) => e.teamId === exclTop2LeaderId)?.score || 0} PTS
+                  </span>
+                </span>
+              </div>
+            )}
+
+            <div className="card">
+              <div className="table-scroll-region" role="region" aria-label="Spoiler-Free Standings" tabIndex={0}>
+                <table className="sortable-table" style={{ minInlineSize: '460px' }}>
+                  <thead>
+                    <tr>
+                      <th scope="col">Rank</th>
+                      <th scope="col">Team</th>
+                      {summaryRace && <th scope="col">Stage / Finish</th>}
+                      {summaryRace && isMultiBoard && !summaryHidePoints && <th scope="col">Board Pts</th>}
+                      <th scope="col">Tiles</th>
+                      {!summaryHidePoints && <th scope="col" style={{ textAlign: 'right' }}>Total Score</th>}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {entries.map((entry) => {
+                      const team = teams[entry.teamId];
+                      const stageLabel = entry.furthestBoardId
+                        ? boardTitleById.get(entry.furthestBoardId) || entry.furthestBoardId
+                        : '—';
+                      return (
+                        <tr key={entry.teamId}>
+                          <td style={{ fontWeight: 700 }}>#{entry.rank}</td>
+                          <td>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                              <TeamIcon team={team} size={22} />
+                              <strong>{team?.name || entry.teamId}</strong>
+                            </div>
+                          </td>
+                          {summaryRace && (
+                            <td style={{ fontSize: '0.82rem', color: entry.finishedAt ? '#34d399' : 'var(--text-secondary)' }}>
+                              {entry.finishedAt
+                                ? `Finished (${new Date(entry.finishedAt).toLocaleString()})`
+                                : stageLabel}
+                            </td>
+                          )}
+                          {summaryRace && isMultiBoard && !summaryHidePoints && (
+                            <td style={{ color: 'var(--text-secondary)' }}>{entry.furthestBoardScore}</td>
+                          )}
+                          <td style={{ color: 'var(--text-secondary)' }}>{entry.completedCount}</td>
+                          {!summaryHidePoints && (
+                            <td style={{ textAlign: 'right', fontWeight: 700, color: 'var(--accent-primary)' }}>
+                              <div>{entry.score}</div>
+                              {renderPointsBreakdownSub(entry.bonusTileScore, entry.adjustmentScore)}
+                            </td>
+                          )}
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </>
+        )}
       </div>
     );
   }
@@ -215,7 +533,7 @@ export const ScoreboardPage: React.FC = () => {
             <h1 style={{ fontSize: '1.7rem', margin: 0 }}>Championship Scoreboard</h1>
           </div>
           <p style={{ color: 'var(--text-secondary)', margin: 0, fontSize: '0.9rem' }}>
-            Standings ranked by total points, then earliest completion tie-breaker.
+            {modeSubtitle}
           </p>
         </div>
 
@@ -269,6 +587,9 @@ export const ScoreboardPage: React.FC = () => {
                 <Award key="3" size={22} color="#d97706" />,
               ];
               const titles = ['1st Place', '2nd Place', '3rd Place'];
+              const stageLabel = entry.furthestBoardId
+                ? boardTitleById.get(entry.furthestBoardId) || entry.furthestBoardId
+                : null;
               return (
                 <div
                   key={entry.team.id}
@@ -284,13 +605,28 @@ export const ScoreboardPage: React.FC = () => {
                       {titles[idx]}
                     </span>
                     <span className="badge badge-unlocked" style={{ fontSize: '1rem', padding: '4px 10px' }}>
-                      {entry.score} PTS
+                      {hidePoints ? `${entry.completedCount} TILES` : `${entry.score} PTS`}
                     </span>
                   </div>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '0.35rem' }}>
                     <TeamIcon team={entry.team} size={26} />
                     <h3 style={{ margin: 0, fontSize: '1.2rem' }}>{entry.team.name}</h3>
                   </div>
+                  {isRaceMode && (
+                    <div style={{ fontSize: '0.82rem', color: entry.finishedAt ? '#34d399' : 'var(--text-secondary)', marginBottom: '0.35rem' }}>
+                      {entry.finishedAt ? (
+                        <strong>
+                          <Flag size={13} style={{ verticalAlign: 'middle', marginRight: '4px' }} />
+                          Finished {new Date(entry.finishedAt).toLocaleString()}
+                        </strong>
+                      ) : (
+                        <span>
+                          Stage: <strong>{stageLabel || '—'}</strong>
+                          {!hidePoints && isMultiBoard ? ` (${entry.furthestBoardScore} pts)` : ''}
+                        </span>
+                      )}
+                    </div>
+                  )}
                   <div style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', marginBottom: '0.75rem' }}>
                     Captain: {entry.team.captainName || 'None'} • {entry.team.roster.length || entry.team.members.length} Members
                   </div>
@@ -316,112 +652,146 @@ export const ScoreboardPage: React.FC = () => {
             })}
           </div>
 
-          {/* Points Over Time Stepped Chart */}
-          <div className="card" style={{ marginBottom: '1.5rem' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem', marginBottom: '0.75rem' }}>
-              <h2 style={{ fontSize: '1.15rem', margin: 0, display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <TrendingUp size={18} color="var(--accent-primary)" />
-                <span>Points Over Time</span>
-              </h2>
-              <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap' }}>
-                {chartTeamIds.map((tid) => {
-                  const tc = resolveTeamColors(teams[tid]);
-                  return (
-                    <span key={tid} style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '0.78rem' }}>
-                      <TeamColorSwatch primary={tc.primary} secondary={tc.secondary} size={11} />
-                      <span>{teams[tid]?.name || tid}</span>
-                    </span>
-                  );
-                })}
-              </div>
+          {/* Race Mode: Most Total Points (Excl. 1st & 2nd) */}
+          {isRaceMode && scoreboard.overallPointsLeaderExclTop2TeamId && (
+            <div
+              className="card"
+              style={{
+                marginBottom: '1.25rem',
+                padding: '0.85rem 1.25rem',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                flexWrap: 'wrap',
+                gap: '0.75rem',
+                borderColor: 'rgba(245, 158, 11, 0.4)',
+              }}
+            >
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', fontWeight: 600 }}>
+                <Flame size={18} color="#f59e0b" />
+                <span>Most Total Points (Excl. 1st &amp; 2nd)</span>
+              </span>
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+                <TeamIcon team={teams[scoreboard.overallPointsLeaderExclTop2TeamId]} size={20} />
+                <strong>
+                  {teams[scoreboard.overallPointsLeaderExclTop2TeamId]?.name ||
+                    scoreboard.overallPointsLeaderExclTop2TeamId}
+                </strong>
+                <span className="badge badge-unlocked">
+                  {visibleRankedTeams.find(
+                    (s) => s.team.id === scoreboard.overallPointsLeaderExclTop2TeamId
+                  )?.score || 0}{' '}
+                  PTS
+                </span>
+              </span>
             </div>
+          )}
 
-            {chartSeries.length === 0 ? (
-              <div style={{ padding: '2rem', textAlign: 'center', color: 'var(--text-muted)', fontSize: '0.88rem' }}>
-                No scored completions recorded yet for the chart.
-              </div>
-            ) : (
-              <div style={{ width: '100%', overflowX: 'auto' }}>
-                <svg viewBox={`0 0 ${chartW} ${chartH}`} style={{ width: '100%', minWidth: '520px', height: '240px' }}>
-                  {/* Y Gridlines */}
-                  {[0, 0.25, 0.5, 0.75, 1].map((frac) => {
-                    const y = padT + plotH * (1 - frac);
-                    const val = Math.round(maxScore * frac);
-                    return (
-                      <g key={frac}>
-                        <line x1={padL} y1={y} x2={chartW - padR} y2={y} stroke="var(--border-subtle)" strokeDasharray="3 3" />
-                        <text x={padL - 8} y={y} textAnchor="end" dominantBaseline="central" fill="var(--text-muted)" fontSize={11}>
-                          {val}
-                        </text>
-                      </g>
-                    );
-                  })}
-
-                  {/* X-axis day endpoints */}
-                  <text x={padL} y={chartH - 10} fill="var(--text-muted)" fontSize={11}>
-                    {new Date(minTs).toLocaleDateString()}
-                  </text>
-                  <text x={chartW - padR} y={chartH - 10} textAnchor="end" fill="var(--text-muted)" fontSize={11}>
-                    {new Date(maxTs).toLocaleDateString()}
-                  </text>
-
-                  {/* Stepped Lines per Team (dashed trim overlay for two-tone teams) */}
+          {/* Points Over Time Stepped Chart (hidden in tile_count mode) */}
+          {!hidePoints && (
+            <div className="card" style={{ marginBottom: '1.5rem' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem', marginBottom: '0.75rem' }}>
+                <h2 style={{ fontSize: '1.15rem', margin: 0, display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <TrendingUp size={18} color="var(--accent-primary)" />
+                  <span>Points Over Time</span>
+                </h2>
+                <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap' }}>
                   {chartTeamIds.map((tid) => {
                     const tc = resolveTeamColors(teams[tid]);
-                    const pts = chartSeries;
-                    if (pts.length === 0) return null;
-
-                    let d = `M ${toX(pts[0].timestamp)} ${toY(0)}`;
-                    pts.forEach((p, i) => {
-                      const x = toX(p.timestamp);
-                      const prevScore = i > 0 ? pts[i - 1].scores[tid] || 0 : 0;
-                      const currScore = p.scores[tid] || 0;
-                      d += ` L ${x} ${toY(prevScore)} L ${x} ${toY(currScore)}`;
-                    });
-
                     return (
-                      <g key={tid}>
-                        <path d={d} fill="none" stroke={tc.primary} strokeWidth={tc.isSolid ? 2.6 : 2.8} />
-                        {!tc.isSolid && (
-                          <path
-                            d={d}
-                            fill="none"
-                            stroke={tc.secondary}
-                            strokeWidth={2.8}
-                            strokeDasharray="10 10"
-                          />
-                        )}
-                        {pts.map((p, idx) =>
-                          p.activeTeamId === tid ? (
-                            <circle
-                              key={idx}
-                              cx={toX(p.timestamp)}
-                              cy={toY(p.scores[tid] || 0)}
-                              r={hoveredPointIdx === idx ? 6 : 4.2}
-                              fill={tc.primary}
-                              stroke={tc.isSolid ? '#0f172a' : tc.secondary}
-                              strokeWidth={tc.isSolid ? 1.5 : 2}
-                              style={{ cursor: 'pointer' }}
-                              onMouseEnter={() => setHoveredPointIdx(idx)}
-                              onMouseLeave={() => setHoveredPointIdx(null)}
-                            />
-                          ) : null
-                        )}
-                      </g>
+                      <span key={tid} style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '0.78rem' }}>
+                        <TeamColorSwatch primary={tc.primary} secondary={tc.secondary} size={11} />
+                        <span>{teams[tid]?.name || tid}</span>
+                      </span>
                     );
                   })}
-                </svg>
-
-                {hoveredPointIdx !== null && chartSeries[hoveredPointIdx] && (
-                  <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', textAlign: 'center', marginTop: '4px' }}>
-                    <strong>{teams[chartSeries[hoveredPointIdx].activeTeamId]?.name}</strong> reached{' '}
-                    <strong>{chartSeries[hoveredPointIdx].scores[chartSeries[hoveredPointIdx].activeTeamId]} pts</strong> on{' '}
-                    {new Date(chartSeries[hoveredPointIdx].timestamp).toLocaleString()}
-                  </div>
-                )}
+                </div>
               </div>
-            )}
-          </div>
+
+              {chartSeries.length === 0 ? (
+                <div style={{ padding: '2rem', textAlign: 'center', color: 'var(--text-muted)', fontSize: '0.88rem' }}>
+                  No scored completions recorded yet for the chart.
+                </div>
+              ) : (
+                <div style={{ width: '100%', overflowX: 'auto' }}>
+                  <svg viewBox={`0 0 ${chartW} ${chartH}`} style={{ width: '100%', minWidth: '520px', height: '240px' }}>
+                    {[0, 0.25, 0.5, 0.75, 1].map((frac) => {
+                      const y = padT + plotH * (1 - frac);
+                      const val = Math.round(maxScore * frac);
+                      return (
+                        <g key={frac}>
+                          <line x1={padL} y1={y} x2={chartW - padR} y2={y} stroke="var(--border-subtle)" strokeDasharray="3 3" />
+                          <text x={padL - 8} y={y} textAnchor="end" dominantBaseline="central" fill="var(--text-muted)" fontSize={11}>
+                            {val}
+                          </text>
+                        </g>
+                      );
+                    })}
+
+                    <text x={padL} y={chartH - 10} fill="var(--text-muted)" fontSize={11}>
+                      {new Date(minTs).toLocaleDateString()}
+                    </text>
+                    <text x={chartW - padR} y={chartH - 10} textAnchor="end" fill="var(--text-muted)" fontSize={11}>
+                      {new Date(maxTs).toLocaleDateString()}
+                    </text>
+
+                    {chartTeamIds.map((tid) => {
+                      const tc = resolveTeamColors(teams[tid]);
+                      const pts = chartSeries;
+                      if (pts.length === 0) return null;
+
+                      let d = `M ${toX(pts[0].timestamp)} ${toY(0)}`;
+                      pts.forEach((p, i) => {
+                        const x = toX(p.timestamp);
+                        const prevScore = i > 0 ? pts[i - 1].scores[tid] || 0 : 0;
+                        const currScore = p.scores[tid] || 0;
+                        d += ` L ${x} ${toY(prevScore)} L ${x} ${toY(currScore)}`;
+                      });
+
+                      return (
+                        <g key={tid}>
+                          <path d={d} fill="none" stroke={tc.primary} strokeWidth={tc.isSolid ? 2.6 : 2.8} />
+                          {!tc.isSolid && (
+                            <path
+                              d={d}
+                              fill="none"
+                              stroke={tc.secondary}
+                              strokeWidth={2.8}
+                              strokeDasharray="10 10"
+                            />
+                          )}
+                          {pts.map((p, idx) =>
+                            p.activeTeamId === tid ? (
+                              <circle
+                                key={idx}
+                                cx={toX(p.timestamp)}
+                                cy={toY(p.scores[tid] || 0)}
+                                r={hoveredPointIdx === idx ? 6 : 4.2}
+                                fill={tc.primary}
+                                stroke={tc.isSolid ? '#0f172a' : tc.secondary}
+                                strokeWidth={tc.isSolid ? 1.5 : 2}
+                                style={{ cursor: 'pointer' }}
+                                onMouseEnter={() => setHoveredPointIdx(idx)}
+                                onMouseLeave={() => setHoveredPointIdx(null)}
+                              />
+                            ) : null
+                          )}
+                        </g>
+                      );
+                    })}
+                  </svg>
+
+                  {hoveredPointIdx !== null && chartSeries[hoveredPointIdx] && (
+                    <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', textAlign: 'center', marginTop: '4px' }}>
+                      <strong>{teams[chartSeries[hoveredPointIdx].activeTeamId]?.name}</strong> reached{' '}
+                      <strong>{chartSeries[hoveredPointIdx].scores[chartSeries[hoveredPointIdx].activeTeamId]} pts</strong> on{' '}
+                      {new Date(chartSeries[hoveredPointIdx].timestamp).toLocaleString()}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
 
           {/* Main Grid: Complete Standings + Activity Feed */}
           <div
@@ -443,34 +813,54 @@ export const ScoreboardPage: React.FC = () => {
                     <tr>
                       <th scope="col">Rank</th>
                       <th scope="col">Team</th>
+                      {isRaceMode && <th scope="col">Stage / Finish</th>}
+                      {isRaceMode && isMultiBoard && !hidePoints && <th scope="col">Board Pts</th>}
                       <th scope="col">Tiles</th>
                       <th scope="col">Tie-Breaker (Last Scored)</th>
-                      <th scope="col" style={{ textAlign: 'right' }}>Score</th>
+                      {!hidePoints && <th scope="col" style={{ textAlign: 'right' }}>Score</th>}
                     </tr>
                   </thead>
                   <tbody>
-                    {visibleRankedTeams.map((entry, idx) => (
-                      <tr key={entry.team.id}>
-                        <td style={{ fontWeight: 700 }}>#{idx + 1}</td>
-                        <td>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                            <TeamIcon team={entry.team} size={22} />
-                            <strong>{entry.team.name}</strong>
-                          </div>
-                        </td>
-                        <td style={{ color: 'var(--text-secondary)' }}>
-                          {entry.completedCount} / {totalTilesCount}
-                        </td>
-                        <td style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
-                          {entry.lastCompletionTime
-                            ? new Date(entry.lastCompletionTime).toLocaleString()
-                            : '—'}
-                        </td>
-                        <td style={{ textAlign: 'right', fontWeight: 700, color: 'var(--accent-primary)' }}>
-                          {entry.score}
-                        </td>
-                      </tr>
-                    ))}
+                    {visibleRankedTeams.map((entry, idx) => {
+                      const stageLabel = entry.furthestBoardId
+                        ? boardTitleById.get(entry.furthestBoardId) || entry.furthestBoardId
+                        : '—';
+                      return (
+                        <tr key={entry.team.id}>
+                          <td style={{ fontWeight: 700 }}>#{idx + 1}</td>
+                          <td>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                              <TeamIcon team={entry.team} size={22} />
+                              <strong>{entry.team.name}</strong>
+                            </div>
+                          </td>
+                          {isRaceMode && (
+                            <td style={{ fontSize: '0.8rem', color: entry.finishedAt ? '#34d399' : 'var(--text-secondary)' }}>
+                              {entry.finishedAt
+                                ? `Finished (${new Date(entry.finishedAt).toLocaleString()})`
+                                : stageLabel}
+                            </td>
+                          )}
+                          {isRaceMode && isMultiBoard && !hidePoints && (
+                            <td style={{ color: 'var(--text-secondary)' }}>{entry.furthestBoardScore}</td>
+                          )}
+                          <td style={{ color: 'var(--text-secondary)' }}>
+                            {entry.completedCount} / {totalTilesCount}
+                          </td>
+                          <td style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
+                            {entry.lastCompletionTime
+                              ? new Date(entry.lastCompletionTime).toLocaleString()
+                              : '—'}
+                          </td>
+                          {!hidePoints && (
+                            <td style={{ textAlign: 'right', fontWeight: 700, color: 'var(--accent-primary)' }}>
+                              <div>{entry.score}</div>
+                              {renderPointsBreakdownSub(entry.bonusTileScore, entry.adjustmentScore)}
+                            </td>
+                          )}
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -551,12 +941,62 @@ export const ScoreboardPage: React.FC = () => {
             </div>
           </div>
 
+          {/* Active Manual Score Adjustments (progressive disclosure: only when present) */}
+          {!hidePoints && visibleActiveAdjustments.length > 0 && (
+            <div className="card" style={{ marginTop: '1.5rem' }}>
+              <h2 style={{ fontSize: '1.15rem', marginBottom: '0.85rem', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <Scale size={18} color="var(--accent-primary)" />
+                <span>Score Adjustments</span>
+              </h2>
+              <div className="table-scroll-region" role="region" aria-label="Active Score Adjustments">
+                <table className="sortable-table" style={{ minInlineSize: '420px' }}>
+                  <thead>
+                    <tr>
+                      <th scope="col">Team</th>
+                      <th scope="col">Delta</th>
+                      <th scope="col">Scope</th>
+                      <th scope="col">Reason</th>
+                      <th scope="col">Date</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {visibleActiveAdjustments.map((adj) => {
+                      const team = teams[adj.teamId];
+                      return (
+                        <tr key={adj.id}>
+                          <td>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                              <TeamIcon team={team} size={18} />
+                              <strong>{team?.name || adj.teamId}</strong>
+                            </div>
+                          </td>
+                          <td style={{ fontWeight: 700, color: adj.delta > 0 ? '#34d399' : '#f87171' }}>
+                            {adj.delta > 0 ? `+${adj.delta}` : adj.delta} pts
+                          </td>
+                          <td style={{ color: 'var(--text-secondary)' }}>
+                            {adj.scope === 'board' && adj.boardId
+                              ? boardTitleById.get(adj.boardId) || adj.boardId
+                              : 'Overall'}
+                          </td>
+                          <td>{adj.reason}</td>
+                          <td style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
+                            {new Date(adj.createdAt).toLocaleString()}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
           {/* Per-Team MVPs Section */}
           {teamMvps.length > 0 && (
             <div className="card" style={{ marginTop: '1.5rem' }}>
               <h2 style={{ fontSize: '1.15rem', marginBottom: '1rem', display: 'flex', alignItems: 'center', gap: '8px' }}>
                 <Flame size={20} color="#f59e0b" />
-                <span>Team MVPs (Split Points & Tiles)</span>
+                <span>{hidePoints ? 'Team MVPs (Most Tiles)' : 'Team MVPs (Split Points & Tiles)'}</span>
               </h2>
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '1rem' }}>
                 {teamMvps.map((m) => (
@@ -588,12 +1028,14 @@ export const ScoreboardPage: React.FC = () => {
                       />
                       <strong style={{ color: m.teamColor }}>{m.teamName}</strong>
                     </div>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.84rem' }}>
-                      <span style={{ color: 'var(--text-muted)' }}>Most Points</span>
-                      <strong>
-                        {m.pointsMvp.name} ({m.pointsMvp.value.toFixed(1)})
-                      </strong>
-                    </div>
+                    {!hidePoints && (
+                      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.84rem' }}>
+                        <span style={{ color: 'var(--text-muted)' }}>Most Points</span>
+                        <strong>
+                          {m.pointsMvp.name} ({m.pointsMvp.value.toFixed(1)})
+                        </strong>
+                      </div>
+                    )}
                     <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.84rem' }}>
                       <span style={{ color: 'var(--text-muted)' }}>Most Tiles</span>
                       <strong>

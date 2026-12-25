@@ -4,10 +4,14 @@ import {
   Eye,
   Sparkles,
   Lock,
+  Unlock,
   Clock,
   AlertTriangle,
   Archive,
   Home,
+  ChevronDown,
+  ChevronUp,
+  Layers,
 } from 'lucide-react';
 import { useEventStore } from '../../stores/eventStore';
 import { useTeamStore } from '../../stores/teamStore';
@@ -19,14 +23,30 @@ import { SvgTile } from '../../components/board/SvgTile';
 import { TeamIcon } from '../../components/ui/TeamSwatch';
 import { resolveTeamColors } from '../../domain/teamColors';
 import { resolveBoardBackgroundImageUrl } from '../../domain/eventLifecycle';
+import {
+  evaluateCondition,
+  getTileBoardId,
+  resolveEventBoards,
+  resolveTeamProgression,
+} from '../../domain/conditions';
+import { subscribeAdjustments } from '../../services/firestore/adjustments';
+import { subscribeTeamAccessDoc } from '../../services/firestore/board';
+import { firestoreEventSessionGateway } from '../../services/firestore/eventSession';
 import { SubmissionModal } from './SubmissionModal';
+import { LockedBoardView } from './LockedBoardView';
 import { computeTileStatus, getDirectPrerequisiteIds } from '../../utils/prerequisites';
 import {
   BOARD_FILTER_STATUS_ORDER,
   CANONICAL_TILE_STATUSES,
   TILE_STATUS_META,
 } from '../../domain/tileStyle';
-import type { TileDefinition } from '../../types';
+import type {
+  BoardDoc,
+  ScoreAdjustment,
+  ScoringMode,
+  TeamAccessDoc,
+  TileDefinition,
+} from '../../types';
 
 function formatCountdown(ms: number): string {
   const totalSec = Math.max(0, Math.floor(ms / 1000));
@@ -41,6 +61,7 @@ function formatCountdown(ms: number): string {
 
 export const BoardPage: React.FC = () => {
   const {
+    eventId,
     config,
     privateBoardImageUrl,
     tiles,
@@ -54,12 +75,35 @@ export const BoardPage: React.FC = () => {
 
   const isArchived = policy.isArchived;
   const isAdminGodView = policy.godView.isActive;
+  const scoringMode: ScoringMode = config.scoringMode ?? 'total_points';
+  const hidePoints = scoringMode === 'tile_count';
+  const scoreOnVerifiedOnly = config.scoreOnVerifiedOnly !== false;
+  const boardUnlockOnVerifiedOnly = config.boardUnlockOnVerifiedOnly !== false;
+  const unlockOnVerifiedOnly = Boolean(config.unlockOnVerifiedOnly);
+
+  const boards = useMemo(
+    () => resolveEventBoards(config.boards, config.boardTitle || 'Main Board'),
+    [config.boards, config.boardTitle]
+  );
+  const isMultiBoard = boards.length > 1;
+  const defaultBoardId = boards[0]?.id || 'board_1';
+
+  const [activeBoardId, setActiveBoardId] = useState<string>(defaultBoardId);
+  const [activeBoardDoc, setActiveBoardDoc] = useState<BoardDoc | null>(null);
+  const [teamAccess, setTeamAccess] = useState<TeamAccessDoc | null>(null);
+  const [adjustments, setAdjustments] = useState<ScoreAdjustment[]>([]);
+  const [showBreakdown, setShowBreakdown] = useState<boolean>(false);
 
   const [activeFilter, setActiveFilter] = useState<string>('all');
   const [hoveredTile, setHoveredTile] = useState<TileDefinition | null>(null);
   const [submissionModalTile, setSubmissionModalTile] = useState<TileDefinition | null>(null);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [bannerFailed, setBannerFailed] = useState(false);
+
+  // Keep activeBoardId valid when event or boards list changes
+  useEffect(() => {
+    setActiveBoardId((prev) => (boards.some((b) => b.id === prev) ? prev : defaultBoardId));
+  }, [eventId, boards, defaultBoardId]);
 
   // Tick countdown clock once per second when startTime/endTime is active
   useEffect(() => {
@@ -94,26 +138,192 @@ export const BoardPage: React.FC = () => {
 
   useEffect(() => {
     setBannerFailed(false);
+    setShowBreakdown(false);
   }, [activeTeam?.id, activeTeam?.bannerUrl]);
+
+  // Subscribe to trusted `teamAccess/{teamId}` for multi-board unlock state
+  useEffect(() => {
+    if (!isMultiBoard || !effectiveTeamId) {
+      setTeamAccess(null);
+      return;
+    }
+    const unsub = subscribeTeamAccessDoc(
+      eventId,
+      effectiveTeamId,
+      (doc) => setTeamAccess(doc),
+      () => setTeamAccess(null)
+    );
+    return () => unsub();
+  }, [isMultiBoard, eventId, effectiveTeamId]);
+
+  // Subscribe to active team/event adjustments (team-scoped on private boards for non-staff)
+  useEffect(() => {
+    const isPrivateNonStaff = policy.isPrivateBoard && !policy.isEventMod;
+    if (isPrivateNonStaff && !userTeamId) {
+      setAdjustments([]);
+      return;
+    }
+    const unsub = subscribeAdjustments(
+      eventId,
+      isPrivateNonStaff ? userTeamId : null,
+      (items) => setAdjustments(items),
+      () => setAdjustments([])
+    );
+    return () => unsub();
+  }, [eventId, policy.isPrivateBoard, policy.isEventMod, userTeamId]);
 
   const currentProgress = effectiveTeamId ? teamProgress[effectiveTeamId] : null;
   const teamTileStates = currentProgress?.tileStates || {};
 
+  const teamAdjustments = useMemo(
+    () =>
+      effectiveTeamId
+        ? adjustments.filter((a) => a.teamId === effectiveTeamId && !a.isRevoked)
+        : [],
+    [adjustments, effectiveTeamId]
+  );
+
+  // Merge loaded per-board tiles with bundled tiles when evaluating conditions
+  const mergedTiles = useMemo(() => {
+    if (!activeBoardDoc) return tiles;
+    return { ...tiles, ...activeBoardDoc.tiles };
+  }, [tiles, activeBoardDoc]);
+
+  const progression = useMemo(
+    () =>
+      resolveTeamProgression({
+        boards,
+        tiles: mergedTiles,
+        baseTileStates: teamTileStates,
+        adjustments: teamAdjustments,
+        scoreOnVerifiedOnly,
+        boardUnlockOnVerifiedOnly,
+        raceFinishConditions: config.raceFinishConditions,
+        accessOverride: teamAccess
+          ? {
+              manualUnlockedBoardIds: teamAccess.manualUnlockedBoardIds,
+              manualLockedBoardIds: teamAccess.manualLockedBoardIds,
+            }
+          : null,
+      }),
+    [
+      boards,
+      mergedTiles,
+      teamTileStates,
+      teamAdjustments,
+      scoreOnVerifiedOnly,
+      boardUnlockOnVerifiedOnly,
+      config.raceFinishConditions,
+      teamAccess,
+    ]
+  );
+
+  const unlockedBoardIdsSet = useMemo(() => {
+    const set = new Set<string>();
+    const manualLocked = new Set(teamAccess?.manualLockedBoardIds || []);
+    if (boards[0] && boards[0].unlockConditions.length === 0 && !manualLocked.has(boards[0].id)) {
+      set.add(boards[0].id);
+    }
+    const trusted = teamAccess?.unlockedBoardIds ?? currentProgress?.unlockedBoardIds;
+    if (trusted && trusted.length > 0) {
+      for (const bid of trusted) set.add(bid);
+    } else {
+      for (const bid of progression.unlockedBoardIds) set.add(bid);
+    }
+    return set;
+  }, [boards, teamAccess, currentProgress?.unlockedBoardIds, progression.unlockedBoardIds]);
+
+  const activeBoard = boards.find((b) => b.id === activeBoardId) || boards[0];
+  const isActiveBoardUnlocked =
+    !isMultiBoard ||
+    isAdminGodView ||
+    policy.isEventMod ||
+    unlockedBoardIdsSet.has(activeBoard.id);
+
+  // Rules-safe per-board subscription: ONLY subscribe when the caller can actually read it
+  useEffect(() => {
+    if (!isMultiBoard || !isActiveBoardUnlocked || !firestoreEventSessionGateway.subscribeBoardDoc) {
+      setActiveBoardDoc(null);
+      return;
+    }
+    const unsub = firestoreEventSessionGateway.subscribeBoardDoc(
+      eventId,
+      activeBoard.id,
+      (doc) => setActiveBoardDoc(doc),
+      () => setActiveBoardDoc(null)
+    );
+    return () => unsub();
+  }, [isMultiBoard, isActiveBoardUnlocked, eventId, activeBoard.id]);
+
   const isCensored = policy.board.isCensored;
-  const unlockOnVerifiedOnly = Boolean(config.unlockOnVerifiedOnly);
+
+  // Resolve tiles to render on the active board canvas
+  const { activeTilesMap, activeTileOrder } = useMemo(() => {
+    if (isMultiBoard && activeBoardDoc && activeBoardDoc.id === activeBoard.id) {
+      return {
+        activeTilesMap: activeBoardDoc.tiles,
+        activeTileOrder: activeBoardDoc.tileOrder,
+      };
+    }
+    if (!isMultiBoard) {
+      return { activeTilesMap: tiles, activeTileOrder: tileOrder };
+    }
+    const filteredMap: Record<string, TileDefinition> = {};
+    const filteredOrder: string[] = [];
+    for (const id of tileOrder) {
+      const t = tiles[id];
+      if (!t) continue;
+      if (getTileBoardId(t, defaultBoardId) === activeBoard.id) {
+        filteredMap[id] = t;
+        filteredOrder.push(id);
+      }
+    }
+    return { activeTilesMap: filteredMap, activeTileOrder: filteredOrder };
+  }, [isMultiBoard, activeBoardDoc, activeBoard.id, tiles, tileOrder, defaultBoardId]);
+
+  const tileConditionContext = useMemo(
+    () => ({
+      tileStates: progression.tileStates,
+      tiles: mergedTiles,
+      boards,
+      boardScores: progression.boardScores,
+      boardTileCounts: progression.boardTileCounts,
+      boardScoreEvents: progression.boardScoreEvents,
+      boardTileEvents: progression.boardTileEvents,
+      requireVerified: unlockOnVerifiedOnly,
+      defaultBoardId,
+    }),
+    [progression, mergedTiles, boards, unlockOnVerifiedOnly, defaultBoardId]
+  );
+
+  const lockedBoardEval = useMemo(
+    () =>
+      evaluateCondition(activeBoard.unlockConditions, {
+        ...tileConditionContext,
+        requireVerified: boardUnlockOnVerifiedOnly,
+      }),
+    [activeBoard.unlockConditions, tileConditionContext, boardUnlockOnVerifiedOnly]
+  );
 
   const computedTiles = useMemo(() => {
-    return tileOrder
-      .map((id) => tiles[id])
+    return activeTileOrder
+      .map((id) => activeTilesMap[id])
       .filter(Boolean)
       .map((tile) => {
         const status = computeTileStatus(tile, {
-          teamTileStates,
+          teamTileStates: progression.tileStates,
           unlockOnVerifiedOnly,
+          conditionContext: tileConditionContext,
         });
         return { tile, status };
       });
-  }, [tileOrder, tiles, teamTileStates, unlockOnVerifiedOnly]);
+  }, [
+    activeTileOrder,
+    activeTilesMap,
+    progression.tileStates,
+    unlockOnVerifiedOnly,
+    tileConditionContext,
+  ]);
 
   const filteredTiles = useMemo(() => {
     if (activeFilter === 'all') return computedTiles;
@@ -211,8 +421,8 @@ export const BoardPage: React.FC = () => {
     );
   }
 
-  // Empty board cold start
-  if (tileOrder.length === 0) {
+  // Empty board cold start (single-board or no tiles on any board)
+  if (!isMultiBoard && tileOrder.length === 0) {
     return (
       <div style={{ padding: '2rem 1.5rem', maxWidth: '800px', margin: '0 auto', width: '100%' }}>
         <div
@@ -247,8 +457,9 @@ export const BoardPage: React.FC = () => {
     setSelectedTileId(tile.id);
 
     const status = computeTileStatus(tile, {
-      teamTileStates,
+      teamTileStates: progression.tileStates,
       unlockOnVerifiedOnly,
+      conditionContext: tileConditionContext,
     });
 
     if (policy.board.canOpenTileModal(status)) {
@@ -277,6 +488,35 @@ export const BoardPage: React.FC = () => {
       tone: '#94a3b8',
     };
   }
+
+  const activeBoardTitle =
+    isMultiBoard && !isActiveBoardUnlocked && activeBoard.hideTitleUntilUnlocked
+      ? `Board ${activeBoard.order + 1}`
+      : isMultiBoard
+        ? activeBoard.title
+        : config.boardTitle || config.pageTitle;
+
+  const activeBoardScore = progression.boardScores[activeBoard.id] ?? 0;
+  const activeBoardTilesDone = progression.boardTileCounts[activeBoard.id] ?? 0;
+  const canvasWidth =
+    (isMultiBoard && activeBoardDoc ? activeBoardDoc.virtualWidth : config.virtualWidth) || 3000;
+  const canvasHeight =
+    (isMultiBoard && activeBoardDoc ? activeBoardDoc.virtualHeight : config.virtualHeight) || 2000;
+  const canvasBackgroundUrl = isCensored
+    ? activeBoard.censoredBoardImageUrl?.trim() || config.censoredBoardImageUrl?.trim() || null
+    : isMultiBoard && activeBoardDoc
+      ? activeBoardDoc.boardImageUrl
+      : resolveBoardBackgroundImageUrl({
+          config,
+          privateBoardImageUrl,
+          isCensored,
+          canUsePrivateBoardImage: policy.isEventMod,
+        });
+
+  const totalCompletedCount = Object.values(progression.boardTileCounts).reduce(
+    (sum, n) => sum + n,
+    0
+  );
 
   return (
     <div style={{ padding: '1.25rem', maxWidth: '1600px', margin: '0 auto', width: '100%' }}>
@@ -410,6 +650,72 @@ export const BoardPage: React.FC = () => {
         </div>
       )}
 
+      {/* Multi-Board Stage Switcher (progressive disclosure: only when > 1 board) */}
+      {isMultiBoard && (
+        <div
+          className="card"
+          style={{
+            marginBottom: '0.85rem',
+            padding: '0.6rem 0.9rem',
+            display: 'flex',
+            alignItems: 'center',
+            gap: '6px',
+            flexWrap: 'wrap',
+          }}
+        >
+          <span
+            style={{
+              fontSize: '0.78rem',
+              fontWeight: 600,
+              color: 'var(--text-secondary)',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '4px',
+              marginRight: '4px',
+            }}
+          >
+            <Layers size={14} />
+            <span>Boards:</span>
+          </span>
+
+          {boards.map((b) => {
+            const isUnlocked =
+              isAdminGodView || policy.isEventMod || unlockedBoardIdsSet.has(b.id);
+            const isCurrent = b.id === activeBoard.id;
+            const label =
+              !isUnlocked && b.hideTitleUntilUnlocked
+                ? `Board ${b.order + 1}`
+                : b.title;
+            const bScore = progression.boardScores[b.id] ?? 0;
+            const bTiles = progression.boardTileCounts[b.id] ?? 0;
+
+            return (
+              <button
+                key={b.id}
+                type="button"
+                className={`btn ${isCurrent ? 'btn-primary' : 'btn-secondary'}`}
+                style={{
+                  padding: '0.35rem 0.75rem',
+                  fontSize: '0.8rem',
+                  opacity: isUnlocked ? 1 : 0.78,
+                }}
+                onClick={() => setActiveBoardId(b.id)}
+              >
+                {isUnlocked ? <Unlock size={13} /> : <Lock size={13} />}
+                <span>
+                  {b.order + 1}. {label}
+                </span>
+                {isUnlocked && activeTeam && (
+                  <span style={{ fontSize: '0.72rem', opacity: 0.85 }}>
+                    ({hidePoints ? `${bTiles} tiles` : `${bScore} pts`})
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
       {/* Board Controls & Team Selector Bar */}
       <div
         className="card"
@@ -424,11 +730,38 @@ export const BoardPage: React.FC = () => {
       >
         <div>
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap', marginBottom: '0.2rem' }}>
-            <h2 style={{ fontSize: '1.25rem', margin: 0 }}>{config.boardTitle || config.pageTitle}</h2>
+            <h2 style={{ fontSize: '1.25rem', margin: 0 }}>{activeBoardTitle}</h2>
             {isAdminGodView && (
               <span className="badge badge-verified" style={{ display: 'inline-flex', gap: '4px' }}>
                 <Eye size={12} /> God View
               </span>
+            )}
+            {activeTeam && (
+              <button
+                type="button"
+                className="btn btn-secondary"
+                style={{ padding: '2px 10px', fontSize: '0.76rem', borderRadius: 'var(--radius-full)' }}
+                onClick={() => setShowBreakdown((v) => !v)}
+              >
+                {hidePoints ? (
+                  <span>
+                    {isMultiBoard ? `${activeBoardTilesDone} on board • ` : ''}
+                    {totalCompletedCount} Tiles
+                  </span>
+                ) : (
+                  <span>
+                    {isMultiBoard ? `${activeBoardScore} board • ` : ''}
+                    <strong>{progression.totalScore} pts</strong>
+                    {progression.bonusTileScore > 0 ? ` (+${progression.bonusTileScore} bonus)` : ''}
+                    {progression.adjustmentScore !== 0
+                      ? ` (${progression.adjustmentScore > 0 ? '+' : ''}${progression.adjustmentScore} adj)`
+                      : ''}
+                  </span>
+                )}
+                {!hidePoints &&
+                  (progression.bonusTileScore > 0 || teamAdjustments.length > 0) &&
+                  (showBreakdown ? <ChevronUp size={13} /> : <ChevronDown size={13} />)}
+              </button>
             )}
             {countdownBanner && (
               <span
@@ -481,10 +814,15 @@ export const BoardPage: React.FC = () => {
               )}
               {Object.values(visibleTeams).map((team) => {
                 const isMine = team.id === userTeamId;
+                const p = teamProgress[team.id];
                 return (
                   <option key={team.id} value={team.id}>
                     {team.name}
-                    {isMine ? ' (Your Team)' : ''} ({teamProgress[team.id]?.totalScore || 0} pts)
+                    {isMine ? ' (Your Team)' : ''} (
+                    {hidePoints
+                      ? `${p?.completedTileCount || 0} tiles`
+                      : `${p?.totalScore || 0} pts`}
+                    )
                   </option>
                 );
               })}
@@ -492,55 +830,105 @@ export const BoardPage: React.FC = () => {
           </div>
 
           {/* Filter Pills */}
-          <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
-            {[
-              { id: 'all', label: 'All' },
-              ...BOARD_FILTER_STATUS_ORDER.map((st) => ({
-                id: st,
-                label: TILE_STATUS_META[st].filterLabel,
-              })),
-            ].map((f) => (
-              <button
-                key={f.id}
-                type="button"
-                className={`btn ${activeFilter === f.id ? 'btn-primary' : 'btn-secondary'}`}
-                style={{ padding: '5px 10px', fontSize: '0.78rem' }}
-                onClick={() => setActiveFilter(f.id)}
-              >
-                {f.label}
-              </button>
-            ))}
-          </div>
+          {isActiveBoardUnlocked && (
+            <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+              {[
+                { id: 'all', label: 'All' },
+                ...BOARD_FILTER_STATUS_ORDER.map((st) => ({
+                  id: st,
+                  label: TILE_STATUS_META[st].filterLabel,
+                })),
+              ].map((f) => (
+                <button
+                  key={f.id}
+                  type="button"
+                  className={`btn ${activeFilter === f.id ? 'btn-primary' : 'btn-secondary'}`}
+                  style={{ padding: '5px 10px', fontSize: '0.78rem' }}
+                  onClick={() => setActiveFilter(f.id)}
+                >
+                  {f.label}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
       </div>
 
-      {/* Virtual Canvas with Scalable SVG Polygon Tiles */}
-      <VirtualCanvas
-        virtualWidth={config.virtualWidth || 3000}
-        virtualHeight={config.virtualHeight || 2000}
-        backgroundImageUrl={resolveBoardBackgroundImageUrl({
-          config,
-          privateBoardImageUrl,
-          isCensored,
-          canUsePrivateBoardImage: policy.isEventMod,
-        })}
-      >
-        {filteredTiles.map(({ tile, status }) => (
-          <SvgTile
-            key={tile.id}
-            tile={tile}
-            status={status}
-            eventConfig={config}
-            isSelected={selectedTileId === tile.id}
-            isPrereqHighlighted={hoveredPrereqIds.has(tile.id)}
-            isCensored={isCensored}
-            allowLockedClick={policy.board.canClickLockedTiles}
-            onClick={handleTileClick}
-            onMouseEnter={(_, t) => setHoveredTile(t)}
-            onMouseLeave={() => setHoveredTile(null)}
-          />
-        ))}
-      </VirtualCanvas>
+      {/* Expandable Score / Bonus / Adjustments Breakdown */}
+      {showBreakdown && activeTeam && !hidePoints && (
+        <div
+          className="card"
+          style={{
+            marginBottom: '1rem',
+            padding: '0.85rem 1.1rem',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '0.5rem',
+            fontSize: '0.84rem',
+          }}
+        >
+          <div style={{ display: 'flex', gap: '1.25rem', flexWrap: 'wrap' }}>
+            <span>
+              <strong>Total:</strong> {progression.totalScore} pts
+            </span>
+            <span>
+              <strong>Bonus Tiles:</strong> +{progression.bonusTileScore} pts
+            </span>
+            <span>
+              <strong>Manual Adjustments:</strong>{' '}
+              {progression.adjustmentScore > 0 ? `+${progression.adjustmentScore}` : progression.adjustmentScore} pts
+            </span>
+          </div>
+          {teamAdjustments.length > 0 && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', marginTop: '4px' }}>
+              {teamAdjustments.map((adj) => {
+                const boardName =
+                  adj.scope === 'board' && adj.boardId
+                    ? boards.find((b) => b.id === adj.boardId)?.title || adj.boardId
+                    : 'Overall';
+                return (
+                  <div key={adj.id} style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap', color: 'var(--text-secondary)' }}>
+                    <strong style={{ color: adj.delta > 0 ? '#34d399' : '#f87171' }}>
+                      {adj.delta > 0 ? `+${adj.delta}` : adj.delta} pts
+                    </strong>
+                    <span className="badge badge-unlocked" style={{ fontSize: '0.68rem' }}>
+                      {boardName}
+                    </span>
+                    <span>{adj.reason}</span>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Locked Board Preview OR Virtual Canvas */}
+      {isMultiBoard && !isActiveBoardUnlocked ? (
+        <LockedBoardView board={activeBoard} evalResult={lockedBoardEval} />
+      ) : (
+        <VirtualCanvas
+          virtualWidth={canvasWidth}
+          virtualHeight={canvasHeight}
+          backgroundImageUrl={canvasBackgroundUrl}
+        >
+          {filteredTiles.map(({ tile, status }) => (
+            <SvgTile
+              key={tile.id}
+              tile={tile}
+              status={status}
+              eventConfig={config}
+              isSelected={selectedTileId === tile.id}
+              isPrereqHighlighted={hoveredPrereqIds.has(tile.id)}
+              isCensored={isCensored}
+              allowLockedClick={policy.board.canClickLockedTiles}
+              onClick={handleTileClick}
+              onMouseEnter={(_, t) => setHoveredTile(t)}
+              onMouseLeave={() => setHoveredTile(null)}
+            />
+          ))}
+        </VirtualCanvas>
+      )}
 
       {/* Bottom Status Legend & Hovered Tile Details */}
       <div
@@ -572,7 +960,9 @@ export const BoardPage: React.FC = () => {
             <strong>{isCensored ? 'Censored Tile' : `${hoveredTile.id}: ${hoveredTile.name}`}</strong>
             {!isCensored && (
               <>
-                <span style={{ color: 'var(--text-secondary)' }}>({hoveredTile.points} pts)</span>
+                {!hidePoints && (
+                  <span style={{ color: 'var(--text-secondary)' }}>({hoveredTile.points} pts)</span>
+                )}
                 {hoveredTile.description && (
                   <span style={{ color: 'var(--text-muted)' }}>— {hoveredTile.description}</span>
                 )}
@@ -588,8 +978,9 @@ export const BoardPage: React.FC = () => {
           tile={submissionModalTile}
           teamId={effectiveTeamId}
           status={computeTileStatus(submissionModalTile, {
-            teamTileStates,
+            teamTileStates: progression.tileStates,
             unlockOnVerifiedOnly,
+            conditionContext: tileConditionContext,
           })}
           isOpen={Boolean(submissionModalTile)}
           onClose={() => setSubmissionModalTile(null)}

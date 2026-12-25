@@ -44,6 +44,8 @@ export function useEventAccessPolicy(): EventAccessPolicy {
       config.setupModeEnabled,
       config.censorTilesBeforeEvent,
       config.enableOverviewPage,
+      config.scoreboardVisibility,
+      config.captainOnlySubmissions,
       eventMeta,
       isOnline,
       isDbConnected,

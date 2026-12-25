@@ -289,7 +289,9 @@ export const SubmissionModal: React.FC<SubmissionModalProps> = ({
           <span>
             {tile.id}: {tile.name}
           </span>
-          <span className="badge badge-unlocked">{tile.points} pts</span>
+          {config.scoringMode !== 'tile_count' && (
+            <span className="badge badge-unlocked">{tile.points} pts</span>
+          )}
         </>
       }
       subtitle={
@@ -426,7 +428,9 @@ export const SubmissionModal: React.FC<SubmissionModalProps> = ({
                     ? 'Read-Only View: Tile details are censored before the event starts.'
                     : effectiveStatus === 'locked'
                       ? 'Read-Only View: This tile is locked until its prerequisites are completed.'
-                      : 'Read-Only View: Only members of this team can submit or edit evidence from the board. Use Review Queue to moderate.'}
+                      : config.captainOnlySubmissions && isMyTeam && !policy.isEventCaptain
+                        ? 'Captain-only submissions are enabled — ask your team captain to submit or edit screenshots.'
+                        : 'Read-Only View: Only members of this team can submit or edit evidence from the board. Use Review Queue to moderate.'}
               </span>
             </div>
           )}

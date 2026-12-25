@@ -434,4 +434,50 @@ describe('Unified Condition & Multi-Board Progression Engine', () => {
       duplicates: [{ tileId: 'SHARED', boardIds: ['b1', 'b2'] }],
     });
   });
+
+  it('produces accurate locked-board checklist labels and partial progress for K\'rillion Board 2', () => {
+    const boards = [
+      makeBoard('plankton', 0, 'Plankton'),
+      makeBoard('too_clever', 1, 'Too Clever', [
+        {
+          allOf: [
+            { type: 'board_points', boardIds: ['plankton'], minPoints: 10 },
+            { type: 'tile', tileId: 'P_DESCENT' },
+          ],
+        },
+      ]),
+    ];
+    const tiles = {
+      P1: makeTile('P1', { boardId: 'plankton', points: 6 }),
+      P_DESCENT: makeTile('P_DESCENT', { boardId: 'plankton', name: 'Begin Descent', points: 0 }),
+    };
+
+    const partial = evaluateCondition(boards[1].unlockConditions, {
+      tileStates: { P1: makeState('verified', 100, 6) },
+      tiles,
+      boards,
+      boardScores: { plankton: 6 },
+      boardTileCounts: { plankton: 1 },
+      requireVerified: true,
+    });
+    expect(partial.satisfied).toBe(false);
+    expect(partial.groups[0].clauses[0].label).toBe('Plankton points (6/10)');
+    expect(partial.groups[0].clauses[0].satisfied).toBe(false);
+    expect(partial.groups[0].clauses[1].label).toBe('Complete Begin Descent');
+    expect(partial.groups[0].clauses[1].satisfied).toBe(false);
+
+    const complete = evaluateCondition(boards[1].unlockConditions, {
+      tileStates: {
+        P1: makeState('verified', 100, 6),
+        P_DESCENT: makeState('verified', 200, 0),
+      },
+      tiles,
+      boards,
+      boardScores: { plankton: 10 },
+      boardTileCounts: { plankton: 2 },
+      requireVerified: true,
+    });
+    expect(complete.satisfied).toBe(true);
+    expect(complete.groups[0].clauses.every((c) => c.satisfied)).toBe(true);
+  });
 });
