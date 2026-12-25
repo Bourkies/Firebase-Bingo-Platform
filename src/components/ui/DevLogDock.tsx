@@ -396,6 +396,21 @@ export const DevLogDock: React.FC = () => {
                     >
                       {entry.level}
                     </span>
+                    {entry.repeatCount > 1 && (
+                      <span
+                        style={{
+                          color: '#cbd5e1',
+                          backgroundColor: 'rgba(148, 163, 184, 0.22)',
+                          padding: '0 5px',
+                          borderRadius: '999px',
+                          fontSize: '0.65rem',
+                          fontWeight: 700,
+                          flexShrink: 0,
+                        }}
+                      >
+                        x{entry.repeatCount}
+                      </span>
+                    )}
                     <span style={{ color: entry.level === 'ERROR' ? '#fecaca' : '#e2e8f0' }}>
                       {entry.message}
                     </span>

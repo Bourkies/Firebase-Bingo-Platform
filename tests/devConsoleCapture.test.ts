@@ -148,4 +148,56 @@ describe('Dev Console Log Capture (src/utils/devConsoleCapture.ts)', () => {
 
     useUIStore.getState().clearToasts();
   });
+
+  it('collapses consecutive identical console entries with repeatCount and renders (xN)', () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    uninstall = installDevConsoleCapture();
+
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(1000);
+      console.log('Repeated message');
+      const firstTs = getDevLogs()[0].timestamp;
+
+      vi.setSystemTime(5000);
+      console.log('Repeated message');
+      console.log('Repeated message');
+      console.log('Repeated message');
+      console.log('Repeated message');
+
+      // Different level with same message starts a new entry
+      console.warn('Repeated message');
+      // Different message starts a new entry
+      console.log('Something else');
+
+      const logs = getDevLogs();
+      expect(logs).toHaveLength(3);
+      expect(logs[0].level).toBe('LOG');
+      expect(logs[0].message).toBe('Repeated message');
+      expect(logs[0].repeatCount).toBe(5);
+      expect(logs[0].timestamp).toBeGreaterThan(firstTs);
+      expect(logs[1].level).toBe('WARN');
+      expect(logs[1].repeatCount).toBe(1);
+      expect(logs[2].message).toBe('Something else');
+      expect(logs[2].repeatCount).toBe(1);
+
+      const report = formatDevSessionReport({
+        route: 'board',
+        url: 'http://localhost:5173/#board',
+        eventId: 'default',
+        eventCount: 1,
+        tileCount: 10,
+        isEventLoaded: true,
+        userSummary: 'Tester',
+        connectionSummary: 'online=true, db=true, emulators=true',
+      });
+
+      expect(report).toContain('[LOG] Repeated message (x5)');
+      expect(report).toContain('[WARN] Repeated message\n');
+      expect(report).toContain('[LOG] Something else');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

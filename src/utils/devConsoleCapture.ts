@@ -5,6 +5,7 @@ export interface CapturedLogEntry {
   timestamp: number;
   level: CapturedLogLevel;
   message: string;
+  repeatCount: number;
 }
 
 export interface DevSessionContext {
@@ -116,11 +117,22 @@ export function recordDevLog(level: CapturedLogLevel, args: unknown[]): void {
   const message = formatConsoleArgs(args);
   if (!message) return;
 
+  const last = entries[entries.length - 1];
+  if (last && last.level === level && last.message === message) {
+    entries = [
+      ...entries.slice(0, entries.length - 1),
+      { ...last, timestamp: Date.now(), repeatCount: last.repeatCount + 1 },
+    ];
+    notifyListeners();
+    return;
+  }
+
   const entry: CapturedLogEntry = {
     id: nextEntryId++,
     timestamp: Date.now(),
     level,
     message,
+    repeatCount: 1,
   };
 
   entries =
@@ -245,7 +257,10 @@ export function formatDevSessionReport(
     `- **Captured Entries:** ${logEntries.length} (errors: ${errorCount}, warnings: ${warnCount})`,
     '',
     '```text',
-    ...logEntries.map((e) => `[${formatClockTime(e.timestamp)}] [${e.level}] ${e.message}`),
+    ...logEntries.map((e) => {
+      const suffix = e.repeatCount > 1 ? ` (x${e.repeatCount})` : '';
+      return `[${formatClockTime(e.timestamp)}] [${e.level}] ${e.message}${suffix}`;
+    }),
     '```',
   ];
 

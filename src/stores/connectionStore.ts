@@ -123,7 +123,10 @@ export function createConnectionStore(deps: ConnectionStoreDeps = {}) {
     setIsReconnecting: (isReconnecting) => set({ isReconnecting }),
 
     recordSync: () => {
-      log.debug('Firestore sync recorded.');
+      const prev = get();
+      if (!prev.isDbConnected || prev.isReconnecting) {
+        log.info('Firestore DB connection state: CONNECTED (via sync)');
+      }
       set({ lastSyncTime: Date.now(), isDbConnected: true, isReconnecting: false });
     },
 

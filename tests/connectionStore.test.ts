@@ -3,6 +3,7 @@ import {
   createConnectionStore,
   type ConnectionEventTarget,
 } from '../src/stores/connectionStore';
+import { getLogLevel, setLogLevel } from '../src/utils/logger';
 
 function makeEventTarget(): ConnectionEventTarget & {
   emit: (type: string) => void;
@@ -212,5 +213,42 @@ describe('createConnectionStore & startConnectionMonitor', () => {
     expect(store.getState().isDbConnected).toBe(false);
     expect(store.getState().isReconnecting).toBe(true);
     expect(store.getState().lastSyncTime).toBe(firstSyncTime);
+  });
+
+  it('logs recordSync only on disconnected/reconnecting -> connected transitions', () => {
+    const prevLevel = getLogLevel();
+    setLogLevel('DEBUG');
+    const infoSpy = vi.spyOn(console, 'info').mockImplementation(() => {});
+    const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+
+    try {
+      const store = createConnectionStore({
+        isUsingEmulators: true,
+        getNavigatorOnline: () => true,
+        getHostname: () => 'localhost',
+        eventTarget: null,
+        registerSyncListener: () => () => {},
+      });
+
+      // Starts disconnected (emulator mode) -> first sync logs transition
+      store.getState().recordSync();
+      expect(infoSpy).toHaveBeenCalledTimes(1);
+      expect(infoSpy.mock.calls[0].join(' ')).toContain('CONNECTED (via sync)');
+
+      // Repeated syncs while connected emit no logs
+      store.getState().recordSync();
+      store.getState().recordSync();
+      expect(infoSpy).toHaveBeenCalledTimes(1);
+      expect(logSpy).not.toHaveBeenCalled();
+
+      // Reconnecting -> sync logs transition again
+      store.getState().setIsReconnecting(true);
+      store.getState().recordSync();
+      expect(infoSpy).toHaveBeenCalledTimes(2);
+    } finally {
+      setLogLevel(prevLevel);
+      infoSpy.mockRestore();
+      logSpy.mockRestore();
+    }
   });
 });

@@ -98,6 +98,11 @@ const firestoreEventLifecycleStore: EventLifecycleStore = {
 
   async updateEventMeta(eventId, patch) {
     await updateDoc(eventMetaDocRef(eventId), patch);
+    if ('status' in patch || 'isHiddenFromHome' in patch) {
+      log.info(
+        `Updated event [${eventId}] lifecycle: status=${String(patch.status ?? 'unchanged')}, hidden=${String(patch.isHiddenFromHome ?? 'unchanged')}`
+      );
+    }
   },
 
   async deleteEventMeta(eventId) {
