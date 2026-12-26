@@ -1,9 +1,14 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Archive, BookOpen, Eye, EyeOff, Layers, Plus } from 'lucide-react';
+import { Archive, BookOpen, Eye, EyeOff, Layers, Plus, RotateCcw } from 'lucide-react';
 import { HelpTip } from '../../components/ui/HelpTip';
 import { BufferedNumberInput } from '../../components/ui/BufferedNumberInput';
 import { AutoGrowTextarea } from '../../components/ui/AutoGrowTextarea';
 import { RulesDocModal } from '../../components/ui/RulesDocModal';
+import { TypedConfirmModal } from '../../components/ui/TypedConfirmModal';
+import { resetEventProgress } from '../../services/firestore/progressReset';
+import { useAuthStore } from '../../stores/authStore';
+import { useUIStore } from '../../stores/uiStore';
+import type { ResetCleanupMode } from '../../domain/progressReset';
 import {
   getRulesProviderLabel,
   resolveRulesButtonLabel,
@@ -53,6 +58,7 @@ interface EventRulesTabProps {
   eventMeta?: EventMeta;
   config: EventConfig;
   canManageLifecycle: boolean;
+  canResetEventProgress: boolean;
   isReadOnly: boolean;
   imageStatus: BoardImageStatus;
   onResolvingChange?: (resolving: boolean) => void;
@@ -64,6 +70,7 @@ export const EventRulesTab: React.FC<EventRulesTabProps> = ({
   eventMeta,
   config,
   canManageLifecycle,
+  canResetEventProgress,
   isReadOnly,
   imageStatus,
   onResolvingChange,
@@ -71,7 +78,43 @@ export const EventRulesTab: React.FC<EventRulesTabProps> = ({
   onLifecycleChange,
 }) => {
   const boardArtResolver = usePostimgResolver(`${config.id}:primary`);
+  const { userProfile, eventMember } = useAuthStore();
+  const addToast = useUIStore((s) => s.addToast);
   const [isRulesPreviewOpen, setIsRulesPreviewOpen] = useState(false);
+  const [isResetEventModalOpen, setIsResetEventModalOpen] = useState(false);
+  const [isResettingEvent, setIsResettingEvent] = useState(false);
+
+  const handleConfirmResetEvent = async (mode: ResetCleanupMode) => {
+    if (!canResetEventProgress || isResettingEvent) return;
+    setIsResettingEvent(true);
+    try {
+      const actor = {
+        uid: userProfile?.uid || 'system',
+        discordId: userProfile?.discordId || 'system',
+        displayName: eventMember?.displayName || userProfile?.displayName || 'Event Admin',
+      };
+      const summary = await resetEventProgress({
+        eventId: config.id,
+        mode,
+        actor,
+        reason: `Draft event "${config.id}" progress reset by ${actor.displayName}.`,
+      });
+      setIsResetEventModalOpen(false);
+      addToast({
+        type: 'success',
+        title: 'Event Progress Reset',
+        message: `Cleared ${summary.submissionsAffected} submission(s), ${summary.adjustmentsDeleted + summary.adjustmentsRevoked} adjustment(s), and ${summary.progressCleared} team progress record(s).`,
+      });
+    } catch (err: unknown) {
+      addToast({
+        type: 'error',
+        title: 'Reset Failed',
+        message: err instanceof Error ? err.message : 'Unable to reset event progress.',
+      });
+    } finally {
+      setIsResettingEvent(false);
+    }
+  };
 
   const rulesEmbedInfo = useMemo(
     () => resolveRulesEmbed(config.rulesUrl),
@@ -1228,6 +1271,72 @@ export const EventRulesTab: React.FC<EventRulesTabProps> = ({
               </label>
             ))}
         </div>
+      </div>
+
+      {/* Danger Zone: Draft-Only Whole-Event Progress Reset */}
+      <div
+        className="card"
+        style={{
+          display: 'flex',
+          flexDirection: 'column',
+          gap: '0.75rem',
+          borderColor: 'rgba(239, 68, 68, 0.35)',
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' }}>
+          <h2 style={{ fontSize: '1rem', margin: 0, color: '#fca5a5', display: 'flex', alignItems: 'center', gap: '6px' }}>
+            <RotateCcw size={16} />
+            <span>Danger Zone — Reset All Event Progress</span>
+          </h2>
+          <span className="badge badge-locked" style={{ fontSize: '0.68rem' }}>
+            Draft Only
+          </span>
+        </div>
+
+        <p style={{ margin: 0, fontSize: '0.8rem', color: 'var(--text-secondary)', lineHeight: 1.5 }}>
+          Clears all teams&apos; tile submissions, progress caches, multi-board unlock overrides, score adjustments,
+          and standings summary while keeping <strong>boards, tiles, event config, teams, and rosters</strong> intact.
+        </p>
+
+        {!canResetEventProgress && (
+          <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)', lineHeight: 1.45 }}>
+            {eventMeta?.status !== 'draft'
+              ? 'Whole-event progress reset is only available while the event is in Draft status to protect live and archived bingos. To reset or remove a single team during an active event, use Teams → Reset Progress / Delete Team.'
+              : 'Reconnect to Firebase before resetting event progress.'}
+          </div>
+        )}
+
+        <div>
+          <button
+            type="button"
+            className="btn btn-danger"
+            disabled={!canResetEventProgress || isResettingEvent}
+            onClick={() => setIsResetEventModalOpen(true)}
+          >
+            <RotateCcw size={15} />
+            <span>{isResettingEvent ? 'Resetting...' : 'Reset All Event Progress'}</span>
+          </button>
+        </div>
+
+        <TypedConfirmModal
+          isOpen={isResetEventModalOpen}
+          onClose={() => setIsResetEventModalOpen(false)}
+          title="Reset All Event Progress"
+          description={
+            <>
+              This will clear all test submissions, team progress, board unlock overrides, score adjustments,
+              and standings summary for <strong>{config.pageTitle || config.id}</strong>. Boards, tiles, config,
+              teams, and rosters will be preserved.
+            </>
+          }
+          expectedText={config.id}
+          expectedLabel="Event ID"
+          confirmButtonLabel="Reset All Progress"
+          showCleanupModeToggle
+          hardDeleteDeletesAdjustments
+          isBusy={isResettingEvent}
+          onConfirm={handleConfirmResetEvent}
+        />
       </div>
     </div>
   );

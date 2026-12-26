@@ -410,6 +410,7 @@ export const SetupPage: React.FC = () => {
               eventMeta={eventMeta}
               config={draftConfig}
               canManageLifecycle={policy.designer.canManageLifecycle}
+              canResetEventProgress={policy.designer.canResetEventProgress}
               isReadOnly={isReadOnly}
               imageStatus={imageStatus}
               onResolvingChange={setIsResolvingBoardArt}

@@ -17,10 +17,12 @@ import type {
   EventConfig,
   EventMember,
   EventRole,
+  EventStatus,
   TeamDefinition,
   TeamRosterMember,
   UserProfile,
 } from '../types';
+import type { ResetActor, ResetCleanupMode } from './progressReset';
 
 export interface EventIdentityConfig {
   discordGuildId?: string | null;
@@ -538,6 +540,12 @@ export interface RosterUpdateBrandingParams {
   updates: TeamBrandingUpdateInput;
 }
 
+export interface DeleteTeamCleanupOptions {
+  mode?: ResetCleanupMode;
+  actor?: ResetActor;
+  eventStatus?: EventStatus;
+}
+
 export interface RosterStoreAdapter {
   preRegisterAndAssignMember(params: RosterPreRegisterParams): Promise<UserProfile>;
   assignUserToTeam(params: RosterAssignParams): Promise<EventMember>;
@@ -547,7 +555,11 @@ export interface RosterStoreAdapter {
   updateEventMemberIdentity(params: RosterMemberIdentityParams): Promise<EventMember>;
   createTeam(params: RosterCreateTeamParams): Promise<TeamDefinition>;
   updateTeamBranding(params: RosterUpdateBrandingParams): Promise<TeamDefinition>;
-  deleteTeam(eventId: string, teamId: string): Promise<void>;
+  deleteTeam(
+    eventId: string,
+    teamId: string,
+    options?: DeleteTeamCleanupOptions
+  ): Promise<void>;
 }
 
 export function createRosterService(adapter: RosterStoreAdapter): RosterStoreAdapter {
@@ -560,7 +572,8 @@ export function createRosterService(adapter: RosterStoreAdapter): RosterStoreAda
     updateEventMemberIdentity: (params) => adapter.updateEventMemberIdentity(params),
     createTeam: (params) => adapter.createTeam(params),
     updateTeamBranding: (params) => adapter.updateTeamBranding(params),
-    deleteTeam: (eventId, teamId) => adapter.deleteTeam(eventId, teamId),
+    deleteTeam: (eventId, teamId, options) =>
+      adapter.deleteTeam(eventId, teamId, options),
   };
 }
 

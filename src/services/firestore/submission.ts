@@ -77,6 +77,32 @@ export function subscribeReviewQueue(
   );
 }
 
+/**
+ * On-demand subscription to archived submissions (zero reads unless toggled on in Review Queue).
+ */
+export function subscribeArchivedSubmissions(
+  eventId: string = 'default',
+  onUpdate: (submissions: Submission[]) => void,
+  onError?: (err: Error) => void
+): Unsubscribe {
+  const q = query(
+    submissionsCollectionRef(eventId),
+    where('isArchived', '==', true),
+    orderBy('submittedAt', 'desc'),
+    limit(250)
+  );
+
+  return observeQuery(
+    q,
+    (snap) => snap.docs.map((d) => d.data()),
+    onUpdate,
+    {
+      onError,
+      errorMessage: 'Error listening to archived submissions:',
+    }
+  );
+}
+
 const firestoreSubmissionStore: SubmissionStore = {
   async findActiveTeamTileSubmission(eventId, teamId, tileId) {
     const q = query(

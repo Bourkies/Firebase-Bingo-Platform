@@ -35,6 +35,9 @@ import {
   TeamColorConflictError,
 } from '../../domain/teamColors';
 import { TeamColorSwatch, TeamIcon } from '../../components/ui/TeamSwatch';
+import { TypedConfirmModal } from '../../components/ui/TypedConfirmModal';
+import { resetTeamProgress } from '../../services/firestore/progressReset';
+import type { ResetCleanupMode } from '../../domain/progressReset';
 import { isValidDiscordSnowflake, type EventMember, type UserProfile } from '../../types/user';
 import {
   subscribeUsers,
@@ -49,11 +52,12 @@ import {
 import type { TeamDefinition } from '../../types';
 
 export const TeamsPage: React.FC = () => {
-  const { eventMember } = useAuthStore();
-  const { eventId, config } = useEventStore();
+  const { userProfile, eventMember } = useAuthStore();
+  const { eventId, events, config } = useEventStore();
   const { teams, selectedTeamId, setSelectedTeamId } = useTeamStore();
   const addToast = useUIStore((s) => s.addToast);
   const policy = useEventAccessPolicy();
+  const activeEventStatus = events.find((ev) => ev.id === eventId)?.status ?? 'active';
 
   const eventAdmin = policy.teamsHub.canManageAllTeams;
   const hasAccess = policy.teamsHub.canAccess;
@@ -84,6 +88,9 @@ export const TeamsPage: React.FC = () => {
   const [isSavingTeam, setIsSavingTeam] = useState(false);
   const [isCreatingTeam, setIsCreatingTeam] = useState(false);
   const [isDeletingTeam, setIsDeletingTeam] = useState(false);
+  const [isResettingTeam, setIsResettingTeam] = useState(false);
+  const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
+  const [isResetModalOpen, setIsResetModalOpen] = useState(false);
   const [isAddingMember, setIsAddingMember] = useState(false);
   const [isPreRegistering, setIsPreRegistering] = useState(false);
   const [busyMemberUid, setBusyMemberUid] = useState<string | null>(null);
@@ -122,6 +129,8 @@ export const TeamsPage: React.FC = () => {
     setSelectedExistingOption(null);
     setUserSearchQuery('');
     setIsUserPickerOpen(false);
+    setIsDeleteModalOpen(false);
+    setIsResetModalOpen(false);
   }, [activeTeam?.id, eventId]);
 
   useEffect(() => {
@@ -257,13 +266,26 @@ export const TeamsPage: React.FC = () => {
     }
   };
 
-  const handleDeleteTeam = async () => {
+  const handleConfirmDeleteTeam = async (mode: ResetCleanupMode) => {
     if (!activeTeam || !policy.teamsHub.canDeleteTeam || isDeletingTeam) return;
-    if (!confirm(`Delete team "${activeTeam.name}" and unassign all its members?`)) return;
     setIsDeletingTeam(true);
     try {
-      await deleteTeam(eventId, activeTeam.id);
-      addToast({ type: 'info', title: 'Team Deleted', message: `Removed "${activeTeam.name}".` });
+      const actor = {
+        uid: userProfile?.uid || 'system',
+        discordId: userProfile?.discordId || 'system',
+        displayName: eventMember?.displayName || userProfile?.displayName || 'Event Admin',
+      };
+      await deleteTeam(eventId, activeTeam.id, {
+        mode,
+        actor,
+        eventStatus: activeEventStatus,
+      });
+      setIsDeleteModalOpen(false);
+      addToast({
+        type: 'info',
+        title: 'Team Deleted',
+        message: `Removed "${activeTeam.name}" and cleaned up team data (${mode === 'hard_delete' ? 'hard-deleted submissions' : 'archived submissions'}).`,
+      });
     } catch (err: unknown) {
       addToast({
         type: 'error',
@@ -272,6 +294,39 @@ export const TeamsPage: React.FC = () => {
       });
     } finally {
       setIsDeletingTeam(false);
+    }
+  };
+
+  const handleConfirmResetTeam = async (mode: ResetCleanupMode) => {
+    if (!activeTeam || !policy.teamsHub.canResetTeamProgress || isResettingTeam) return;
+    setIsResettingTeam(true);
+    try {
+      const actor = {
+        uid: userProfile?.uid || 'system',
+        discordId: userProfile?.discordId || 'system',
+        displayName: eventMember?.displayName || userProfile?.displayName || 'Event Admin',
+      };
+      const summary = await resetTeamProgress({
+        eventId,
+        teamId: activeTeam.id,
+        mode,
+        actor,
+        reason: `Team "${activeTeam.name}" progress reset by ${actor.displayName}.`,
+      });
+      setIsResetModalOpen(false);
+      addToast({
+        type: 'success',
+        title: 'Team Progress Reset',
+        message: `Cleared progress for "${activeTeam.name}" (${summary.submissionsAffected} submission(s), ${summary.adjustmentsDeleted + summary.adjustmentsRevoked} adjustment(s)).`,
+      });
+    } catch (err: unknown) {
+      addToast({
+        type: 'error',
+        title: 'Reset Failed',
+        message: err instanceof Error ? err.message : 'Unable to reset team progress.',
+      });
+    } finally {
+      setIsResettingTeam(false);
     }
   };
 
@@ -709,7 +764,7 @@ export const TeamsPage: React.FC = () => {
             </div>
 
             {canEditBranding && (
-              <div style={{ display: 'flex', gap: '8px', justifyContent: 'space-between', marginTop: 'auto' }}>
+              <div style={{ display: 'flex', gap: '8px', justifyContent: 'space-between', flexWrap: 'wrap', marginTop: 'auto' }}>
                 <button
                   type="submit"
                   className="btn btn-primary"
@@ -718,21 +773,39 @@ export const TeamsPage: React.FC = () => {
                   <Save size={15} />
                   <span>{isSavingTeam ? 'Saving...' : 'Save Branding'}</span>
                 </button>
-                {policy.teamsHub.canDeleteTeam && (
-                  <button
-                    type="button"
-                    className="btn btn-danger"
-                    disabled={isDeletingTeam || isSavingTeam}
-                    onClick={handleDeleteTeam}
-                  >
-                    {isDeletingTeam ? (
-                      <Loader2 size={15} className="spin-icon" />
-                    ) : (
-                      <Trash2 size={15} />
-                    )}
-                    <span>{isDeletingTeam ? 'Deleting...' : 'Delete Team'}</span>
-                  </button>
-                )}
+                <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                  {policy.teamsHub.canResetTeamProgress && (
+                    <button
+                      type="button"
+                      className="btn btn-secondary"
+                      disabled={isResettingTeam || isDeletingTeam || isSavingTeam}
+                      style={{ color: '#f59e0b', borderColor: 'rgba(245, 158, 11, 0.4)' }}
+                      onClick={() => setIsResetModalOpen(true)}
+                    >
+                      {isResettingTeam ? (
+                        <Loader2 size={15} className="spin-icon" />
+                      ) : (
+                        <RotateCcw size={15} />
+                      )}
+                      <span>{isResettingTeam ? 'Resetting...' : 'Reset Progress'}</span>
+                    </button>
+                  )}
+                  {policy.teamsHub.canDeleteTeam && (
+                    <button
+                      type="button"
+                      className="btn btn-danger"
+                      disabled={isDeletingTeam || isResettingTeam || isSavingTeam}
+                      onClick={() => setIsDeleteModalOpen(true)}
+                    >
+                      {isDeletingTeam ? (
+                        <Loader2 size={15} className="spin-icon" />
+                      ) : (
+                        <Trash2 size={15} />
+                      )}
+                      <span>{isDeletingTeam ? 'Deleting...' : 'Delete Team'}</span>
+                    </button>
+                  )}
+                </div>
               </div>
             )}
           </form>
@@ -1155,6 +1228,49 @@ export const TeamsPage: React.FC = () => {
             New teams start in neutral gray with an auto-cycling trim color so no colorway slot is reserved until chosen.
           </div>
         </div>
+      )}
+
+      {activeTeam && (
+        <>
+          <TypedConfirmModal
+            isOpen={isResetModalOpen}
+            onClose={() => setIsResetModalOpen(false)}
+            title={`Reset Progress: ${activeTeam.name}`}
+            description={
+              <>
+                This will clear all tile progress, multi-board unlock overrides, and score adjustments for{' '}
+                <strong>{activeTeam.name}</strong>. The team name, branding, and roster will be kept intact.
+              </>
+            }
+            expectedText={activeTeam.name}
+            expectedLabel="team name"
+            confirmButtonLabel="Reset Team Progress"
+            showCleanupModeToggle
+            hardDeleteDeletesAdjustments={activeEventStatus === 'draft'}
+            isBusy={isResettingTeam}
+            onConfirm={handleConfirmResetTeam}
+          />
+
+          <TypedConfirmModal
+            isOpen={isDeleteModalOpen}
+            onClose={() => setIsDeleteModalOpen(false)}
+            title={`Delete Team: ${activeTeam.name}`}
+            description={
+              <>
+                This will delete <strong>{activeTeam.name}</strong>, unassign all{' '}
+                <strong>{activeTeam.roster.length}</strong> roster member(s), and clean up its progress,
+                board unlock overrides, submissions, and score adjustments.
+              </>
+            }
+            expectedText={activeTeam.name}
+            expectedLabel="team name"
+            confirmButtonLabel="Delete Team"
+            showCleanupModeToggle
+            hardDeleteDeletesAdjustments={activeEventStatus === 'draft'}
+            isBusy={isDeletingTeam}
+            onConfirm={handleConfirmDeleteTeam}
+          />
+        </>
       )}
     </div>
   );

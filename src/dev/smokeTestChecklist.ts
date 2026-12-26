@@ -256,6 +256,16 @@ export const SMOKE_TEST_ITEMS: QaCheckItem[] = [
     persona: 'event_admin',
     route: 'teams',
   },
+  {
+    id: 'progress_reset_and_archived_queue',
+    section: 'Lifecycle, Views & Responsive UX',
+    title: 'Typed-confirm reset/delete modals & Show Archived in Review Queue',
+    instructions:
+      'On #teams as Event Admin, test Reset Progress and Delete Team typed confirmation modals (default Archive/Revoke vs optional Hard Delete; verify Active events revoke adjustments rather than deleting). In #setup -> Event Rules, verify Danger Zone whole-event reset is enabled only in Draft status. In #admin -> Review Queue, toggle Show Archived and confirm archived submissions display read-only with full evidence & audit history.',
+    preset: 'any',
+    persona: 'event_admin',
+    route: 'admin',
+  },
 ];
 
 const DEFAULT_ITEM_RESULT: QaItemResult = {

@@ -672,6 +672,59 @@ describe('Event Access Policy', () => {
       );
       expect(godViewSetup.nav.rules).toBe(true);
     });
+
+    it('gates canResetTeamProgress to non-archived Event Admins and canResetEventProgress to Draft Event Admins', () => {
+      const draftAdmin = resolveEventAccessPolicy(
+        baseInput({
+          userProfile: makeProfile(),
+          eventMember: makeMember({ role: 'event_admin', teamId: null }),
+          eventStatus: 'draft',
+        })
+      );
+      expect(draftAdmin.teamsHub.canResetTeamProgress).toBe(true);
+      expect(draftAdmin.designer.canResetEventProgress).toBe(true);
+
+      const activeAdmin = resolveEventAccessPolicy(
+        baseInput({
+          userProfile: makeProfile(),
+          eventMember: makeMember({ role: 'event_admin', teamId: null }),
+          eventStatus: 'active',
+        })
+      );
+      expect(activeAdmin.teamsHub.canResetTeamProgress).toBe(true);
+      expect(activeAdmin.designer.canResetEventProgress).toBe(false);
+
+      const archivedAdmin = resolveEventAccessPolicy(
+        baseInput({
+          userProfile: makeProfile(),
+          eventMember: makeMember({ role: 'event_admin', teamId: null }),
+          eventStatus: 'archived',
+        })
+      );
+      expect(archivedAdmin.teamsHub.canResetTeamProgress).toBe(false);
+      expect(archivedAdmin.designer.canResetEventProgress).toBe(false);
+
+      const offlineDraftAdmin = resolveEventAccessPolicy(
+        baseInput({
+          userProfile: makeProfile(),
+          eventMember: makeMember({ role: 'event_admin', teamId: null }),
+          eventStatus: 'draft',
+          isDbConnected: false,
+        })
+      );
+      expect(offlineDraftAdmin.teamsHub.canResetTeamProgress).toBe(false);
+      expect(offlineDraftAdmin.designer.canResetEventProgress).toBe(false);
+
+      const draftMod = resolveEventAccessPolicy(
+        baseInput({
+          userProfile: makeProfile(),
+          eventMember: makeMember({ role: 'event_mod', teamId: null }),
+          eventStatus: 'draft',
+        })
+      );
+      expect(draftMod.teamsHub.canResetTeamProgress).toBe(false);
+      expect(draftMod.designer.canResetEventProgress).toBe(false);
+    });
   });
 
   describe('ADR-0010 Scoreboard Visibility, Standings-Only, Captain-Only Submissions & Adjustments', () => {

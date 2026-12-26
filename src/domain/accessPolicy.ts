@@ -173,6 +173,7 @@ export interface EventAccessPolicy {
     myCaptainTeamId: string | null;
     canCreateTeam: boolean;
     canDeleteTeam: boolean;
+    canResetTeamProgress: boolean;
     canPromoteCaptain: boolean;
     canMutateRoster: boolean;
     canEditBranding: boolean;
@@ -209,6 +210,7 @@ export interface EventAccessPolicy {
     canAccess: boolean;
     isReadOnly: boolean;
     canManageLifecycle: boolean;
+    canResetEventProgress: boolean;
   };
 }
 
@@ -445,6 +447,7 @@ export function resolveEventAccessPolicy(input: EventAccessPolicyInput): EventAc
       myCaptainTeamId,
       canCreateTeam: canAdminMutateEvent,
       canDeleteTeam: canAdminMutateEvent,
+      canResetTeamProgress: canAdminMutateEvent,
       canPromoteCaptain: canAdminMutateEvent,
       canMutateRoster: canAdminMutateEvent,
       canEditBranding: canAccessTeamsHub && !isArchived && !isOffline,
@@ -486,6 +489,8 @@ export function resolveEventAccessPolicy(input: EventAccessPolicyInput): EventAc
       // Offline local-draft board editing stays available on non-archived events.
       isReadOnly: isArchived,
       canManageLifecycle: isEventAdmin && !isOffline,
+      canResetEventProgress:
+        isEventAdmin && !isOffline && (eventMeta?.status ?? eventStatus) === 'draft',
     },
   };
 }
