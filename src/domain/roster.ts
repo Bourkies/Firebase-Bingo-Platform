@@ -608,6 +608,165 @@ export function filterAddableDiscordUsers(params: {
     .slice(0, limit);
 }
 
+export interface TeamAssignableUserOption {
+  uid: string;
+  user: UserProfile;
+  member: EventMember | null;
+  effectiveName: string;
+  secondaryLabel: string | null;
+  avatarUrl: string | null;
+  isInEvent: boolean;
+  currentTeamId: string | null;
+  currentTeamName: string | null;
+}
+
+export interface TeamAssignableUserGroups {
+  inEvent: TeamAssignableUserOption[];
+  otherSiteUsers: TeamAssignableUserOption[];
+}
+
+function buildFallbackUserForEventMember(member: EventMember): UserProfile {
+  return {
+    uid: member.uid,
+    discordId: member.discordId,
+    isLegacyAccount: member.uid.startsWith('legacy_'),
+    hasLoggedIn: false,
+    isSiteAdmin: false,
+    discordUsername: null,
+    discordDisplayName: null,
+    discordGuildProfiles: {},
+    username: '',
+    displayName: member.displayName || member.discordId,
+    avatarUrl: member.avatarUrl ?? null,
+    privilegedViewMode: 'competitor',
+    createdForEventId: member.eventId,
+    createdAt: member.updatedAt || 0,
+    updatedAt: member.updatedAt || 0,
+  };
+}
+
+/**
+ * Builds searchable, event-aware user groups for the TeamsPage "Add existing user" picker.
+ * Shows users already registered in the event first (using effective event display names)
+ * followed by other non-legacy site users, excluding anyone already on the active team.
+ */
+export function buildTeamAssignableUserGroups(params: {
+  users: UserProfile[];
+  members: EventMember[];
+  teams: Record<string, TeamDefinition>;
+  activeTeamId: string;
+  activeTeamRosterUids: Set<string>;
+  query: string;
+  eventConfig?: EventIdentityConfig | null;
+  limitPerGroup?: number;
+}): TeamAssignableUserGroups {
+  const {
+    users,
+    members,
+    teams,
+    activeTeamId,
+    activeTeamRosterUids,
+    query,
+    eventConfig,
+    limitPerGroup = 25,
+  } = params;
+
+  const q = query.trim().toLowerCase();
+  const cleanGuildId = eventConfig?.discordGuildId?.trim() || null;
+
+  const userByUid = new Map<string, UserProfile>();
+  for (const u of users) {
+    userByUid.set(u.uid, u);
+  }
+
+  const memberByUid = new Map<string, EventMember>();
+  for (const m of members) {
+    memberByUid.set(m.uid, m);
+    if (!userByUid.has(m.uid)) {
+      userByUid.set(m.uid, buildFallbackUserForEventMember(m));
+    }
+  }
+
+  const inEvent: TeamAssignableUserOption[] = [];
+  const otherSiteUsers: TeamAssignableUserOption[] = [];
+
+  for (const user of userByUid.values()) {
+    if (user.isLegacyAccount) continue;
+    const member = memberByUid.get(user.uid) ?? null;
+    if (activeTeamRosterUids.has(user.uid) || member?.teamId === activeTeamId) {
+      continue;
+    }
+
+    const snapshot = resolveMemberSnapshot({
+      user,
+      adminName: member?.adminName ?? null,
+      forceAdminName: Boolean(member?.forceAdminName),
+      eventConfig,
+    });
+    const effectiveName = snapshot.displayName || user.displayName || user.discordId;
+
+    const guildNick = cleanGuildId
+      ? user.discordGuildProfiles?.[cleanGuildId]?.nickname?.trim() || ''
+      : '';
+    const discordDisplay = user.discordDisplayName?.trim() || '';
+    const discordUsername = user.discordUsername?.trim() || user.username?.trim() || '';
+
+    const secondaryParts: string[] = [];
+    const primaryDiscord = guildNick || discordDisplay || discordUsername;
+    if (primaryDiscord && primaryDiscord.toLowerCase() !== effectiveName.toLowerCase()) {
+      secondaryParts.push(primaryDiscord);
+    }
+    if (
+      discordUsername &&
+      discordUsername.toLowerCase() !== effectiveName.toLowerCase() &&
+      discordUsername.toLowerCase() !== primaryDiscord.toLowerCase()
+    ) {
+      secondaryParts.push(`@${discordUsername}`);
+    }
+    if (secondaryParts.length === 0 && user.discordId !== effectiveName) {
+      secondaryParts.push(user.discordId);
+    }
+
+    if (q) {
+      const hay = `${effectiveName} ${member?.adminName || ''} ${member?.displayName || ''} ${user.displayName || ''} ${guildNick} ${discordDisplay} ${discordUsername} ${user.discordId}`.toLowerCase();
+      if (!hay.includes(q)) continue;
+    }
+
+    const currentTeamId = member?.teamId ?? null;
+    const currentTeamName = currentTeamId
+      ? teams[currentTeamId]?.name || currentTeamId
+      : null;
+
+    const option: TeamAssignableUserOption = {
+      uid: user.uid,
+      user,
+      member,
+      effectiveName,
+      secondaryLabel: secondaryParts.length > 0 ? secondaryParts.join(' · ') : null,
+      avatarUrl: snapshot.avatarUrl,
+      isInEvent: Boolean(member),
+      currentTeamId,
+      currentTeamName,
+    };
+
+    if (member) {
+      inEvent.push(option);
+    } else {
+      otherSiteUsers.push(option);
+    }
+  }
+
+  inEvent.sort((a, b) => rosterSearchCollator.compare(a.effectiveName, b.effectiveName));
+  otherSiteUsers.sort((a, b) =>
+    rosterSearchCollator.compare(a.effectiveName, b.effectiveName)
+  );
+
+  return {
+    inEvent: inEvent.slice(0, limitPerGroup),
+    otherSiteUsers: otherSiteUsers.slice(0, limitPerGroup),
+  };
+}
+
 export type DiscordMemberAddInputKind =
   | 'empty'
   | 'search_only'

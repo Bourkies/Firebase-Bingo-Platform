@@ -1,5 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
+  buildLegacyUserStub,
+  buildTeamAssignableUserGroups,
   classifyDiscordMemberAddInput,
   createInMemoryRosterAdapter,
   createRosterService,
@@ -365,5 +367,151 @@ describe('Deep Roster & Team Branding Service (In-Memory Adapter)', () => {
         existingMemberUids,
       }).kind
     ).toBe('new_prejoin');
+  });
+
+  it('groups assignable users with event members first using effective event names', () => {
+    const makeProfile = (overrides: Partial<UserProfile>): UserProfile => ({
+      uid: 'discord_000000000000000000',
+      discordId: '000000000000000000',
+      isLegacyAccount: false,
+      hasLoggedIn: true,
+      isSiteAdmin: false,
+      discordUsername: null,
+      discordDisplayName: null,
+      discordGuildProfiles: {},
+      username: '',
+      displayName: 'User',
+      avatarUrl: null,
+      privilegedViewMode: 'competitor',
+      createdForEventId: null,
+      createdAt: 1,
+      updatedAt: 1,
+      ...overrides,
+    });
+
+    const chicken = makeProfile({
+      uid: 'discord_236755525700681729',
+      discordId: '236755525700681729',
+      discordDisplayName: 'Chickenspree - knee how',
+      discordUsername: 'chickenspree',
+      displayName: 'Chickenspree - knee how',
+    });
+    const otherTeamUser = makeProfile({
+      uid: 'discord_300000000000000001',
+      discordId: '300000000000000001',
+      discordDisplayName: 'AlphaPlayer',
+      discordUsername: 'alpha_user',
+      displayName: 'AlphaPlayer',
+    });
+    const alreadyOnActive = makeProfile({
+      uid: 'discord_300000000000000002',
+      discordId: '300000000000000002',
+      discordDisplayName: 'ActiveMember',
+      displayName: 'ActiveMember',
+    });
+    const siteOnly = makeProfile({
+      uid: 'discord_300000000000000003',
+      discordId: '300000000000000003',
+      discordDisplayName: 'OutsideUser',
+      discordUsername: 'outside_u',
+      displayName: 'OutsideUser',
+    });
+    const legacy = buildLegacyUserStub({ rawName: 'OldPlayer', eventId: 'ev_1' });
+
+    const teams = {
+      team_active: {
+        id: 'team_active',
+        name: 'Test Team',
+        color: '#a0a0a0',
+        members: ['ActiveMember'],
+        roster: [],
+        createdAt: 1,
+        updatedAt: 1,
+      },
+      team_other: {
+        id: 'team_other',
+        name: 'Zamorak',
+        color: '#e11d48',
+        members: ['AlphaPlayer'],
+        roster: [],
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    };
+
+    const members = [
+      {
+        uid: chicken.uid,
+        discordId: chicken.discordId,
+        eventId: 'ev_1',
+        role: 'event_admin' as const,
+        teamId: null,
+        isCaptain: false,
+        adminName: 'Chickenspree',
+        forceAdminName: true,
+        displayName: 'Chickenspree',
+        avatarUrl: null,
+        updatedAt: 100,
+      },
+      {
+        uid: otherTeamUser.uid,
+        discordId: otherTeamUser.discordId,
+        eventId: 'ev_1',
+        role: 'player' as const,
+        teamId: 'team_other',
+        isCaptain: false,
+        adminName: null,
+        forceAdminName: false,
+        displayName: 'AlphaPlayer',
+        avatarUrl: null,
+        updatedAt: 100,
+      },
+      {
+        uid: alreadyOnActive.uid,
+        discordId: alreadyOnActive.discordId,
+        eventId: 'ev_1',
+        role: 'player' as const,
+        teamId: 'team_active',
+        isCaptain: false,
+        adminName: null,
+        forceAdminName: false,
+        displayName: 'ActiveMember',
+        avatarUrl: null,
+        updatedAt: 100,
+      },
+    ];
+
+    const grouped = buildTeamAssignableUserGroups({
+      users: [chicken, otherTeamUser, alreadyOnActive, siteOnly, legacy],
+      members,
+      teams,
+      activeTeamId: 'team_active',
+      activeTeamRosterUids: new Set([alreadyOnActive.uid]),
+      query: '',
+      eventConfig: { displayNamePreference: 'discord' },
+    });
+
+    expect(grouped.inEvent.map((o) => o.uid)).toEqual([otherTeamUser.uid, chicken.uid]);
+    expect(grouped.inEvent.find((o) => o.uid === chicken.uid)?.effectiveName).toBe('Chickenspree');
+    expect(grouped.inEvent.find((o) => o.uid === chicken.uid)?.secondaryLabel).toContain(
+      'Chickenspree - knee how'
+    );
+    expect(grouped.inEvent.find((o) => o.uid === otherTeamUser.uid)?.currentTeamName).toBe(
+      'Zamorak'
+    );
+    expect(grouped.otherSiteUsers.map((o) => o.uid)).toEqual([siteOnly.uid]);
+
+    // Search matches effective name, Discord handle, and raw snowflake ID
+    const byHandle = buildTeamAssignableUserGroups({
+      users: [chicken, otherTeamUser, alreadyOnActive, siteOnly, legacy],
+      members,
+      teams,
+      activeTeamId: 'team_active',
+      activeTeamRosterUids: new Set([alreadyOnActive.uid]),
+      query: 'knee how',
+      eventConfig: { displayNamePreference: 'discord' },
+    });
+    expect(byHandle.inEvent.map((o) => o.uid)).toEqual([chicken.uid]);
+    expect(byHandle.otherSiteUsers).toEqual([]);
   });
 });

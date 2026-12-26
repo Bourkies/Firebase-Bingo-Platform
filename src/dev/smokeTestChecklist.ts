@@ -246,6 +246,16 @@ export const SMOKE_TEST_ITEMS: QaCheckItem[] = [
     persona: 'event_admin',
     route: 'setup',
   },
+  {
+    id: 'teams_searchable_picker_layout',
+    section: 'Lifecycle, Views & Responsive UX',
+    title: 'Teams page card order, searchable event-aware picker & pending states',
+    instructions:
+      'Open #teams as Event Admin. Confirm selected team Branding & Roster cards appear directly below Managing Team (with Create New Team below them). Search the Add existing user combobox and verify event members appear first with effective event names (e.g. forced Admin Name) and team/Spectator badges, followed by Other Site Users. Verify Create/Add/Pre-Join/Delete buttons disable with spinners during mutations.',
+    preset: 'any',
+    persona: 'event_admin',
+    route: 'teams',
+  },
 ];
 
 const DEFAULT_ITEM_RESULT: QaItemResult = {
