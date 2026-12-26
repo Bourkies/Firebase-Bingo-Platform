@@ -24,6 +24,7 @@ import {
   BoardTileTooltip,
   computeTooltipCoords,
 } from '../../components/board/BoardTileTooltip';
+import { BoardStatusLegend } from '../../components/board/BoardStatusLegend';
 import { TeamIcon } from '../../components/ui/TeamSwatch';
 import { resolveTeamColors } from '../../domain/teamColors';
 import { resolveBoardBackgroundImageUrl } from '../../domain/eventLifecycle';
@@ -41,7 +42,6 @@ import { LockedBoardView } from './LockedBoardView';
 import { computeTileStatus, getDirectPrerequisiteIds } from '../../utils/prerequisites';
 import {
   BOARD_FILTER_STATUS_ORDER,
-  CANONICAL_TILE_STATUSES,
   TILE_STATUS_META,
 } from '../../domain/tileStyle';
 import type {
@@ -972,16 +972,7 @@ export const BoardPage: React.FC = () => {
           padding: '12px 20px',
         }}
       >
-        <div style={{ display: 'flex', gap: '12px', alignItems: 'center', flexWrap: 'wrap' }}>
-          <span style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', fontWeight: 600 }}>
-            Legend:
-          </span>
-          {CANONICAL_TILE_STATUSES.map((st) => (
-            <span key={st} className={`badge ${TILE_STATUS_META[st].badgeClass}`}>
-              {TILE_STATUS_META[st].shortLabel}
-            </span>
-          ))}
-        </div>
+        <BoardStatusLegend config={config} />
 
         {hoveredTile && (
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.85rem', flexWrap: 'wrap' }}>
