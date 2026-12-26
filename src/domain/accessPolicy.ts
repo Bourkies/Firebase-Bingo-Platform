@@ -320,7 +320,7 @@ export function resolveEventAccessPolicy(input: EventAccessPolicyInput): EventAc
   const isBlockedBySetupMode = Boolean(config.setupModeEnabled && !isEffectiveGodView);
   const showSetupModeWarning = Boolean(config.setupModeEnabled && isEffectiveGodView);
   const isCensored = Boolean(config.censorTilesBeforeEvent && !isEffectiveGodView);
-  const canClickLockedTiles = isEffectiveGodView;
+  const canClickLockedTiles = !isBlockedBySetupMode && !isCensored;
 
   const scoreboardVisibility = resolveScoreboardVisibility(config);
   const isStandingsOnly =

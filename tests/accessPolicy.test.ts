@@ -174,6 +174,8 @@ describe('Event Access Policy', () => {
       expect(p.submission.canEdit('team_a', 'verified')).toBe(false);
       expect(p.submission.canEdit('team_a', 'locked')).toBe(false);
       expect(p.submission.canEdit('team_b', 'unlocked')).toBe(false);
+      expect(p.board.canClickLockedTiles).toBe(true);
+      expect(p.board.canOpenTileModal('locked')).toBe(true);
       expect(p.nav.reviewQueue).toBe(false);
       expect(p.nav.teams).toBe(false);
       expect(p.nav.users).toBe(false);
@@ -397,7 +399,9 @@ describe('Event Access Policy', () => {
       expect(censored.isEffectiveGodView).toBe(false);
       expect(censored.board.isCensored).toBe(true);
       expect(censored.board.canBypassGatesWithGodView).toBe(true);
+      expect(censored.board.canClickLockedTiles).toBe(false);
       expect(censored.board.canOpenTileModal('unlocked')).toBe(false);
+      expect(censored.board.canOpenTileModal('locked')).toBe(false);
       expect(censored.scoreboard.blockedReason).toBe('censored');
       expect(censored.scoreboard.canBypassGatesWithGodView).toBe(true);
       expect(censored.submission.canEdit('team_a', 'unlocked')).toBe(false);

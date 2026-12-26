@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   Plus,
   Undo2,
@@ -8,9 +8,23 @@ import {
   X,
   Copy,
   Trash2,
+  Eye,
+  Pencil,
+  Link2,
+  ImagePlus,
+  Loader2,
+  ZoomIn,
+  ZoomOut,
+  RotateCcw,
+  ExternalLink,
 } from 'lucide-react';
 import { HelpTip } from '../../components/ui/HelpTip';
 import { BufferedNumberInput } from '../../components/ui/BufferedNumberInput';
+import { AutoGrowTextarea } from '../../components/ui/AutoGrowTextarea';
+import { ModalDialog } from '../../components/ui/ModalDialog';
+import { TileDescriptionMarkdown } from '../../components/board/TileDescriptionMarkdown';
+import { sanitizeMarkdownUrl } from '../../utils/tileMarkdown';
+import { inspectPostimgUrl, resolveBoardImageUrl } from '../../services/imageResolver';
 import {
   MIN_TILE_SIZE,
   type BoardCommandResult,
@@ -76,9 +90,98 @@ export const TileEditorTab: React.FC<TileEditorTabProps> = ({
   const [newOverrideProp, setNewOverrideProp] = useState<string>('color');
   const [newOverrideVal, setNewOverrideVal] = useState<string>('#ffd700');
 
+  // Markdown Description Editor state
+  const [descMode, setDescMode] = useState<'edit' | 'preview'>('edit');
+  const [descInsertPanel, setDescInsertPanel] = useState<'none' | 'link' | 'image'>('none');
+  const [linkTextInput, setLinkTextInput] = useState('');
+  const [linkUrlInput, setLinkUrlInput] = useState('');
+  const [imageAltInput, setImageAltInput] = useState('');
+  const [imageUrlInput, setImageUrlInput] = useState('');
+  const [insertError, setInsertError] = useState<string | null>(null);
+  const [isResolvingInsertImage, setIsResolvingInsertImage] = useState(false);
+  const [previewLightbox, setPreviewLightbox] = useState<{ url: string; alt: string } | null>(null);
+  const [previewLightboxZoom, setPreviewLightboxZoom] = useState(1);
+  const descSelectionRef = useRef<{ start: number; end: number } | null>(null);
+
   useEffect(() => {
     setRenameIdInput(selectedTileId || '');
+    setDescInsertPanel('none');
+    setInsertError(null);
+    descSelectionRef.current = null;
   }, [selectedTileId]);
+
+  const insertIntoDescription = (snippet: string, prependNewline = false) => {
+    if (!activeTile || isReadOnly) return;
+    const current = activeTile.description || '';
+    const sel = descSelectionRef.current;
+    let next: string;
+    if (sel && sel.start >= 0 && sel.end <= current.length) {
+      const before = current.slice(0, sel.start);
+      const after = current.slice(sel.end);
+      const prefix = prependNewline && before.length > 0 && !before.endsWith('\n') ? '\n' : '';
+      const suffix = prependNewline && after.length > 0 && !after.startsWith('\n') ? '\n' : '';
+      next = `${before}${prefix}${snippet}${suffix}${after}`;
+    } else {
+      const sep =
+        current.length === 0 ? '' : prependNewline ? (current.endsWith('\n') ? '' : '\n') : ' ';
+      next = `${current}${sep}${snippet}`;
+    }
+    onDispatch({
+      type: 'update_tile',
+      tileId: activeTile.id,
+      updates: { description: next },
+    });
+    descSelectionRef.current = null;
+  };
+
+  const handleInsertLink = () => {
+    setInsertError(null);
+    const sanitized = sanitizeMarkdownUrl(linkUrlInput);
+    if (!sanitized) {
+      setInsertError('Enter a valid http:// or https:// URL.');
+      return;
+    }
+    const label = linkTextInput.trim() || sanitized;
+    insertIntoDescription(`[${label}](${sanitized})`);
+    setLinkTextInput('');
+    setLinkUrlInput('');
+    setDescInsertPanel('none');
+    setDescMode('edit');
+  };
+
+  const handleInsertImage = async () => {
+    setInsertError(null);
+    const rawUrl = imageUrlInput.trim();
+    const initialSanitized = sanitizeMarkdownUrl(rawUrl);
+    if (!initialSanitized) {
+      setInsertError('Enter a valid http:// or https:// image URL.');
+      return;
+    }
+
+    let finalUrl = initialSanitized;
+    const postimgInfo = inspectPostimgUrl(initialSanitized);
+    if (postimgInfo.isPostimg) {
+      setIsResolvingInsertImage(true);
+      try {
+        const res = await resolveBoardImageUrl(initialSanitized);
+        if (res.resolvedUrl) {
+          finalUrl = sanitizeMarkdownUrl(res.resolvedUrl) ?? initialSanitized;
+        } else if (res.error) {
+          setInsertError(res.error);
+          return;
+        }
+      } finally {
+        setIsResolvingInsertImage(false);
+      }
+    }
+
+    const alt = imageAltInput.trim() || 'Reference image';
+    insertIntoDescription(`![${alt}](${finalUrl})`, true);
+    setImageAltInput('');
+    setImageUrlInput('');
+    setDescInsertPanel('none');
+    setDescMode('edit');
+  };
 
   const handleConditionsChange = (next: ConditionExpression) => {
     if (!activeTile || isReadOnly) return;
@@ -362,24 +465,290 @@ export const TileEditorTab: React.FC<TileEditorTabProps> = ({
             </div>
           </div>
 
-          <div>
-            <label style={{ display: 'block', fontSize: '0.75rem', color: 'var(--text-secondary)', marginBottom: '3px' }}>
-              Description & Rules
-            </label>
-            <textarea
-              className="input"
-              rows={2}
-              disabled={isReadOnly}
-              value={activeTile.description}
-              onChange={(e) =>
-                onDispatch({
-                  type: 'update_tile',
-                  tileId: activeTile.id,
-                  updates: { description: e.target.value },
-                })
-              }
-            />
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+              <label style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>
+                Description &amp; Rules
+              </label>
+              <div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  className={`btn ${descMode === 'edit' ? 'btn-primary' : 'btn-secondary'}`}
+                  style={{ padding: '2px 7px', fontSize: '0.7rem' }}
+                  onClick={() => setDescMode('edit')}
+                >
+                  <Pencil size={11} />
+                  <span>Edit</span>
+                </button>
+                <button
+                  type="button"
+                  className={`btn ${descMode === 'preview' ? 'btn-primary' : 'btn-secondary'}`}
+                  style={{ padding: '2px 7px', fontSize: '0.7rem' }}
+                  onClick={() => setDescMode('preview')}
+                >
+                  <Eye size={11} />
+                  <span>Preview</span>
+                </button>
+                {!isReadOnly && (
+                  <>
+                    <button
+                      type="button"
+                      className={`btn ${descInsertPanel === 'link' ? 'btn-primary' : 'btn-secondary'}`}
+                      style={{ padding: '2px 7px', fontSize: '0.7rem' }}
+                      onClick={() => {
+                        setInsertError(null);
+                        setDescInsertPanel((p) => (p === 'link' ? 'none' : 'link'));
+                      }}
+                    >
+                      <Link2 size={11} />
+                      <span>Link</span>
+                    </button>
+                    <button
+                      type="button"
+                      className={`btn ${descInsertPanel === 'image' ? 'btn-primary' : 'btn-secondary'}`}
+                      style={{ padding: '2px 7px', fontSize: '0.7rem' }}
+                      onClick={() => {
+                        setInsertError(null);
+                        setDescInsertPanel((p) => (p === 'image' ? 'none' : 'image'));
+                      }}
+                    >
+                      <ImagePlus size={11} />
+                      <span>Image</span>
+                    </button>
+                  </>
+                )}
+              </div>
+            </div>
+
+            {!isReadOnly && descInsertPanel === 'link' && (
+              <div
+                style={{
+                  padding: '8px',
+                  borderRadius: '6px',
+                  backgroundColor: 'var(--bg-surface-elevated)',
+                  border: '1px solid var(--border-subtle)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '6px',
+                }}
+              >
+                <input
+                  type="text"
+                  className="input"
+                  placeholder="Link text (e.g. OSRS Wiki guide)"
+                  value={linkTextInput}
+                  onChange={(e) => setLinkTextInput(e.target.value)}
+                />
+                <input
+                  type="url"
+                  className="input"
+                  placeholder="https://..."
+                  value={linkUrlInput}
+                  onChange={(e) => setLinkUrlInput(e.target.value)}
+                />
+                {insertError && (
+                  <div style={{ fontSize: '0.72rem', color: 'var(--danger)' }}>{insertError}</div>
+                )}
+                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '6px' }}>
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    style={{ padding: '3px 8px', fontSize: '0.72rem' }}
+                    onClick={() => {
+                      setDescInsertPanel('none');
+                      setInsertError(null);
+                    }}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    style={{ padding: '3px 8px', fontSize: '0.72rem' }}
+                    onClick={handleInsertLink}
+                  >
+                    Insert Link
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {!isReadOnly && descInsertPanel === 'image' && (
+              <div
+                style={{
+                  padding: '8px',
+                  borderRadius: '6px',
+                  backgroundColor: 'var(--bg-surface-elevated)',
+                  border: '1px solid var(--border-subtle)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '6px',
+                }}
+              >
+                <input
+                  type="text"
+                  className="input"
+                  placeholder="Alt label (e.g. Drop table reference)"
+                  value={imageAltInput}
+                  onChange={(e) => setImageAltInput(e.target.value)}
+                />
+                <input
+                  type="url"
+                  className="input"
+                  placeholder="https://... (Postimg links auto-resolve)"
+                  value={imageUrlInput}
+                  onChange={(e) => setImageUrlInput(e.target.value)}
+                />
+                {insertError && (
+                  <div style={{ fontSize: '0.72rem', color: 'var(--danger)' }}>{insertError}</div>
+                )}
+                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '6px' }}>
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    style={{ padding: '3px 8px', fontSize: '0.72rem' }}
+                    onClick={() => {
+                      setDescInsertPanel('none');
+                      setInsertError(null);
+                    }}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    disabled={isResolvingInsertImage}
+                    style={{ padding: '3px 8px', fontSize: '0.72rem' }}
+                    onClick={() => void handleInsertImage()}
+                  >
+                    {isResolvingInsertImage && <Loader2 size={12} className="spin-icon" />}
+                    <span>{isResolvingInsertImage ? 'Resolving...' : 'Insert Image'}</span>
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {descMode === 'edit' ? (
+              <AutoGrowTextarea
+                rows={3}
+                disabled={isReadOnly}
+                placeholder="Supports Markdown formatting and line breaks..."
+                value={activeTile.description}
+                onSelect={(e) => {
+                  const target = e.currentTarget;
+                  descSelectionRef.current = {
+                    start: target.selectionStart,
+                    end: target.selectionEnd,
+                  };
+                }}
+                onChange={(e) => {
+                  descSelectionRef.current = {
+                    start: e.target.selectionStart,
+                    end: e.target.selectionEnd,
+                  };
+                  onDispatch({
+                    type: 'update_tile',
+                    tileId: activeTile.id,
+                    updates: { description: e.target.value },
+                  });
+                }}
+              />
+            ) : (
+              <div
+                style={{
+                  minHeight: '76px',
+                  padding: '8px 10px',
+                  borderRadius: 'var(--radius-sm)',
+                  border: '1px solid var(--border-subtle)',
+                  backgroundColor: 'var(--bg-surface-elevated)',
+                }}
+              >
+                {activeTile.description?.trim() ? (
+                  <TileDescriptionMarkdown
+                    content={activeTile.description}
+                    variant="preview"
+                    onImageClick={(url, alt) => {
+                      setPreviewLightbox({ url, alt });
+                      setPreviewLightboxZoom(1);
+                    }}
+                  />
+                ) : (
+                  <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
+                    No description entered yet.
+                  </span>
+                )}
+              </div>
+            )}
+
+            <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', lineHeight: 1.35 }}>
+              <code>**bold**</code> · <code>*italic*</code> · <code>[link](url)</code> ·{' '}
+              <code>![img](url)</code> · Enter = line break
+            </div>
           </div>
+
+          <ModalDialog
+            isOpen={Boolean(previewLightbox)}
+            onClose={() => setPreviewLightbox(null)}
+            maxWidth="900px"
+            title={previewLightbox?.alt?.trim() || 'Image Preview'}
+          >
+            {previewLightbox && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem', alignItems: 'center' }}>
+                <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap', justifyContent: 'center' }}>
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    aria-label="Zoom in"
+                    onClick={() => setPreviewLightboxZoom((z) => Math.min(3, z + 0.25))}
+                  >
+                    <ZoomIn size={15} />
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    aria-label="Zoom out"
+                    onClick={() => setPreviewLightboxZoom((z) => Math.max(0.5, z - 0.25))}
+                  >
+                    <ZoomOut size={15} />
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    aria-label="Reset zoom"
+                    onClick={() => setPreviewLightboxZoom(1)}
+                  >
+                    <RotateCcw size={15} />
+                  </button>
+                  <span style={{ fontSize: '0.85rem', minWidth: '46px', textAlign: 'center' }}>
+                    {Math.round(previewLightboxZoom * 100)}%
+                  </span>
+                  <a
+                    href={previewLightbox.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="btn btn-secondary"
+                  >
+                    <ExternalLink size={14} />
+                    <span>Open Original</span>
+                  </a>
+                </div>
+                <div style={{ overflow: 'auto', maxHeight: '70vh', maxWidth: '100%' }}>
+                  <img
+                    src={previewLightbox.url}
+                    alt={previewLightbox.alt || 'Image preview'}
+                    style={{
+                      transform: `scale(${previewLightboxZoom})`,
+                      transformOrigin: 'top center',
+                      maxWidth: '100%',
+                      maxHeight: '65vh',
+                      borderRadius: '8px',
+                      display: 'block',
+                    }}
+                  />
+                </div>
+              </div>
+            )}
+          </ModalDialog>
 
           {/* Valid Shape Selector */}
           <div>

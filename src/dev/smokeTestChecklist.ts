@@ -225,6 +225,17 @@ export const SMOKE_TEST_ITEMS: QaCheckItem[] = [
     route: 'setup',
     rateUx: true,
   },
+  {
+    id: 'board_markdown_descriptions',
+    section: 'Board Designer & Setup',
+    title: 'Markdown tile descriptions, unclamped tooltip & image lightbox',
+    instructions:
+      'In #setup -> Tile Editor, test the auto-growing Description & Rules field with Edit/Preview toggle, Insert Link, and Insert Image (Postimg auto-resolve). On #board, hover a tile to confirm line breaks, formatting, and inline images display without 4-line cutoff (plus the below-board Tooltip Images: On/Off toggle). Click an unlocked, locked, or no-team tile (when uncensored) to open the Tile Modal, click links in a new tab, and click images to zoom in the lightbox.',
+    preset: 'any',
+    persona: 'event_admin',
+    route: 'board',
+    rateUx: true,
+  },
 ];
 
 const DEFAULT_ITEM_RESULT: QaItemResult = {
