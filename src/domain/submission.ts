@@ -304,6 +304,13 @@ export function resolveContributors(
   return { ids, names };
 }
 
+export function shouldPromptMissingContributors(
+  targetStatus: 'partially_complete' | 'submitted',
+  selectedPlayerIds: readonly string[]
+): boolean {
+  return targetStatus === 'submitted' && selectedPlayerIds.length === 0;
+}
+
 export function isSelfTeamReview(
   eventMember: { teamId?: string | null } | null | undefined,
   submission: Pick<Submission, 'teamId'> | null | undefined

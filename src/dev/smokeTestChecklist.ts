@@ -322,6 +322,15 @@ export const SMOKE_TEST_ITEMS: QaCheckItem[] = [
     route: 'setup',
     rateUx: true,
   },
+  {
+    id: 'submission_no_auto_select_contributors',
+    section: 'Lifecycle, Views & Responsive UX',
+    title: 'New submission does not auto-select submitter & warns on empty contributors',
+    instructions:
+      'Open an untouched unlocked tile on #board and confirm no team member is pre-selected under Contributing Team Members. Enter an evidence URL and click Submit for Verification with 0 members selected — confirm the warning modal offers Back, Continue, and Select All (N) & Continue. Also confirm Save Draft does not prompt.',
+    preset: 'any',
+    route: 'board',
+  },
 ];
 
 const DEFAULT_ITEM_RESULT: QaItemResult = {
