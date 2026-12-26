@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useMemo } from 'react';
+import React, { useEffect, useState, useMemo, useRef, useCallback } from 'react';
 import {
   Users,
   Eye,
@@ -20,6 +20,10 @@ import { navigate } from '../../stores/navigation';
 import { useEventAccessPolicy } from '../../hooks/useEventAccessPolicy';
 import { VirtualCanvas } from '../../components/board/VirtualCanvas';
 import { SvgTile } from '../../components/board/SvgTile';
+import {
+  BoardTileTooltip,
+  computeTooltipCoords,
+} from '../../components/board/BoardTileTooltip';
 import { TeamIcon } from '../../components/ui/TeamSwatch';
 import { resolveTeamColors } from '../../domain/teamColors';
 import { resolveBoardBackgroundImageUrl } from '../../domain/eventLifecycle';
@@ -99,6 +103,25 @@ export const BoardPage: React.FC = () => {
   const [submissionModalTile, setSubmissionModalTile] = useState<TileDefinition | null>(null);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [bannerFailed, setBannerFailed] = useState(false);
+
+  const tooltipRef = useRef<HTMLDivElement | null>(null);
+  const lastPointerRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+
+  const positionTooltip = useCallback((clientX: number, clientY: number) => {
+    lastPointerRef.current = { x: clientX, y: clientY };
+    const el = tooltipRef.current;
+    if (!el) return;
+    const coords = computeTooltipCoords(
+      clientX,
+      clientY,
+      el.offsetWidth,
+      el.offsetHeight,
+      window.innerWidth,
+      window.innerHeight
+    );
+    el.style.left = `${coords.left}px`;
+    el.style.top = `${coords.top}px`;
+  }, []);
 
   // Keep activeBoardId valid when event or boards list changes
   useEffect(() => {
@@ -454,6 +477,7 @@ export const BoardPage: React.FC = () => {
   }
 
   const handleTileClick = (tile: TileDefinition) => {
+    setHoveredTile(null);
     setSelectedTileId(tile.id);
 
     const status = computeTileStatus(tile, {
@@ -923,7 +947,12 @@ export const BoardPage: React.FC = () => {
               isCensored={isCensored}
               allowLockedClick={policy.board.canClickLockedTiles}
               onClick={handleTileClick}
-              onMouseEnter={(_, t) => setHoveredTile(t)}
+              onMouseEnter={(e, t) => {
+                lastPointerRef.current = { x: e.clientX, y: e.clientY };
+                setHoveredTile(t);
+                positionTooltip(e.clientX, e.clientY);
+              }}
+              onMouseMove={(e) => positionTooltip(e.clientX, e.clientY)}
               onMouseLeave={() => setHoveredTile(null)}
             />
           ))}
@@ -971,6 +1000,41 @@ export const BoardPage: React.FC = () => {
           </div>
         )}
       </div>
+
+      {/* Floating Hover Tooltip next to hovered tile / cursor */}
+      <BoardTileTooltip
+        tile={hoveredTile}
+        status={
+          hoveredTile
+            ? computeTileStatus(hoveredTile, {
+                teamTileStates: progression.tileStates,
+                unlockOnVerifiedOnly,
+                conditionContext: tileConditionContext,
+              })
+            : null
+        }
+        tileState={hoveredTile ? progression.tileStates[hoveredTile.id] ?? null : null}
+        completedByNames={
+          hoveredTile
+            ? (() => {
+                const st = progression.tileStates[hoveredTile.id];
+                if (!st) return [];
+                const roster = activeTeam?.roster || [];
+                const byUid = new Map(roster.map((m) => [m.uid, m.displayName]));
+                const ids = st.playerIds || [];
+                const fallback = st.players || [];
+                return ids.length > 0
+                  ? ids.map((id, idx) => byUid.get(id) || fallback[idx] || id)
+                  : fallback;
+              })()
+            : []
+        }
+        isCensored={isCensored}
+        hidePoints={hidePoints}
+        tooltipRef={tooltipRef}
+        initialPointerRef={lastPointerRef}
+        onDismiss={() => setHoveredTile(null)}
+      />
 
       {/* Submission Dialog */}
       {submissionModalTile && effectiveTeamId && (

@@ -607,3 +607,74 @@ dialog.modal-dialog::backdrop {
     position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
   }
 }
+
+/* Floating Tile Hover Tooltip on Board Canvas */
+.board-tile-tooltip {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  z-index: 1200;
+  pointer-events: none;
+  max-width: 310px;
+  min-width: 190px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background-color: var(--bg-surface);
+  color: var(--text-primary);
+  border: 1px solid var(--border-strong);
+  box-shadow: var(--shadow-lg);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.board-tile-tooltip[popover]:not(:popover-open) {
+  display: none;
+}
+
+.board-tile-tooltip-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.board-tile-tooltip-points {
+  margin-left: auto;
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: var(--text-secondary);
+}
+
+.board-tile-tooltip-title {
+  font-size: 0.88rem;
+  font-weight: 700;
+  line-height: 1.3;
+  color: var(--text-primary);
+}
+
+.board-tile-tooltip-desc {
+  font-size: 0.78rem;
+  line-height: 1.4;
+  color: var(--text-secondary);
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.board-tile-tooltip-feedback {
+  font-size: 0.74rem;
+  line-height: 1.35;
+  color: #fca5a5;
+  background-color: rgba(239, 68, 68, 0.14);
+  border: 1px solid rgba(239, 68, 68, 0.35);
+  border-radius: var(--radius-sm);
+  padding: 4px 6px;
+}
+
+.board-tile-tooltip-meta {
+  font-size: 0.73rem;
+  line-height: 1.35;
+  color: var(--text-muted);
+}

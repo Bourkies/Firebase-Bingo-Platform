@@ -20,6 +20,7 @@ interface SvgTileProps {
   labelDisplayMode?: TileLabelMode;
   onClick?: (tile: TileDefinition) => void;
   onMouseEnter?: (e: React.MouseEvent, tile: TileDefinition) => void;
+  onMouseMove?: (e: React.MouseEvent, tile: TileDefinition) => void;
   onMouseLeave?: () => void;
   onDragStart?: (e: React.PointerEvent, tile: TileDefinition) => void;
   onResizeStart?: (e: React.PointerEvent, tile: TileDefinition) => void;
@@ -48,6 +49,7 @@ export const SvgTile: React.FC<SvgTileProps> = ({
   labelDisplayMode,
   onClick,
   onMouseEnter,
+  onMouseMove,
   onMouseLeave,
   onDragStart,
   onResizeStart,
@@ -140,6 +142,9 @@ export const SvgTile: React.FC<SvgTileProps> = ({
       onMouseEnter={(e) => {
         setIsHovered(true);
         onMouseEnter?.(e, tile);
+      }}
+      onMouseMove={(e) => {
+        onMouseMove?.(e, tile);
       }}
       onMouseLeave={() => {
         setIsHovered(false);

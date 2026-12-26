@@ -1,0 +1,196 @@
+import React, { useEffect, useLayoutEffect } from 'react';
+import { TILE_STATUS_META } from '../../domain/tileStyle';
+import type {
+  TileDefinition,
+  TileProgressState,
+  TileProgressStatus,
+} from '../../types';
+
+export interface TooltipCoords {
+  left: number;
+  top: number;
+}
+
+const TOOLTIP_OFFSET = 16;
+const VIEWPORT_PADDING = 12;
+
+/**
+ * Computes fixed viewport coordinates next to the pointer, flipping left/up near edges
+ * and clamping within viewport padding so the tooltip never clips off-screen.
+ */
+export function computeTooltipCoords(
+  clientX: number,
+  clientY: number,
+  tipWidth: number,
+  tipHeight: number,
+  viewportWidth: number,
+  viewportHeight: number
+): TooltipCoords {
+  let left = clientX + TOOLTIP_OFFSET;
+  let top = clientY + TOOLTIP_OFFSET;
+
+  if (left + tipWidth > viewportWidth - VIEWPORT_PADDING) {
+    left = clientX - tipWidth - TOOLTIP_OFFSET;
+  }
+  if (top + tipHeight > viewportHeight - VIEWPORT_PADDING) {
+    top = clientY - tipHeight - TOOLTIP_OFFSET;
+  }
+
+  const maxLeft = Math.max(VIEWPORT_PADDING, viewportWidth - tipWidth - VIEWPORT_PADDING);
+  const maxTop = Math.max(VIEWPORT_PADDING, viewportHeight - tipHeight - VIEWPORT_PADDING);
+
+  left = Math.min(maxLeft, Math.max(VIEWPORT_PADDING, left));
+  top = Math.min(maxTop, Math.max(VIEWPORT_PADDING, top));
+
+  return { left, top };
+}
+
+function supportsNativePopover(): boolean {
+  return (
+    typeof HTMLElement !== 'undefined' &&
+    Object.hasOwn(HTMLElement.prototype, 'popover')
+  );
+}
+
+interface BoardTileTooltipProps {
+  tile: TileDefinition | null;
+  status: TileProgressStatus | null;
+  tileState?: TileProgressState | null;
+  completedByNames?: string[];
+  isCensored: boolean;
+  hidePoints: boolean;
+  tooltipRef: React.MutableRefObject<HTMLDivElement | null>;
+  initialPointerRef: React.MutableRefObject<{ x: number; y: number }>;
+  onDismiss: () => void;
+}
+
+export const BoardTileTooltip: React.FC<BoardTileTooltipProps> = ({
+  tile,
+  status,
+  tileState,
+  completedByNames,
+  isCensored,
+  hidePoints,
+  tooltipRef,
+  initialPointerRef,
+  onDismiss,
+}) => {
+  const isVisible = Boolean(tile && status);
+
+  useLayoutEffect(() => {
+    const el = tooltipRef.current;
+    if (!isVisible || !el) return;
+
+    const hasPopover = supportsNativePopover();
+    if (hasPopover) {
+      el.setAttribute('popover', 'manual');
+      try {
+        if (!el.matches(':popover-open')) {
+          el.showPopover();
+        }
+      } catch {
+        // Ignore if top-layer promotion is unavailable in this environment
+      }
+    }
+
+    const pointer = initialPointerRef.current;
+    const coords = computeTooltipCoords(
+      pointer.x,
+      pointer.y,
+      el.offsetWidth,
+      el.offsetHeight,
+      window.innerWidth,
+      window.innerHeight
+    );
+    el.style.left = `${coords.left}px`;
+    el.style.top = `${coords.top}px`;
+
+    return () => {
+      if (hasPopover) {
+        try {
+          if (el.matches(':popover-open')) {
+            el.hidePopover();
+          }
+        } catch {
+          // Ignore teardown errors when element is already detached
+        }
+      }
+    };
+  }, [isVisible, tile?.id, tooltipRef, initialPointerRef]);
+
+  useEffect(() => {
+    if (!isVisible) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        onDismiss();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isVisible, onDismiss]);
+
+  if (!tile || !status) {
+    return null;
+  }
+
+  const meta = TILE_STATUS_META[status];
+  const players = completedByNames?.length ? completedByNames : tileState?.players || [];
+
+  return (
+    <div
+      ref={tooltipRef}
+      role="tooltip"
+      className="board-tile-tooltip"
+    >
+      <div className="board-tile-tooltip-header">
+        <span className={`badge ${meta.badgeClass}`} style={{ fontSize: '0.68rem', padding: '2px 7px' }}>
+          {meta.shortLabel}
+        </span>
+        {!isCensored && tile.isBonusTile && (
+          <span
+            className="badge"
+            style={{
+              fontSize: '0.66rem',
+              padding: '2px 6px',
+              backgroundColor: 'rgba(245, 158, 11, 0.2)',
+              color: '#fbbf24',
+            }}
+          >
+            Bonus
+          </span>
+        )}
+        {!isCensored && !hidePoints && (
+          <span className="board-tile-tooltip-points">{tile.points} pts</span>
+        )}
+      </div>
+
+      <div className="board-tile-tooltip-title">
+        {isCensored ? 'Censored Tile' : `${tile.id}: ${tile.name}`}
+      </div>
+
+      {!isCensored && tile.description && (
+        <div className="board-tile-tooltip-desc">{tile.description}</div>
+      )}
+
+      {!isCensored && status === 'needs_action' && tileState?.adminFeedback && (
+        <div className="board-tile-tooltip-feedback">
+          <strong>Feedback:</strong> {tileState.adminFeedback}
+        </div>
+      )}
+
+      {!isCensored && status === 'locked' && (
+        <div className="board-tile-tooltip-meta">
+          Locked — complete prerequisites to unlock
+        </div>
+      )}
+
+      {!isCensored &&
+        (status === 'verified' || status === 'submitted') &&
+        players.length > 0 && (
+          <div className="board-tile-tooltip-meta">
+            Completed by: {players.join(', ')}
+          </div>
+        )}
+    </div>
+  );
+};
