@@ -1,8 +1,14 @@
-import React, { useEffect, useMemo } from 'react';
-import { Archive, EyeOff, Layers, Plus } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Archive, BookOpen, Eye, EyeOff, Layers, Plus } from 'lucide-react';
 import { HelpTip } from '../../components/ui/HelpTip';
 import { BufferedNumberInput } from '../../components/ui/BufferedNumberInput';
 import { AutoGrowTextarea } from '../../components/ui/AutoGrowTextarea';
+import { RulesDocModal } from '../../components/ui/RulesDocModal';
+import {
+  getRulesProviderLabel,
+  resolveRulesButtonLabel,
+  resolveRulesEmbed,
+} from '../../utils/rulesEmbed';
 import { resolveDefaultTileLabelMode } from '../../components/board/SvgTile';
 import type { BoardImageStatus } from '../../components/board/VirtualCanvas';
 import { resolveBoardImageUrl } from '../../services/imageResolver';
@@ -65,6 +71,13 @@ export const EventRulesTab: React.FC<EventRulesTabProps> = ({
   onLifecycleChange,
 }) => {
   const boardArtResolver = usePostimgResolver(`${config.id}:primary`);
+  const [isRulesPreviewOpen, setIsRulesPreviewOpen] = useState(false);
+
+  const rulesEmbedInfo = useMemo(
+    () => resolveRulesEmbed(config.rulesUrl),
+    [config.rulesUrl]
+  );
+  const hasInvalidRulesUrl = Boolean(config.rulesUrl?.trim() && !rulesEmbedInfo);
 
   useEffect(() => {
     onResolvingChange?.(boardArtResolver.isResolving);
@@ -253,6 +266,139 @@ export const EventRulesTab: React.FC<EventRulesTabProps> = ({
           >
             {(config.description || '').length} / 1,000
           </div>
+        </div>
+
+        {/* Event Rules Document (Optional — Navbar Modal) */}
+        <div
+          style={{
+            padding: '12px',
+            borderRadius: '8px',
+            backgroundColor: 'var(--bg-surface-elevated)',
+            border: '1px solid var(--border-subtle)',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '10px',
+          }}
+        >
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: '8px',
+              flexWrap: 'wrap',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.84rem', fontWeight: 600 }}>
+              <BookOpen size={15} color="var(--accent-primary)" />
+              <span>Event Rules Document (Optional)</span>
+            </div>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              disabled={!rulesEmbedInfo}
+              onClick={() => setIsRulesPreviewOpen(true)}
+              style={{ padding: '4px 10px', fontSize: '0.74rem' }}
+            >
+              <Eye size={13} />
+              <span>Preview Rules Modal</span>
+            </button>
+          </div>
+
+          <div>
+            <label
+              htmlFor="event-rules-url"
+              style={{ display: 'block', fontSize: '0.76rem', color: 'var(--text-secondary)', marginBottom: '4px' }}
+            >
+              Rules Document URL (Google Docs / Sheets / Slides / Drive or external HTTPS link)
+            </label>
+            <input
+              id="event-rules-url"
+              type="url"
+              className="input"
+              maxLength={500}
+              disabled={isReadOnly}
+              placeholder="https://docs.google.com/document/d/.../edit"
+              value={config.rulesUrl || ''}
+              onChange={(e) =>
+                onDispatch({
+                  type: 'update_config',
+                  partial: { rulesUrl: e.target.value || null },
+                })
+              }
+            />
+            {rulesEmbedInfo && (
+              <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: '4px' }}>
+                {getRulesProviderLabel(rulesEmbedInfo.provider)}
+              </div>
+            )}
+            {hasInvalidRulesUrl && (
+              <div style={{ fontSize: '0.72rem', color: 'var(--danger)', marginTop: '4px' }}>
+                Enter a valid http:// or https:// URL.
+              </div>
+            )}
+          </div>
+
+          <div>
+            <label
+              htmlFor="event-rules-label"
+              style={{ display: 'block', fontSize: '0.76rem', color: 'var(--text-secondary)', marginBottom: '4px' }}
+            >
+              Navbar Button Label (Optional — defaults to &ldquo;Rules&rdquo;)
+            </label>
+            <input
+              id="event-rules-label"
+              type="text"
+              className="input"
+              maxLength={40}
+              disabled={isReadOnly}
+              placeholder="Rules"
+              value={config.rulesLabel || ''}
+              onChange={(e) =>
+                onDispatch({
+                  type: 'update_config',
+                  partial: { rulesLabel: e.target.value || null },
+                })
+              }
+            />
+          </div>
+
+          <label
+            style={{
+              display: 'flex',
+              alignItems: 'flex-start',
+              gap: '8px',
+              cursor: isReadOnly ? 'not-allowed' : 'pointer',
+            }}
+          >
+            <input
+              type="checkbox"
+              disabled={isReadOnly}
+              checked={Boolean(config.showRulesWhenCensored)}
+              onChange={(e) =>
+                onDispatch({
+                  type: 'update_config',
+                  partial: { showRulesWhenCensored: e.target.checked },
+                })
+              }
+              style={{ marginTop: '3px', width: '16px', height: '16px', flexShrink: 0 }}
+            />
+            <div>
+              <div style={{ fontSize: '0.8rem', fontWeight: 600 }}>
+                Show Rules link during Censor Mode
+              </div>
+              <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
+                Leave unchecked if your rules document lists tiles or spoilers before launch. Always hidden during Draft &amp; Setup Mode for non-staff.
+              </div>
+            </div>
+          </label>
+
+          <RulesDocModal
+            isOpen={isRulesPreviewOpen}
+            onClose={() => setIsRulesPreviewOpen(false)}
+            rulesUrl={config.rulesUrl}
+            title={`${config.pageTitle || 'Event'} — ${resolveRulesButtonLabel(config.rulesLabel)}`}
+          />
         </div>
 
         <div>

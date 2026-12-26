@@ -236,6 +236,16 @@ export const SMOKE_TEST_ITEMS: QaCheckItem[] = [
     route: 'board',
     rateUx: true,
   },
+  {
+    id: 'event_rules_doc_modal',
+    section: 'Lifecycle, Views & Responsive UX',
+    title: 'Event Rules document embeds in modal & respects censor spoiler toggle',
+    instructions:
+      'In #setup -> Event Rules, add a Google Doc URL, optional custom Navbar Button Label, click Preview Rules Modal, and confirm the read-only /preview embed + Open in New Tab work. Check that toggling Show Rules link during Censor Mode hides/shows the button for non-God-View users.',
+    preset: 'any',
+    persona: 'event_admin',
+    route: 'setup',
+  },
 ];
 
 const DEFAULT_ITEM_RESULT: QaItemResult = {

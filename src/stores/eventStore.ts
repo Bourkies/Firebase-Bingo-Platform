@@ -27,6 +27,7 @@ export interface EventState {
   config: EventConfig;
   privateBoardImageUrl: string | null;
   privateBoardImageLowResUrl: string | null;
+  privateRulesUrl: string | null;
   tiles: Record<string, TileDefinition>;
   tileOrder: string[];
   isLoading: boolean;
@@ -74,6 +75,7 @@ export function createEventStore(
     config: buildDefaultEventConfig(),
     privateBoardImageUrl: null,
     privateBoardImageLowResUrl: null,
+    privateRulesUrl: null,
     tiles: {},
     tileOrder: [],
     isLoading: false,
@@ -95,6 +97,7 @@ export function createEventStore(
         config: buildResetConfig(eventId, get().events),
         privateBoardImageUrl: null,
         privateBoardImageLowResUrl: null,
+        privateRulesUrl: null,
         tiles: {},
         tileOrder: [],
         isLoaded: false,
@@ -128,6 +131,7 @@ export function createEventStore(
                 updates.config = buildResetConfig(reg.activeEventId, get().events);
                 updates.privateBoardImageUrl = null;
                 updates.privateBoardImageLowResUrl = null;
+                updates.privateRulesUrl = null;
                 updates.tiles = {};
                 updates.tileOrder = [];
                 updates.isLoaded = false;
@@ -169,6 +173,7 @@ export function createEventStore(
               updates.config = buildResetConfig(fallbackId, events);
               updates.privateBoardImageUrl = null;
               updates.privateBoardImageLowResUrl = null;
+              updates.privateRulesUrl = null;
               updates.tiles = {};
               updates.tileOrder = [];
               updates.isLoaded = false;
@@ -283,6 +288,7 @@ export function createEventStore(
           set({
             privateBoardImageUrl: priv?.boardImageUrl ?? null,
             privateBoardImageLowResUrl: priv?.boardImageLowResUrl ?? null,
+            privateRulesUrl: priv?.rulesUrl ?? null,
           });
         },
         (err) => {
@@ -291,6 +297,7 @@ export function createEventStore(
           set({
             privateBoardImageUrl: null,
             privateBoardImageLowResUrl: null,
+            privateRulesUrl: null,
           });
         }
       );
@@ -303,6 +310,7 @@ export function createEventStore(
         set({
           privateBoardImageUrl: null,
           privateBoardImageLowResUrl: null,
+          privateRulesUrl: null,
         });
       };
     },

@@ -55,10 +55,11 @@ rules_version = '2';
 // Fields:
 //   - boardImageUrl: string | null (optional, <= 500 chars)
 //   - boardImageLowResUrl: string | null (optional, <= 500 chars)
+//   - rulesUrl: string | null (optional, <= 500 chars)
 //   - updatedAt: number | timestamp (optional)
 //
 // Document ID: main (or {docId}, excluding 'private')
-// Fields: EventConfig (description, coverImageUrl, censoredBoardImageUrl, boardImageUrl, boardImageLowResUrl, boardVisibility, setupModeEnabled, discordGuildId, displayNamePreference, theme, styles, scoringMode, useTilePoints, rankingConfig, scoreboardVisibility, boardUnlockOnVerifiedOnly, captainOnlySubmissions, boards, raceFinishConditions, etc.)
+// Fields: EventConfig (description, rulesUrl, rulesLabel, showRulesWhenCensored, coverImageUrl, censoredBoardImageUrl, boardImageUrl, boardImageLowResUrl, boardVisibility, setupModeEnabled, discordGuildId, displayNamePreference, theme, styles, scoringMode, useTilePoints, rankingConfig, scoreboardVisibility, boardUnlockOnVerifiedOnly, captainOnlySubmissions, boards, raceFinishConditions, etc.)
 //
 // Subcollection: events/{eventId}/board
 // Document ID: tiles (or {docId})
@@ -406,6 +407,7 @@ service cloud.firestore {
     function isValidEventConfig(data) {
       return data.keys().hasOnly([
           'id', 'pageTitle', 'boardTitle', 'description', 'organizationName',
+          'rulesUrl', 'rulesLabel', 'showRulesWhenCensored',
           'coverImageUrl', 'censoredBoardImageUrl', 'boardImageUrl', 'boardImageLowResUrl',
           'virtualWidth', 'virtualHeight', 'boardVisibility', 'setupModeEnabled',
           'censorTilesBeforeEvent', 'scoreOnVerifiedOnly', 'unlockOnVerifiedOnly',
@@ -418,6 +420,9 @@ service cloud.firestore {
           'captainOnlySubmissions', 'boards', 'raceFinishConditions',
           'createdAt', 'updatedAt'
         ]) &&
+        isOptionalString(data, 'rulesUrl', 500) &&
+        isOptionalString(data, 'rulesLabel', 40) &&
+        isOptionalBool(data, 'showRulesWhenCensored') &&
         isOptionalString(data, 'boardImageLowResUrl', 500) &&
         data.get('boardVisibility', 'public') in ['public', 'private'] &&
         (!('scoreboardVisibility' in data) || data.scoreboardVisibility == null || data.scoreboardVisibility in ['public', 'members_only', 'own_team_only', 'disabled']) &&
@@ -442,9 +447,10 @@ service cloud.firestore {
     }
 
     function isValidEventPrivateConfig(data) {
-      return data.keys().hasOnly(['boardImageUrl', 'boardImageLowResUrl', 'updatedAt']) &&
+      return data.keys().hasOnly(['boardImageUrl', 'boardImageLowResUrl', 'rulesUrl', 'updatedAt']) &&
         isOptionalString(data, 'boardImageUrl', 500) &&
         isOptionalString(data, 'boardImageLowResUrl', 500) &&
+        isOptionalString(data, 'rulesUrl', 500) &&
         isOptionalTimestampOrNumber(data, 'updatedAt');
     }
 

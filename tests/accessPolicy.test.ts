@@ -619,6 +619,59 @@ describe('Event Access Policy', () => {
         modPolicy.usersHub.canRemoveEventMember({ uid: 'discord_other', role: 'player' }, 2)
       ).toBe(false);
     });
+
+    it('gates nav.rules during setup mode and censor mode unless showRulesWhenCensored or God View is active', () => {
+      const activeSpectator = resolveEventAccessPolicy(baseInput());
+      expect(activeSpectator.nav.rules).toBe(true);
+
+      const censoredHidden = resolveEventAccessPolicy(
+        baseInput({
+          config: {
+            ...baseConfig,
+            censorTilesBeforeEvent: true,
+            showRulesWhenCensored: false,
+          },
+        })
+      );
+      expect(censoredHidden.nav.rules).toBe(false);
+
+      const censoredShown = resolveEventAccessPolicy(
+        baseInput({
+          config: {
+            ...baseConfig,
+            censorTilesBeforeEvent: true,
+            showRulesWhenCensored: true,
+          },
+        })
+      );
+      expect(censoredShown.nav.rules).toBe(true);
+
+      const setupHidden = resolveEventAccessPolicy(
+        baseInput({
+          config: {
+            ...baseConfig,
+            setupModeEnabled: true,
+            showRulesWhenCensored: true,
+          },
+        })
+      );
+      expect(setupHidden.nav.rules).toBe(false);
+
+      const godViewSetup = resolveEventAccessPolicy(
+        baseInput({
+          userProfile: makeProfile({ privilegedViewMode: 'god_view' }),
+          eventMember: makeMember({ role: 'event_admin', teamId: null }),
+          privilegedViewMode: 'god_view',
+          config: {
+            ...baseConfig,
+            setupModeEnabled: true,
+            censorTilesBeforeEvent: true,
+            showRulesWhenCensored: false,
+          },
+        })
+      );
+      expect(godViewSetup.nav.rules).toBe(true);
+    });
   });
 
   describe('ADR-0010 Scoreboard Visibility, Standings-Only, Captain-Only Submissions & Adjustments', () => {

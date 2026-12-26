@@ -103,6 +103,34 @@ export function resolveBoardLowResImageUrl(params: {
   return params.config.boardImageLowResUrl?.trim() || null;
 }
 
+export function isEventRulesProtected(params: {
+  status: EventStatus;
+  setupModeEnabled?: boolean;
+  censorTilesBeforeEvent?: boolean;
+  showRulesWhenCensored?: boolean;
+}): boolean {
+  return (
+    params.status === 'draft' ||
+    Boolean(params.setupModeEnabled) ||
+    (Boolean(params.censorTilesBeforeEvent) && !params.showRulesWhenCensored)
+  );
+}
+
+export function resolveEventRulesUrl(params: {
+  config: Pick<EventConfig, 'rulesUrl'>;
+  privateRulesUrl?: string | null;
+  isRulesProtected: boolean;
+  canUsePrivateRules: boolean;
+}): string | null {
+  if (params.canUsePrivateRules) {
+    return params.privateRulesUrl?.trim() || params.config.rulesUrl?.trim() || null;
+  }
+  if (params.isRulesProtected) {
+    return null;
+  }
+  return params.config.rulesUrl?.trim() || null;
+}
+
 export function buildDefaultEventConfig(
   overrides: Partial<EventConfig> = {}
 ): EventConfig {
@@ -113,6 +141,9 @@ export function buildDefaultEventConfig(
     boardTitle: 'Clan Championship Board',
     organizationName: 'Community Platform',
     description: null,
+    rulesUrl: null,
+    rulesLabel: null,
+    showRulesWhenCensored: false,
     coverImageUrl: null,
     censoredBoardImageUrl: null,
     boardImageUrl: null,
@@ -151,8 +182,10 @@ export function buildDefaultEventConfig(
 
 export interface BoardStorageProjection {
   isProtected: boolean;
+  isRulesProtected: boolean;
   realBoardImageUrl: string | null;
   realBoardImageLowResUrl: string | null;
+  realRulesUrl: string | null;
   publicConfig: EventConfig;
   privateConfig: EventPrivateConfig;
   previewImageUrl: string | null;
@@ -163,6 +196,7 @@ export function projectBoardStorage(params: {
   status: EventStatus;
   realBoardImageUrl?: string | null;
   realBoardImageLowResUrl?: string | null;
+  realRulesUrl?: string | null;
   now?: number;
 }): BoardStorageProjection {
   const now = params.now ?? Date.now();
@@ -180,10 +214,23 @@ export function projectBoardStorage(params: {
   const realBoardImageLowResUrl =
     !realBoardImageUrl || rawLowRes === realBoardImageUrl ? null : rawLowRes;
 
+  const realRulesUrl =
+    (params.realRulesUrl !== undefined
+      ? params.realRulesUrl
+      : params.config.rulesUrl
+    )?.trim() || null;
+
   const isProtected = isEventBoardProtected({
     status: params.status,
     setupModeEnabled: params.config.setupModeEnabled,
     censorTilesBeforeEvent: params.config.censorTilesBeforeEvent,
+  });
+
+  const isRulesProtected = isEventRulesProtected({
+    status: params.status,
+    setupModeEnabled: params.config.setupModeEnabled,
+    censorTilesBeforeEvent: params.config.censorTilesBeforeEvent,
+    showRulesWhenCensored: params.config.showRulesWhenCensored,
   });
 
   const previewImageUrl = resolveEventPreviewImage({
@@ -197,17 +244,21 @@ export function projectBoardStorage(params: {
 
   return {
     isProtected,
+    isRulesProtected,
     realBoardImageUrl,
     realBoardImageLowResUrl,
+    realRulesUrl,
     publicConfig: {
       ...params.config,
       boardImageUrl: isProtected ? null : realBoardImageUrl,
       boardImageLowResUrl: isProtected ? null : realBoardImageLowResUrl,
+      rulesUrl: isRulesProtected ? null : realRulesUrl,
       updatedAt: now,
     },
     privateConfig: {
       boardImageUrl: realBoardImageUrl,
       boardImageLowResUrl: realBoardImageLowResUrl,
+      rulesUrl: realRulesUrl,
       updatedAt: now,
     },
     previewImageUrl,
@@ -614,6 +665,7 @@ export function createEventLifecycleService(
         privateConfig: {
           boardImageUrl: null,
           boardImageLowResUrl: null,
+          rulesUrl: null,
           updatedAt: now,
         },
         boardTiles: {
@@ -684,6 +736,10 @@ export function createEventLifecycleService(
         null;
       const realBoardImageLowResUrl =
         !realBoardImageUrl || rawLowRes === realBoardImageUrl ? null : rawLowRes;
+      const realRulesUrl =
+        privateConfig?.rulesUrl?.trim() ||
+        config?.rulesUrl?.trim() ||
+        null;
       const coverImageUrl = config?.coverImageUrl ?? meta.coverImageUrl ?? null;
       const censoredBoardImageUrl = config?.censoredBoardImageUrl ?? null;
       const wasArchived = meta.status === 'archived';
@@ -713,13 +769,14 @@ export function createEventLifecycleService(
       }
 
       if (!wasArchived && status === 'archived') {
-        // Clear setup/censor flags and restore boardImageUrl BEFORE locking archived.
+        // Clear setup/censor flags and restore boardImageUrl + rulesUrl BEFORE locking archived.
         if (config) {
           await store.updateEventConfig(eventId, {
             setupModeEnabled: false,
             censorTilesBeforeEvent: false,
             boardImageUrl: realBoardImageUrl,
             boardImageLowResUrl: realBoardImageLowResUrl,
+            rulesUrl: realRulesUrl,
             updatedAt: now,
           });
         }
@@ -751,6 +808,12 @@ export function createEventLifecycleService(
         setupModeEnabled,
         censorTilesBeforeEvent,
       });
+      const protectedRules = isEventRulesProtected({
+        status,
+        setupModeEnabled,
+        censorTilesBeforeEvent,
+        showRulesWhenCensored: config?.showRulesWhenCensored,
+      });
       const previewImageUrl = resolveEventPreviewImage({
         coverImageUrl,
         censoredBoardImageUrl,
@@ -769,10 +832,11 @@ export function createEventLifecycleService(
           updatedAt: now,
         });
         // Step 2: Backfill config/private BEFORE stripping config/main.
-        if (protectedBoard) {
+        if (protectedBoard || protectedRules) {
           await store.saveEventPrivateConfig(eventId, {
             boardImageUrl: realBoardImageUrl,
             boardImageLowResUrl: realBoardImageLowResUrl,
+            rulesUrl: realRulesUrl,
             updatedAt: now,
           });
         }
@@ -781,6 +845,7 @@ export function createEventLifecycleService(
           await store.updateEventConfig(eventId, {
             boardImageUrl: protectedBoard ? null : realBoardImageUrl,
             boardImageLowResUrl: protectedBoard ? null : realBoardImageLowResUrl,
+            rulesUrl: protectedRules ? null : realRulesUrl,
             updatedAt: now,
           });
         }
@@ -788,10 +853,11 @@ export function createEventLifecycleService(
       }
 
       // Non-archived -> Non-archived: backfill config/private BEFORE stripping config/main.
-      if (protectedBoard) {
+      if (protectedBoard || protectedRules) {
         await store.saveEventPrivateConfig(eventId, {
           boardImageUrl: realBoardImageUrl,
           boardImageLowResUrl: realBoardImageLowResUrl,
+          rulesUrl: realRulesUrl,
           updatedAt: now,
         });
       }
@@ -805,6 +871,7 @@ export function createEventLifecycleService(
         await store.updateEventConfig(eventId, {
           boardImageUrl: protectedBoard ? null : realBoardImageUrl,
           boardImageLowResUrl: protectedBoard ? null : realBoardImageLowResUrl,
+          rulesUrl: protectedRules ? null : realRulesUrl,
           updatedAt: now,
         });
       }

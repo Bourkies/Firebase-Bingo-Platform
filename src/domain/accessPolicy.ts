@@ -69,6 +69,7 @@ export interface EventAccessPolicyInput {
     | 'adminPrivateViewPolicy'
     | 'setupModeEnabled'
     | 'censorTilesBeforeEvent'
+    | 'showRulesWhenCensored'
     | 'enableOverviewPage'
     | 'scoreboardVisibility'
     | 'captainOnlySubmissions'
@@ -116,6 +117,7 @@ export interface EventAccessPolicy {
   nav: {
     board: boolean;
     scoreboard: boolean;
+    rules: boolean;
     reviewQueue: boolean;
     teams: boolean;
     users: boolean;
@@ -373,6 +375,10 @@ export function resolveEventAccessPolicy(input: EventAccessPolicyInput): EventAc
         (scoreboardVisibility !== 'disabled' &&
           (scoreboardVisibility !== 'members_only' || Boolean(eventMember))) ||
         isEffectiveGodView,
+      rules:
+        !eventAccess.isBlocked &&
+        !isBlockedBySetupMode &&
+        (!isCensored || Boolean(config.showRulesWhenCensored)),
       reviewQueue: isEventMod,
       teams: canAccessTeamsHub,
       users: canAccessUsersHub,
