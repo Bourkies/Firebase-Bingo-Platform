@@ -29,9 +29,15 @@ export const ConnectionRibbon: React.FC = () => {
     >
       {!isOnline || !isDbConnected ? (
         <>
-          <WifiOff size={16} color="#fbbf24" />
-          <span>
+          <WifiOff size={16} color="#fbbf24" style={{ flexShrink: 0 }} />
+          <span style={{ textAlign: 'center' }}>
             <strong>Offline Mode:</strong> Viewing cached board. Live updates and evidence submissions are temporarily paused.
+            {isOnline && !isDbConnected && (
+              <>
+                {' '}
+                If you are online, an ad blocker or browser privacy shield may be blocking Firestore — this site has no ads, so allowlisting it fixes live sync.
+              </>
+            )}
           </span>
         </>
       ) : (

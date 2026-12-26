@@ -78,6 +78,7 @@ export type EventMeta = z.infer<typeof EventMetaSchema>;
 export const EventPrivateConfigSchema = z.object({
   boardImageUrl: z.string().nullable().default(null),
   boardImageLowResUrl: z.string().optional().nullable(),
+  rulesUrl: z.string().optional().nullable().default(null),
   updatedAt: z.number().default(() => Date.now()),
 });
 export type EventPrivateConfig = z.infer<typeof EventPrivateConfigSchema>;
@@ -126,6 +127,9 @@ export const EventConfigSchema = z.object({
   boardTitle: z.string().default('Main Bingo Board'),
   organizationName: z.string().default('Community Platform'),
   description: z.string().nullable().default(null),
+  rulesUrl: z.string().optional().nullable().default(null),
+  rulesLabel: z.string().max(40).optional().nullable().default(null),
+  showRulesWhenCensored: z.boolean().optional().default(false),
   coverImageUrl: z.string().optional().nullable().default(null),
   censoredBoardImageUrl: z.string().optional().nullable().default(null),
   boardImageUrl: z.string().optional().nullable(),

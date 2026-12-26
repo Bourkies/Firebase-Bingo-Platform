@@ -69,6 +69,7 @@ export interface EventAccessPolicyInput {
     | 'adminPrivateViewPolicy'
     | 'setupModeEnabled'
     | 'censorTilesBeforeEvent'
+    | 'showRulesWhenCensored'
     | 'enableOverviewPage'
     | 'scoreboardVisibility'
     | 'captainOnlySubmissions'
@@ -116,6 +117,7 @@ export interface EventAccessPolicy {
   nav: {
     board: boolean;
     scoreboard: boolean;
+    rules: boolean;
     reviewQueue: boolean;
     teams: boolean;
     users: boolean;
@@ -171,6 +173,7 @@ export interface EventAccessPolicy {
     myCaptainTeamId: string | null;
     canCreateTeam: boolean;
     canDeleteTeam: boolean;
+    canResetTeamProgress: boolean;
     canPromoteCaptain: boolean;
     canMutateRoster: boolean;
     canEditBranding: boolean;
@@ -207,6 +210,7 @@ export interface EventAccessPolicy {
     canAccess: boolean;
     isReadOnly: boolean;
     canManageLifecycle: boolean;
+    canResetEventProgress: boolean;
   };
 }
 
@@ -320,7 +324,7 @@ export function resolveEventAccessPolicy(input: EventAccessPolicyInput): EventAc
   const isBlockedBySetupMode = Boolean(config.setupModeEnabled && !isEffectiveGodView);
   const showSetupModeWarning = Boolean(config.setupModeEnabled && isEffectiveGodView);
   const isCensored = Boolean(config.censorTilesBeforeEvent && !isEffectiveGodView);
-  const canClickLockedTiles = isEffectiveGodView;
+  const canClickLockedTiles = !isBlockedBySetupMode && !isCensored;
 
   const scoreboardVisibility = resolveScoreboardVisibility(config);
   const isStandingsOnly =
@@ -373,6 +377,10 @@ export function resolveEventAccessPolicy(input: EventAccessPolicyInput): EventAc
         (scoreboardVisibility !== 'disabled' &&
           (scoreboardVisibility !== 'members_only' || Boolean(eventMember))) ||
         isEffectiveGodView,
+      rules:
+        !eventAccess.isBlocked &&
+        !isBlockedBySetupMode &&
+        (!isCensored || Boolean(config.showRulesWhenCensored)),
       reviewQueue: isEventMod,
       teams: canAccessTeamsHub,
       users: canAccessUsersHub,
@@ -439,6 +447,7 @@ export function resolveEventAccessPolicy(input: EventAccessPolicyInput): EventAc
       myCaptainTeamId,
       canCreateTeam: canAdminMutateEvent,
       canDeleteTeam: canAdminMutateEvent,
+      canResetTeamProgress: canAdminMutateEvent,
       canPromoteCaptain: canAdminMutateEvent,
       canMutateRoster: canAdminMutateEvent,
       canEditBranding: canAccessTeamsHub && !isArchived && !isOffline,
@@ -480,6 +489,8 @@ export function resolveEventAccessPolicy(input: EventAccessPolicyInput): EventAc
       // Offline local-draft board editing stays available on non-archived events.
       isReadOnly: isArchived,
       canManageLifecycle: isEventAdmin && !isOffline,
+      canResetEventProgress:
+        isEventAdmin && !isOffline && (eventMeta?.status ?? eventStatus) === 'draft',
     },
   };
 }

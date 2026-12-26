@@ -1,5 +1,7 @@
-import React, { useEffect, useLayoutEffect } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { TILE_STATUS_META } from '../../domain/tileStyle';
+import { parseTileMarkdown } from '../../utils/tileMarkdown';
+import { TileDescriptionMarkdown } from './TileDescriptionMarkdown';
 import type {
   TileDefinition,
   TileProgressState,
@@ -59,6 +61,7 @@ interface BoardTileTooltipProps {
   completedByNames?: string[];
   isCensored: boolean;
   hidePoints: boolean;
+  showImages?: boolean;
   tooltipRef: React.MutableRefObject<HTMLDivElement | null>;
   initialPointerRef: React.MutableRefObject<{ x: number; y: number }>;
   onDismiss: () => void;
@@ -71,15 +74,49 @@ export const BoardTileTooltip: React.FC<BoardTileTooltipProps> = ({
   completedByNames,
   isCensored,
   hidePoints,
+  showImages = true,
   tooltipRef,
   initialPointerRef,
   onDismiss,
 }) => {
   const isVisible = Boolean(tile && status);
+  const bodyRef = useRef<HTMLDivElement | null>(null);
+  const [isOverflowing, setIsOverflowing] = useState(false);
+
+  const parsed = useMemo(
+    () => parseTileMarkdown(tile?.description || ''),
+    [tile?.description]
+  );
+
+  const reposition = useCallback(() => {
+    const el = tooltipRef.current;
+    if (!el) return;
+    const pointer = initialPointerRef.current;
+    const coords = computeTooltipCoords(
+      pointer.x,
+      pointer.y,
+      el.offsetWidth,
+      el.offsetHeight,
+      window.innerWidth,
+      window.innerHeight
+    );
+    el.style.left = `${coords.left}px`;
+    el.style.top = `${coords.top}px`;
+
+    const bodyEl = bodyRef.current;
+    if (bodyEl) {
+      setIsOverflowing(bodyEl.scrollHeight > bodyEl.clientHeight + 2);
+    } else {
+      setIsOverflowing(false);
+    }
+  }, [tooltipRef, initialPointerRef]);
 
   useLayoutEffect(() => {
     const el = tooltipRef.current;
-    if (!isVisible || !el) return;
+    if (!isVisible || !el) {
+      setIsOverflowing(false);
+      return;
+    }
 
     const hasPopover = supportsNativePopover();
     if (hasPopover) {
@@ -93,19 +130,16 @@ export const BoardTileTooltip: React.FC<BoardTileTooltipProps> = ({
       }
     }
 
-    const pointer = initialPointerRef.current;
-    const coords = computeTooltipCoords(
-      pointer.x,
-      pointer.y,
-      el.offsetWidth,
-      el.offsetHeight,
-      window.innerWidth,
-      window.innerHeight
-    );
-    el.style.left = `${coords.left}px`;
-    el.style.top = `${coords.top}px`;
+    reposition();
+
+    const observer =
+      typeof ResizeObserver !== 'undefined'
+        ? new ResizeObserver(() => reposition())
+        : null;
+    observer?.observe(el);
 
     return () => {
+      observer?.disconnect();
       if (hasPopover) {
         try {
           if (el.matches(':popover-open')) {
@@ -116,7 +150,7 @@ export const BoardTileTooltip: React.FC<BoardTileTooltipProps> = ({
         }
       }
     };
-  }, [isVisible, tile?.id, tooltipRef, initialPointerRef]);
+  }, [isVisible, tile?.id, showImages, reposition, tooltipRef]);
 
   useEffect(() => {
     if (!isVisible) return;
@@ -135,12 +169,30 @@ export const BoardTileTooltip: React.FC<BoardTileTooltipProps> = ({
 
   const meta = TILE_STATUS_META[status];
   const players = completedByNames?.length ? completedByNames : tileState?.players || [];
+  const hasInlineImages = !isCensored && parsed.hasImages && showImages;
+
+  let footerHint: string | null = null;
+  if (!isCensored) {
+    if (isOverflowing && parsed.hasLinks && parsed.hasImages) {
+      footerHint = 'Click tile for full description, links & zoomable images';
+    } else if (isOverflowing) {
+      footerHint = 'Click tile to view full details';
+    } else if (parsed.hasLinks && parsed.hasImages) {
+      footerHint = 'Click tile to open links & zoom images';
+    } else if (parsed.hasLinks) {
+      footerHint = 'Click tile to open links';
+    } else if (parsed.hasImages) {
+      footerHint = showImages
+        ? 'Click tile to zoom image'
+        : 'Click tile to view attached image';
+    }
+  }
 
   return (
     <div
       ref={tooltipRef}
       role="tooltip"
-      className="board-tile-tooltip"
+      className={`board-tile-tooltip${hasInlineImages ? ' board-tile-tooltip--has-image' : ''}`}
     >
       <div className="board-tile-tooltip-header">
         <span className={`badge ${meta.badgeClass}`} style={{ fontSize: '0.68rem', padding: '2px 7px' }}>
@@ -168,29 +220,40 @@ export const BoardTileTooltip: React.FC<BoardTileTooltipProps> = ({
         {isCensored ? 'Censored Tile' : `${tile.id}: ${tile.name}`}
       </div>
 
-      {!isCensored && tile.description && (
-        <div className="board-tile-tooltip-desc">{tile.description}</div>
-      )}
-
-      {!isCensored && status === 'needs_action' && tileState?.adminFeedback && (
-        <div className="board-tile-tooltip-feedback">
-          <strong>Feedback:</strong> {tileState.adminFeedback}
-        </div>
-      )}
-
-      {!isCensored && status === 'locked' && (
-        <div className="board-tile-tooltip-meta">
-          Locked — complete prerequisites to unlock
-        </div>
-      )}
-
-      {!isCensored &&
-        (status === 'verified' || status === 'submitted') &&
-        players.length > 0 && (
-          <div className="board-tile-tooltip-meta">
-            Completed by: {players.join(', ')}
+      <div ref={bodyRef} className="board-tile-tooltip-body">
+        {!isCensored && parsed.blocks.length > 0 && (
+          <div className="board-tile-tooltip-desc">
+            <TileDescriptionMarkdown
+              content={tile.description}
+              variant="tooltip"
+              showImages={showImages}
+              onImageLoad={reposition}
+            />
           </div>
         )}
+
+        {!isCensored && status === 'needs_action' && tileState?.adminFeedback && (
+          <div className="board-tile-tooltip-feedback">
+            <strong>Feedback:</strong> {tileState.adminFeedback}
+          </div>
+        )}
+
+        {!isCensored && status === 'locked' && (
+          <div className="board-tile-tooltip-meta">
+            Locked — complete prerequisites to unlock
+          </div>
+        )}
+
+        {!isCensored &&
+          (status === 'verified' || status === 'submitted') &&
+          players.length > 0 && (
+            <div className="board-tile-tooltip-meta">
+              Completed by: {players.join(', ')}
+            </div>
+          )}
+      </div>
+
+      {footerHint && <div className="board-tile-tooltip-hint">{footerHint}</div>}
     </div>
   );
 };

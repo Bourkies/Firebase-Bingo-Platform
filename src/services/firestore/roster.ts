@@ -10,14 +10,18 @@ import {
 } from 'firebase/firestore';
 import { db } from '../firebase';
 import {
+  adjustmentsCollectionRef,
   eventMemberDocRef,
   eventMembersCollectionRef,
+  eventMetaDocRef,
+  submissionsCollectionRef,
   teamDocRef,
-  teamProgressDocRef,
   teamsCollectionRef,
   userDocRef,
   usersCollectionRef,
 } from '../converters';
+import { planTeamProgressReset } from '../../domain/progressReset';
+import { buildResetPlanBatchOps } from './progressReset';
 import {
   buildNewTeam,
   buildPreJoinUserStub,
@@ -383,10 +387,22 @@ const firestoreRosterAdapter: RosterStoreAdapter = {
     });
   },
 
-  async deleteTeam(eventId, teamId) {
-    const membersSnap = await getDocs(
-      query(eventMembersCollectionRef(eventId), where('teamId', '==', teamId))
-    );
+  async deleteTeam(eventId, teamId, options) {
+    const [membersSnap, subsSnap, adjsSnap, metaSnap] = await Promise.all([
+      getDocs(query(eventMembersCollectionRef(eventId), where('teamId', '==', teamId))),
+      getDocs(query(submissionsCollectionRef(eventId), where('teamId', '==', teamId))),
+      getDocs(query(adjustmentsCollectionRef(eventId), where('teamId', '==', teamId))),
+      options?.eventStatus ? Promise.resolve(null) : getDoc(eventMetaDocRef(eventId)),
+    ]);
+
+    const eventStatus =
+      options?.eventStatus ?? (metaSnap?.exists() ? metaSnap.data().status : 'active');
+    const mode = options?.mode ?? 'archive';
+    const actor = options?.actor ?? {
+      uid: 'system',
+      discordId: 'system',
+      displayName: 'Event Admin',
+    };
     const now = Date.now();
     const ops: Array<(batch: WriteBatch) => void> = [];
 
@@ -395,8 +411,20 @@ const firestoreRosterAdapter: RosterStoreAdapter = {
         batch.update(d.ref, { teamId: null, isCaptain: false, updatedAt: now })
       );
     }
+
+    const plan = planTeamProgressReset({
+      teamId,
+      eventStatus,
+      mode,
+      actor,
+      submissions: subsSnap.docs.map((d) => d.data()),
+      adjustments: adjsSnap.docs.map((d) => d.data()),
+      reason: `Team "${teamId}" deleted by Event Admin.`,
+      now,
+    });
+
+    ops.push(...buildResetPlanBatchOps(eventId, plan));
     ops.push((batch) => batch.delete(teamDocRef(eventId, teamId)));
-    ops.push((batch) => batch.delete(teamProgressDocRef(eventId, teamId)));
 
     await commitInChunks(ops);
   },

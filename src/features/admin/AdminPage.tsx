@@ -25,7 +25,11 @@ import { useTeamStore } from '../../stores/teamStore';
 import { useUIStore } from '../../stores/uiStore';
 import { useEventAccessPolicy } from '../../hooks/useEventAccessPolicy';
 import { useLiveSubmissionGuard } from '../../hooks/useLiveSubmissionGuard';
-import { subscribeReviewQueue, moderateSubmission } from '../../services/firestore/submission';
+import {
+  subscribeReviewQueue,
+  subscribeArchivedSubmissions,
+  moderateSubmission,
+} from '../../services/firestore/submission';
 import {
   MODERATION_FEEDBACK_PRESETS,
   filterAndSortReviewQueue,
@@ -71,6 +75,8 @@ export const AdminPage: React.FC = () => {
   const isOffline = policy.isOffline;
 
   const [submissionsList, setSubmissionsList] = useState<Submission[]>([]);
+  const [archivedSubmissionsList, setArchivedSubmissionsList] = useState<Submission[]>([]);
+  const [showArchived, setShowArchived] = useState<boolean>(false);
   const [teamFilter, setTeamFilter] = useState<string>('all');
   const [searchTerm, setSearchTerm] = useState<string>('');
   const [useUtc, setUseUtc] = useState<boolean>(false);
@@ -116,9 +122,29 @@ export const AdminPage: React.FC = () => {
     return () => unsubscribe();
   }, [modAccess, eventId]);
 
+  useEffect(() => {
+    if (!modAccess || !showArchived) {
+      setArchivedSubmissionsList([]);
+      return;
+    }
+    log.debug(`Subscribing to archived submissions for event [${eventId}]...`);
+    const unsubscribe = subscribeArchivedSubmissions(
+      eventId,
+      (subs) => setArchivedSubmissionsList(subs),
+      (err) => log.warn('Archived submissions subscription error:', err)
+    );
+    return () => unsubscribe();
+  }, [modAccess, showArchived, eventId]);
+
+  useEffect(() => {
+    setReviewSubId(null);
+  }, [eventId, showArchived]);
+
+  const activeSourceList = showArchived ? archivedSubmissionsList : submissionsList;
+
   const activeReviewSub = useMemo(
-    () => submissionsList.find((s) => s.id === reviewSubId) || null,
-    [submissionsList, reviewSubId]
+    () => activeSourceList.find((s) => s.id === reviewSubId) || null,
+    [activeSourceList, reviewSubId]
   );
 
   const applyReviewSubmission = useCallback(
@@ -164,7 +190,7 @@ export const AdminPage: React.FC = () => {
   const filteredAndSorted = useMemo(
     () =>
       filterAndSortReviewQueue({
-        submissions: submissionsList,
+        submissions: activeSourceList,
         statusFilters,
         teamFilter,
         searchTerm,
@@ -173,7 +199,7 @@ export const AdminPage: React.FC = () => {
         sortCol,
         sortDir,
       }),
-    [submissionsList, statusFilters, teamFilter, searchTerm, tiles, teams, sortCol, sortDir]
+    [activeSourceList, statusFilters, teamFilter, searchTerm, tiles, teams, sortCol, sortDir]
   );
 
   const pendingQueueCount = useMemo(
@@ -230,7 +256,8 @@ export const AdminPage: React.FC = () => {
     guard.acceptRemote();
   };
 
-  const canActOnReview = canModerate && !isRemotelyRemoved;
+  const isViewingArchivedSub = Boolean(displayReviewSub?.isArchived);
+  const canActOnReview = canModerate && !isRemotelyRemoved && !isViewingArchivedSub;
   const activeTeamRoster = displayReviewSub ? teams[displayReviewSub.teamId]?.roster || [] : [];
   const selectedPreset =
     MODERATION_FEEDBACK_PRESETS.find((p) => p.id === feedbackPresetId) || DEFAULT_PRESET;
@@ -435,12 +462,24 @@ export const AdminPage: React.FC = () => {
                   </option>
                 ))}
               </select>
+
+              <button
+                type="button"
+                className={`btn ${showArchived ? 'btn-primary' : 'btn-secondary'}`}
+                aria-pressed={showArchived}
+                style={{ padding: '6px 12px', fontSize: '0.8rem' }}
+                onClick={() => setShowArchived((prev) => !prev)}
+                title="Load and inspect archived submissions in read-only mode (no extra reads until enabled)"
+              >
+                <Archive size={14} />
+                <span>{showArchived ? 'Showing Archived' : 'Show Archived'}</span>
+              </button>
             </div>
 
         {/* Status Checkboxes */}
         <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap' }}>
           {REVIEW_QUEUE_STATUS_ORDER.map((key) => {
-            const count = submissionsList.filter((s) => s.status === key).length;
+            const count = activeSourceList.filter((s) => s.status === key).length;
             return (
               <label
                 key={key}
@@ -473,6 +512,28 @@ export const AdminPage: React.FC = () => {
           })}
         </div>
       </div>
+
+      {showArchived && (
+        <div
+          style={{
+            marginBottom: '1rem',
+            padding: '0.65rem 1rem',
+            borderRadius: 'var(--radius-sm)',
+            backgroundColor: 'rgba(100, 116, 139, 0.16)',
+            border: '1px solid var(--border-strong)',
+            color: 'var(--text-secondary)',
+            display: 'flex',
+            alignItems: 'center',
+            gap: '8px',
+            fontSize: '0.84rem',
+          }}
+        >
+          <Archive size={16} />
+          <span>
+            <strong>Viewing Archived Submissions (Read-Only):</strong> Evidence and full audit history are preserved here. Toggle <em>Showing Archived</em> off to return to the active queue.
+          </span>
+        </div>
+      )}
 
       {/* Sortable Review Table */}
       <div className="card">
@@ -527,9 +588,16 @@ export const AdminPage: React.FC = () => {
                   return (
                     <tr key={sub.id}>
                       <td>
-                        <span className={`badge badge-${sub.status.replace('_', '-')}`}>
-                          {sub.status.replace('_', ' ')}
-                        </span>
+                        <div style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', flexWrap: 'wrap' }}>
+                          <span className={`badge badge-${sub.status.replace('_', '-')}`}>
+                            {sub.status.replace('_', ' ')}
+                          </span>
+                          {sub.isArchived && (
+                            <span className="badge badge-locked" style={{ fontSize: '0.62rem' }}>
+                              Archived
+                            </span>
+                          )}
+                        </div>
                       </td>
                       <td style={{ fontFamily: 'var(--font-mono)', fontSize: '0.82rem' }}>{sub.tileId}</td>
                       <td>
@@ -589,6 +657,9 @@ export const AdminPage: React.FC = () => {
               <span className={`badge badge-${displayReviewSub.status.replace('_', '-')}`}>
                 {displayReviewSub.status.replace('_', ' ')}
               </span>
+              {displayReviewSub.isArchived && (
+                <span className="badge badge-locked">Archived</span>
+              )}
               <span>
                 {displayReviewSub.tileId}:{' '}
                 {tiles[displayReviewSub.tileId]?.name || displayReviewSub.tileName || displayReviewSub.tileId}
@@ -624,7 +695,28 @@ export const AdminPage: React.FC = () => {
           }
         >
           <div style={{ display: 'flex', flexDirection: 'column', gap: '1.15rem' }}>
-            {selfTeamWarning && (
+            {isViewingArchivedSub && (
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '8px',
+                  padding: '10px 12px',
+                  borderRadius: '8px',
+                  backgroundColor: 'rgba(100, 116, 139, 0.16)',
+                  border: '1px solid var(--border-strong)',
+                  color: 'var(--text-secondary)',
+                  fontSize: '0.85rem',
+                }}
+              >
+                <Archive size={16} />
+                <span>
+                  <strong>Archived Submission (Read-Only):</strong> Evidence and audit history are preserved for reference. Moderation actions are disabled.
+                </span>
+              </div>
+            )}
+
+            {selfTeamWarning && !isViewingArchivedSub && (
               <div
                 style={{
                   display: 'flex',
@@ -997,7 +1089,7 @@ export const AdminPage: React.FC = () => {
             )}
 
             {/* Moderation Actions */}
-            {canModerate && (
+            {canModerate && !isViewingArchivedSub && (
               <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', justifyContent: 'space-between' }}>
                 <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
                   <button

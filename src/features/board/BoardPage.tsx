@@ -114,6 +114,7 @@ export const BoardPage: React.FC = () => {
   const [activeFilter, setActiveFilter] = useState<string>('all');
   const [labelModeOverride, setLabelModeOverride] = useState<TileLabelMode | null>(null);
   const [showPointsBadgeOverride, setShowPointsBadgeOverride] = useState<boolean | null>(null);
+  const [showTooltipImagesOverride, setShowTooltipImagesOverride] = useState<boolean | null>(null);
   const [hoveredTile, setHoveredTile] = useState<TileDefinition | null>(null);
   const [submissionModalTile, setSubmissionModalTile] = useState<TileDefinition | null>(null);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
@@ -137,9 +138,16 @@ export const BoardPage: React.FC = () => {
       if (savedPoints === 'true') setShowPointsBadgeOverride(true);
       else if (savedPoints === 'false') setShowPointsBadgeOverride(false);
       else setShowPointsBadgeOverride(null);
+      const savedTooltipImages = window.localStorage.getItem(
+        `bingo_board_tooltip_images_${eventId}`
+      );
+      if (savedTooltipImages === 'true') setShowTooltipImagesOverride(true);
+      else if (savedTooltipImages === 'false') setShowTooltipImagesOverride(false);
+      else setShowTooltipImagesOverride(null);
     } catch {
       setLabelModeOverride(null);
       setShowPointsBadgeOverride(null);
+      setShowTooltipImagesOverride(null);
     }
   }, [eventId]);
 
@@ -149,6 +157,7 @@ export const BoardPage: React.FC = () => {
     config,
     showPointsBadgeOverride
   );
+  const effectiveShowTooltipImages = showTooltipImagesOverride ?? true;
 
   const handleLabelModeChange = (nextMode: TileLabelMode) => {
     setLabelModeOverride(nextMode);
@@ -169,18 +178,31 @@ export const BoardPage: React.FC = () => {
     }
   };
 
+  const handleToggleTooltipImages = () => {
+    const next = !effectiveShowTooltipImages;
+    setShowTooltipImagesOverride(next);
+    try {
+      window.localStorage.setItem(`bingo_board_tooltip_images_${eventId}`, String(next));
+    } catch {
+      // Ignore storage quota / private browsing errors
+    }
+  };
+
   const hasLocalDisplayOverride =
     activeFilter !== 'all' ||
     labelModeOverride !== null ||
-    showPointsBadgeOverride !== null;
+    showPointsBadgeOverride !== null ||
+    showTooltipImagesOverride !== null;
 
   const handleResetDisplayDefaults = () => {
     setActiveFilter('all');
     setLabelModeOverride(null);
     setShowPointsBadgeOverride(null);
+    setShowTooltipImagesOverride(null);
     try {
       window.localStorage.removeItem(`bingo_board_label_mode_${eventId}`);
       window.localStorage.removeItem(`bingo_board_points_badge_${eventId}`);
+      window.localStorage.removeItem(`bingo_board_tooltip_images_${eventId}`);
     } catch {
       // Ignore storage quota / private browsing errors
     }
@@ -1178,6 +1200,17 @@ export const BoardPage: React.FC = () => {
 
             <button
               type="button"
+              className={`btn ${effectiveShowTooltipImages ? 'btn-primary' : 'btn-secondary'}`}
+              style={{ padding: '5px 10px', fontSize: '0.78rem' }}
+              aria-pressed={effectiveShowTooltipImages}
+              title="Show or hide inline images inside hover tooltips (images always appear inside the tile modal)"
+              onClick={handleToggleTooltipImages}
+            >
+              {effectiveShowTooltipImages ? 'Tooltip Images: On' : 'Tooltip Images: Off'}
+            </button>
+
+            <button
+              type="button"
               className="btn btn-secondary"
               disabled={!hasLocalDisplayOverride}
               onClick={handleResetDisplayDefaults}
@@ -1210,15 +1243,8 @@ export const BoardPage: React.FC = () => {
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.85rem', flexWrap: 'wrap' }}>
             <Sparkles size={14} color="var(--accent-primary)" />
             <strong>{isCensored ? 'Censored Tile' : `${hoveredTile.id}: ${hoveredTile.name}`}</strong>
-            {!isCensored && (
-              <>
-                {!hidePoints && (
-                  <span style={{ color: 'var(--text-secondary)' }}>({hoveredTile.points} pts)</span>
-                )}
-                {hoveredTile.description && (
-                  <span style={{ color: 'var(--text-muted)' }}>— {hoveredTile.description}</span>
-                )}
-              </>
+            {!isCensored && !hidePoints && (
+              <span style={{ color: 'var(--text-secondary)' }}>({hoveredTile.points} pts)</span>
             )}
           </div>
         )}
@@ -1254,13 +1280,14 @@ export const BoardPage: React.FC = () => {
         }
         isCensored={isCensored}
         hidePoints={hidePoints}
+        showImages={effectiveShowTooltipImages}
         tooltipRef={tooltipRef}
         initialPointerRef={lastPointerRef}
         onDismiss={() => setHoveredTile(null)}
       />
 
-      {/* Submission Dialog */}
-      {submissionModalTile && effectiveTeamId && (
+      {/* Tile Info & Submission Dialog */}
+      {submissionModalTile && (
         <SubmissionModal
           tile={submissionModalTile}
           teamId={effectiveTeamId}

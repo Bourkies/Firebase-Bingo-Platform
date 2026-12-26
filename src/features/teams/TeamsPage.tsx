@@ -11,13 +11,20 @@ import {
   Crown,
   Image as ImageIcon,
   RotateCcw,
+  Search,
+  Loader2,
+  X,
 } from 'lucide-react';
 import { useTeamStore } from '../../stores/teamStore';
 import { useAuthStore } from '../../stores/authStore';
 import { useEventStore } from '../../stores/eventStore';
 import { useUIStore } from '../../stores/uiStore';
 import { useEventAccessPolicy } from '../../hooks/useEventAccessPolicy';
-import { extractEventIdentityConfig } from '../../domain/roster';
+import {
+  buildTeamAssignableUserGroups,
+  extractEventIdentityConfig,
+  type TeamAssignableUserOption,
+} from '../../domain/roster';
 import {
   TEAM_COLOR_PALETTE,
   UNASSIGNED_TEAM_COLOR,
@@ -28,9 +35,13 @@ import {
   TeamColorConflictError,
 } from '../../domain/teamColors';
 import { TeamColorSwatch, TeamIcon } from '../../components/ui/TeamSwatch';
-import { isValidDiscordSnowflake, type UserProfile } from '../../types/user';
+import { TypedConfirmModal } from '../../components/ui/TypedConfirmModal';
+import { resetTeamProgress } from '../../services/firestore/progressReset';
+import type { ResetCleanupMode } from '../../domain/progressReset';
+import { isValidDiscordSnowflake, type EventMember, type UserProfile } from '../../types/user';
 import {
   subscribeUsers,
+  subscribeEventMembers,
   createTeam,
   updateTeamBranding,
   deleteTeam,
@@ -41,11 +52,12 @@ import {
 import type { TeamDefinition } from '../../types';
 
 export const TeamsPage: React.FC = () => {
-  const { eventMember } = useAuthStore();
-  const { eventId, config } = useEventStore();
+  const { userProfile, eventMember } = useAuthStore();
+  const { eventId, events, config } = useEventStore();
   const { teams, selectedTeamId, setSelectedTeamId } = useTeamStore();
   const addToast = useUIStore((s) => s.addToast);
   const policy = useEventAccessPolicy();
+  const activeEventStatus = events.find((ev) => ev.id === eventId)?.status ?? 'active';
 
   const eventAdmin = policy.teamsHub.canManageAllTeams;
   const hasAccess = policy.teamsHub.canAccess;
@@ -56,7 +68,11 @@ export const TeamsPage: React.FC = () => {
   const identityConfig = useMemo(() => extractEventIdentityConfig(config), [config]);
 
   const [allUsers, setAllUsers] = useState<UserProfile[]>([]);
-  const [selectedExistingUid, setSelectedExistingUid] = useState('');
+  const [eventMembers, setEventMembers] = useState<EventMember[]>([]);
+  const [userSearchQuery, setUserSearchQuery] = useState('');
+  const [isUserPickerOpen, setIsUserPickerOpen] = useState(false);
+  const [selectedExistingOption, setSelectedExistingOption] =
+    useState<TeamAssignableUserOption | null>(null);
   const [preDiscordId, setPreDiscordId] = useState('');
   const [preAdminName, setPreAdminName] = useState('');
 
@@ -67,7 +83,17 @@ export const TeamsPage: React.FC = () => {
   const [editIconUrl, setEditIconUrl] = useState('');
   const [editBannerUrl, setEditBannerUrl] = useState('');
   const [bannerPreviewFailed, setBannerPreviewFailed] = useState(false);
+
+  // Mutation busy states (prevents double-click race conditions)
   const [isSavingTeam, setIsSavingTeam] = useState(false);
+  const [isCreatingTeam, setIsCreatingTeam] = useState(false);
+  const [isDeletingTeam, setIsDeletingTeam] = useState(false);
+  const [isResettingTeam, setIsResettingTeam] = useState(false);
+  const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
+  const [isResetModalOpen, setIsResetModalOpen] = useState(false);
+  const [isAddingMember, setIsAddingMember] = useState(false);
+  const [isPreRegistering, setIsPreRegistering] = useState(false);
+  const [busyMemberUid, setBusyMemberUid] = useState<string | null>(null);
 
   // Admin Create Team state
   const [newTeamId, setNewTeamId] = useState('');
@@ -86,10 +112,26 @@ export const TeamsPage: React.FC = () => {
   }, [eventAdmin, eventMember?.teamId, selectedTeamId, teams, allTeamsList]);
 
   useEffect(() => {
-    if (!eventAdmin) return;
-    const unsub = subscribeUsers((list) => setAllUsers(list));
-    return () => unsub();
-  }, [eventAdmin]);
+    if (!eventAdmin) {
+      setAllUsers([]);
+      setEventMembers([]);
+      return;
+    }
+    const unsubUsers = subscribeUsers((list) => setAllUsers(list));
+    const unsubMembers = subscribeEventMembers(eventId, (list) => setEventMembers(list));
+    return () => {
+      unsubUsers();
+      unsubMembers();
+    };
+  }, [eventAdmin, eventId]);
+
+  useEffect(() => {
+    setSelectedExistingOption(null);
+    setUserSearchQuery('');
+    setIsUserPickerOpen(false);
+    setIsDeleteModalOpen(false);
+    setIsResetModalOpen(false);
+  }, [activeTeam?.id, eventId]);
 
   useEffect(() => {
     if (!activeTeam) return;
@@ -191,13 +233,14 @@ export const TeamsPage: React.FC = () => {
 
   const handleCreateTeam = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!policy.teamsHub.canCreateTeam) return;
+    if (!policy.teamsHub.canCreateTeam || isCreatingTeam) return;
     const cleanId = (newTeamId || newTeamName)
       .trim()
       .toLowerCase()
       .replace(/[^a-z0-9_-]+/g, '_');
     if (!cleanId) return;
 
+    setIsCreatingTeam(true);
     try {
       const created = await createTeam({
         eventId,
@@ -218,54 +261,117 @@ export const TeamsPage: React.FC = () => {
         title: 'Create Failed',
         message: err instanceof Error ? err.message : 'Unable to create team.',
       });
+    } finally {
+      setIsCreatingTeam(false);
     }
   };
 
-  const handleDeleteTeam = async () => {
-    if (!activeTeam || !policy.teamsHub.canDeleteTeam) return;
-    if (!confirm(`Delete team "${activeTeam.name}" and unassign all its members?`)) return;
+  const handleConfirmDeleteTeam = async (mode: ResetCleanupMode) => {
+    if (!activeTeam || !policy.teamsHub.canDeleteTeam || isDeletingTeam) return;
+    setIsDeletingTeam(true);
     try {
-      await deleteTeam(eventId, activeTeam.id);
-      addToast({ type: 'info', title: 'Team Deleted', message: `Removed "${activeTeam.name}".` });
+      const actor = {
+        uid: userProfile?.uid || 'system',
+        discordId: userProfile?.discordId || 'system',
+        displayName: eventMember?.displayName || userProfile?.displayName || 'Event Admin',
+      };
+      await deleteTeam(eventId, activeTeam.id, {
+        mode,
+        actor,
+        eventStatus: activeEventStatus,
+      });
+      setIsDeleteModalOpen(false);
+      addToast({
+        type: 'info',
+        title: 'Team Deleted',
+        message: `Removed "${activeTeam.name}" and cleaned up team data (${mode === 'hard_delete' ? 'hard-deleted submissions' : 'archived submissions'}).`,
+      });
     } catch (err: unknown) {
       addToast({
         type: 'error',
         title: 'Delete Failed',
         message: err instanceof Error ? err.message : 'Unable to delete team.',
       });
+    } finally {
+      setIsDeletingTeam(false);
+    }
+  };
+
+  const handleConfirmResetTeam = async (mode: ResetCleanupMode) => {
+    if (!activeTeam || !policy.teamsHub.canResetTeamProgress || isResettingTeam) return;
+    setIsResettingTeam(true);
+    try {
+      const actor = {
+        uid: userProfile?.uid || 'system',
+        discordId: userProfile?.discordId || 'system',
+        displayName: eventMember?.displayName || userProfile?.displayName || 'Event Admin',
+      };
+      const summary = await resetTeamProgress({
+        eventId,
+        teamId: activeTeam.id,
+        mode,
+        actor,
+        reason: `Team "${activeTeam.name}" progress reset by ${actor.displayName}.`,
+      });
+      setIsResetModalOpen(false);
+      addToast({
+        type: 'success',
+        title: 'Team Progress Reset',
+        message: `Cleared progress for "${activeTeam.name}" (${summary.submissionsAffected} submission(s), ${summary.adjustmentsDeleted + summary.adjustmentsRevoked} adjustment(s)).`,
+      });
+    } catch (err: unknown) {
+      addToast({
+        type: 'error',
+        title: 'Reset Failed',
+        message: err instanceof Error ? err.message : 'Unable to reset team progress.',
+      });
+    } finally {
+      setIsResettingTeam(false);
     }
   };
 
   const handleAddExistingUser = async () => {
-    if (!activeTeam || !selectedExistingUid || !canMutateRoster) return;
-    const u = allUsers.find((usr) => usr.uid === selectedExistingUid);
-    if (!u) return;
+    if (!activeTeam || !selectedExistingOption || !canMutateRoster || isAddingMember) return;
+    if (
+      selectedExistingOption.currentTeamId &&
+      selectedExistingOption.currentTeamId !== activeTeam.id &&
+      !confirm(
+        `Move ${selectedExistingOption.effectiveName} from "${selectedExistingOption.currentTeamName}" to "${activeTeam.name}"?`
+      )
+    ) {
+      return;
+    }
+    setIsAddingMember(true);
     try {
       await assignUserToTeam({
         eventId,
-        user: u,
+        user: selectedExistingOption.user,
         teamId: activeTeam.id,
         isCaptain: false,
         eventConfig: identityConfig,
       });
-      setSelectedExistingUid('');
       addToast({
         type: 'success',
         title: 'Member Added',
-        message: `${u.displayName} added to ${activeTeam.name}.`,
+        message: `${selectedExistingOption.effectiveName} added to ${activeTeam.name}.`,
       });
+      setSelectedExistingOption(null);
+      setUserSearchQuery('');
+      setIsUserPickerOpen(false);
     } catch (err: unknown) {
       addToast({
         type: 'error',
         title: 'Assign Failed',
         message: err instanceof Error ? err.message : 'Unable to assign member.',
       });
+    } finally {
+      setIsAddingMember(false);
     }
   };
 
   const handlePreRegisterIntoTeam = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!activeTeam || !canMutateRoster) return;
+    if (!activeTeam || !canMutateRoster || isPreRegistering) return;
     const cleanId = preDiscordId.trim();
     if (!isValidDiscordSnowflake(cleanId)) {
       addToast({
@@ -275,6 +381,7 @@ export const TeamsPage: React.FC = () => {
       });
       return;
     }
+    setIsPreRegistering(true);
     try {
       const user = await preRegisterAndAssignMember({
         eventId,
@@ -297,11 +404,14 @@ export const TeamsPage: React.FC = () => {
         title: 'Pre-Join Failed',
         message: err instanceof Error ? err.message : 'Unable to pre-register member.',
       });
+    } finally {
+      setIsPreRegistering(false);
     }
   };
 
   const handleRemoveFromTeam = async (uid: string, displayName: string) => {
-    if (!activeTeam || !canMutateRoster) return;
+    if (!activeTeam || !canMutateRoster || busyMemberUid) return;
+    setBusyMemberUid(uid);
     try {
       await removeUserFromTeam(eventId, uid);
       addToast({
@@ -315,13 +425,16 @@ export const TeamsPage: React.FC = () => {
         title: 'Remove Failed',
         message: err instanceof Error ? err.message : 'Unable to remove member.',
       });
+    } finally {
+      setBusyMemberUid(null);
     }
   };
 
   const handleMakeCaptain = async (uid: string, displayName: string) => {
-    if (!activeTeam || !policy.teamsHub.canPromoteCaptain) return;
+    if (!activeTeam || !policy.teamsHub.canPromoteCaptain || busyMemberUid) return;
     const u = allUsers.find((usr) => usr.uid === uid);
     if (!u) return;
+    setBusyMemberUid(uid);
     try {
       await assignUserToTeam({
         eventId,
@@ -341,12 +454,26 @@ export const TeamsPage: React.FC = () => {
         title: 'Captain Update Failed',
         message: err instanceof Error ? err.message : 'Unable to update captain.',
       });
+    } finally {
+      setBusyMemberUid(null);
     }
   };
 
-  const availableUsersToAdd = allUsers.filter(
-    (u) => !u.isLegacyAccount && !activeTeam?.roster.some((r) => r.uid === u.uid)
-  );
+  const activeTeamRosterUids = new Set(activeTeam?.roster.map((r) => r.uid) ?? []);
+  const assignableGroups = activeTeam
+    ? buildTeamAssignableUserGroups({
+        users: allUsers,
+        members: eventMembers,
+        teams,
+        activeTeamId: activeTeam.id,
+        activeTeamRosterUids,
+        query: selectedExistingOption ? '' : userSearchQuery,
+        eventConfig: identityConfig,
+        limitPerGroup: 25,
+      })
+    : { inEvent: [], otherSiteUsers: [] };
+  const hasAssignableMatches =
+    assignableGroups.inEvent.length > 0 || assignableGroups.otherSiteUsers.length > 0;
 
   return (
     <div style={{ padding: '1.5rem', maxWidth: '1280px', margin: '0 auto', width: '100%' }}>
@@ -397,50 +524,14 @@ export const TeamsPage: React.FC = () => {
         )}
       </div>
 
-      {/* Admin: Create Team */}
-      {policy.teamsHub.canCreateTeam && (
-        <div className="card" style={{ marginBottom: '1.25rem' }}>
-          <h2 style={{ fontSize: '1.05rem', marginBottom: '0.75rem', display: 'flex', alignItems: 'center', gap: '6px' }}>
-            <Plus size={16} color="var(--accent-primary)" />
-            <span>Create New Team</span>
-          </h2>
-          <form onSubmit={handleCreateTeam} style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
-            <input
-              type="text"
-              className="input"
-              placeholder="Team ID (e.g. team_bandos)"
-              value={newTeamId}
-              onChange={(e) => setNewTeamId(e.target.value)}
-              style={{ flex: '1 1 180px' }}
-            />
-            <input
-              type="text"
-              className="input"
-              placeholder="Team Display Name"
-              value={newTeamName}
-              onChange={(e) => setNewTeamName(e.target.value)}
-              required
-              style={{ flex: '2 1 220px' }}
-            />
-            <button type="submit" className="btn btn-primary">
-              <Plus size={15} />
-              <span>Create Team</span>
-            </button>
-          </form>
-          <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)', marginTop: '6px' }}>
-            New teams start in neutral gray with an auto-cycling trim color so no colorway slot is reserved until chosen.
-          </div>
-        </div>
-      )}
-
       {!activeTeam ? (
-        <div className="card" style={{ textAlign: 'center', padding: '2.5rem' }}>
+        <div className="card" style={{ textAlign: 'center', padding: '2.5rem', marginBottom: '1.25rem' }}>
           <p style={{ color: 'var(--text-muted)', margin: 0 }}>
             No teams registered in this event yet.
           </p>
         </div>
       ) : (
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(360px, 100%), 1fr))', gap: '1.25rem' }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(360px, 100%), 1fr))', gap: '1.25rem', marginBottom: '1.25rem' }}>
           {/* Team Branding & 10×10 Colorway Editor */}
           <form onSubmit={handleSaveTeamBranding} className="card" style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
@@ -673,7 +764,7 @@ export const TeamsPage: React.FC = () => {
             </div>
 
             {canEditBranding && (
-              <div style={{ display: 'flex', gap: '8px', justifyContent: 'space-between', marginTop: 'auto' }}>
+              <div style={{ display: 'flex', gap: '8px', justifyContent: 'space-between', flexWrap: 'wrap', marginTop: 'auto' }}>
                 <button
                   type="submit"
                   className="btn btn-primary"
@@ -682,12 +773,39 @@ export const TeamsPage: React.FC = () => {
                   <Save size={15} />
                   <span>{isSavingTeam ? 'Saving...' : 'Save Branding'}</span>
                 </button>
-                {policy.teamsHub.canDeleteTeam && (
-                  <button type="button" className="btn btn-danger" onClick={handleDeleteTeam}>
-                    <Trash2 size={15} />
-                    <span>Delete Team</span>
-                  </button>
-                )}
+                <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                  {policy.teamsHub.canResetTeamProgress && (
+                    <button
+                      type="button"
+                      className="btn btn-secondary"
+                      disabled={isResettingTeam || isDeletingTeam || isSavingTeam}
+                      style={{ color: '#f59e0b', borderColor: 'rgba(245, 158, 11, 0.4)' }}
+                      onClick={() => setIsResetModalOpen(true)}
+                    >
+                      {isResettingTeam ? (
+                        <Loader2 size={15} className="spin-icon" />
+                      ) : (
+                        <RotateCcw size={15} />
+                      )}
+                      <span>{isResettingTeam ? 'Resetting...' : 'Reset Progress'}</span>
+                    </button>
+                  )}
+                  {policy.teamsHub.canDeleteTeam && (
+                    <button
+                      type="button"
+                      className="btn btn-danger"
+                      disabled={isDeletingTeam || isResettingTeam || isSavingTeam}
+                      onClick={() => setIsDeleteModalOpen(true)}
+                    >
+                      {isDeletingTeam ? (
+                        <Loader2 size={15} className="spin-icon" />
+                      ) : (
+                        <Trash2 size={15} />
+                      )}
+                      <span>{isDeletingTeam ? 'Deleting...' : 'Delete Team'}</span>
+                    </button>
+                  )}
+                </div>
               </div>
             )}
           </form>
@@ -708,30 +826,262 @@ export const TeamsPage: React.FC = () => {
 
             {canMutateRoster && (
               <>
-                {/* Assign Existing Registered User */}
-                <div style={{ display: 'flex', gap: '8px' }}>
-                  <select
-                    className="input"
-                    value={selectedExistingUid}
-                    onChange={(e) => setSelectedExistingUid(e.target.value)}
-                    style={{ flex: 1 }}
-                  >
-                    <option value="">Add existing user...</option>
-                    {availableUsersToAdd.map((u) => (
-                      <option key={u.uid} value={u.uid}>
-                        {u.displayName} ({u.discordId})
-                      </option>
-                    ))}
-                  </select>
-                  <button
-                    type="button"
-                    className="btn btn-secondary"
-                    disabled={!selectedExistingUid}
-                    onClick={handleAddExistingUser}
-                  >
-                    <UserPlus size={15} />
-                    <span>Add</span>
-                  </button>
+                {/* Assign Existing Registered User (Searchable, Event-Aware Combobox) */}
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                  <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+                    <div style={{ position: 'relative', flex: 1, minWidth: 0 }}>
+                      <Search
+                        size={14}
+                        color="var(--text-muted)"
+                        style={{
+                          position: 'absolute',
+                          left: '10px',
+                          top: '50%',
+                          transform: 'translateY(-50%)',
+                          pointerEvents: 'none',
+                        }}
+                      />
+                      <input
+                        type="text"
+                        role="combobox"
+                        aria-expanded={isUserPickerOpen}
+                        aria-label="Search existing users to add"
+                        className="input"
+                        disabled={isAddingMember}
+                        placeholder="Search event members or site users..."
+                        style={{ paddingLeft: '32px', paddingRight: selectedExistingOption || userSearchQuery ? '30px' : undefined }}
+                        value={
+                          selectedExistingOption
+                            ? selectedExistingOption.effectiveName
+                            : userSearchQuery
+                        }
+                        onFocus={() => setIsUserPickerOpen(true)}
+                        onBlur={() => setIsUserPickerOpen(false)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Escape') {
+                            setIsUserPickerOpen(false);
+                          }
+                        }}
+                        onChange={(e) => {
+                          setSelectedExistingOption(null);
+                          setUserSearchQuery(e.target.value);
+                          setIsUserPickerOpen(true);
+                        }}
+                      />
+                      {(selectedExistingOption || userSearchQuery) && (
+                        <button
+                          type="button"
+                          aria-label="Clear selected user"
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={() => {
+                            setSelectedExistingOption(null);
+                            setUserSearchQuery('');
+                          }}
+                          style={{
+                            position: 'absolute',
+                            right: '6px',
+                            top: '50%',
+                            transform: 'translateY(-50%)',
+                            background: 'transparent',
+                            border: 'none',
+                            color: 'var(--text-muted)',
+                            cursor: 'pointer',
+                            padding: '2px',
+                            display: 'inline-flex',
+                          }}
+                        >
+                          <X size={14} />
+                        </button>
+                      )}
+
+                      {isUserPickerOpen && (
+                        <div
+                          role="listbox"
+                          className="glass-panel"
+                          style={{
+                            position: 'absolute',
+                            top: 'calc(100% + 4px)',
+                            left: 0,
+                            right: 0,
+                            maxHeight: '260px',
+                            overflowY: 'auto',
+                            zIndex: 50,
+                            padding: '4px',
+                            backgroundColor: 'var(--bg-surface)',
+                            border: '1px solid var(--border-strong)',
+                            boxShadow: 'var(--shadow-lg)',
+                            display: 'flex',
+                            flexDirection: 'column',
+                            gap: '2px',
+                          }}
+                        >
+                          {!hasAssignableMatches ? (
+                            <div style={{ padding: '10px', fontSize: '0.8rem', color: 'var(--text-muted)', textAlign: 'center' }}>
+                              No matching users found.
+                            </div>
+                          ) : (
+                            <>
+                              {assignableGroups.inEvent.length > 0 && (
+                                <>
+                                  <div
+                                    style={{
+                                      fontSize: '0.68rem',
+                                      fontWeight: 700,
+                                      textTransform: 'uppercase',
+                                      letterSpacing: '0.05em',
+                                      color: 'var(--accent-primary)',
+                                      padding: '6px 8px 3px',
+                                    }}
+                                  >
+                                    In This Event ({assignableGroups.inEvent.length})
+                                  </div>
+                                  {assignableGroups.inEvent.map((opt) => (
+                                    <button
+                                      key={opt.uid}
+                                      type="button"
+                                      role="option"
+                                      aria-selected={selectedExistingOption?.uid === opt.uid}
+                                      onMouseDown={(e) => e.preventDefault()}
+                                      onClick={() => {
+                                        setSelectedExistingOption(opt);
+                                        setUserSearchQuery(opt.effectiveName);
+                                        setIsUserPickerOpen(false);
+                                      }}
+                                      className="btn btn-ghost"
+                                      style={{
+                                        width: '100%',
+                                        justifyContent: 'space-between',
+                                        padding: '6px 8px',
+                                        textAlign: 'left',
+                                        fontWeight: 400,
+                                      }}
+                                    >
+                                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0 }}>
+                                        {opt.avatarUrl && (
+                                          <img
+                                            src={opt.avatarUrl}
+                                            alt=""
+                                            style={{ width: '20px', height: '20px', borderRadius: '50%', flexShrink: 0 }}
+                                          />
+                                        )}
+                                        <div style={{ minWidth: 0 }}>
+                                          <div style={{ fontSize: '0.82rem', fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                            {opt.effectiveName}
+                                          </div>
+                                          {opt.secondaryLabel && (
+                                            <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                              {opt.secondaryLabel}
+                                            </div>
+                                          )}
+                                        </div>
+                                      </div>
+                                      <span
+                                        className={`badge ${opt.currentTeamName ? 'badge-partially-complete' : 'badge-locked'}`}
+                                        style={{ fontSize: '0.62rem', padding: '1px 6px', flexShrink: 0 }}
+                                      >
+                                        {opt.currentTeamName ? `On: ${opt.currentTeamName}` : 'Spectator'}
+                                      </span>
+                                    </button>
+                                  ))}
+                                </>
+                              )}
+
+                              {assignableGroups.otherSiteUsers.length > 0 && (
+                                <>
+                                  <div
+                                    style={{
+                                      fontSize: '0.68rem',
+                                      fontWeight: 700,
+                                      textTransform: 'uppercase',
+                                      letterSpacing: '0.05em',
+                                      color: 'var(--text-muted)',
+                                      padding: '8px 8px 3px',
+                                      borderTop:
+                                        assignableGroups.inEvent.length > 0
+                                          ? '1px solid var(--border-subtle)'
+                                          : undefined,
+                                      marginTop: assignableGroups.inEvent.length > 0 ? '4px' : undefined,
+                                    }}
+                                  >
+                                    Other Site Users ({assignableGroups.otherSiteUsers.length})
+                                  </div>
+                                  {assignableGroups.otherSiteUsers.map((opt) => (
+                                    <button
+                                      key={opt.uid}
+                                      type="button"
+                                      role="option"
+                                      aria-selected={selectedExistingOption?.uid === opt.uid}
+                                      onMouseDown={(e) => e.preventDefault()}
+                                      onClick={() => {
+                                        setSelectedExistingOption(opt);
+                                        setUserSearchQuery(opt.effectiveName);
+                                        setIsUserPickerOpen(false);
+                                      }}
+                                      className="btn btn-ghost"
+                                      style={{
+                                        width: '100%',
+                                        justifyContent: 'space-between',
+                                        padding: '6px 8px',
+                                        textAlign: 'left',
+                                        fontWeight: 400,
+                                      }}
+                                    >
+                                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0 }}>
+                                        {opt.avatarUrl && (
+                                          <img
+                                            src={opt.avatarUrl}
+                                            alt=""
+                                            style={{ width: '20px', height: '20px', borderRadius: '50%', flexShrink: 0 }}
+                                          />
+                                        )}
+                                        <div style={{ minWidth: 0 }}>
+                                          <div style={{ fontSize: '0.82rem', fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                            {opt.effectiveName}
+                                          </div>
+                                          {opt.secondaryLabel && (
+                                            <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                              {opt.secondaryLabel}
+                                            </div>
+                                          )}
+                                        </div>
+                                      </div>
+                                      <span
+                                        className="badge badge-locked"
+                                        style={{ fontSize: '0.62rem', padding: '1px 6px', flexShrink: 0 }}
+                                      >
+                                        Site User
+                                      </span>
+                                    </button>
+                                  ))}
+                                </>
+                              )}
+                            </>
+                          )}
+                        </div>
+                      )}
+                    </div>
+
+                    <button
+                      type="button"
+                      className="btn btn-secondary"
+                      disabled={!selectedExistingOption || isAddingMember}
+                      onClick={() => void handleAddExistingUser()}
+                    >
+                      {isAddingMember ? (
+                        <Loader2 size={15} className="spin-icon" />
+                      ) : (
+                        <UserPlus size={15} />
+                      )}
+                      <span>{isAddingMember ? 'Adding...' : 'Add'}</span>
+                    </button>
+                  </div>
+
+                  {selectedExistingOption?.currentTeamName && (
+                    <div style={{ fontSize: '0.72rem', color: 'var(--warning)' }}>
+                      Will move from <strong>{selectedExistingOption.currentTeamName}</strong> to{' '}
+                      <strong>{activeTeam.name}</strong>.
+                    </div>
+                  )}
                 </div>
 
                 {/* Or Pre-Register New Snowflake directly into this team */}
@@ -739,6 +1089,7 @@ export const TeamsPage: React.FC = () => {
                   <input
                     type="text"
                     className="input"
+                    disabled={isPreRegistering}
                     placeholder="Discord ID (17–20 digits)"
                     value={preDiscordId}
                     onChange={(e) => setPreDiscordId(e.target.value)}
@@ -747,13 +1098,15 @@ export const TeamsPage: React.FC = () => {
                   <input
                     type="text"
                     className="input"
+                    disabled={isPreRegistering}
                     placeholder="Admin Name (optional)"
                     value={preAdminName}
                     onChange={(e) => setPreAdminName(e.target.value)}
                     style={{ flex: '1 1 130px' }}
                   />
-                  <button type="submit" className="btn btn-primary">
-                    <span>Pre-Join</span>
+                  <button type="submit" className="btn btn-primary" disabled={isPreRegistering}>
+                    {isPreRegistering && <Loader2 size={14} className="spin-icon" />}
+                    <span>{isPreRegistering ? 'Pre-Joining...' : 'Pre-Join'}</span>
                   </button>
                 </form>
               </>
@@ -802,21 +1155,31 @@ export const TeamsPage: React.FC = () => {
                           <button
                             type="button"
                             className="btn btn-secondary btn-icon"
+                            disabled={busyMemberUid === member.uid}
                             title="Make Captain"
-                            onClick={() => handleMakeCaptain(member.uid, member.displayName)}
+                            onClick={() => void handleMakeCaptain(member.uid, member.displayName)}
                           >
-                            <Crown size={14} color="#f59e0b" />
+                            {busyMemberUid === member.uid ? (
+                              <Loader2 size={14} className="spin-icon" />
+                            ) : (
+                              <Crown size={14} color="#f59e0b" />
+                            )}
                           </button>
                         )}
                         {canRemove && (
                           <button
                             type="button"
                             className="btn btn-secondary btn-icon"
+                            disabled={busyMemberUid === member.uid}
                             style={{ color: 'var(--danger)' }}
                             title="Remove from team"
-                            onClick={() => handleRemoveFromTeam(member.uid, member.displayName)}
+                            onClick={() => void handleRemoveFromTeam(member.uid, member.displayName)}
                           >
-                            <Trash2 size={14} />
+                            {busyMemberUid === member.uid ? (
+                              <Loader2 size={14} className="spin-icon" />
+                            ) : (
+                              <Trash2 size={14} />
+                            )}
                           </button>
                         )}
                       </div>
@@ -827,6 +1190,87 @@ export const TeamsPage: React.FC = () => {
             </div>
           </div>
         </div>
+      )}
+
+      {/* Admin: Create New Team (placed below selected team management) */}
+      {policy.teamsHub.canCreateTeam && (
+        <div className="card">
+          <h2 style={{ fontSize: '1.05rem', marginBottom: '0.75rem', display: 'flex', alignItems: 'center', gap: '6px' }}>
+            <Plus size={16} color="var(--accent-primary)" />
+            <span>Create New Team</span>
+          </h2>
+          <form onSubmit={handleCreateTeam} style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
+            <input
+              type="text"
+              className="input"
+              disabled={isCreatingTeam}
+              placeholder="Team ID (e.g. team_bandos)"
+              value={newTeamId}
+              onChange={(e) => setNewTeamId(e.target.value)}
+              style={{ flex: '1 1 180px' }}
+            />
+            <input
+              type="text"
+              className="input"
+              disabled={isCreatingTeam}
+              placeholder="Team Display Name"
+              value={newTeamName}
+              onChange={(e) => setNewTeamName(e.target.value)}
+              required
+              style={{ flex: '2 1 220px' }}
+            />
+            <button type="submit" className="btn btn-primary" disabled={isCreatingTeam}>
+              {isCreatingTeam ? <Loader2 size={15} className="spin-icon" /> : <Plus size={15} />}
+              <span>{isCreatingTeam ? 'Creating...' : 'Create Team'}</span>
+            </button>
+          </form>
+          <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)', marginTop: '6px' }}>
+            New teams start in neutral gray with an auto-cycling trim color so no colorway slot is reserved until chosen.
+          </div>
+        </div>
+      )}
+
+      {activeTeam && (
+        <>
+          <TypedConfirmModal
+            isOpen={isResetModalOpen}
+            onClose={() => setIsResetModalOpen(false)}
+            title={`Reset Progress: ${activeTeam.name}`}
+            description={
+              <>
+                This will clear all tile progress, multi-board unlock overrides, and score adjustments for{' '}
+                <strong>{activeTeam.name}</strong>. The team name, branding, and roster will be kept intact.
+              </>
+            }
+            expectedText={activeTeam.name}
+            expectedLabel="team name"
+            confirmButtonLabel="Reset Team Progress"
+            showCleanupModeToggle
+            hardDeleteDeletesAdjustments={activeEventStatus === 'draft'}
+            isBusy={isResettingTeam}
+            onConfirm={handleConfirmResetTeam}
+          />
+
+          <TypedConfirmModal
+            isOpen={isDeleteModalOpen}
+            onClose={() => setIsDeleteModalOpen(false)}
+            title={`Delete Team: ${activeTeam.name}`}
+            description={
+              <>
+                This will delete <strong>{activeTeam.name}</strong>, unassign all{' '}
+                <strong>{activeTeam.roster.length}</strong> roster member(s), and clean up its progress,
+                board unlock overrides, submissions, and score adjustments.
+              </>
+            }
+            expectedText={activeTeam.name}
+            expectedLabel="team name"
+            confirmButtonLabel="Delete Team"
+            showCleanupModeToggle
+            hardDeleteDeletesAdjustments={activeEventStatus === 'draft'}
+            isBusy={isDeletingTeam}
+            onConfirm={handleConfirmDeleteTeam}
+          />
+        </>
       )}
     </div>
   );

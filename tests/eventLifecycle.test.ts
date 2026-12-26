@@ -196,6 +196,7 @@ describe('eventLifecycle pure helpers', () => {
     expect(proj.privateConfig).toEqual({
       boardImageUrl: 'https://img/real.png',
       boardImageLowResUrl: null,
+      rulesUrl: null,
       updatedAt: 300,
     });
     expect(proj.previewImageUrl).toBe('https://img/censored.png');
@@ -663,5 +664,72 @@ describe('createEventLifecycleService (in-memory rule-checking store)', () => {
       siteTitle: 'New Clan Bingo',
       updatedAt: 9000,
     });
+  });
+
+  it('protects rulesUrl in config/private when draft, setup, or censored unless showRulesWhenCensored is true', async () => {
+    const rulesUrl = 'https://docs.google.com/document/d/rules123/edit';
+    const baseCfg = buildDefaultEventConfig({
+      id: 'ev_rules',
+      pageTitle: 'Rules Test',
+      rulesUrl,
+      rulesLabel: 'Event Rules',
+      censorTilesBeforeEvent: true,
+      showRulesWhenCensored: false,
+      createdAt: 10,
+      updatedAt: 20,
+    });
+
+    // Censored + showRulesWhenCensored=false strips rulesUrl from config/main
+    const hiddenProj = projectBoardStorage({ config: baseCfg, status: 'active', now: 30 });
+    expect(hiddenProj.isRulesProtected).toBe(true);
+    expect(hiddenProj.publicConfig.rulesUrl).toBeNull();
+    expect(hiddenProj.privateConfig.rulesUrl).toBe(rulesUrl);
+
+    // Censored + showRulesWhenCensored=true keeps rulesUrl in config/main
+    const visibleCensoredProj = projectBoardStorage({
+      config: { ...baseCfg, showRulesWhenCensored: true },
+      status: 'active',
+      now: 40,
+    });
+    expect(visibleCensoredProj.isRulesProtected).toBe(false);
+    expect(visibleCensoredProj.publicConfig.rulesUrl).toBe(rulesUrl);
+
+    // Draft always protects rulesUrl even if showRulesWhenCensored=true
+    const draftProj = projectBoardStorage({
+      config: { ...baseCfg, showRulesWhenCensored: true },
+      status: 'draft',
+      now: 50,
+    });
+    expect(draftProj.isRulesProtected).toBe(true);
+    expect(draftProj.publicConfig.rulesUrl).toBeNull();
+    expect(draftProj.privateConfig.rulesUrl).toBe(rulesUrl);
+
+    // Active -> Draft backfills config/private before stripping config/main; Draft -> Archived restores rulesUrl
+    const liveCfg = buildDefaultEventConfig({
+      id: 'ev_live_rules',
+      rulesUrl,
+      censorTilesBeforeEvent: false,
+      setupModeEnabled: false,
+      createdAt: 10,
+      updatedAt: 20,
+    });
+    const store = createInMemoryEventLifecycleStore({
+      events: [makeEvent({ id: 'ev_live_rules', status: 'active' })],
+      configs: [liveCfg],
+    });
+    const svc = createEventLifecycleService(store, () => 500);
+
+    await svc.updateEventLifecycle({ eventId: 'ev_live_rules', status: 'draft' });
+    expect(store.state.privateConfigs.get('ev_live_rules')?.rulesUrl).toBe(rulesUrl);
+    expect(store.state.configs.get('ev_live_rules')?.rulesUrl).toBeNull();
+
+    await svc.updateEventLifecycle({ eventId: 'ev_live_rules', status: 'archived' });
+    expect(store.state.configs.get('ev_live_rules')?.rulesUrl).toBe(rulesUrl);
+
+    // Rule 6: existing live config docs omitting rulesUrl/rulesLabel/showRulesWhenCensored parse cleanly
+    const legacyParsed = EventConfigSchema.parse({ id: 'legacy_ev', pageTitle: 'Old Event' });
+    expect(legacyParsed.rulesUrl).toBeNull();
+    expect(legacyParsed.rulesLabel).toBeNull();
+    expect(legacyParsed.showRulesWhenCensored).toBe(false);
   });
 });

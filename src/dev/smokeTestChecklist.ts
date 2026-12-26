@@ -225,6 +225,47 @@ export const SMOKE_TEST_ITEMS: QaCheckItem[] = [
     route: 'setup',
     rateUx: true,
   },
+  {
+    id: 'board_markdown_descriptions',
+    section: 'Board Designer & Setup',
+    title: 'Markdown tile descriptions, unclamped tooltip & image lightbox',
+    instructions:
+      'In #setup -> Tile Editor, test the auto-growing Description & Rules field with Edit/Preview toggle, Insert Link, and Insert Image (Postimg auto-resolve). On #board, hover a tile to confirm line breaks, formatting, and inline images display without 4-line cutoff (plus the below-board Tooltip Images: On/Off toggle). Click an unlocked, locked, or no-team tile (when uncensored) to open the Tile Modal, click links in a new tab, and click images to zoom in the lightbox.',
+    preset: 'any',
+    persona: 'event_admin',
+    route: 'board',
+    rateUx: true,
+  },
+  {
+    id: 'event_rules_doc_modal',
+    section: 'Lifecycle, Views & Responsive UX',
+    title: 'Event Rules document embeds in modal & respects censor spoiler toggle',
+    instructions:
+      'In #setup -> Event Rules, add a Google Doc URL, optional custom Navbar Button Label, click Preview Rules Modal, and confirm the read-only /preview embed + Open in New Tab work. Check that toggling Show Rules link during Censor Mode hides/shows the button for non-God-View users.',
+    preset: 'any',
+    persona: 'event_admin',
+    route: 'setup',
+  },
+  {
+    id: 'teams_searchable_picker_layout',
+    section: 'Lifecycle, Views & Responsive UX',
+    title: 'Teams page card order, searchable event-aware picker & pending states',
+    instructions:
+      'Open #teams as Event Admin. Confirm selected team Branding & Roster cards appear directly below Managing Team (with Create New Team below them). Search the Add existing user combobox and verify event members appear first with effective event names (e.g. forced Admin Name) and team/Spectator badges, followed by Other Site Users. Verify Create/Add/Pre-Join/Delete buttons disable with spinners during mutations.',
+    preset: 'any',
+    persona: 'event_admin',
+    route: 'teams',
+  },
+  {
+    id: 'progress_reset_and_archived_queue',
+    section: 'Lifecycle, Views & Responsive UX',
+    title: 'Typed-confirm reset/delete modals & Show Archived in Review Queue',
+    instructions:
+      'On #teams as Event Admin, test Reset Progress and Delete Team typed confirmation modals (default Archive/Revoke vs optional Hard Delete; verify Active events revoke adjustments rather than deleting). In #setup -> Event Rules, verify Danger Zone whole-event reset is enabled only in Draft status. In #admin -> Review Queue, toggle Show Archived and confirm archived submissions display read-only with full evidence & audit history.',
+    preset: 'any',
+    persona: 'event_admin',
+    route: 'admin',
+  },
 ];
 
 const DEFAULT_ITEM_RESULT: QaItemResult = {

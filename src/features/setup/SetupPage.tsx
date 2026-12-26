@@ -32,6 +32,7 @@ import { getTileBoardId, resolveEventBoards } from '../../domain/conditions';
 import {
   resolveBoardBackgroundImageUrl,
   resolveBoardLowResImageUrl,
+  resolveEventRulesUrl,
 } from '../../domain/eventLifecycle';
 import {
   applyEventThemeToRoot,
@@ -60,6 +61,7 @@ export const SetupPage: React.FC = () => {
     config,
     privateBoardImageUrl,
     privateBoardImageLowResUrl,
+    privateRulesUrl,
     tiles,
     tileOrder,
     isLoaded,
@@ -90,8 +92,14 @@ export const SetupPage: React.FC = () => {
         isCensored: false,
         canUsePrivateBoardImage: true,
       }),
+      rulesUrl: resolveEventRulesUrl({
+        config,
+        privateRulesUrl,
+        isRulesProtected: false,
+        canUsePrivateRules: true,
+      }),
     }),
-    [config, privateBoardImageUrl, privateBoardImageLowResUrl]
+    [config, privateBoardImageUrl, privateBoardImageLowResUrl, privateRulesUrl]
   );
 
   const [activeTab, setActiveTab] = useState<'rules' | 'scoring' | 'tiles' | 'styles' | 'export'>('rules');
@@ -402,6 +410,7 @@ export const SetupPage: React.FC = () => {
               eventMeta={eventMeta}
               config={draftConfig}
               canManageLifecycle={policy.designer.canManageLifecycle}
+              canResetEventProgress={policy.designer.canResetEventProgress}
               isReadOnly={isReadOnly}
               imageStatus={imageStatus}
               onResolvingChange={setIsResolvingBoardArt}

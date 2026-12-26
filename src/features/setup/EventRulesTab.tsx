@@ -1,8 +1,19 @@
-import React, { useEffect, useMemo } from 'react';
-import { Archive, EyeOff, Layers, Plus } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Archive, BookOpen, Eye, EyeOff, Layers, Plus, RotateCcw } from 'lucide-react';
 import { HelpTip } from '../../components/ui/HelpTip';
 import { BufferedNumberInput } from '../../components/ui/BufferedNumberInput';
 import { AutoGrowTextarea } from '../../components/ui/AutoGrowTextarea';
+import { RulesDocModal } from '../../components/ui/RulesDocModal';
+import { TypedConfirmModal } from '../../components/ui/TypedConfirmModal';
+import { resetEventProgress } from '../../services/firestore/progressReset';
+import { useAuthStore } from '../../stores/authStore';
+import { useUIStore } from '../../stores/uiStore';
+import type { ResetCleanupMode } from '../../domain/progressReset';
+import {
+  getRulesProviderLabel,
+  resolveRulesButtonLabel,
+  resolveRulesEmbed,
+} from '../../utils/rulesEmbed';
 import { resolveDefaultTileLabelMode } from '../../components/board/SvgTile';
 import type { BoardImageStatus } from '../../components/board/VirtualCanvas';
 import { resolveBoardImageUrl } from '../../services/imageResolver';
@@ -47,6 +58,7 @@ interface EventRulesTabProps {
   eventMeta?: EventMeta;
   config: EventConfig;
   canManageLifecycle: boolean;
+  canResetEventProgress: boolean;
   isReadOnly: boolean;
   imageStatus: BoardImageStatus;
   onResolvingChange?: (resolving: boolean) => void;
@@ -58,6 +70,7 @@ export const EventRulesTab: React.FC<EventRulesTabProps> = ({
   eventMeta,
   config,
   canManageLifecycle,
+  canResetEventProgress,
   isReadOnly,
   imageStatus,
   onResolvingChange,
@@ -65,6 +78,49 @@ export const EventRulesTab: React.FC<EventRulesTabProps> = ({
   onLifecycleChange,
 }) => {
   const boardArtResolver = usePostimgResolver(`${config.id}:primary`);
+  const { userProfile, eventMember } = useAuthStore();
+  const addToast = useUIStore((s) => s.addToast);
+  const [isRulesPreviewOpen, setIsRulesPreviewOpen] = useState(false);
+  const [isResetEventModalOpen, setIsResetEventModalOpen] = useState(false);
+  const [isResettingEvent, setIsResettingEvent] = useState(false);
+
+  const handleConfirmResetEvent = async (mode: ResetCleanupMode) => {
+    if (!canResetEventProgress || isResettingEvent) return;
+    setIsResettingEvent(true);
+    try {
+      const actor = {
+        uid: userProfile?.uid || 'system',
+        discordId: userProfile?.discordId || 'system',
+        displayName: eventMember?.displayName || userProfile?.displayName || 'Event Admin',
+      };
+      const summary = await resetEventProgress({
+        eventId: config.id,
+        mode,
+        actor,
+        reason: `Draft event "${config.id}" progress reset by ${actor.displayName}.`,
+      });
+      setIsResetEventModalOpen(false);
+      addToast({
+        type: 'success',
+        title: 'Event Progress Reset',
+        message: `Cleared ${summary.submissionsAffected} submission(s), ${summary.adjustmentsDeleted + summary.adjustmentsRevoked} adjustment(s), and ${summary.progressCleared} team progress record(s).`,
+      });
+    } catch (err: unknown) {
+      addToast({
+        type: 'error',
+        title: 'Reset Failed',
+        message: err instanceof Error ? err.message : 'Unable to reset event progress.',
+      });
+    } finally {
+      setIsResettingEvent(false);
+    }
+  };
+
+  const rulesEmbedInfo = useMemo(
+    () => resolveRulesEmbed(config.rulesUrl),
+    [config.rulesUrl]
+  );
+  const hasInvalidRulesUrl = Boolean(config.rulesUrl?.trim() && !rulesEmbedInfo);
 
   useEffect(() => {
     onResolvingChange?.(boardArtResolver.isResolving);
@@ -253,6 +309,139 @@ export const EventRulesTab: React.FC<EventRulesTabProps> = ({
           >
             {(config.description || '').length} / 1,000
           </div>
+        </div>
+
+        {/* Event Rules Document (Optional — Navbar Modal) */}
+        <div
+          style={{
+            padding: '12px',
+            borderRadius: '8px',
+            backgroundColor: 'var(--bg-surface-elevated)',
+            border: '1px solid var(--border-subtle)',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '10px',
+          }}
+        >
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: '8px',
+              flexWrap: 'wrap',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.84rem', fontWeight: 600 }}>
+              <BookOpen size={15} color="var(--accent-primary)" />
+              <span>Event Rules Document (Optional)</span>
+            </div>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              disabled={!rulesEmbedInfo}
+              onClick={() => setIsRulesPreviewOpen(true)}
+              style={{ padding: '4px 10px', fontSize: '0.74rem' }}
+            >
+              <Eye size={13} />
+              <span>Preview Rules Modal</span>
+            </button>
+          </div>
+
+          <div>
+            <label
+              htmlFor="event-rules-url"
+              style={{ display: 'block', fontSize: '0.76rem', color: 'var(--text-secondary)', marginBottom: '4px' }}
+            >
+              Rules Document URL (Google Docs / Sheets / Slides / Drive or external HTTPS link)
+            </label>
+            <input
+              id="event-rules-url"
+              type="url"
+              className="input"
+              maxLength={500}
+              disabled={isReadOnly}
+              placeholder="https://docs.google.com/document/d/.../edit"
+              value={config.rulesUrl || ''}
+              onChange={(e) =>
+                onDispatch({
+                  type: 'update_config',
+                  partial: { rulesUrl: e.target.value || null },
+                })
+              }
+            />
+            {rulesEmbedInfo && (
+              <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: '4px' }}>
+                {getRulesProviderLabel(rulesEmbedInfo.provider)}
+              </div>
+            )}
+            {hasInvalidRulesUrl && (
+              <div style={{ fontSize: '0.72rem', color: 'var(--danger)', marginTop: '4px' }}>
+                Enter a valid http:// or https:// URL.
+              </div>
+            )}
+          </div>
+
+          <div>
+            <label
+              htmlFor="event-rules-label"
+              style={{ display: 'block', fontSize: '0.76rem', color: 'var(--text-secondary)', marginBottom: '4px' }}
+            >
+              Navbar Button Label (Optional — defaults to &ldquo;Rules&rdquo;)
+            </label>
+            <input
+              id="event-rules-label"
+              type="text"
+              className="input"
+              maxLength={40}
+              disabled={isReadOnly}
+              placeholder="Rules"
+              value={config.rulesLabel || ''}
+              onChange={(e) =>
+                onDispatch({
+                  type: 'update_config',
+                  partial: { rulesLabel: e.target.value || null },
+                })
+              }
+            />
+          </div>
+
+          <label
+            style={{
+              display: 'flex',
+              alignItems: 'flex-start',
+              gap: '8px',
+              cursor: isReadOnly ? 'not-allowed' : 'pointer',
+            }}
+          >
+            <input
+              type="checkbox"
+              disabled={isReadOnly}
+              checked={Boolean(config.showRulesWhenCensored)}
+              onChange={(e) =>
+                onDispatch({
+                  type: 'update_config',
+                  partial: { showRulesWhenCensored: e.target.checked },
+                })
+              }
+              style={{ marginTop: '3px', width: '16px', height: '16px', flexShrink: 0 }}
+            />
+            <div>
+              <div style={{ fontSize: '0.8rem', fontWeight: 600 }}>
+                Show Rules link during Censor Mode
+              </div>
+              <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
+                Leave unchecked if your rules document lists tiles or spoilers before launch. Always hidden during Draft &amp; Setup Mode for non-staff.
+              </div>
+            </div>
+          </label>
+
+          <RulesDocModal
+            isOpen={isRulesPreviewOpen}
+            onClose={() => setIsRulesPreviewOpen(false)}
+            rulesUrl={config.rulesUrl}
+            title={`${config.pageTitle || 'Event'} — ${resolveRulesButtonLabel(config.rulesLabel)}`}
+          />
         </div>
 
         <div>
@@ -1082,6 +1271,72 @@ export const EventRulesTab: React.FC<EventRulesTabProps> = ({
               </label>
             ))}
         </div>
+      </div>
+
+      {/* Danger Zone: Draft-Only Whole-Event Progress Reset */}
+      <div
+        className="card"
+        style={{
+          display: 'flex',
+          flexDirection: 'column',
+          gap: '0.75rem',
+          borderColor: 'rgba(239, 68, 68, 0.35)',
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' }}>
+          <h2 style={{ fontSize: '1rem', margin: 0, color: '#fca5a5', display: 'flex', alignItems: 'center', gap: '6px' }}>
+            <RotateCcw size={16} />
+            <span>Danger Zone — Reset All Event Progress</span>
+          </h2>
+          <span className="badge badge-locked" style={{ fontSize: '0.68rem' }}>
+            Draft Only
+          </span>
+        </div>
+
+        <p style={{ margin: 0, fontSize: '0.8rem', color: 'var(--text-secondary)', lineHeight: 1.5 }}>
+          Clears all teams&apos; tile submissions, progress caches, multi-board unlock overrides, score adjustments,
+          and standings summary while keeping <strong>boards, tiles, event config, teams, and rosters</strong> intact.
+        </p>
+
+        {!canResetEventProgress && (
+          <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)', lineHeight: 1.45 }}>
+            {eventMeta?.status !== 'draft'
+              ? 'Whole-event progress reset is only available while the event is in Draft status to protect live and archived bingos. To reset or remove a single team during an active event, use Teams → Reset Progress / Delete Team.'
+              : 'Reconnect to Firebase before resetting event progress.'}
+          </div>
+        )}
+
+        <div>
+          <button
+            type="button"
+            className="btn btn-danger"
+            disabled={!canResetEventProgress || isResettingEvent}
+            onClick={() => setIsResetEventModalOpen(true)}
+          >
+            <RotateCcw size={15} />
+            <span>{isResettingEvent ? 'Resetting...' : 'Reset All Event Progress'}</span>
+          </button>
+        </div>
+
+        <TypedConfirmModal
+          isOpen={isResetEventModalOpen}
+          onClose={() => setIsResetEventModalOpen(false)}
+          title="Reset All Event Progress"
+          description={
+            <>
+              This will clear all test submissions, team progress, board unlock overrides, score adjustments,
+              and standings summary for <strong>{config.pageTitle || config.id}</strong>. Boards, tiles, config,
+              teams, and rosters will be preserved.
+            </>
+          }
+          expectedText={config.id}
+          expectedLabel="Event ID"
+          confirmButtonLabel="Reset All Progress"
+          showCleanupModeToggle
+          hardDeleteDeletesAdjustments
+          isBusy={isResettingEvent}
+          onConfirm={handleConfirmResetEvent}
+        />
       </div>
     </div>
   );

@@ -1,10 +1,13 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useUIStore } from '@/stores/uiStore';
 import { navigate } from '@/stores/navigation';
 import { useAuthStore } from '@/stores/authStore';
 import { useConnectionStore } from '@/stores/connectionStore';
 import { useEventStore } from '@/stores/eventStore';
 import { useEventAccessPolicy } from '@/hooks/useEventAccessPolicy';
+import { resolveEventRulesUrl } from '@/domain/eventLifecycle';
+import { resolveRulesButtonLabel, resolveRulesEmbed } from '@/utils/rulesEmbed';
+import { RulesDocModal } from '@/components/ui/RulesDocModal';
 import { isEventRoute, type AppRoute, type ThemeMode } from '@/types/ui';
 
 const DevPersonaControl = import.meta.env.DEV
@@ -36,6 +39,7 @@ import {
   Home,
   Shield,
   Gauge,
+  BookOpen,
 } from 'lucide-react';
 
 export const Navbar: React.FC = () => {
@@ -56,6 +60,7 @@ export const Navbar: React.FC = () => {
   const policy = useEventAccessPolicy();
 
   const config = useEventStore((state) => state.config);
+  const privateRulesUrl = useEventStore((state) => state.privateRulesUrl);
   const siteTitle = useEventStore((state) => state.siteTitle);
   const eventId = useEventStore((state) => state.eventId);
   const events = useEventStore((state) => state.events);
@@ -66,9 +71,24 @@ export const Navbar: React.FC = () => {
   const [isProfileMenuOpen, setIsProfileMenuOpen] = useState(false);
   const [isRefreshingProfile, setIsRefreshingProfile] = useState(false);
   const [avatarFailed, setAvatarFailed] = useState(false);
+  const [isRulesModalOpen, setIsRulesModalOpen] = useState(false);
 
   const inEventView = isEventRoute(currentRoute);
   const visibleEvents = policy.nav.getVisibleEvents(events, eventId);
+
+  const effectiveRulesUrl = resolveEventRulesUrl({
+    config,
+    privateRulesUrl,
+    isRulesProtected: !policy.nav.rules,
+    canUsePrivateRules: policy.isEffectiveGodView,
+  });
+  const rulesEmbed = effectiveRulesUrl ? resolveRulesEmbed(effectiveRulesUrl) : null;
+  const rulesButtonLabel = resolveRulesButtonLabel(config.rulesLabel);
+  const showRulesNavButton = inEventView && policy.nav.rules && Boolean(rulesEmbed);
+
+  useEffect(() => {
+    setIsRulesModalOpen(false);
+  }, [eventId, inEventView]);
 
   const siteNavItems: Array<{ id: AppRoute; label: string; icon: React.ReactNode; visible: boolean }> = [
     { id: 'home', label: 'Home', icon: <Home size={17} />, visible: true },
@@ -285,21 +305,52 @@ export const Navbar: React.FC = () => {
             .map((item) => {
               const isActive = currentRoute === item.id;
               return (
-                <button
-                  key={item.id}
-                  onClick={() => navigate(item.id)}
-                  className={isActive ? 'btn btn-primary' : 'btn btn-ghost'}
-                  style={{
-                    padding: '0.42rem 0.78rem',
-                    fontSize: '0.83rem',
-                    borderRadius: 'var(--radius-sm)',
-                  }}
-                >
-                  {item.icon}
-                  <span>{item.label}</span>
-                </button>
+                <React.Fragment key={item.id}>
+                  <button
+                    onClick={() => navigate(item.id)}
+                    className={isActive ? 'btn btn-primary' : 'btn btn-ghost'}
+                    style={{
+                      padding: '0.42rem 0.78rem',
+                      fontSize: '0.83rem',
+                      borderRadius: 'var(--radius-sm)',
+                    }}
+                  >
+                    {item.icon}
+                    <span>{item.label}</span>
+                  </button>
+                  {item.id === 'overview' && showRulesNavButton && (
+                    <button
+                      type="button"
+                      onClick={() => setIsRulesModalOpen(true)}
+                      className="btn btn-ghost"
+                      style={{
+                        padding: '0.42rem 0.78rem',
+                        fontSize: '0.83rem',
+                        borderRadius: 'var(--radius-sm)',
+                      }}
+                    >
+                      <BookOpen size={17} />
+                      <span>{rulesButtonLabel}</span>
+                    </button>
+                  )}
+                </React.Fragment>
               );
             })}
+          {showRulesNavButton && !eventNavItems.some((item) => item.id === 'overview' && item.visible) && (
+            <button
+              type="button"
+              onClick={() => setIsRulesModalOpen(true)}
+              className="btn btn-ghost"
+              style={{
+                padding: '0.42rem 0.78rem',
+                fontSize: '0.83rem',
+                borderRadius: 'var(--radius-sm)',
+              }}
+            >
+              <BookOpen size={17} />
+              <span>{rulesButtonLabel}</span>
+            </button>
+          )}
         </nav>
 
         {/* Right Controls */}
@@ -624,6 +675,15 @@ export const Navbar: React.FC = () => {
           )}
         </div>
       </header>
+
+      {showRulesNavButton && (
+        <RulesDocModal
+          isOpen={isRulesModalOpen}
+          onClose={() => setIsRulesModalOpen(false)}
+          rulesUrl={effectiveRulesUrl}
+          title={`${config.pageTitle || 'Event'} — ${rulesButtonLabel}`}
+        />
+      )}
     </>
   );
 };

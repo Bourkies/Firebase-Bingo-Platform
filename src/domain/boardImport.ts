@@ -664,6 +664,14 @@ function convertLegacyBoardToModern2(
       toOptionalString(rawConfig.organizationName) || base.organizationName || 'Community Platform',
     description:
       rawConfig.description !== undefined ? toStringOrNull(rawConfig.description) : base.description,
+    rulesUrl:
+      rawConfig.rulesUrl !== undefined ? toStringOrNull(rawConfig.rulesUrl) : base.rulesUrl,
+    rulesLabel:
+      rawConfig.rulesLabel !== undefined ? toStringOrNull(rawConfig.rulesLabel) : base.rulesLabel,
+    showRulesWhenCensored:
+      rawConfig.showRulesWhenCensored !== undefined
+        ? Boolean(rawConfig.showRulesWhenCensored)
+        : base.showRulesWhenCensored,
     coverImageUrl:
       rawConfig.coverImageUrl !== undefined
         ? toStringOrNull(rawConfig.coverImageUrl)

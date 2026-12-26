@@ -174,6 +174,8 @@ describe('Event Access Policy', () => {
       expect(p.submission.canEdit('team_a', 'verified')).toBe(false);
       expect(p.submission.canEdit('team_a', 'locked')).toBe(false);
       expect(p.submission.canEdit('team_b', 'unlocked')).toBe(false);
+      expect(p.board.canClickLockedTiles).toBe(true);
+      expect(p.board.canOpenTileModal('locked')).toBe(true);
       expect(p.nav.reviewQueue).toBe(false);
       expect(p.nav.teams).toBe(false);
       expect(p.nav.users).toBe(false);
@@ -397,7 +399,9 @@ describe('Event Access Policy', () => {
       expect(censored.isEffectiveGodView).toBe(false);
       expect(censored.board.isCensored).toBe(true);
       expect(censored.board.canBypassGatesWithGodView).toBe(true);
+      expect(censored.board.canClickLockedTiles).toBe(false);
       expect(censored.board.canOpenTileModal('unlocked')).toBe(false);
+      expect(censored.board.canOpenTileModal('locked')).toBe(false);
       expect(censored.scoreboard.blockedReason).toBe('censored');
       expect(censored.scoreboard.canBypassGatesWithGodView).toBe(true);
       expect(censored.submission.canEdit('team_a', 'unlocked')).toBe(false);
@@ -614,6 +618,112 @@ describe('Event Access Policy', () => {
       expect(
         modPolicy.usersHub.canRemoveEventMember({ uid: 'discord_other', role: 'player' }, 2)
       ).toBe(false);
+    });
+
+    it('gates nav.rules during setup mode and censor mode unless showRulesWhenCensored or God View is active', () => {
+      const activeSpectator = resolveEventAccessPolicy(baseInput());
+      expect(activeSpectator.nav.rules).toBe(true);
+
+      const censoredHidden = resolveEventAccessPolicy(
+        baseInput({
+          config: {
+            ...baseConfig,
+            censorTilesBeforeEvent: true,
+            showRulesWhenCensored: false,
+          },
+        })
+      );
+      expect(censoredHidden.nav.rules).toBe(false);
+
+      const censoredShown = resolveEventAccessPolicy(
+        baseInput({
+          config: {
+            ...baseConfig,
+            censorTilesBeforeEvent: true,
+            showRulesWhenCensored: true,
+          },
+        })
+      );
+      expect(censoredShown.nav.rules).toBe(true);
+
+      const setupHidden = resolveEventAccessPolicy(
+        baseInput({
+          config: {
+            ...baseConfig,
+            setupModeEnabled: true,
+            showRulesWhenCensored: true,
+          },
+        })
+      );
+      expect(setupHidden.nav.rules).toBe(false);
+
+      const godViewSetup = resolveEventAccessPolicy(
+        baseInput({
+          userProfile: makeProfile({ privilegedViewMode: 'god_view' }),
+          eventMember: makeMember({ role: 'event_admin', teamId: null }),
+          privilegedViewMode: 'god_view',
+          config: {
+            ...baseConfig,
+            setupModeEnabled: true,
+            censorTilesBeforeEvent: true,
+            showRulesWhenCensored: false,
+          },
+        })
+      );
+      expect(godViewSetup.nav.rules).toBe(true);
+    });
+
+    it('gates canResetTeamProgress to non-archived Event Admins and canResetEventProgress to Draft Event Admins', () => {
+      const draftAdmin = resolveEventAccessPolicy(
+        baseInput({
+          userProfile: makeProfile(),
+          eventMember: makeMember({ role: 'event_admin', teamId: null }),
+          eventStatus: 'draft',
+        })
+      );
+      expect(draftAdmin.teamsHub.canResetTeamProgress).toBe(true);
+      expect(draftAdmin.designer.canResetEventProgress).toBe(true);
+
+      const activeAdmin = resolveEventAccessPolicy(
+        baseInput({
+          userProfile: makeProfile(),
+          eventMember: makeMember({ role: 'event_admin', teamId: null }),
+          eventStatus: 'active',
+        })
+      );
+      expect(activeAdmin.teamsHub.canResetTeamProgress).toBe(true);
+      expect(activeAdmin.designer.canResetEventProgress).toBe(false);
+
+      const archivedAdmin = resolveEventAccessPolicy(
+        baseInput({
+          userProfile: makeProfile(),
+          eventMember: makeMember({ role: 'event_admin', teamId: null }),
+          eventStatus: 'archived',
+        })
+      );
+      expect(archivedAdmin.teamsHub.canResetTeamProgress).toBe(false);
+      expect(archivedAdmin.designer.canResetEventProgress).toBe(false);
+
+      const offlineDraftAdmin = resolveEventAccessPolicy(
+        baseInput({
+          userProfile: makeProfile(),
+          eventMember: makeMember({ role: 'event_admin', teamId: null }),
+          eventStatus: 'draft',
+          isDbConnected: false,
+        })
+      );
+      expect(offlineDraftAdmin.teamsHub.canResetTeamProgress).toBe(false);
+      expect(offlineDraftAdmin.designer.canResetEventProgress).toBe(false);
+
+      const draftMod = resolveEventAccessPolicy(
+        baseInput({
+          userProfile: makeProfile(),
+          eventMember: makeMember({ role: 'event_mod', teamId: null }),
+          eventStatus: 'draft',
+        })
+      );
+      expect(draftMod.teamsHub.canResetTeamProgress).toBe(false);
+      expect(draftMod.designer.canResetEventProgress).toBe(false);
     });
   });
 

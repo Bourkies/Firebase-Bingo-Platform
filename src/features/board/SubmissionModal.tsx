@@ -14,6 +14,9 @@ import {
   WifiOff,
   Archive,
   RefreshCw,
+  ZoomIn,
+  ZoomOut,
+  Lock,
 } from 'lucide-react';
 import type { EvidenceItem, Submission, TileDefinition, TileProgressStatus } from '../../types';
 import { useAuthStore } from '../../stores/authStore';
@@ -23,6 +26,7 @@ import { useUIStore } from '../../stores/uiStore';
 import { useEventAccessPolicy } from '../../hooks/useEventAccessPolicy';
 import { useLiveSubmissionGuard } from '../../hooks/useLiveSubmissionGuard';
 import { subscribeTeamTileSubmission, saveTeamSubmission } from '../../services/firestore/submission';
+import { resolveUseTilePoints } from '../../domain/conditions';
 import {
   isPreviewableImageUrl,
   resolveContributors,
@@ -30,13 +34,14 @@ import {
   validateSubmissionEvidence,
 } from '../../domain/submission';
 import { ModalDialog } from '../../components/ui/ModalDialog';
+import { TileDescriptionMarkdown } from '../../components/board/TileDescriptionMarkdown';
 import { createLogger } from '../../utils/logger';
 
 const log = createLogger('Board');
 
 interface SubmissionModalProps {
   tile: TileDefinition | null;
-  teamId: string;
+  teamId: string | null;
   status: TileProgressStatus;
   isOpen: boolean;
   onClose: () => void;
@@ -63,10 +68,12 @@ export const SubmissionModal: React.FC<SubmissionModalProps> = ({
 
   const isArchived = policy.isArchived;
   const isOffline = policy.isOffline;
-  const isMyTeam = policy.submission.isOwnTeam(teamId);
+  const hasTeam = Boolean(teamId);
+  const isMyTeam = Boolean(teamId && policy.submission.isOwnTeam(teamId));
+  const hidePoints = !resolveUseTilePoints(config);
 
-  const currentTeam = teams[teamId] || null;
-  const currentProgress = teamProgress[teamId] || null;
+  const currentTeam = teamId ? teams[teamId] || null : null;
+  const currentProgress = teamId ? teamProgress[teamId] || null : null;
   const tileState = tile && currentProgress ? currentProgress.tileStates[tile.id] : null;
 
   const [evidenceItems, setEvidenceItems] = useState<EvidenceItem[]>([makeEmptyEvidence(1)]);
@@ -74,6 +81,8 @@ export const SubmissionModal: React.FC<SubmissionModalProps> = ({
   const [notes, setNotes] = useState('');
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [lightbox, setLightbox] = useState<{ url: string; alt: string } | null>(null);
+  const [lightboxZoom, setLightboxZoom] = useState<number>(1);
 
   const tileStateRef = useRef(tileState);
   tileStateRef.current = tileState;
@@ -129,24 +138,26 @@ export const SubmissionModal: React.FC<SubmissionModalProps> = ({
   const { receiveSnapshot, receiveFallbackSnapshot, reset: resetGuard } = guard;
 
   const effectiveStatus: TileProgressStatus = existingSub?.status ?? status;
-  const allowEdit = policy.submission.canEdit(teamId, effectiveStatus);
+  const allowEdit = Boolean(teamId && policy.submission.canEdit(teamId, effectiveStatus));
   // Only Event Mods/Admins and members of the viewed team have Firestore read permission on `submissions`
   // (per firestore.rules & AGENTS.md Rule 1.2). Public spectators / rival teams read cached `tileState` only.
-  const canReadTeamSubmission = policy.isEventMod || isMyTeam;
+  const canReadTeamSubmission = Boolean(teamId && (policy.isEventMod || isMyTeam));
 
-  const entityKey = isOpen && tile && teamId ? `${eventId}:${teamId}:${tile.id}` : null;
+  const entityKey = isOpen && tile ? `${eventId}:${teamId ?? 'no-team'}:${tile.id}` : null;
 
   // Live 1-doc subscription while modal is open (only when authorized to read team submissions)
   useEffect(() => {
     if (!entityKey || !tile) {
       resetGuard();
+      setLightbox(null);
       return;
     }
     let active = true;
     resetGuard(entityKey);
     setError(null);
+    setLightbox(null);
 
-    if (!canReadTeamSubmission) {
+    if (!canReadTeamSubmission || !teamId) {
       receiveFallbackSnapshot(entityKey, null);
       return;
     }
@@ -224,6 +235,10 @@ export const SubmissionModal: React.FC<SubmissionModalProps> = ({
     actionLabel?: string
   ) => {
     setError(null);
+    if (!teamId) {
+      setError('Select a team before submitting.');
+      return;
+    }
     if (!userProfile) {
       setError('Please sign in with Discord before submitting.');
       return;
@@ -290,14 +305,25 @@ export const SubmissionModal: React.FC<SubmissionModalProps> = ({
   const isAlreadyVerified = effectiveStatus === 'verified';
   const isNeedsAction = effectiveStatus === 'needs_action';
   const activeFeedback = existingSub?.adminFeedback || tileState?.adminFeedback || null;
-  const showFeedbackBanner = isNeedsAction || Boolean(activeFeedback);
+  const showFeedbackBanner = hasTeam && (isNeedsAction || Boolean(activeFeedback));
   const preservedCompletedAt = existingSub?.completedAt ?? tileState?.completedAt ?? null;
   const recordedPlayers =
     existingSub?.contributingPlayers && existingSub.contributingPlayers.length > 0
       ? existingSub.contributingPlayers
       : tileState?.players ?? [];
+  const hasRecordedEvidence = Boolean(
+    existingSub || tileState?.evidence?.length || tileState?.evidenceUrl
+  );
+  const hideSubmissionSection =
+    !hasTeam || (!allowEdit && effectiveStatus === 'locked' && !hasRecordedEvidence);
+
+  const openLightbox = (url: string, alt: string) => {
+    setLightbox({ url, alt });
+    setLightboxZoom(1);
+  };
 
   return (
+    <>
     <ModalDialog
       isOpen={isOpen}
       onClose={onClose}
@@ -310,19 +336,23 @@ export const SubmissionModal: React.FC<SubmissionModalProps> = ({
           <span>
             {tile.id}: {tile.name}
           </span>
-          {config.scoringMode !== 'tile_count' && (
+          {!hidePoints && (
             <span className="badge badge-unlocked">{tile.points} pts</span>
           )}
         </>
       }
       subtitle={
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-          <span>
-            Team:{' '}
-            <strong style={{ color: currentTeam?.color || 'var(--text-primary)' }}>
-              {currentTeam?.name || teamId}
-            </strong>
-          </span>
+          {hasTeam ? (
+            <span>
+              Team:{' '}
+              <strong style={{ color: currentTeam?.color || 'var(--text-primary)' }}>
+                {currentTeam?.name || teamId}
+              </strong>
+            </span>
+          ) : (
+            <span>Read-Only Tile Info</span>
+          )}
           {tile.tier && <span>• Tier: {tile.tier}</span>}
           {tile.wikiUrl && (
             <a
@@ -340,12 +370,14 @@ export const SubmissionModal: React.FC<SubmissionModalProps> = ({
     >
       <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
         {tile.description && (
-          <p style={{ color: 'var(--text-secondary)', fontSize: '0.92rem', margin: 0 }}>
-            {tile.description}
-          </p>
+          <TileDescriptionMarkdown
+            content={tile.description}
+            variant="modal"
+            onImageClick={openLightbox}
+          />
         )}
 
-        {remoteConflict && (
+        {hasTeam && remoteConflict && (
           <div
             style={{
               display: 'flex',
@@ -385,7 +417,7 @@ export const SubmissionModal: React.FC<SubmissionModalProps> = ({
           </div>
         )}
 
-        {isOffline && (
+        {hasTeam && isOffline && (
           <div
             style={{
               display: 'flex',
@@ -423,11 +455,36 @@ export const SubmissionModal: React.FC<SubmissionModalProps> = ({
           </div>
         )}
 
-        {!allowEdit &&
+        {effectiveStatus === 'locked' && (
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: '8px',
+              padding: '10px 12px',
+              borderRadius: '8px',
+              backgroundColor: 'rgba(100, 116, 139, 0.14)',
+              border: '1px solid var(--border-subtle)',
+              color: 'var(--text-secondary)',
+              fontSize: '0.84rem',
+            }}
+          >
+            <Lock size={16} />
+            <span>
+              {hasTeam
+                ? 'Read-Only View: This tile is locked until its prerequisites are completed.'
+                : 'This tile is locked until its prerequisites are completed.'}
+            </span>
+          </div>
+        )}
+
+        {hasTeam &&
+          !allowEdit &&
           policy.isAuthenticated &&
           !isArchived &&
           !isOffline &&
-          effectiveStatus !== 'verified' && (
+          effectiveStatus !== 'verified' &&
+          effectiveStatus !== 'locked' && (
             <div
               style={{
                 display: 'flex',
@@ -447,11 +504,9 @@ export const SubmissionModal: React.FC<SubmissionModalProps> = ({
                   ? 'Read-Only View: Board is in Setup Mode.'
                   : policy.board.isCensored
                     ? 'Read-Only View: Tile details are censored before the event starts.'
-                    : effectiveStatus === 'locked'
-                      ? 'Read-Only View: This tile is locked until its prerequisites are completed.'
-                      : config.captainOnlySubmissions && isMyTeam && !policy.isEventCaptain
-                        ? 'Captain-only submissions are enabled — ask your team captain to submit or edit screenshots.'
-                        : 'Read-Only View: Only members of this team can submit or edit evidence from the board. Use Review Queue to moderate.'}
+                    : config.captainOnlySubmissions && isMyTeam && !policy.isEventCaptain
+                      ? 'Captain-only submissions are enabled — ask your team captain to submit or edit screenshots.'
+                      : 'Read-Only View: Only members of this team can submit or edit evidence from the board. Use Review Queue to moderate.'}
               </span>
             </div>
           )}
@@ -538,7 +593,13 @@ export const SubmissionModal: React.FC<SubmissionModalProps> = ({
           </div>
         )}
 
-        {loadingSub ? (
+        {hideSubmissionSection ? (
+          <div style={{ display: 'flex', justifyContent: 'flex-end', paddingTop: '0.25rem' }}>
+            <button type="button" className="btn btn-secondary" onClick={onClose}>
+              Close
+            </button>
+          </div>
+        ) : loadingSub ? (
           <div style={{ padding: '1rem', textAlign: 'center', color: 'var(--text-muted)' }}>
             Loading submission details...
           </div>
@@ -623,14 +684,21 @@ export const SubmissionModal: React.FC<SubmissionModalProps> = ({
                     {ev.url && isPreviewableImageUrl(ev.url) && (
                       <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
                         <ImageIcon size={14} color="var(--text-muted)" />
-                        <img
-                          src={ev.url}
-                          alt={ev.label || 'Evidence'}
-                          style={{ maxHeight: '130px', maxWidth: '100%', borderRadius: '6px' }}
-                          onError={(e) => {
-                            (e.target as HTMLElement).style.display = 'none';
-                          }}
-                        />
+                        <button
+                          type="button"
+                          className="tile-md-image-btn"
+                          onClick={() => openLightbox(ev.url, ev.label || 'Evidence')}
+                          title="Click to zoom image"
+                        >
+                          <img
+                            src={ev.url}
+                            alt={ev.label || 'Evidence'}
+                            style={{ maxHeight: '130px', maxWidth: '100%', borderRadius: '6px', display: 'block' }}
+                            onError={(e) => {
+                              (e.currentTarget.parentElement as HTMLElement | null)?.style.setProperty('display', 'none');
+                            }}
+                          />
+                        </button>
                       </div>
                     )}
                   </div>
@@ -790,5 +858,70 @@ export const SubmissionModal: React.FC<SubmissionModalProps> = ({
         )}
       </div>
     </ModalDialog>
+
+    <ModalDialog
+      isOpen={Boolean(lightbox)}
+      onClose={() => setLightbox(null)}
+      maxWidth="920px"
+      title={lightbox?.alt?.trim() || 'Image Preview'}
+    >
+      {lightbox && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem', alignItems: 'center' }}>
+          <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap', justifyContent: 'center' }}>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              aria-label="Zoom in"
+              onClick={() => setLightboxZoom((z) => Math.min(3, z + 0.25))}
+            >
+              <ZoomIn size={15} />
+            </button>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              aria-label="Zoom out"
+              onClick={() => setLightboxZoom((z) => Math.max(0.5, z - 0.25))}
+            >
+              <ZoomOut size={15} />
+            </button>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              aria-label="Reset zoom"
+              onClick={() => setLightboxZoom(1)}
+            >
+              <RotateCcw size={15} />
+            </button>
+            <span style={{ fontSize: '0.85rem', minWidth: '46px', textAlign: 'center' }}>
+              {Math.round(lightboxZoom * 100)}%
+            </span>
+            <a
+              href={lightbox.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="btn btn-secondary"
+            >
+              <ExternalLink size={14} />
+              <span>Open Original</span>
+            </a>
+          </div>
+          <div style={{ overflow: 'auto', maxHeight: '70vh', maxWidth: '100%' }}>
+            <img
+              src={lightbox.url}
+              alt={lightbox.alt || 'Image preview'}
+              style={{
+                transform: `scale(${lightboxZoom})`,
+                transformOrigin: 'top center',
+                maxWidth: '100%',
+                maxHeight: '65vh',
+                borderRadius: '8px',
+                display: 'block',
+              }}
+            />
+          </div>
+        </div>
+      )}
+    </ModalDialog>
+    </>
   );
 };
