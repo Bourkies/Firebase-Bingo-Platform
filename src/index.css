@@ -766,3 +766,20 @@ dialog.modal-dialog::backdrop {
   line-clamp: var(--desc-clamp-lines, 3);
   overflow: clip;
 }
+
+/* Spinning status icon (image loading / Postimg resolver) */
+@keyframes spin-icon {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.spin-icon {
+  animation: spin-icon 0.9s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spin-icon {
+    animation: none;
+  }
+}

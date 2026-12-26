@@ -36,16 +36,23 @@ export const BoardImageStatusBar: React.FC<BoardImageStatusBarProps> = ({
   if (isResolving) {
     return (
       <div
+        role="status"
+        aria-live="polite"
         style={{
-          display: 'flex',
+          display: 'inline-flex',
           alignItems: 'center',
           gap: '6px',
           marginTop: compact ? '4px' : '6px',
+          padding: '4px 8px',
+          borderRadius: '6px',
+          backgroundColor: 'rgba(56, 189, 248, 0.12)',
+          border: '1px solid rgba(56, 189, 248, 0.35)',
           fontSize: compact ? '0.73rem' : '0.76rem',
-          color: 'var(--text-muted)',
+          color: '#7dd3fc',
+          fontWeight: 600,
         }}
       >
-        <Loader2 size={12} />
+        <Loader2 size={12} className="spin-icon" />
         <span>Resolving full-resolution Postimg link...</span>
       </div>
     );
@@ -107,20 +114,34 @@ export const BoardImageStatusBar: React.FC<BoardImageStatusBarProps> = ({
             {compact ? '' : 'Image: '}
             {imageStatus.width}×{imageStatus.height}px
           </span>
-          <button
-            type="button"
-            className="btn btn-secondary"
-            style={{ padding: '2px 8px', fontSize: compact ? '0.72rem' : '0.74rem' }}
-            disabled={isReadOnly}
-            onClick={() =>
-              onMatchAspectRatio({
-                width: imageStatus.width,
-                height: imageStatus.height,
-              })
-            }
-          >
-            {compact ? 'Match Aspect Ratio' : 'Match Canvas Aspect Ratio'}
-          </button>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+            {isPostimg && !notice && onRetryResolve && !isReadOnly && (
+              <button
+                type="button"
+                className="btn btn-secondary"
+                style={{ padding: '2px 8px', fontSize: compact ? '0.72rem' : '0.74rem' }}
+                onClick={onRetryResolve}
+                title="Check if a higher-resolution original version exists on Postimg"
+              >
+                <RefreshCw size={11} />
+                <span>Check Full-Res</span>
+              </button>
+            )}
+            <button
+              type="button"
+              className="btn btn-secondary"
+              style={{ padding: '2px 8px', fontSize: compact ? '0.72rem' : '0.74rem' }}
+              disabled={isReadOnly}
+              onClick={() =>
+                onMatchAspectRatio({
+                  width: imageStatus.width,
+                  height: imageStatus.height,
+                })
+              }
+            >
+              {compact ? 'Match Aspect Ratio' : 'Match Canvas Aspect Ratio'}
+            </button>
+          </div>
         </div>
         {notice && (
           <div

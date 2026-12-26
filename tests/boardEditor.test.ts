@@ -471,6 +471,7 @@ describe('Board Editor Engine', () => {
       });
       expect(getBoardCanvasMeta(state.document, 'board_2')).toEqual({
         boardImageUrl: 'https://example.com/t.png',
+        boardImageLowResUrl: null,
         virtualWidth: 3000,
         virtualHeight: 2200,
       });

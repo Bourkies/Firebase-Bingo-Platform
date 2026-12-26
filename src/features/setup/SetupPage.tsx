@@ -28,13 +28,17 @@ import {
   getBoardCanvasMeta,
 } from '../../domain/boardEditor';
 import { getTileBoardId, resolveEventBoards } from '../../domain/conditions';
-import { resolveBoardBackgroundImageUrl } from '../../domain/eventLifecycle';
+import {
+  resolveBoardBackgroundImageUrl,
+  resolveBoardLowResImageUrl,
+} from '../../domain/eventLifecycle';
 import {
   applyEventThemeToRoot,
   resolveEventThemeVariables,
 } from '../../domain/eventTheme';
 import { STYLE_EDITOR_STATUS_ORDER, TILE_STATUS_META } from '../../domain/tileStyle';
 import { createLogger } from '../../utils/logger';
+import { preloadBoardImage } from '../../utils/boardImageCache';
 import type { EventStatus, TileProgressStatus, TileShape } from '../../types';
 
 const log = createLogger('Setup');
@@ -51,12 +55,14 @@ export const SetupPage: React.FC = () => {
     events,
     config,
     privateBoardImageUrl,
+    privateBoardImageLowResUrl,
     tiles,
     tileOrder,
     isLoaded,
   } = useEventStore();
   const addToast = useUIStore((s) => s.addToast);
   const theme = useUIStore((s) => s.theme);
+  const preferLowResBoardImages = useUIStore((s) => s.preferLowResBoardImages);
   const policy = useEventAccessPolicy();
 
   const siteAdmin = policy.isSiteAdmin;
@@ -74,8 +80,14 @@ export const SetupPage: React.FC = () => {
         isCensored: false,
         canUsePrivateBoardImage: true,
       }),
+      boardImageLowResUrl: resolveBoardLowResImageUrl({
+        config,
+        privateBoardImageLowResUrl,
+        isCensored: false,
+        canUsePrivateBoardImage: true,
+      }),
     }),
-    [config, privateBoardImageUrl]
+    [config, privateBoardImageUrl, privateBoardImageLowResUrl]
   );
 
   const [activeTab, setActiveTab] = useState<'rules' | 'tiles' | 'styles' | 'export'>('rules');
@@ -84,6 +96,7 @@ export const SetupPage: React.FC = () => {
   const [isTileDragLocked, setIsTileDragLocked] = useState<boolean>(true);
   const [prereqVisMode, setPrereqVisMode] = useState<'hide' | 'selected' | 'all'>('hide');
   const [imageStatus, setImageStatus] = useState<BoardImageStatus>({ state: 'idle' });
+  const [isResolvingBoardArt, setIsResolvingBoardArt] = useState<boolean>(false);
 
   const editor = useBoardEditor({
     eventId,
@@ -150,6 +163,21 @@ export const SetupPage: React.FC = () => {
         : { state: 'idle' }
     );
   }, [activeBoardMeta.boardImageUrl]);
+
+  // Gently preload sibling board artwork in admin-only Designer so switching boards is instant
+  useEffect(() => {
+    const metaById = editorState.document.boardMetaById;
+    if (!metaById) return;
+    for (const [id, meta] of Object.entries(metaById)) {
+      if (id === activeBoardId) continue;
+      const targetUrl = preferLowResBoardImages
+        ? meta.boardImageLowResUrl || meta.boardImageUrl
+        : meta.boardImageUrl;
+      if (targetUrl) {
+        preloadBoardImage(targetUrl);
+      }
+    }
+  }, [editorState.document.boardMetaById, activeBoardId, preferLowResBoardImages]);
 
   // Live preview of draft event accent theme while editing in Setup; restore saved theme on leave
   useEffect(() => {
@@ -345,6 +373,7 @@ export const SetupPage: React.FC = () => {
           allTileOrder={draftOrder}
           scoringMode={draftConfig.scoringMode ?? 'total_points'}
           imageStatus={imageStatus}
+          onResolvingChange={setIsResolvingBoardArt}
           isReadOnly={isReadOnly}
           onDispatch={dispatch}
         />
@@ -370,6 +399,7 @@ export const SetupPage: React.FC = () => {
               canManageLifecycle={policy.designer.canManageLifecycle}
               isReadOnly={isReadOnly}
               imageStatus={imageStatus}
+              onResolvingChange={setIsResolvingBoardArt}
               onDispatch={dispatch}
               onLifecycleChange={handleLifecycleChange}
             />
@@ -491,6 +521,9 @@ export const SetupPage: React.FC = () => {
             virtualWidth={activeBoardMeta.virtualWidth || 3000}
             virtualHeight={activeBoardMeta.virtualHeight || 2000}
             backgroundImageUrl={activeBoardMeta.boardImageUrl}
+            lowResBackgroundImageUrl={activeBoardMeta.boardImageLowResUrl ?? null}
+            preferLowRes={preferLowResBoardImages}
+            statusNotice={isResolvingBoardArt ? 'Resolving full-resolution Postimg link...' : null}
             onImageStatusChange={setImageStatus}
             onCanvasPointerMove={handleCanvasPointerMove}
             onCanvasPointerUp={handleCanvasPointerUp}

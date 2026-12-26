@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo } from 'react';
 import { Archive, EyeOff, Layers, Plus } from 'lucide-react';
 import { HelpTip } from '../../components/ui/HelpTip';
 import { BufferedNumberInput } from '../../components/ui/BufferedNumberInput';
@@ -51,6 +51,7 @@ interface EventRulesTabProps {
   canManageLifecycle: boolean;
   isReadOnly: boolean;
   imageStatus: BoardImageStatus;
+  onResolvingChange?: (resolving: boolean) => void;
   onDispatch: (command: BoardEditorCommand) => void;
   onLifecycleChange: (nextStatus: EventStatus, nextHidden?: boolean) => Promise<void>;
 }
@@ -63,10 +64,33 @@ export const EventRulesTab: React.FC<EventRulesTabProps> = ({
   canManageLifecycle,
   isReadOnly,
   imageStatus,
+  onResolvingChange,
   onDispatch,
   onLifecycleChange,
 }) => {
   const boardArtResolver = usePostimgResolver(`${config.id}:primary`);
+
+  useEffect(() => {
+    onResolvingChange?.(boardArtResolver.isResolving);
+  }, [boardArtResolver.isResolving, onResolvingChange]);
+
+  const applyResolvedPrimaryBoardArt = (resolved: {
+    url: string;
+    lowResUrl: string | null;
+  }) => {
+    const currentUrl = config.boardImageUrl || '';
+    const currentLowRes = config.boardImageLowResUrl ?? null;
+    if (resolved.url === currentUrl && resolved.lowResUrl === currentLowRes) {
+      return;
+    }
+    onDispatch({
+      type: 'update_config',
+      partial: {
+        boardImageUrl: resolved.url,
+        boardImageLowResUrl: resolved.lowResUrl,
+      },
+    });
+  };
 
   const resolveAuxImageOnBlur = (
     rawUrl: string,
@@ -318,20 +342,10 @@ export const EventRulesTab: React.FC<EventRulesTabProps> = ({
                     type: 'update_config',
                     partial: { boardImageUrl: val || null },
                   });
-                  boardArtResolver.scheduleResolve(val, (nextUrl) =>
-                    onDispatch({
-                      type: 'update_config',
-                      partial: { boardImageUrl: nextUrl },
-                    })
-                  );
+                  boardArtResolver.scheduleResolve(val, applyResolvedPrimaryBoardArt);
                 }}
                 onBlur={(e) =>
-                  boardArtResolver.triggerResolve(e.target.value, (nextUrl) =>
-                    onDispatch({
-                      type: 'update_config',
-                      partial: { boardImageUrl: nextUrl },
-                    })
-                  )
+                  boardArtResolver.triggerResolve(e.target.value, applyResolvedPrimaryBoardArt)
                 }
               />
               <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: '4px' }}>
@@ -354,11 +368,7 @@ export const EventRulesTab: React.FC<EventRulesTabProps> = ({
                 onRetryResolve={() =>
                   boardArtResolver.triggerResolve(
                     config.boardImageUrl || '',
-                    (nextUrl) =>
-                      onDispatch({
-                        type: 'update_config',
-                        partial: { boardImageUrl: nextUrl },
-                      }),
+                    applyResolvedPrimaryBoardArt,
                     { force: true }
                   )
                 }

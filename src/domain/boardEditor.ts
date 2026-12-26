@@ -161,6 +161,7 @@ export const STARTER_TEMPLATE_TILES: Record<string, TileDefinition> = {
 
 export interface BoardCanvasMeta {
   boardImageUrl: string | null;
+  boardImageLowResUrl?: string | null;
   virtualWidth: number;
   virtualHeight: number;
 }
@@ -337,9 +338,15 @@ export function getBoardCanvasMeta(
   boardId: string
 ): BoardCanvasMeta {
   const saved = doc.boardMetaById?.[boardId];
-  if (saved) return saved;
+  if (saved) {
+    return {
+      ...saved,
+      boardImageLowResUrl: saved.boardImageLowResUrl ?? null,
+    };
+  }
   return {
     boardImageUrl: doc.config.boardImageUrl ?? null,
+    boardImageLowResUrl: doc.config.boardImageLowResUrl ?? null,
     virtualWidth: doc.config.virtualWidth || 3000,
     virtualHeight: doc.config.virtualHeight || 2000,
   };
@@ -466,6 +473,21 @@ export function hydrateBoardCanvasMeta(
     sanitizedIncoming[primaryBoardId] = {
       ...sanitizedIncoming[primaryBoardId],
       boardImageUrl: state.document.config.boardImageUrl,
+      boardImageLowResUrl:
+        sanitizedIncoming[primaryBoardId].boardImageLowResUrl ??
+        state.document.config.boardImageLowResUrl ??
+        null,
+    };
+  } else if (
+    primaryBoardId &&
+    sanitizedIncoming[primaryBoardId] &&
+    !sanitizedIncoming[primaryBoardId].boardImageLowResUrl &&
+    state.document.config.boardImageLowResUrl &&
+    sanitizedIncoming[primaryBoardId].boardImageUrl === state.document.config.boardImageUrl
+  ) {
+    sanitizedIncoming[primaryBoardId] = {
+      ...sanitizedIncoming[primaryBoardId],
+      boardImageLowResUrl: state.document.config.boardImageLowResUrl,
     };
   }
 
@@ -934,12 +956,14 @@ export function applyBoardCommand(
       if (!nextMetaById[existingBoards[0].id]) {
         nextMetaById[existingBoards[0].id] = {
           boardImageUrl: doc.config.boardImageUrl ?? null,
+          boardImageLowResUrl: doc.config.boardImageLowResUrl ?? null,
           virtualWidth: doc.config.virtualWidth || 3000,
           virtualHeight: doc.config.virtualHeight || 2000,
         };
       }
       nextMetaById[newBoardId] = {
         boardImageUrl: null,
+        boardImageLowResUrl: null,
         virtualWidth: doc.config.virtualWidth || 3000,
         virtualHeight: doc.config.virtualHeight || 2000,
       };
@@ -992,11 +1016,20 @@ export function applyBoardCommand(
 
       if (command.canvasUpdates) {
         const currentMeta = getBoardCanvasMeta(doc, command.boardId);
+        const nextImageUrl =
+          command.canvasUpdates.boardImageUrl !== undefined
+            ? command.canvasUpdates.boardImageUrl
+            : currentMeta.boardImageUrl;
+        const nextLowResUrl =
+          command.canvasUpdates.boardImageLowResUrl !== undefined
+            ? command.canvasUpdates.boardImageLowResUrl
+            : command.canvasUpdates.boardImageUrl !== undefined &&
+                command.canvasUpdates.boardImageUrl !== currentMeta.boardImageUrl
+              ? null
+              : currentMeta.boardImageLowResUrl ?? null;
         const updatedMeta: BoardCanvasMeta = {
-          boardImageUrl:
-            command.canvasUpdates.boardImageUrl !== undefined
-              ? command.canvasUpdates.boardImageUrl
-              : currentMeta.boardImageUrl,
+          boardImageUrl: nextImageUrl,
+          boardImageLowResUrl: nextLowResUrl,
           virtualWidth:
             command.canvasUpdates.virtualWidth !== undefined
               ? clampVirtualDimension(
@@ -1017,6 +1050,7 @@ export function applyBoardCommand(
           nextConfig = {
             ...nextConfig,
             boardImageUrl: updatedMeta.boardImageUrl,
+            boardImageLowResUrl: updatedMeta.boardImageLowResUrl ?? null,
             virtualWidth: updatedMeta.virtualWidth,
             virtualHeight: updatedMeta.virtualHeight,
           };
@@ -1060,6 +1094,7 @@ export function applyBoardCommand(
             boards: normalized,
             boardTitle: primaryBoard.title,
             boardImageUrl: primaryMeta.boardImageUrl,
+            boardImageLowResUrl: primaryMeta.boardImageLowResUrl ?? null,
             virtualWidth: primaryMeta.virtualWidth,
             virtualHeight: primaryMeta.virtualHeight,
           },
@@ -1163,6 +1198,7 @@ export function applyBoardCommand(
               boards: nextBoards,
               boardTitle: nextBoards[0].title,
               boardImageUrl: newPrimaryMeta.boardImageUrl,
+              boardImageLowResUrl: newPrimaryMeta.boardImageLowResUrl ?? null,
               virtualWidth: newPrimaryMeta.virtualWidth,
               virtualHeight: newPrimaryMeta.virtualHeight,
               raceFinishConditions: nextRaceFinish,
@@ -1226,6 +1262,13 @@ export function applyBoardCommand(
         ...command.partial,
         id: state.eventId,
       };
+      if (
+        command.partial.boardImageUrl !== undefined &&
+        command.partial.boardImageLowResUrl === undefined &&
+        command.partial.boardImageUrl !== doc.config.boardImageUrl
+      ) {
+        nextConfig.boardImageLowResUrl = null;
+      }
       if (command.partial.virtualWidth !== undefined) {
         nextConfig.virtualWidth = clampVirtualDimension(
           command.partial.virtualWidth,

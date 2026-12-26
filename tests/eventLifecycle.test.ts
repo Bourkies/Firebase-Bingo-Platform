@@ -195,6 +195,7 @@ describe('eventLifecycle pure helpers', () => {
     expect(proj.publicConfig.boardImageUrl).toBeNull();
     expect(proj.privateConfig).toEqual({
       boardImageUrl: 'https://img/real.png',
+      boardImageLowResUrl: null,
       updatedAt: 300,
     });
     expect(proj.previewImageUrl).toBe('https://img/censored.png');

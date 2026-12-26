@@ -204,6 +204,16 @@ export const SMOKE_TEST_ITEMS: QaCheckItem[] = [
     route: 'home',
     rateUx: true,
   },
+  {
+    id: 'ux_progressive_board_artwork',
+    section: 'Lifecycle, Views & Responsive UX',
+    title: 'Progressive board artwork & Low-Res Boards toggle work',
+    instructions:
+      'In Board Designer, check a Postimg artwork URL saves both full-res and low-res preview links (and auto-save errors show a toast instead of failing silently). On #board, verify full-res stays cached across board switches and toggling Low-Res Boards (profile menu when signed in, gauge icon when signed out) persists across reloads.',
+    preset: 'any',
+    persona: 'event_admin',
+    route: 'board',
+  },
 ];
 
 const DEFAULT_ITEM_RESULT: QaItemResult = {

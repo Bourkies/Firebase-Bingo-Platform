@@ -11,6 +11,7 @@ export interface ResolveBoardImageUrlInput {
 
 export interface ResolveBoardImageUrlResult {
   resolvedUrl: string | null;
+  lowResUrl: string | null;
   provider: 'postimg' | null;
   upgraded: boolean;
   infoLabel: string | null;
@@ -19,6 +20,7 @@ export interface ResolveBoardImageUrlResult {
 
 export interface ExtractedPostimgOriginal {
   resolvedUrl: string;
+  lowResUrl: string | null;
   source: 'download' | 'direct' | 'og_image';
   infoLabel: string | null;
 }
@@ -123,7 +125,8 @@ export function parsePostimgUrl(rawUrl: string): ParsedPostimgUrl | null {
 }
 
 /**
- * Extracts the best full-resolution `https://i.postimg.cc/...` URL from a Postimg viewer HTML page.
+ * Extracts both the best full-resolution `https://i.postimg.cc/...` URL and (when distinct)
+ * the compressed preview URL from a Postimg viewer HTML page.
  * Prefers `id="download"` (original full-res) over `id="direct"` and `og:image`.
  */
 export function extractPostimgOriginalFromHtml(html: string): ExtractedPostimgOriginal | null {
@@ -160,19 +163,41 @@ export function extractPostimgOriginalFromHtml(html: string): ExtractedPostimgOr
     });
   }
 
+  const validCandidates: Array<{
+    source: 'download' | 'direct' | 'og_image';
+    cleanedUrl: string;
+    infoLabel: string | null;
+  }> = [];
+
   for (const candidate of candidates) {
     if (!candidate.url) continue;
     const parsed = parsePostimgUrl(candidate.url);
     if (!parsed || parsed.kind !== 'direct') continue;
     if (!parsed.cleanedUrl.toLowerCase().startsWith('https://')) continue;
-    return {
-      resolvedUrl: parsed.cleanedUrl,
+    validCandidates.push({
       source: candidate.source,
+      cleanedUrl: parsed.cleanedUrl,
       infoLabel: candidate.infoLabel,
-    };
+    });
   }
 
-  return null;
+  if (validCandidates.length === 0) {
+    return null;
+  }
+
+  const primary = validCandidates[0];
+  const lowResCandidate = validCandidates.find(
+    (c) =>
+      (c.source === 'direct' || c.source === 'og_image') &&
+      c.cleanedUrl !== primary.cleanedUrl
+  );
+
+  return {
+    resolvedUrl: primary.cleanedUrl,
+    lowResUrl: lowResCandidate ? lowResCandidate.cleanedUrl : null,
+    source: primary.source,
+    infoLabel: primary.infoLabel,
+  };
 }
 
 /**
@@ -187,6 +212,7 @@ export async function resolveBoardImageUrlCore(
   if (!trimmed || trimmed.length > MAX_URL_LENGTH) {
     return {
       resolvedUrl: null,
+      lowResUrl: null,
       provider: null,
       upgraded: false,
       infoLabel: null,
@@ -198,6 +224,7 @@ export async function resolveBoardImageUrlCore(
   if (!parsed) {
     return {
       resolvedUrl: trimmed,
+      lowResUrl: null,
       provider: null,
       upgraded: false,
       infoLabel: null,
@@ -224,6 +251,7 @@ export async function resolveBoardImageUrlCore(
       if (extracted) {
         return {
           resolvedUrl: extracted.resolvedUrl,
+          lowResUrl: extracted.lowResUrl,
           provider: 'postimg',
           upgraded: extracted.resolvedUrl !== trimmed,
           infoLabel: extracted.infoLabel,
@@ -240,6 +268,7 @@ export async function resolveBoardImageUrlCore(
   if (parsed.kind === 'direct') {
     return {
       resolvedUrl: parsed.cleanedUrl,
+      lowResUrl: null,
       provider: 'postimg',
       upgraded: parsed.cleanedUrl !== trimmed,
       infoLabel: null,
@@ -249,6 +278,7 @@ export async function resolveBoardImageUrlCore(
 
   return {
     resolvedUrl: null,
+    lowResUrl: null,
     provider: 'postimg',
     upgraded: false,
     infoLabel: null,

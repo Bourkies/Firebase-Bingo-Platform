@@ -99,7 +99,8 @@ function parsePostimgUrl(rawUrl) {
     return null;
 }
 /**
- * Extracts the best full-resolution `https://i.postimg.cc/...` URL from a Postimg viewer HTML page.
+ * Extracts both the best full-resolution `https://i.postimg.cc/...` URL and (when distinct)
+ * the compressed preview URL from a Postimg viewer HTML page.
  * Prefers `id="download"` (original full-res) over `id="direct"` and `og:image`.
  */
 function extractPostimgOriginalFromHtml(html) {
@@ -128,6 +129,7 @@ function extractPostimgOriginalFromHtml(html) {
             infoLabel: null,
         });
     }
+    const validCandidates = [];
     for (const candidate of candidates) {
         if (!candidate.url)
             continue;
@@ -136,13 +138,24 @@ function extractPostimgOriginalFromHtml(html) {
             continue;
         if (!parsed.cleanedUrl.toLowerCase().startsWith('https://'))
             continue;
-        return {
-            resolvedUrl: parsed.cleanedUrl,
+        validCandidates.push({
             source: candidate.source,
+            cleanedUrl: parsed.cleanedUrl,
             infoLabel: candidate.infoLabel,
-        };
+        });
     }
-    return null;
+    if (validCandidates.length === 0) {
+        return null;
+    }
+    const primary = validCandidates[0];
+    const lowResCandidate = validCandidates.find((c) => (c.source === 'direct' || c.source === 'og_image') &&
+        c.cleanedUrl !== primary.cleanedUrl);
+    return {
+        resolvedUrl: primary.cleanedUrl,
+        lowResUrl: lowResCandidate ? lowResCandidate.cleanedUrl : null,
+        source: primary.source,
+        infoLabel: primary.infoLabel,
+    };
 }
 /**
  * SSRF-safe Postimg full-resolution URL resolver.
@@ -153,6 +166,7 @@ async function resolveBoardImageUrlCore(input, fetchImpl = fetch) {
     if (!trimmed || trimmed.length > MAX_URL_LENGTH) {
         return {
             resolvedUrl: null,
+            lowResUrl: null,
             provider: null,
             upgraded: false,
             infoLabel: null,
@@ -163,6 +177,7 @@ async function resolveBoardImageUrlCore(input, fetchImpl = fetch) {
     if (!parsed) {
         return {
             resolvedUrl: trimmed,
+            lowResUrl: null,
             provider: null,
             upgraded: false,
             infoLabel: null,
@@ -186,6 +201,7 @@ async function resolveBoardImageUrlCore(input, fetchImpl = fetch) {
             if (extracted) {
                 return {
                     resolvedUrl: extracted.resolvedUrl,
+                    lowResUrl: extracted.lowResUrl,
                     provider: 'postimg',
                     upgraded: extracted.resolvedUrl !== trimmed,
                     infoLabel: extracted.infoLabel,
@@ -203,6 +219,7 @@ async function resolveBoardImageUrlCore(input, fetchImpl = fetch) {
     if (parsed.kind === 'direct') {
         return {
             resolvedUrl: parsed.cleanedUrl,
+            lowResUrl: null,
             provider: 'postimg',
             upgraded: parsed.cleanedUrl !== trimmed,
             infoLabel: null,
@@ -211,6 +228,7 @@ async function resolveBoardImageUrlCore(input, fetchImpl = fetch) {
     }
     return {
         resolvedUrl: null,
+        lowResUrl: null,
         provider: 'postimg',
         upgraded: false,
         infoLabel: null,

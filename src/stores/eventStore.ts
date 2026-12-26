@@ -26,6 +26,7 @@ export interface EventState {
   events: EventMeta[];
   config: EventConfig;
   privateBoardImageUrl: string | null;
+  privateBoardImageLowResUrl: string | null;
   tiles: Record<string, TileDefinition>;
   tileOrder: string[];
   isLoading: boolean;
@@ -72,6 +73,7 @@ export function createEventStore(
     events: [],
     config: buildDefaultEventConfig(),
     privateBoardImageUrl: null,
+    privateBoardImageLowResUrl: null,
     tiles: {},
     tileOrder: [],
     isLoading: false,
@@ -92,6 +94,7 @@ export function createEventStore(
         hasUserSelectedEvent: true,
         config: buildResetConfig(eventId, get().events),
         privateBoardImageUrl: null,
+        privateBoardImageLowResUrl: null,
         tiles: {},
         tileOrder: [],
         isLoaded: false,
@@ -124,6 +127,7 @@ export function createEventStore(
                 updates.eventId = reg.activeEventId;
                 updates.config = buildResetConfig(reg.activeEventId, get().events);
                 updates.privateBoardImageUrl = null;
+                updates.privateBoardImageLowResUrl = null;
                 updates.tiles = {};
                 updates.tileOrder = [];
                 updates.isLoaded = false;
@@ -164,6 +168,7 @@ export function createEventStore(
               updates.eventId = fallbackId;
               updates.config = buildResetConfig(fallbackId, events);
               updates.privateBoardImageUrl = null;
+              updates.privateBoardImageLowResUrl = null;
               updates.tiles = {};
               updates.tileOrder = [];
               updates.isLoaded = false;
@@ -275,12 +280,18 @@ export function createEventStore(
         targetId,
         (priv) => {
           if (gen !== privateConfigGeneration || get().eventId !== targetId) return;
-          set({ privateBoardImageUrl: priv?.boardImageUrl ?? null });
+          set({
+            privateBoardImageUrl: priv?.boardImageUrl ?? null,
+            privateBoardImageLowResUrl: priv?.boardImageLowResUrl ?? null,
+          });
         },
         (err) => {
           if (gen !== privateConfigGeneration || get().eventId !== targetId) return;
           log.debug(`Private config unavailable for [${targetId}]:`, err);
-          set({ privateBoardImageUrl: null });
+          set({
+            privateBoardImageUrl: null,
+            privateBoardImageLowResUrl: null,
+          });
         }
       );
 
@@ -289,7 +300,10 @@ export function createEventStore(
           privateConfigGeneration += 1;
         }
         unsub();
-        set({ privateBoardImageUrl: null });
+        set({
+          privateBoardImageUrl: null,
+          privateBoardImageLowResUrl: null,
+        });
       };
     },
   }));

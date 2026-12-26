@@ -84,6 +84,25 @@ export function resolveBoardBackgroundImageUrl(params: {
   return params.config.boardImageUrl?.trim() || null;
 }
 
+export function resolveBoardLowResImageUrl(params: {
+  config: Pick<EventConfig, 'boardImageLowResUrl'>;
+  privateBoardImageLowResUrl?: string | null;
+  isCensored: boolean;
+  canUsePrivateBoardImage: boolean;
+}): string | null {
+  if (params.isCensored) {
+    return null;
+  }
+  if (params.canUsePrivateBoardImage) {
+    return (
+      params.privateBoardImageLowResUrl?.trim() ||
+      params.config.boardImageLowResUrl?.trim() ||
+      null
+    );
+  }
+  return params.config.boardImageLowResUrl?.trim() || null;
+}
+
 export function buildDefaultEventConfig(
   overrides: Partial<EventConfig> = {}
 ): EventConfig {
@@ -97,6 +116,7 @@ export function buildDefaultEventConfig(
     coverImageUrl: null,
     censoredBoardImageUrl: null,
     boardImageUrl: null,
+    boardImageLowResUrl: null,
     virtualWidth: 3000,
     virtualHeight: 2000,
     boardVisibility: 'public',
@@ -132,6 +152,7 @@ export function buildDefaultEventConfig(
 export interface BoardStorageProjection {
   isProtected: boolean;
   realBoardImageUrl: string | null;
+  realBoardImageLowResUrl: string | null;
   publicConfig: EventConfig;
   privateConfig: EventPrivateConfig;
   previewImageUrl: string | null;
@@ -141,6 +162,7 @@ export function projectBoardStorage(params: {
   config: EventConfig;
   status: EventStatus;
   realBoardImageUrl?: string | null;
+  realBoardImageLowResUrl?: string | null;
   now?: number;
 }): BoardStorageProjection {
   const now = params.now ?? Date.now();
@@ -149,6 +171,14 @@ export function projectBoardStorage(params: {
       ? params.realBoardImageUrl
       : params.config.boardImageUrl
     )?.trim() || null;
+
+  const rawLowRes =
+    (params.realBoardImageLowResUrl !== undefined
+      ? params.realBoardImageLowResUrl
+      : params.config.boardImageLowResUrl
+    )?.trim() || null;
+  const realBoardImageLowResUrl =
+    !realBoardImageUrl || rawLowRes === realBoardImageUrl ? null : rawLowRes;
 
   const isProtected = isEventBoardProtected({
     status: params.status,
@@ -168,13 +198,16 @@ export function projectBoardStorage(params: {
   return {
     isProtected,
     realBoardImageUrl,
+    realBoardImageLowResUrl,
     publicConfig: {
       ...params.config,
       boardImageUrl: isProtected ? null : realBoardImageUrl,
+      boardImageLowResUrl: isProtected ? null : realBoardImageLowResUrl,
       updatedAt: now,
     },
     privateConfig: {
       boardImageUrl: realBoardImageUrl,
+      boardImageLowResUrl: realBoardImageLowResUrl,
       updatedAt: now,
     },
     previewImageUrl,
@@ -580,6 +613,7 @@ export function createEventLifecycleService(
         config: initialConfig,
         privateConfig: {
           boardImageUrl: null,
+          boardImageLowResUrl: null,
           updatedAt: now,
         },
         boardTiles: {
@@ -644,6 +678,12 @@ export function createEventLifecycleService(
         privateConfig?.boardImageUrl?.trim() ||
         config?.boardImageUrl?.trim() ||
         null;
+      const rawLowRes =
+        privateConfig?.boardImageLowResUrl?.trim() ||
+        config?.boardImageLowResUrl?.trim() ||
+        null;
+      const realBoardImageLowResUrl =
+        !realBoardImageUrl || rawLowRes === realBoardImageUrl ? null : rawLowRes;
       const coverImageUrl = config?.coverImageUrl ?? meta.coverImageUrl ?? null;
       const censoredBoardImageUrl = config?.censoredBoardImageUrl ?? null;
       const wasArchived = meta.status === 'archived';
@@ -679,6 +719,7 @@ export function createEventLifecycleService(
             setupModeEnabled: false,
             censorTilesBeforeEvent: false,
             boardImageUrl: realBoardImageUrl,
+            boardImageLowResUrl: realBoardImageLowResUrl,
             updatedAt: now,
           });
         }
@@ -731,6 +772,7 @@ export function createEventLifecycleService(
         if (protectedBoard) {
           await store.saveEventPrivateConfig(eventId, {
             boardImageUrl: realBoardImageUrl,
+            boardImageLowResUrl: realBoardImageLowResUrl,
             updatedAt: now,
           });
         }
@@ -738,6 +780,7 @@ export function createEventLifecycleService(
         if (config) {
           await store.updateEventConfig(eventId, {
             boardImageUrl: protectedBoard ? null : realBoardImageUrl,
+            boardImageLowResUrl: protectedBoard ? null : realBoardImageLowResUrl,
             updatedAt: now,
           });
         }
@@ -748,6 +791,7 @@ export function createEventLifecycleService(
       if (protectedBoard) {
         await store.saveEventPrivateConfig(eventId, {
           boardImageUrl: realBoardImageUrl,
+          boardImageLowResUrl: realBoardImageLowResUrl,
           updatedAt: now,
         });
       }
@@ -760,6 +804,7 @@ export function createEventLifecycleService(
       if (config) {
         await store.updateEventConfig(eventId, {
           boardImageUrl: protectedBoard ? null : realBoardImageUrl,
+          boardImageLowResUrl: protectedBoard ? null : realBoardImageLowResUrl,
           updatedAt: now,
         });
       }

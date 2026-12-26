@@ -82,6 +82,7 @@ export function useBoardEditor(options: UseBoardEditorOptions) {
   const stateRef = useRef<BoardEditorState>(state);
   const autoSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const saveInFlightRef = useRef(false);
+  const lastAutoSaveErrorToastAtRef = useRef(0);
   const dragGestureRef = useRef<DragGestureState | null>(null);
   const gestureStartVirtualRef = useRef<{ x: number; y: number } | null>(null);
   const metaRef = useRef({
@@ -167,12 +168,20 @@ export function useBoardEditor(options: UseBoardEditorOptions) {
         if (stateRef.current.eventId === targetEventId) {
           setSyncStatus(metaRef.current.isDbConnected ? 'unsaved' : 'offline');
         }
-        if (opts.showToast) {
-          addToast({
-            type: 'error',
-            title: 'Save Failed',
-            message: err instanceof Error ? err.message : 'Error saving board.',
-          });
+        if (!opts.isBackgroundFlush) {
+          const now = Date.now();
+          const shouldToast =
+            Boolean(opts.showToast) || now - lastAutoSaveErrorToastAtRef.current >= 8000;
+          if (shouldToast) {
+            if (!opts.showToast) {
+              lastAutoSaveErrorToastAtRef.current = now;
+            }
+            addToast({
+              type: 'error',
+              title: opts.showToast ? 'Save Failed' : 'Auto-Save Failed',
+              message: err instanceof Error ? err.message : 'Error saving board.',
+            });
+          }
         }
         return false;
       } finally {
@@ -262,6 +271,7 @@ export function useBoardEditor(options: UseBoardEditorOptions) {
         for (const d of docs) {
           metaById[d.id] = {
             boardImageUrl: d.boardImageUrl ?? null,
+            boardImageLowResUrl: d.boardImageLowResUrl ?? null,
             virtualWidth: d.virtualWidth || 3000,
             virtualHeight: d.virtualHeight || 2000,
           };
