@@ -87,8 +87,8 @@ To avoid high Firestore read costs during live events:
 ### Rule 2: Identity, Discord Linking & Multi-Event Roles
 * Real Discord users in Firestore are identified by their snowflake ID: `users/discord_{discordId}` (Firebase Auth UID is `discord_{discordId}`).
 * Imported historical players without Discord IDs use unclaimable `users/legacy_{slug}` accounts (`isLegacyAccount: true`).
-* **Global profile (`users/{uid}`):** stores `isSiteAdmin`, `hasLoggedIn`, `isLegacyAccount`, `avatarUrl`, `isNameLocked`, and site-wide display name hierarchy (`adminDisplayNameOverride > userDisplayNameOverride > discordGuildNickname > discordDisplayName > preJoinName > discordUsername`).
-* **Per-event membership (`events/{eventId}/members/{uid}`):** stores `role` (`'event_admin' | 'event_mod' | 'player'`), `teamId`, `isCaptain`, and cached `displayName` / `avatarUrl`.
+* **Global profile (`users/{uid}`):** stores `isSiteAdmin`, `hasLoggedIn`, `isLegacyAccount`, `discordUsername`, `discordDisplayName`, `discordGuildProfiles` (per-guild nickname & avatar), `avatarUrl`, `displayName`, and `privilegedViewMode` (`'competitor' | 'god_view'`). Site Admin is decoupled from per-event staff roles (ADR-0008).
+* **Per-event membership (`events/{eventId}/members/{uid}`):** stores `role` (`'event_admin' | 'event_mod' | 'player'`), `teamId`, `isCaptain`, `adminName`, `forceAdminName`, and cached `displayName` / `avatarUrl`. Per-event `displayNamePreference` (`'discord' | 'admin'`) lives in event config (ADR-0005).
 * Global app registry `config/app` holds `activeEventId`; event metadata lives at `events/{eventId}` with `status: 'draft' | 'active' | 'archived'`. Archived events are read-only in both UI and `firestore.rules`.
 * Always consult [`src/types/user.ts`](./src/types/user.ts) and [`src/types/event.ts`](./src/types/event.ts) as the source of truth for exact schemas.
 
@@ -105,6 +105,13 @@ To avoid high Firestore read costs during live events:
 ### Rule 5: Strict TypeScript & Zod Validation
 * All data loaded from Firestore or imported from CSV/JSON must be validated through a Zod schema before being committed to a Zustand store.
 * Do not use `any` types. Define explicit types in `src/types/`.
+
+### Rule 6: Live Production Schema Compatibility & Non-Breaking Migrations
+* **Production is LIVE** on Firebase project `fir-bingo-test` (`https://bingo.auosrs-stats.com/`) with real events and boards actively being built. **Production Firestore cannot be wiped to accommodate schema changes.**
+* All changes to `src/types/*.ts`, `src/services/converters.ts`, `firestore.rules`, and `functions/src/*` must be **strictly backward-compatible**:
+  1. New fields must be additive with safe `.default(...)`, `.optional()`, or `.nullable()` fallbacks so existing live Firestore documents parse without throwing `FirestoreSchemaError`.
+  2. Never rename or remove persisted keys, tighten validation constraints, or alter document paths/security rules in ways that reject existing live events, boards, tiles, teams, members, or submissions.
+  3. When a structural change is unavoidable, preserve backward-compatible read/normalizer support (lazy upgrade on save) or provide an idempotent migration path, plus unit tests verifying pre-change live document shapes still pass strict Zod converters and `firestore.rules`.
 
 ---
 
@@ -145,7 +152,7 @@ npm run typecheck
 Every AI agent starting a new turn or session **MUST** follow this protocol:
 
 1. **Check Context:** Read [`PROJECT_STATUS.md`](./PROJECT_STATUS.md), [`GLOSSARY.md`](./GLOSSARY.md), and [`docs/adr/`](./docs/adr/) to understand active work, canonical domain terms, and settled architectural trade-offs (do not re-litigate existing ADRs).
-2. **Consult Schema:** Ensure all new Firestore reads/writes adhere to the optimized data contracts defined in `src/types/`.
+2. **Consult Schema & Live Compatibility:** Ensure all new Firestore reads/writes adhere to the optimized data contracts in `src/types/` and **Rule 6** (backward-compatible with live `fir-bingo-test` documents).
 3. **Execute & Test:** Build modular, clean code; write unit tests where appropriate.
 4. **Update Status:** Before ending your session, update [`PROJECT_STATUS.md`](./PROJECT_STATUS.md) by checking off completed tasks and adding notes for the next agent session.
 5. **Keep Dev QA Tools Current:** Whenever adding or modifying user-facing features, workflows, or schemas, update [`src/dev/smokeTestChecklist.ts`](./src/dev/smokeTestChecklist.ts) and [`src/dev/seedFirestore.ts`](./src/dev/seedFirestore.ts) so the local QA checklist and 1-click emulator presets stay aligned with the app.
