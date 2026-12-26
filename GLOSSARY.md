@@ -111,3 +111,7 @@ _Avoid_: active event, default event
 **Legacy Account**:
 An unclaimable historical player record created when importing legacy event submissions that have no Discord identity.
 _Avoid_: placeholder account, ghost user
+
+**Tile Identity Icon**:
+An optional 1–6 layer boss/item emblem (`iconStamp`) composed in the Board Designer from OSRS Wiki search results, scaled `File:` thumbnails, or direct/GIF/Postimg low-res URLs. Displayed in player-facing modals, Recent Scored Activity, and hover tooltips (never forced onto the SVG board artwork, and omitting empty boxes when unset).
+_Avoid_: tile stamp (reserved for status-completion overlay stamps on the board)
