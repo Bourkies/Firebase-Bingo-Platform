@@ -4,8 +4,10 @@ import { useAuthStore } from '@/stores/authStore';
 import { useEventStore } from '@/stores/eventStore';
 import { useTeamStore, type TeamProgressScope } from '@/stores/teamStore';
 import { startConnectionMonitor } from '@/stores/connectionStore';
+import { useEventAccessPolicy } from '@/hooks/useEventAccessPolicy';
 import {
   applyParsedLocation,
+  navigate,
   resolvePendingBareRoute,
   syncLocationToStores,
 } from '@/stores/navigation';
@@ -20,6 +22,7 @@ import {
   resolveEventThemeVariables,
 } from '@/domain/eventTheme';
 import { Navbar } from '@/components/layout/Navbar';
+import { ViewAsBanner } from '@/components/layout/ViewAsControls';
 import { ConnectionRibbon } from '@/components/layout/ConnectionRibbon';
 import { Footer } from '@/components/layout/Footer';
 import { ToastContainer } from '@/components/ui/ToastContainer';
@@ -128,8 +131,11 @@ export const App: React.FC = () => {
   const currentRoute = useUIStore((state) => state.currentRoute);
   const theme = useUIStore((state) => state.theme);
   const pendingBareRoute = useUIStore((state) => state.pendingBareRoute);
+  const viewAs = useUIStore((state) => state.viewAs);
+  const clearViewAs = useUIStore((state) => state.clearViewAs);
   const isLoading = useUIStore((state) => state.isLoading);
   const addToast = useUIStore((state) => state.addToast);
+  const policy = useEventAccessPolicy();
 
   const initializeAuth = useAuthStore((state) => state.initialize);
   const subscribeEventMembership = useAuthStore((state) => state.subscribeEventMembership);
@@ -325,6 +331,43 @@ export const App: React.FC = () => {
     });
   }, [currentRoute, config.pageTitle, siteTitle]);
 
+  // Enforce View As lifecycle: clear on leave/event switch/loss of permission, redirect inaccessible staff routes
+  useEffect(() => {
+    if (!viewAs) return;
+    if (
+      !inEventView ||
+      viewAs.eventId !== activeEventId ||
+      (isEventLoaded && !policy.preview.canUse)
+    ) {
+      clearViewAs();
+      return;
+    }
+    if (!policy.preview.isActive) return;
+
+    const isInaccessibleRoute =
+      (currentRoute === 'setup' && !policy.nav.designer) ||
+      (currentRoute === 'users' && !policy.nav.users) ||
+      (currentRoute === 'admin' && !policy.nav.reviewQueue) ||
+      (currentRoute === 'teams' && !policy.nav.teams);
+
+    if (isInaccessibleRoute) {
+      navigate('board');
+    }
+  }, [
+    viewAs,
+    inEventView,
+    activeEventId,
+    isEventLoaded,
+    currentRoute,
+    policy.preview.canUse,
+    policy.preview.isActive,
+    policy.nav.designer,
+    policy.nav.users,
+    policy.nav.reviewQueue,
+    policy.nav.teams,
+    clearViewAs,
+  ]);
+
   // Apply curated event accent theme while inside an event, cleanly restoring defaults outside
   useEffect(() => {
     if (!inEventView) {
@@ -370,6 +413,7 @@ export const App: React.FC = () => {
       {isLoading && <div className="top-loader" />}
       <ConnectionRibbon />
       <Navbar />
+      <ViewAsBanner />
       <main style={{ flex: 1, display: 'flex', flexDirection: 'column' }}>
         <RouteErrorBoundary key={currentRoute}>
           <React.Suspense fallback={<RoutePlaceholder label="Loading view..." />}>

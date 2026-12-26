@@ -25,7 +25,11 @@ import {
   resolveEventBoards,
   resolveUseTilePoints,
 } from '../../domain/conditions';
-import { buildRosterOnlyTeamScorecard, buildScoreboard } from '../../domain/scoring';
+import {
+  buildRosterOnlyTeamScorecard,
+  buildScoreboard,
+  buildStandingsSummary,
+} from '../../domain/scoring';
 import { resolveTeamColors } from '../../domain/teamColors';
 import { subscribeAdjustments } from '../../services/firestore/adjustments';
 import { firestoreEventSessionGateway } from '../../services/firestore/eventSession';
@@ -150,13 +154,14 @@ export const ScoreboardPage: React.FC = () => {
     return () => unsub();
   }, [canSubscribeScoreboardData, isStandingsOnly, eventId]);
 
-  // Subscribe to active score adjustments when not in Standings Only mode
+  // Subscribe to active score adjustments (also kept active in Standings-Only View As preview for accurate Draft fallback)
+  const hasStaffFirestoreAccess = policy.isEventMod || policy.preview.realIsEventMod;
   useEffect(() => {
-    if (!canSubscribeScoreboardData || isStandingsOnly) {
+    if (!canSubscribeScoreboardData || (isStandingsOnly && !policy.preview.isActive)) {
       setAdjustments([]);
       return;
     }
-    const isPrivateNonStaff = policy.isPrivateBoard && !policy.isEventMod;
+    const isPrivateNonStaff = policy.isPrivateBoard && !hasStaffFirestoreAccess;
     if (isPrivateNonStaff && !userTeamId) {
       setAdjustments([]);
       return;
@@ -171,9 +176,10 @@ export const ScoreboardPage: React.FC = () => {
   }, [
     canSubscribeScoreboardData,
     isStandingsOnly,
+    policy.preview.isActive,
     eventId,
     policy.isPrivateBoard,
-    policy.isEventMod,
+    hasStaffFirestoreAccess,
     userTeamId,
   ]);
 
@@ -255,8 +261,65 @@ export const ScoreboardPage: React.FC = () => {
   const hoveredScorecardInfo = resolveScorecardInfo(hoveredScorecardTeamId);
   const selectedScorecardInfo = resolveScorecardInfo(selectedScorecardTeamId);
 
+  const previewStandingsSummary = useMemo(() => {
+    if (
+      !isStandingsOnly ||
+      !policy.preview.isActive ||
+      (standingsSummary && standingsSummary.entries.length > 0) ||
+      Object.keys(teams).length === 0
+    ) {
+      return null;
+    }
+    const fullSnapshot = buildScoreboard({
+      teams,
+      teamProgress,
+      tiles,
+      rules: {
+        scoreOnVerifiedOnly,
+        scoringMode,
+        useTilePoints,
+        rankingConfig: config.rankingConfig,
+        boards,
+        boardUnlockOnVerifiedOnly: config.boardUnlockOnVerifiedOnly,
+        raceFinishConditions: config.raceFinishConditions,
+      },
+      adjustments,
+      filterTeamId: null,
+      activityLimit: 0,
+    });
+    return buildStandingsSummary({
+      eventId,
+      snapshot: fullSnapshot,
+      scoringMode,
+    });
+  }, [
+    isStandingsOnly,
+    policy.preview.isActive,
+    standingsSummary,
+    teams,
+    teamProgress,
+    tiles,
+    scoreOnVerifiedOnly,
+    scoringMode,
+    useTilePoints,
+    config.rankingConfig,
+    boards,
+    config.boardUnlockOnVerifiedOnly,
+    config.raceFinishConditions,
+    adjustments,
+    eventId,
+  ]);
+
+  const effectiveStandingsSummary =
+    standingsSummary && standingsSummary.entries.length > 0
+      ? standingsSummary
+      : previewStandingsSummary;
+  const isUsingPreviewStandingsFallback = Boolean(
+    !(standingsSummary && standingsSummary.entries.length > 0) && previewStandingsSummary
+  );
+
   const selectedSummaryEntry = selectedScorecardTeamId
-    ? standingsSummary?.entries.find((e) => e.teamId === selectedScorecardTeamId) ?? null
+    ? effectiveStandingsSummary?.entries.find((e) => e.teamId === selectedScorecardTeamId) ?? null
     : null;
   const selectedFullStanding = selectedScorecardTeamId
     ? scoreboard.standings.find((s) => s.team.id === selectedScorecardTeamId) ?? null
@@ -460,9 +523,9 @@ export const ScoreboardPage: React.FC = () => {
     );
   };
 
-  // Spoiler-Free Standings-Only View (backed by 1-read `standings/summary`)
+  // Spoiler-Free Standings-Only View (backed by 1-read `standings/summary`, with live View As fallback)
   if (isStandingsOnly) {
-    const entries = standingsSummary?.entries || [];
+    const entries = effectiveStandingsSummary?.entries || [];
     const summaryHidePoints = hidePoints;
     const summaryRace = isRaceMode;
 
@@ -520,6 +583,14 @@ export const ScoreboardPage: React.FC = () => {
           <Lock size={15} />
           <span>
             Spoiler-Free Standings — individual tile progress, charts, and activity feeds are hidden while boards are private.
+            {isUsingPreviewStandingsFallback && (
+              <>
+                {' '}
+                <em>
+                  (Preview computed live from current team progress — standings/summary has not synced yet.)
+                </em>
+              </>
+            )}
           </span>
         </div>
 

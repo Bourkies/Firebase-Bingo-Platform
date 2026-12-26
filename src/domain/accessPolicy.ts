@@ -16,10 +16,45 @@ import {
   type UserProfile,
 } from '../types/user';
 
+import type { AppRoute } from '../types/ui';
 import {
   canAccessEventDirectly,
   canViewEventOnHome,
 } from './eventLifecycle';
+
+export type ViewAsRole = 'spectator' | 'player' | 'captain' | 'event_mod';
+export type ViewAsEventState = 'current' | 'simulate_live' | 'simulate_censored';
+
+export interface ViewAsSelection {
+  role: ViewAsRole;
+  teamId: string | null;
+  eventState: ViewAsEventState;
+}
+
+export interface ViewAsSession extends ViewAsSelection {
+  eventId: string;
+  returnRoute: AppRoute | null;
+}
+
+export function normalizeViewAsSelection(
+  selection: ViewAsSelection,
+  availableTeamIds: string[]
+): ViewAsSelection {
+  if (selection.role === 'spectator') {
+    return { ...selection, teamId: null };
+  }
+
+  let teamId = selection.teamId;
+  if (teamId !== null && availableTeamIds.length > 0 && !availableTeamIds.includes(teamId)) {
+    teamId = null;
+  }
+
+  if (selection.role === 'captain' && teamId === null && availableTeamIds.length > 0) {
+    teamId = availableTeamIds[0];
+  }
+
+  return { ...selection, teamId };
+}
 
 export type ScoreboardBlockedReason =
   | 'setup_mode'
@@ -63,6 +98,7 @@ export interface EventAccessPolicyInput {
   eventMember: EventMember | null | undefined;
   userMemberships?: Record<string, EventMember | undefined>;
   privilegedViewMode: PrivilegedViewMode;
+  viewAs?: ViewAsSelection | null;
   config: Pick<
     EventConfig,
     | 'boardVisibility'
@@ -214,6 +250,20 @@ export interface EventAccessPolicy {
     canManageLifecycle: boolean;
     canResetEventProgress: boolean;
   };
+
+  // Event Admin "View As" Preview Mode (client-side only, strictly read-only)
+  preview: {
+    canUse: boolean;
+    isActive: boolean;
+    isReadOnly: boolean;
+    realIsEventAdmin: boolean;
+    realIsEventMod: boolean;
+    role: ViewAsRole | null;
+    teamId: string | null;
+    eventState: ViewAsEventState | null;
+    canUsePrivateBoardArt: boolean;
+    canUsePrivateRules: boolean;
+  };
 }
 
 function makeTeamFilter(
@@ -231,16 +281,99 @@ function makeTeamFilter(
 
 export function resolveEventAccessPolicy(input: EventAccessPolicyInput): EventAccessPolicy {
   const {
-    userProfile,
-    eventMember,
-    userMemberships,
-    privilegedViewMode,
-    config,
-    eventMeta,
-    eventStatus,
+    userProfile: realUserProfile,
+    eventMember: realEventMember,
+    userMemberships: realUserMemberships,
+    privilegedViewMode: realPrivilegedViewMode,
+    viewAs,
+    config: realConfig,
+    eventMeta: realEventMeta,
+    eventStatus: realEventStatus,
     isOnline,
     isDbConnected,
   } = input;
+
+  // Evaluate the real caller first so View As obeys Fair-Play locks and never grants elevated access.
+  const realIsEventAdmin = checkEventAdmin(realUserProfile, realEventMember);
+  const realIsEventMod = checkEventMod(realUserProfile, realEventMember);
+  const realUserTeamId = realEventMember?.teamId ?? null;
+  const realIsPrivateBoard = realConfig.boardVisibility === 'private';
+  const realPolicyMode: AdminPrivateViewPolicy = realConfig.adminPrivateViewPolicy ?? 'allow_toggle';
+  const realIsLockedByPrivatePolicy =
+    realIsEventAdmin &&
+    realIsPrivateBoard &&
+    realPolicyMode === 'force_own_team_if_player' &&
+    realUserTeamId !== null;
+  const canUsePreview = realIsEventAdmin && !realIsLockedByPrivatePolicy;
+  const activeViewAs = canUsePreview && viewAs ? viewAs : null;
+  const isPreviewActive = Boolean(activeViewAs);
+
+  // Synthesize effective identity & event state when View As preview is active.
+  let userProfile: UserProfile | null | undefined = realUserProfile;
+  let eventMember: EventMember | null | undefined = realEventMember;
+  let userMemberships: Record<string, EventMember | undefined> | undefined = realUserMemberships;
+  let privilegedViewMode: PrivilegedViewMode = realPrivilegedViewMode;
+  let config = realConfig;
+  let eventMeta = realEventMeta;
+  let eventStatus = realEventStatus;
+
+  if (activeViewAs && realUserProfile) {
+    privilegedViewMode = 'competitor';
+    if (activeViewAs.role === 'spectator') {
+      userProfile = null;
+      eventMember = null;
+      userMemberships = {};
+    } else {
+      userProfile = {
+        ...realUserProfile,
+        isSiteAdmin: false,
+        privilegedViewMode: 'competitor',
+      };
+      const synthesizedEventId = realEventMember?.eventId ?? 'preview';
+      const synthesizedMember: EventMember = {
+        uid: realUserProfile.uid,
+        discordId: realUserProfile.discordId,
+        eventId: synthesizedEventId,
+        role: activeViewAs.role === 'event_mod' ? 'event_mod' : 'player',
+        teamId: activeViewAs.teamId ?? null,
+        isCaptain: activeViewAs.role === 'captain',
+        adminName: null,
+        forceAdminName: false,
+        displayName:
+          realEventMember?.displayName || realUserProfile.displayName || 'Preview User',
+        avatarUrl: realEventMember?.avatarUrl ?? realUserProfile.avatarUrl ?? null,
+        updatedAt: realEventMember?.updatedAt ?? 0,
+      };
+      eventMember = synthesizedMember;
+      userMemberships = { [synthesizedEventId]: synthesizedMember };
+    }
+
+    if (activeViewAs.eventState === 'simulate_live') {
+      config = {
+        ...realConfig,
+        setupModeEnabled: false,
+        censorTilesBeforeEvent: false,
+      };
+      eventMeta = {
+        ...(realEventMeta ?? { isHiddenFromHome: false }),
+        status: 'active',
+        isHiddenFromHome: false,
+      };
+      eventStatus = 'active';
+    } else if (activeViewAs.eventState === 'simulate_censored') {
+      config = {
+        ...realConfig,
+        setupModeEnabled: false,
+        censorTilesBeforeEvent: true,
+      };
+      eventMeta = {
+        ...(realEventMeta ?? { isHiddenFromHome: false }),
+        status: 'active',
+        isHiddenFromHome: false,
+      };
+      eventStatus = 'active';
+    }
+  }
 
   const uid = userProfile?.uid ?? null;
   const isAuthenticated = Boolean(userProfile);
@@ -327,6 +460,10 @@ export function resolveEventAccessPolicy(input: EventAccessPolicyInput): EventAc
   const showSetupModeWarning = Boolean(config.setupModeEnabled && isEffectiveGodView);
   const isCensored = Boolean(config.censorTilesBeforeEvent && !isEffectiveGodView);
   const canClickLockedTiles = !isBlockedBySetupMode && !isCensored;
+  const rulesNavVisible =
+    !eventAccess.isBlocked &&
+    !isBlockedBySetupMode &&
+    (!isCensored || Boolean(config.showRulesWhenCensored));
 
   const scoreboardVisibility = resolveScoreboardVisibility(config);
   const isStandingsOnly =
@@ -379,10 +516,7 @@ export function resolveEventAccessPolicy(input: EventAccessPolicyInput): EventAc
         (scoreboardVisibility !== 'disabled' &&
           (scoreboardVisibility !== 'members_only' || Boolean(eventMember))) ||
         isEffectiveGodView,
-      rules:
-        !eventAccess.isBlocked &&
-        !isBlockedBySetupMode &&
-        (!isCensored || Boolean(config.showRulesWhenCensored)),
+      rules: rulesNavVisible,
       reviewQueue: isEventMod,
       teams: canAccessTeamsHub,
       users: canAccessUsersHub,
@@ -496,6 +630,20 @@ export function resolveEventAccessPolicy(input: EventAccessPolicyInput): EventAc
       canManageLifecycle: isEventAdmin && !isOffline,
       canResetEventProgress:
         isEventAdmin && !isOffline && (eventMeta?.status ?? eventStatus) === 'draft',
+    },
+
+    preview: {
+      canUse: canUsePreview,
+      isActive: isPreviewActive,
+      isReadOnly: isPreviewActive,
+      realIsEventAdmin,
+      realIsEventMod,
+      role: activeViewAs?.role ?? null,
+      teamId: activeViewAs?.teamId ?? null,
+      eventState: activeViewAs?.eventState ?? null,
+      canUsePrivateBoardArt:
+        realIsEventMod && !eventAccess.isBlocked && !isBlockedBySetupMode && !isCensored,
+      canUsePrivateRules: realIsEventMod && rulesNavVisible,
     },
   };
 }

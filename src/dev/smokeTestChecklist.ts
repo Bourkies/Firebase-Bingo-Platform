@@ -311,6 +311,17 @@ export const SMOKE_TEST_ITEMS: QaCheckItem[] = [
     route: 'setup',
     rateUx: true,
   },
+  {
+    id: 'admin_view_as_preview',
+    section: 'Lifecycle, Views & Responsive UX',
+    title: 'Event Admin View As read-only preview mode & sticky banner',
+    instructions:
+      'As Event Admin, open View As from the Navbar or Preview (View As) in #setup. Confirm the sticky VIEW AS PREVIEW banner appears directly under the Navbar with Role (Spectator, Player, Captain, Event Mod), Team (No Team or any team, including teams without a real captain), and State (Current Settings, Simulate Live, Simulate Censored). Verify exact Navbar tab visibility, private/draft art & Rules preview under Simulate Live vs Simulate Censored, Standings-Only fallback on private Draft events, and that submitting/saving/moderating shows "Preview Mode: No changes were saved" without writing to Firestore. Click Exit Preview to return to your starting route.',
+    preset: 'any',
+    persona: 'event_admin',
+    route: 'setup',
+    rateUx: true,
+  },
 ];
 
 const DEFAULT_ITEM_RESULT: QaItemResult = {

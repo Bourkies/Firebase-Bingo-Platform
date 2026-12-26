@@ -241,11 +241,34 @@ export const BoardPage: React.FC = () => {
 
   const userTeamId = policy.userTeamId;
   const isTeamLockedToOwn = policy.board.isTeamLockedToOwn;
+  const hasStaffFirestoreAccess = policy.isEventMod || policy.preview.realIsEventMod;
 
   const lastAutoTeamKeyRef = useRef<string | null>(null);
+  const lastPreviewTeamKeyRef = useRef<string | null>(null);
 
   // Enforce default/private team selection
   useEffect(() => {
+    if (policy.preview.isActive) {
+      const previewKey = `${eventId}:${policy.preview.role ?? ''}:${userTeamId ?? 'none'}`;
+      if (lastPreviewTeamKeyRef.current !== previewKey) {
+        lastPreviewTeamKeyRef.current = previewKey;
+        if (userTeamId && teams[userTeamId]) {
+          if (selectedTeamId !== userTeamId) {
+            setSelectedTeamId(userTeamId);
+          }
+        } else if (userTeamId === null) {
+          if (selectedTeamId !== null) {
+            setSelectedTeamId(null);
+          }
+        }
+      }
+      if (isTeamLockedToOwn && userTeamId && selectedTeamId !== userTeamId) {
+        setSelectedTeamId(userTeamId);
+      }
+      return;
+    }
+
+    lastPreviewTeamKeyRef.current = null;
     if (isTeamLockedToOwn) {
       if (userTeamId && selectedTeamId !== userTeamId) {
         setSelectedTeamId(userTeamId);
@@ -263,7 +286,16 @@ export const BoardPage: React.FC = () => {
         setSelectedTeamId(userTeamId);
       }
     }
-  }, [eventId, isTeamLockedToOwn, userTeamId, selectedTeamId, teams, setSelectedTeamId]);
+  }, [
+    eventId,
+    policy.preview.isActive,
+    policy.preview.role,
+    isTeamLockedToOwn,
+    userTeamId,
+    selectedTeamId,
+    teams,
+    setSelectedTeamId,
+  ]);
 
   const effectiveTeamId = policy.board.resolveEffectiveTeamId(selectedTeamId);
   const activeTeam = effectiveTeamId ? teams[effectiveTeamId] ?? null : null;
@@ -282,7 +314,7 @@ export const BoardPage: React.FC = () => {
   const canSubscribeProtectedBoardData =
     isEventLoaded &&
     !policy.eventAccess.isBlocked &&
-    (!policy.board.isBlockedBySetupMode || policy.isEventMod);
+    (!policy.board.isBlockedBySetupMode || hasStaffFirestoreAccess);
 
   // Subscribe to trusted `teamAccess/{teamId}` for multi-board unlock state
   useEffect(() => {
@@ -290,7 +322,7 @@ export const BoardPage: React.FC = () => {
       setTeamAccess(null);
       return;
     }
-    if (policy.isPrivateBoard && !policy.isEventMod && effectiveTeamId !== userTeamId) {
+    if (policy.isPrivateBoard && !hasStaffFirestoreAccess && effectiveTeamId !== userTeamId) {
       setTeamAccess(null);
       return;
     }
@@ -307,7 +339,7 @@ export const BoardPage: React.FC = () => {
     eventId,
     effectiveTeamId,
     policy.isPrivateBoard,
-    policy.isEventMod,
+    hasStaffFirestoreAccess,
     userTeamId,
   ]);
 
@@ -317,7 +349,7 @@ export const BoardPage: React.FC = () => {
       setAdjustments([]);
       return;
     }
-    const isPrivateNonStaff = policy.isPrivateBoard && !policy.isEventMod;
+    const isPrivateNonStaff = policy.isPrivateBoard && !hasStaffFirestoreAccess;
     if (isPrivateNonStaff && !userTeamId) {
       setAdjustments([]);
       return;
@@ -333,7 +365,7 @@ export const BoardPage: React.FC = () => {
     canSubscribeProtectedBoardData,
     eventId,
     policy.isPrivateBoard,
-    policy.isEventMod,
+    hasStaffFirestoreAccess,
     userTeamId,
   ]);
 
@@ -694,14 +726,16 @@ export const BoardPage: React.FC = () => {
               config,
               privateBoardImageUrl,
               isCensored,
-              canUsePrivateBoardImage: policy.isEventMod,
+              canUsePrivateBoardImage:
+                policy.isEventMod || policy.preview.canUsePrivateBoardArt,
             })
           : null
       : resolveBoardBackgroundImageUrl({
           config,
           privateBoardImageUrl,
           isCensored,
-          canUsePrivateBoardImage: policy.isEventMod,
+          canUsePrivateBoardImage:
+            policy.isEventMod || policy.preview.canUsePrivateBoardArt,
         });
 
   const canvasLowResBackgroundUrl = isCensored
@@ -714,14 +748,16 @@ export const BoardPage: React.FC = () => {
               config,
               privateBoardImageLowResUrl,
               isCensored,
-              canUsePrivateBoardImage: policy.isEventMod,
+              canUsePrivateBoardImage:
+                policy.isEventMod || policy.preview.canUsePrivateBoardArt,
             })
           : null
       : resolveBoardLowResImageUrl({
           config,
           privateBoardImageLowResUrl,
           isCensored,
-          canUsePrivateBoardImage: policy.isEventMod,
+          canUsePrivateBoardImage:
+            policy.isEventMod || policy.preview.canUsePrivateBoardArt,
         });
 
   const canvasBackdropColor = resolveCanvasBackdropColor({

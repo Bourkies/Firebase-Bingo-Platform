@@ -16,9 +16,12 @@ import {
   WifiOff,
   AlertCircle,
   Trophy,
+  Eye,
 } from 'lucide-react';
 import { useEventStore } from '../../stores/eventStore';
+import { useTeamStore } from '../../stores/teamStore';
 import { useUIStore } from '../../stores/uiStore';
+import { navigate } from '../../stores/navigation';
 import { useEventAccessPolicy } from '../../hooks/useEventAccessPolicy';
 import { VirtualCanvas, type BoardImageStatus } from '../../components/board/VirtualCanvas';
 import { SvgTile, type TileLabelMode } from '../../components/board/SvgTile';
@@ -69,6 +72,8 @@ export const SetupPage: React.FC = () => {
   const addToast = useUIStore((s) => s.addToast);
   const theme = useUIStore((s) => s.theme);
   const preferLowResBoardImages = useUIStore((s) => s.preferLowResBoardImages);
+  const startViewAs = useUIStore((s) => s.startViewAs);
+  const teams = useTeamStore((s) => s.teams);
   const policy = useEventAccessPolicy();
 
   const siteAdmin = policy.isSiteAdmin;
@@ -343,6 +348,32 @@ export const SetupPage: React.FC = () => {
             {syncStatus === 'error' && <AlertCircle size={12} />}
             <span>{syncBadgeLabel}</span>
           </span>
+
+          {policy.preview.canUse && (
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={() => {
+                const firstTeamId = Object.keys(teams)[0] ?? null;
+                const defaultEventState =
+                  eventMeta?.status === 'draft' || draftConfig.setupModeEnabled
+                    ? 'simulate_live'
+                    : 'current';
+                startViewAs({
+                  eventId,
+                  returnRoute: 'setup',
+                  role: 'player',
+                  teamId: firstTeamId,
+                  eventState: defaultEventState,
+                });
+                navigate('board');
+              }}
+              title="Preview this event as a Player, Captain, Spectator, or Mod (read-only)"
+            >
+              <Eye size={14} color="#f59e0b" />
+              <span>Preview (View As)</span>
+            </button>
+          )}
 
           <button
             type="button"

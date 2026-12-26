@@ -240,6 +240,14 @@ export const SubmissionModal: React.FC<SubmissionModalProps> = ({
     actionLabel?: string
   ) => {
     setError(null);
+    if (policy.preview.isReadOnly) {
+      addToast({
+        type: 'info',
+        title: 'Preview Mode',
+        message: 'No changes were saved while in View As preview mode.',
+      });
+      return;
+    }
     if (!teamId) {
       setError('Select a team before submitting.');
       return;
@@ -466,6 +474,27 @@ export const SubmissionModal: React.FC<SubmissionModalProps> = ({
               <RefreshCw size={13} />
               <span>Load Latest</span>
             </button>
+          </div>
+        )}
+
+        {hasTeam && canViewDetails && policy.preview.isReadOnly && allowEdit && (
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: '8px',
+              padding: '10px 12px',
+              borderRadius: '8px',
+              backgroundColor: 'rgba(245, 158, 11, 0.14)',
+              border: '1px solid rgba(245, 158, 11, 0.45)',
+              color: '#fbbf24',
+              fontSize: '0.85rem',
+            }}
+          >
+            <AlertTriangle size={16} />
+            <span>
+              <strong>Preview Mode:</strong> Form is interactive for testing, but submissions will not be saved.
+            </span>
           </div>
         )}
 

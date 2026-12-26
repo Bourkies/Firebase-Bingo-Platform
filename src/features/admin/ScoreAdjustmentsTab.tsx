@@ -32,6 +32,7 @@ export interface ScoreAdjustmentsTabProps {
   isEventAdmin: boolean;
   isArchived: boolean;
   isOffline: boolean;
+  isPreviewReadOnly?: boolean;
   onActiveCountChange?: (count: number) => void;
 }
 
@@ -48,6 +49,7 @@ export const ScoreAdjustmentsTab: React.FC<ScoreAdjustmentsTabProps> = ({
   isEventAdmin,
   isArchived,
   isOffline,
+  isPreviewReadOnly = false,
   onActiveCountChange,
 }) => {
   const userProfile = useAuthStore((s) => s.userProfile);
@@ -150,9 +152,20 @@ export const ScoreAdjustmentsTab: React.FC<ScoreAdjustmentsTabProps> = ({
     });
   }, [adjustments, showRevoked, filterTeamId]);
 
+  const blockIfPreview = (): boolean => {
+    if (!isPreviewReadOnly) return false;
+    addToast({
+      type: 'info',
+      title: 'Preview Mode',
+      message: 'No changes were saved while in View As preview mode.',
+    });
+    return true;
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!canManageAdjustments || !userProfile) return;
+    if (blockIfPreview()) return;
 
     const delta = Number(deltaStr);
     if (!teamId) {
@@ -222,6 +235,7 @@ export const ScoreAdjustmentsTab: React.FC<ScoreAdjustmentsTabProps> = ({
 
   const handleConfirmRevoke = async () => {
     if (!revokeTarget || !userProfile || !canManageAdjustments) return;
+    if (blockIfPreview()) return;
     setRevoking(true);
     try {
       await revokeScoreAdjustment({
@@ -261,6 +275,7 @@ export const ScoreAdjustmentsTab: React.FC<ScoreAdjustmentsTabProps> = ({
     mode: 'auto' | 'force_unlock' | 'force_lock'
   ) => {
     if (!isEventAdmin || !overrideTeamId || isArchived || isOffline) return;
+    if (blockIfPreview()) return;
     const prevUnlocked = (teamAccess?.manualUnlockedBoardIds || []).filter(
       (id) => id !== targetBoardId
     );
