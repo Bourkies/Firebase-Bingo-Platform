@@ -1,12 +1,134 @@
 import React, { useState } from 'react';
-import type { TileDefinition, TileProgressStatus, EventConfig } from '../../types';
+import type {
+  EventConfig,
+  TileDefinition,
+  TileLabelMode,
+  TileProgressStatus,
+} from '../../types';
 import { generatePolygonPoints } from '../../utils/geometry';
 import { resolveTileStyle } from '../../domain/tileStyle';
 import { createLogger } from '../../utils/logger';
 
 const log = createLogger('Board');
 
-export type TileLabelMode = 'name' | 'id' | 'both' | 'none';
+export type { TileLabelMode };
+
+export function resolveDefaultTileLabelMode(
+  config?: Pick<EventConfig, 'defaultTileLabelMode' | 'showTileNames'> | null
+): TileLabelMode {
+  if (
+    config?.defaultTileLabelMode === 'name' ||
+    config?.defaultTileLabelMode === 'id' ||
+    config?.defaultTileLabelMode === 'both' ||
+    config?.defaultTileLabelMode === 'none'
+  ) {
+    return config.defaultTileLabelMode;
+  }
+  return (config?.showTileNames ?? true) ? 'name' : 'none';
+}
+
+export function resolveShowTilePointsBadge(
+  config?: Pick<EventConfig, 'scoringMode' | 'showTilePointsBadge'> | null,
+  override?: boolean | null
+): boolean {
+  if (config?.scoringMode === 'tile_count') return false;
+  if (override !== undefined && override !== null) return Boolean(override);
+  return config?.showTilePointsBadge !== false;
+}
+
+export interface TileLabelLayout {
+  fontSize: number;
+  lines: string[];
+  lineHeight: number;
+}
+
+function truncateWithEllipsis(line: string, maxChars: number): string {
+  if (line.length <= maxChars) return line;
+  if (maxChars <= 1) return line.slice(0, maxChars);
+  return `${line.slice(0, maxChars - 1).trimEnd()}…`;
+}
+
+/**
+ * Computes virtual-space SVG font size and wrapped lines for a tile label.
+ * When `fixedFontSize` is provided, every tile uses that exact uniform font size.
+ */
+export function computeTileLabelLayout(params: {
+  text: string;
+  width: number;
+  height: number;
+  isCompactShape: boolean;
+  fixedFontSize?: number | null;
+}): TileLabelLayout {
+  const cleanText = params.text.trim();
+  const width = Math.max(20, params.width);
+  const height = Math.max(20, params.height);
+  const usableW = width * (params.isCompactShape ? 0.72 : 0.86);
+  const usableH = height * (params.isCompactShape ? 0.6 : 0.74);
+
+  let fontSize: number;
+  if (
+    params.fixedFontSize !== undefined &&
+    params.fixedFontSize !== null &&
+    Number.isFinite(params.fixedFontSize) &&
+    params.fixedFontSize >= 8
+  ) {
+    fontSize = Math.max(8, Math.min(120, Math.round(params.fixedFontSize)));
+  } else if (cleanText.length <= 6) {
+    fontSize = Math.max(12, Math.min(52, Math.round(Math.min(width * 0.24, height * 0.28))));
+  } else {
+    fontSize = Math.max(12, Math.min(34, Math.round(Math.min(width * 0.135, height * 0.17))));
+  }
+
+  const lineHeight = Math.round(fontSize * 1.18);
+  const maxLines = Math.max(1, Math.min(3, Math.floor(usableH / Math.max(1, lineHeight))));
+  const maxCharsPerLine = Math.max(4, Math.floor(usableW / (fontSize * 0.56)));
+
+  if (!cleanText) {
+    return { fontSize, lines: [], lineHeight };
+  }
+
+  const words = cleanText.split(/\s+/);
+  const lines: string[] = [];
+  let current = '';
+
+  for (let i = 0; i < words.length; i += 1) {
+    const word = words[i];
+    const candidate = current ? `${current} ${word}` : word;
+
+    if (candidate.length <= maxCharsPerLine) {
+      current = candidate;
+      continue;
+    }
+
+    if (current) {
+      if (lines.length === maxLines - 1) {
+        const remaining = [current, word, ...words.slice(i + 1)].join(' ');
+        lines.push(truncateWithEllipsis(remaining, maxCharsPerLine));
+        return { fontSize, lines, lineHeight };
+      }
+      lines.push(current);
+      current = '';
+    }
+
+    // Handle a single word longer than one line
+    if (word.length > maxCharsPerLine) {
+      if (lines.length === maxLines - 1) {
+        const remaining = [word, ...words.slice(i + 1)].join(' ');
+        lines.push(truncateWithEllipsis(remaining, maxCharsPerLine));
+        return { fontSize, lines, lineHeight };
+      }
+      lines.push(truncateWithEllipsis(word, maxCharsPerLine));
+    } else {
+      current = word;
+    }
+  }
+
+  if (current) {
+    lines.push(truncateWithEllipsis(current, maxCharsPerLine));
+  }
+
+  return { fontSize, lines: lines.slice(0, maxLines), lineHeight };
+}
 
 interface SvgTileProps {
   tile: TileDefinition;
@@ -18,6 +140,7 @@ interface SvgTileProps {
   isEditable?: boolean;
   allowLockedClick?: boolean;
   labelDisplayMode?: TileLabelMode;
+  showPointsBadgeOverride?: boolean | null;
   onClick?: (tile: TileDefinition) => void;
   onMouseEnter?: (e: React.MouseEvent, tile: TileDefinition) => void;
   onMouseMove?: (e: React.MouseEvent, tile: TileDefinition) => void;
@@ -47,6 +170,7 @@ export const SvgTile: React.FC<SvgTileProps> = ({
   isEditable = false,
   allowLockedClick = false,
   labelDisplayMode,
+  showPointsBadgeOverride,
   onClick,
   onMouseEnter,
   onMouseMove,
@@ -89,9 +213,7 @@ export const SvgTile: React.FC<SvgTileProps> = ({
   const effectiveMode: TileLabelMode =
     labelDisplayMode !== undefined
       ? labelDisplayMode
-      : (eventConfig?.showTileNames ?? true)
-        ? 'name'
-        : 'none';
+      : resolveDefaultTileLabelMode(eventConfig);
 
   let renderedLabel = '';
   if (isCensored) {
@@ -110,11 +232,29 @@ export const SvgTile: React.FC<SvgTileProps> = ({
 
   // Place points badge safely inside polygon geometry
   const isCompactShape = effectiveShape !== 'rectangle';
-  const showPointsBadge = points > 0 && width >= 65 && height >= 55;
+  const showPointsBadge =
+    resolveShowTilePointsBadge(eventConfig, showPointsBadgeOverride) &&
+    points > 0 &&
+    width >= 65 &&
+    height >= 55;
   const badgeW = Math.min(44, Math.max(30, width * 0.34));
   const badgeH = 18;
   const badgeX = isCompactShape ? (width - badgeW) / 2 : width - badgeW - 6;
   const badgeY = isCompactShape ? height * 0.72 : height - badgeH - 6;
+
+  const labelLayout = showText
+    ? computeTileLabelLayout({
+        text: renderedLabel,
+        width,
+        height,
+        isCompactShape,
+        fixedFontSize: eventConfig?.tileLabelFontSize ?? null,
+      })
+    : null;
+  const textCenterY = tile.iconUrl ? height * 0.72 : height / 2;
+  const firstLineY = labelLayout
+    ? textCenterY - ((labelLayout.lines.length - 1) * labelLayout.lineHeight) / 2
+    : textCenterY;
 
   const handleClick = (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -220,23 +360,34 @@ export const SvgTile: React.FC<SvgTileProps> = ({
         </g>
       )}
 
-      {/* Tile Title / ID Text */}
-      {showText && (
+      {/* Tile Title / ID Multi-line Text with High-Contrast Halo */}
+      {labelLayout && labelLayout.lines.length > 0 && (
         <text
           x={width / 2}
-          y={tile.iconUrl ? height * 0.72 : height / 2}
+          y={firstLineY}
           textAnchor="middle"
           dominantBaseline="central"
           fill={resolved.textColor}
-          fontSize={Math.max(10, Math.min(20, width / (renderedLabel.length > 15 ? 14 : 10)))}
+          fontSize={labelLayout.fontSize}
           fontWeight="600"
           style={{
             userSelect: 'none',
             pointerEvents: 'none',
-            textShadow: '0 2px 4px rgba(0,0,0,0.85)',
+            paintOrder: 'stroke',
+            stroke: 'rgba(2, 6, 23, 0.9)',
+            strokeWidth: Math.max(2, Math.round(labelLayout.fontSize * 0.16)),
+            strokeLinejoin: 'round',
           }}
         >
-          {renderedLabel.length > 24 ? `${renderedLabel.substring(0, 22)}...` : renderedLabel}
+          {labelLayout.lines.map((line, idx) => (
+            <tspan
+              key={idx}
+              x={width / 2}
+              dy={idx === 0 ? 0 : labelLayout.lineHeight}
+            >
+              {line}
+            </tspan>
+          ))}
         </text>
       )}
 

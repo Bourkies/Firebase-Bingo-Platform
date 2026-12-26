@@ -722,6 +722,26 @@ function convertLegacyBoardToModern2(
         : base.endTime,
     showTileNames:
       rawConfig.showTileNames !== undefined ? Boolean(rawConfig.showTileNames) : base.showTileNames,
+    defaultTileLabelMode:
+      rawConfig.defaultTileLabelMode === 'name' ||
+      rawConfig.defaultTileLabelMode === 'id' ||
+      rawConfig.defaultTileLabelMode === 'both' ||
+      rawConfig.defaultTileLabelMode === 'none'
+        ? rawConfig.defaultTileLabelMode
+        : rawConfig.defaultTileLabelMode === null
+          ? null
+          : base.defaultTileLabelMode ?? null,
+    showTilePointsBadge:
+      rawConfig.showTilePointsBadge !== undefined
+        ? Boolean(rawConfig.showTilePointsBadge)
+        : base.showTilePointsBadge ?? true,
+    tileLabelFontSize:
+      rawConfig.tileLabelFontSize === null
+        ? null
+        : typeof rawConfig.tileLabelFontSize === 'number' &&
+            Number.isFinite(rawConfig.tileLabelFontSize)
+          ? Math.max(8, Math.min(120, rawConfig.tileLabelFontSize))
+          : base.tileLabelFontSize ?? null,
     showScoreboard:
       rawConfig.showScoreboard !== undefined
         ? Boolean(rawConfig.showScoreboard)

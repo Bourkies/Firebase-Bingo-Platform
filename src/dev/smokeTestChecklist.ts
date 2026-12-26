@@ -112,7 +112,7 @@ export const SMOKE_TEST_ITEMS: QaCheckItem[] = [
     section: 'Board Designer & Setup',
     title: 'Event Rules controls & HelpTip (?) popovers feel clear',
     instructions:
-      'Open #setup -> Event Rules as Event Admin. Test scoring mode, scoreboard visibility, Virtual Width/Height editing (backspacing and typing new values, confirming on Enter/blur), and click several (?) HelpTip buttons for clarity.',
+      'Open #setup -> Event Rules as Event Admin. Test scoring mode, scoreboard visibility, Board Tile Display (Default Tile Labels, Auto vs Fixed font size, Show Tile Points Badge), Virtual Width/Height editing, and click several (?) HelpTip buttons for clarity.',
     preset: 'multiboard',
     targetEventId: MULTI_BOARD_SEED_EVENT_ID,
     persona: 'event_admin',
