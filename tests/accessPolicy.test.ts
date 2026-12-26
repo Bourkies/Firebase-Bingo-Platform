@@ -840,5 +840,53 @@ describe('Event Access Policy', () => {
       );
       expect(archivedMod.reviewQueue.canManageAdjustments).toBe(false);
     });
+
+    it('restricts submission.canViewDetails to own team members and Event Admins in God View', () => {
+      const spectator = resolveEventAccessPolicy(baseInput());
+      expect(spectator.submission.canViewDetails('team_a')).toBe(false);
+      expect(spectator.submission.canViewDetails(null)).toBe(false);
+      expect(spectator.submission.canViewDetails(undefined)).toBe(false);
+
+      const player = resolveEventAccessPolicy(
+        baseInput({
+          userProfile: makeProfile(),
+          eventMember: makeMember({ role: 'player', teamId: 'team_a' }),
+        })
+      );
+      expect(player.submission.canViewDetails('team_a')).toBe(true);
+      expect(player.submission.canViewDetails('team_b')).toBe(false);
+      expect(player.submission.canViewDetails(null)).toBe(false);
+
+      const mod = resolveEventAccessPolicy(
+        baseInput({
+          userProfile: makeProfile(),
+          eventMember: makeMember({ role: 'event_mod', teamId: 'team_a' }),
+          privilegedViewMode: 'god_view',
+        })
+      );
+      expect(mod.submission.canViewDetails('team_a')).toBe(true);
+      expect(mod.submission.canViewDetails('team_b')).toBe(false);
+
+      const fairPlayAdmin = resolveEventAccessPolicy(
+        baseInput({
+          userProfile: makeProfile(),
+          eventMember: makeMember({ role: 'event_admin', teamId: 'team_a' }),
+          privilegedViewMode: 'competitor',
+        })
+      );
+      expect(fairPlayAdmin.submission.canViewDetails('team_a')).toBe(true);
+      expect(fairPlayAdmin.submission.canViewDetails('team_b')).toBe(false);
+
+      const godViewAdmin = resolveEventAccessPolicy(
+        baseInput({
+          userProfile: makeProfile(),
+          eventMember: makeMember({ role: 'event_admin', teamId: 'team_a' }),
+          privilegedViewMode: 'god_view',
+        })
+      );
+      expect(godViewAdmin.submission.canViewDetails('team_a')).toBe(true);
+      expect(godViewAdmin.submission.canViewDetails('team_b')).toBe(true);
+      expect(godViewAdmin.submission.canViewDetails(null)).toBe(false);
+    });
   });
 });

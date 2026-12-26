@@ -1308,6 +1308,7 @@ export const BoardPage: React.FC = () => {
         isCensored={isCensored}
         hidePoints={hidePoints}
         showImages={effectiveShowTooltipImages}
+        showAdminFeedback={policy.submission.canViewDetails(effectiveTeamId)}
         tooltipRef={tooltipRef}
         initialPointerRef={lastPointerRef}
         onDismiss={() => setHoveredTile(null)}

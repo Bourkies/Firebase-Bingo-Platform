@@ -62,6 +62,7 @@ interface BoardTileTooltipProps {
   isCensored: boolean;
   hidePoints: boolean;
   showImages?: boolean;
+  showAdminFeedback?: boolean;
   tooltipRef: React.MutableRefObject<HTMLDivElement | null>;
   initialPointerRef: React.MutableRefObject<{ x: number; y: number }>;
   onDismiss: () => void;
@@ -75,6 +76,7 @@ export const BoardTileTooltip: React.FC<BoardTileTooltipProps> = ({
   isCensored,
   hidePoints,
   showImages = true,
+  showAdminFeedback = false,
   tooltipRef,
   initialPointerRef,
   onDismiss,
@@ -232,7 +234,7 @@ export const BoardTileTooltip: React.FC<BoardTileTooltipProps> = ({
           </div>
         )}
 
-        {!isCensored && status === 'needs_action' && tileState?.adminFeedback && (
+        {!isCensored && showAdminFeedback && status === 'needs_action' && tileState?.adminFeedback && (
           <div className="board-tile-tooltip-feedback">
             <strong>Feedback:</strong> {tileState.adminFeedback}
           </div>

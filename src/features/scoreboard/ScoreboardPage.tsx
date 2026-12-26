@@ -5,7 +5,6 @@ import {
   Award,
   TrendingUp,
   Clock,
-  ExternalLink,
   Flame,
   Lock,
   Eye,
@@ -1156,18 +1155,6 @@ export const ScoreboardPage: React.FC = () => {
                               {item.timestamp ? new Date(item.timestamp).toLocaleString() : ''}
                             </div>
                           </div>
-
-                          {item.evidenceUrl && (
-                            <a
-                              href={item.evidenceUrl}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="btn btn-secondary btn-icon"
-                              title="Open Evidence"
-                            >
-                              <ExternalLink size={14} />
-                            </a>
-                          )}
                         </div>
                       ))
                     )}

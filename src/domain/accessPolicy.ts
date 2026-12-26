@@ -152,9 +152,10 @@ export interface EventAccessPolicy {
     canSeeContributorNames: boolean;
   };
 
-  // SubmissionModal edit permissions (own-team only on Board; no cross-team edits)
+  // SubmissionModal view/edit permissions (own-team only on Board; no cross-team edits)
   submission: {
     isOwnTeam: (teamId: string | null | undefined) => boolean;
+    canViewDetails: (teamId: string | null | undefined) => boolean;
     canEdit: (teamId: string | null | undefined, status: TileProgressStatus) => boolean;
   };
 
@@ -424,6 +425,8 @@ export function resolveEventAccessPolicy(input: EventAccessPolicyInput): EventAc
 
     submission: {
       isOwnTeam,
+      canViewDetails: (teamId: string | null | undefined) =>
+        Boolean(teamId && (isOwnTeam(teamId) || isEffectiveGodView)),
       // No cross-team submission edits on the Board (even for Admins in God View).
       canEdit: (teamId: string | null | undefined, status: TileProgressStatus) =>
         !isArchived &&

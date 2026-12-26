@@ -288,6 +288,18 @@ export const SMOKE_TEST_ITEMS: QaCheckItem[] = [
     route: 'overview',
     rateUx: true,
   },
+  {
+    id: 'board_non_team_privacy_and_activity_feed',
+    section: 'Lifecycle, Views & Responsive UX',
+    title: 'Non-team tile modal privacy & no evidence links in activity feed',
+    instructions:
+      'Switch to a rival team (or spectator) on #board, hover a needs_action tile to confirm moderator feedback is hidden, and open any tile modal to confirm only status, tile name/description, and credited contributor pills show (no evidence inputs/thumbs, moderator feedback, notes, or full roster). Confirm Event Admin in God View still sees full details, and check #overview Recent Scored Activity has no evidence link button.',
+    preset: 'standard',
+    targetEventId: STANDARD_SEED_EVENT_ID,
+    persona: 'player_saradomin',
+    route: 'board',
+    rateUx: true,
+  },
 ];
 
 const DEFAULT_ITEM_RESULT: QaItemResult = {
