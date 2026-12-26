@@ -56,6 +56,14 @@ _Avoid_: public leaderboard, summary doc
 A player's share of points (`tile points / contributors`) and count of **Scored Tiles** on a team, tracked by player identity rather than display name.
 _Avoid_: player score, completion count
 
+**Team Scorecard**:
+The per-team breakdown modal on the Scoreboard listing the full roster (with Captain(s) pinned at the top), **MVP Credit** totals, tied auto-MVP badges (**Most Points** and **Most Tiles**), and **Team Voted MVPs**; on private Standings-Only boards, rival teams display roster, Captain(s), and **Team Voted MVPs** without individual tile or point counts.
+_Avoid_: MVP box, team stats popup
+
+**Team Voted MVP**:
+One or more members manually selected on a team's roster (`teams/{teamId}.votedMvpIds`) by an **Event Admin** or that team's Captain to recognize voted post-event MVPs alongside automatic **Most Points** / **Most Tiles** leaders.
+_Avoid_: manual MVP, captain pick
+
 **Board Document**:
 The bundled event configuration, tile definitions, and tile display order edited as one unit and persisted atomically per event.
 _Avoid_: board state, layout JSON
