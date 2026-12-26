@@ -402,4 +402,81 @@ describe('Canonical Status & Tile Style Resolution (src/domain/tileStyle.ts)', (
       color: '#111111',
     });
   });
+
+  it('shows a Level 3 stampImageUrl on unlocked tiles even when Level 1 defaults disable stamps or set stampScale: 0', () => {
+    const legacyConfig = makeConfig({
+      statusStyles: {
+        unlocked: {
+          color: '#000000',
+          opacity: 0,
+          useStampByDefault: false,
+          stampImageUrl: null,
+          stampScale: 0,
+        },
+      },
+    });
+
+    // Default unlocked tile without a Level 3 stampImageUrl stays stampless
+    const plainTile = makeTile({ id: 'plain' });
+    const plainStyle = resolveTileStyle(plainTile, 'unlocked', legacyConfig);
+    expect(plainStyle.useStamp).toBe(false);
+
+    // Tile with only Unlocked.stampImageUrl renders the stamp at safe scale 1
+    const stampedTile = makeTile({
+      id: 'bounty',
+      overrides: {
+        unlocked: {
+          stampImageUrl: 'https://i.postimg.cc/fWBN9T8v/dailystampnobg.png',
+        },
+      },
+    });
+    const stampedStyle = resolveTileStyle(stampedTile, 'unlocked', legacyConfig);
+    expect(stampedStyle.useStamp).toBe(true);
+    expect(stampedStyle.stampImageUrl).toBe('https://i.postimg.cc/fWBN9T8v/dailystampnobg.png');
+    expect(stampedStyle.stampScale).toBe(1);
+
+    // Explicit Level 3 stampScale (e.g. 0.6) is honored
+    const scaledTile = makeTile({
+      id: 'bounty_scaled',
+      overrides: {
+        unlocked: {
+          stampImageUrl: 'https://i.postimg.cc/fWBN9T8v/dailystampnobg.png',
+          stampScale: 0.6,
+        },
+      },
+    });
+    const scaledStyle = resolveTileStyle(scaledTile, 'unlocked', legacyConfig);
+    expect(scaledStyle.useStamp).toBe(true);
+    expect(scaledStyle.stampScale).toBe(0.6);
+
+    // Explicit Level 3 useStampByDefault: false still suppresses the stamp
+    const suppressedTile = makeTile({
+      id: 'bounty_hidden',
+      overrides: {
+        unlocked: {
+          stampImageUrl: 'https://i.postimg.cc/fWBN9T8v/dailystampnobg.png',
+          useStampByDefault: false,
+        },
+      },
+    });
+    expect(resolveTileStyle(suppressedTile, 'unlocked', legacyConfig).useStamp).toBe(false);
+
+    // boardEditor trims accidental whitespace around stampImageUrl overrides
+    const editorState = createBoardEditorState('evt_test', {
+      config: legacyConfig,
+      tiles: { plain: plainTile },
+      tileOrder: ['plain'],
+    });
+    const trimRes = applyBoardCommand(editorState, {
+      type: 'set_tile_override',
+      tileId: 'plain',
+      status: 'unlocked',
+      prop: 'stampImageUrl',
+      rawValue: '  https://i.postimg.cc/fWBN9T8v/dailystampnobg.png  ',
+    });
+    expect(trimRes.ok).toBe(true);
+    expect(trimRes.state.document.tiles.plain.overrides?.unlocked.stampImageUrl).toBe(
+      'https://i.postimg.cc/fWBN9T8v/dailystampnobg.png'
+    );
+  });
 });

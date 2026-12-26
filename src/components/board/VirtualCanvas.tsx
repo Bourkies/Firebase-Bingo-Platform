@@ -29,6 +29,7 @@ interface VirtualCanvasProps {
   onCanvasPointerMove?: (coords: { x: number; y: number }, e: React.PointerEvent) => void;
   onCanvasPointerUp?: (e: React.PointerEvent) => void;
   disablePan?: boolean;
+  fillHeight?: boolean;
   children: React.ReactNode;
 }
 
@@ -48,6 +49,7 @@ export const VirtualCanvas: React.FC<VirtualCanvasProps> = ({
   onCanvasPointerMove,
   onCanvasPointerUp,
   disablePan = false,
+  fillHeight = false,
   children,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -433,11 +435,16 @@ export const VirtualCanvas: React.FC<VirtualCanvasProps> = ({
   return (
     <div
       ref={containerRef}
+      className={fillHeight ? 'virtual-canvas--fill' : undefined}
       style={{
         position: 'relative',
         width: '100%',
-        height: '75vh',
-        minHeight: '560px',
+        ...(fillHeight
+          ? {}
+          : {
+              height: '75vh',
+              minHeight: '560px',
+            }),
         background: 'radial-gradient(ellipse at center, #0f172a 0%, #020617 100%)',
         borderRadius: '12px',
         border: '1px solid var(--border-subtle)',
@@ -568,6 +575,32 @@ export const VirtualCanvas: React.FC<VirtualCanvasProps> = ({
           </filter>
         </defs>
 
+        {/* Grid Guidelines only on empty canvases (never overlaid on board artwork) */}
+        {!trimmedBgUrl && (
+          <g stroke="rgba(255,255,255,0.035)" strokeWidth={1} style={{ pointerEvents: 'none' }}>
+            {Array.from({ length: Math.ceil(virtualWidth / 200) }).map((_, i) => (
+              <line
+                key={`vx_${i}`}
+                x1={i * 200}
+                y1={0}
+                x2={i * 200}
+                y2={virtualHeight}
+                vectorEffect="non-scaling-stroke"
+              />
+            ))}
+            {Array.from({ length: Math.ceil(virtualHeight / 200) }).map((_, i) => (
+              <line
+                key={`vy_${i}`}
+                x1={0}
+                y1={i * 200}
+                x2={virtualWidth}
+                y2={i * 200}
+                vectorEffect="non-scaling-stroke"
+              />
+            ))}
+          </g>
+        )}
+
         {/* Optional Custom Board Background Image (only mounted once decoded to prevent scanline repaint) */}
         {displayedImageUrl && imageLoadState === 'loaded' && (
           <image
@@ -580,16 +613,6 @@ export const VirtualCanvas: React.FC<VirtualCanvasProps> = ({
             preserveAspectRatio="none"
           />
         )}
-
-        {/* Grid Guidelines in Virtual Coordinate Space */}
-        <g stroke="rgba(255,255,255,0.035)" strokeWidth={1} style={{ pointerEvents: 'none' }}>
-          {Array.from({ length: Math.ceil(virtualWidth / 200) }).map((_, i) => (
-            <line key={`vx_${i}`} x1={i * 200} y1={0} x2={i * 200} y2={virtualHeight} />
-          ))}
-          {Array.from({ length: Math.ceil(virtualHeight / 200) }).map((_, i) => (
-            <line key={`vy_${i}`} x1={0} y1={i * 200} x2={virtualWidth} y2={i * 200} />
-          ))}
-        </g>
 
         {children}
       </svg>

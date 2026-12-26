@@ -380,16 +380,10 @@ export const SetupPage: React.FC = () => {
       )}
 
       {/* Main Split Layout */}
-      <div
-        style={{
-          display: 'grid',
-          gridTemplateColumns: 'minmax(350px, 470px) 1fr',
-          gap: '1.25rem',
-          alignItems: 'start',
-        }}
-      >
-        {/* Left Settings Panel */}
-        <div>
+      <div className="setup-designer-split-wrap">
+        <div className="setup-designer-split">
+          {/* Left Settings Panel */}
+          <div className="setup-designer-sidebar">
           {activeTab === 'rules' && (
             <EventRulesTab
               eventMeta={eventMeta}
@@ -448,8 +442,8 @@ export const SetupPage: React.FC = () => {
           )}
         </div>
 
-        {/* Right Side: Live Interactive Designer Canvas */}
-        <div>
+          {/* Right Side: Live Interactive Designer Canvas */}
+          <div className="setup-designer-canvas-col">
           <div
             className="card"
             style={{
@@ -527,6 +521,7 @@ export const SetupPage: React.FC = () => {
             onImageStatusChange={setImageStatus}
             onCanvasPointerMove={handleCanvasPointerMove}
             onCanvasPointerUp={handleCanvasPointerUp}
+            fillHeight
           >
             {prereqLines.map((line, idx) => (
               <line
@@ -577,6 +572,7 @@ export const SetupPage: React.FC = () => {
               );
             })}
           </VirtualCanvas>
+          </div>
         </div>
       </div>
     </div>

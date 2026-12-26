@@ -1767,6 +1767,8 @@ export function applyBoardCommand(
           };
         }
         parsedVal = normalizeShapeName(command.rawValue, 'rectangle');
+      } else if (prop === 'stampImageUrl') {
+        parsedVal = command.rawValue.trim();
       } else {
         const maybeBool = parseStyleBoolean(command.rawValue);
         if (maybeBool !== null) parsedVal = maybeBool;

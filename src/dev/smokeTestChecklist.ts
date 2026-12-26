@@ -136,7 +136,7 @@ export const SMOKE_TEST_ITEMS: QaCheckItem[] = [
     section: 'Board Designer & Setup',
     title: 'Tile Editor, drag unlock & Undo/Redo save cleanly',
     instructions:
-      'Unlock tile dragging in #setup, nudge a tile, press Undo then Redo, and verify sync badge returns to All Synced without errors.',
+      'Unlock tile dragging in #setup, nudge a tile, press Undo then Redo, and verify sync badge returns to All Synced without errors. Also confirm a Level 3 Unlocked stampImageUrl renders on the tile, no grid lines overlay board artwork, and the Designer sidebar scrolls independently while aligned with the canvas.',
     preset: 'standard',
     targetEventId: STANDARD_SEED_EVENT_ID,
     persona: 'event_admin',
