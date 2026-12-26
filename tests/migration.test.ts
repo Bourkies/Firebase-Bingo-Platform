@@ -20,10 +20,15 @@ import {
   UserProfileSchema,
 } from '../src/types';
 
-const legacyExampleDir = path.resolve(
-  __dirname,
-  '../_legacy_archive/Example and test config'
-);
+import {
+  LEGACY_CONFIG_JSON,
+  LEGACY_EXAMPLE_DIR,
+  LEGACY_SUBMISSIONS_CSV,
+  LEGACY_SUBMISSION_COUNT,
+  LEGACY_TILES_CSV,
+  LEGACY_TILE_COUNT,
+  hasLocalLegacyExports,
+} from './fixtures/legacyFixtures';
 
 function emptyDoc(eventId: string): BoardDocument {
   return {
@@ -46,24 +51,15 @@ describe('Legacy Migration Utilities & Real Export Datasets', () => {
     expect(tile.prerequisites).toEqual([['E1', 'E2']]);
   });
 
-  it('converts real legacy config JSON + AU_25 CSV tiles preserving apostrophes, TileID, escaped JSON prereqs, and Hexagon shape', () => {
-    const configJson = fs.readFileSync(
-      path.join(legacyExampleDir, 'bingo-config-export_chicken.json'),
-      'utf8'
-    );
-    const auTilesCsv = fs.readFileSync(
-      path.join(legacyExampleDir, 'bingo-tiles-export_AU_25.csv'),
-      'utf8'
-    );
-
-    const configResult = importBoardPayload(configJson, emptyDoc('au_2025'), 'au_2025');
+  it('converts synthetic legacy config JSON + tiles CSV preserving apostrophes, TileID, escaped JSON prereqs, and Hexagon shape', () => {
+    const configResult = importBoardPayload(LEGACY_CONFIG_JSON, emptyDoc('synth_2025'), 'synth_2025');
     expect(configResult.hasConfig).toBe(true);
-    expect(configResult.document.config.pageTitle).toBe('AU Bingo');
+    expect(configResult.document.config.pageTitle).toBe('Synthetic Legacy Bingo');
     expect(configResult.document.config.statusStyles?.locked?.shape).toBe('hexagon');
 
-    const tilesResult = importBoardPayload(auTilesCsv, configResult.document, 'au_2025');
+    const tilesResult = importBoardPayload(LEGACY_TILES_CSV, configResult.document, 'synth_2025');
     expect(tilesResult.hasTiles).toBe(true);
-    expect(tilesResult.tileCount).toBe(74);
+    expect(tilesResult.tileCount).toBe(LEGACY_TILE_COUNT);
 
     // Check E5 with escaped JSON prerequisites: [[""E1"",""E2""],[""E3""],[""E4""]]
     const tileE5 = tilesResult.document.tiles['E5'];
@@ -79,23 +75,14 @@ describe('Legacy Migration Utilities & Real Export Datasets', () => {
     expect(tileM6.points).toBe(2);
   });
 
-  it('converts real legacy chicken tiles CSV & submissions CSV with multi-evidence arrays, history diffs, and unclaimable legacy_* accounts', async () => {
-    const chickenTilesCsv = fs.readFileSync(
-      path.join(legacyExampleDir, 'bingo-tiles-export_chicken.csv'),
-      'utf8'
-    );
-    const chickenSubsCsv = fs.readFileSync(
-      path.join(legacyExampleDir, 'bingo-submissions-export_chicken.csv'),
-      'utf8'
-    );
-
+  it('converts synthetic legacy tiles CSV & submissions CSV with multi-evidence arrays, history diffs, multiline overrides, and unclaimable legacy_* accounts', async () => {
     const persistence = createInMemoryBoardPersistence();
     const res = await executeBoardImportBatch({
-      eventId: 'chicken_legacy',
-      currentDocument: emptyDoc('chicken_legacy'),
+      eventId: 'synth_legacy',
+      currentDocument: emptyDoc('synth_legacy'),
       items: [
-        { name: 'bingo-submissions-export_chicken.csv', rawInput: chickenSubsCsv },
-        { name: 'bingo-tiles-export_chicken.csv', rawInput: chickenTilesCsv },
+        { name: 'synthetic-submissions.csv', rawInput: LEGACY_SUBMISSIONS_CSV },
+        { name: 'synthetic-tiles.csv', rawInput: LEGACY_TILES_CSV },
       ],
       isOnline: true,
       persistence,
@@ -104,8 +91,7 @@ describe('Legacy Migration Utilities & Real Export Datasets', () => {
     expect(res.ok).toBe(true);
     if (!res.ok) return;
 
-    // 118 file lines collapse to 105 real tiles due to multiline quoted Overrides (JSON)
-    expect(res.document.tileOrder.length).toBe(105);
+    expect(res.document.tileOrder.length).toBe(LEGACY_TILE_COUNT);
     expect(res.document.tiles['Test!']?.overrides?.unlocked?.shape).toBe('diamond');
     expect(res.document.tiles['Test!']?.overrides?.locked?.borderColor).toBe('#ff0000');
     expect(res.document.tiles['Test!']?.overrides?.locked?.stampRotation).toBe(201);
@@ -116,14 +102,15 @@ describe('Legacy Migration Utilities & Real Export Datasets', () => {
       ['S2', 'S3', 'PP0'],
     ]);
 
-    // 56 file lines collapse to 53 real submission records due to multiline notes/feedback
-    const subs = persistence.store.importedSubmissions['chicken_legacy'];
-    expect(subs.length).toBe(53);
-    const multiEvidenceSub = subs.find((s) => s.id === '54SEDBo9h8EH1wRttDHH');
+    const subs = persistence.store.importedSubmissions['synth_legacy'];
+    expect(subs.length).toBe(LEGACY_SUBMISSION_COUNT);
+    const multiEvidenceSub = subs.find((s) => s.id === 'sub_synth_1');
     expect(multiEvidenceSub?.evidence.length).toBe(2);
-    expect(multiEvidenceSub?.history.length).toBeGreaterThan(0);
+    expect(multiEvidenceSub?.history.length).toBe(2);
+    expect(multiEvidenceSub?.notes).toContain('Line 1 note\nLine 2 note');
+    expect(multiEvidenceSub?.adminFeedback).toContain('Looks great!\nVerified cleanly.');
 
-    const teams = persistence.store.teams['chicken_legacy'];
+    const teams = persistence.store.teams['synth_legacy'];
     expect(Object.keys(teams).length).toBeGreaterThanOrEqual(2);
     expect(Object.keys(persistence.store.legacyUsers).length).toBeGreaterThan(0);
 
@@ -132,7 +119,7 @@ describe('Legacy Migration Utilities & Real Export Datasets', () => {
       expect(u.isLegacyAccount).toBe(true);
     });
 
-    const verifiedTeams = Object.values(persistence.store.teamProgress['chicken_legacy']).filter(
+    const verifiedTeams = Object.values(persistence.store.teamProgress['synth_legacy']).filter(
       (p) => p.completedTileCount > 0
     );
     expect(verifiedTeams.length).toBeGreaterThan(0);
@@ -161,13 +148,8 @@ describe('Legacy Migration Utilities & Real Export Datasets', () => {
   });
 
   it('rejects submissions CSV passed directly into board import and mismatched JSON/CSV payloads', async () => {
-    const chickenSubsCsv = fs.readFileSync(
-      path.join(legacyExampleDir, 'bingo-submissions-export_chicken.csv'),
-      'utf8'
-    );
-
     expect(() =>
-      importBoardPayload(chickenSubsCsv, emptyDoc('ev_1'), 'ev_1')
+      importBoardPayload(LEGACY_SUBMISSIONS_CSV, emptyDoc('ev_1'), 'ev_1')
     ).toThrow(/Legacy Submissions file/i);
 
     const persistence = createInMemoryBoardPersistence();
@@ -195,27 +177,14 @@ describe('Legacy Migration Utilities & Real Export Datasets', () => {
   });
 
   it('produces outputs that pass strict Zod schemas and packedTilesDocConverter validation', async () => {
-    const configJson = fs.readFileSync(
-      path.join(legacyExampleDir, 'bingo-config-export_chicken.json'),
-      'utf8'
-    );
-    const chickenTilesCsv = fs.readFileSync(
-      path.join(legacyExampleDir, 'bingo-tiles-export_chicken.csv'),
-      'utf8'
-    );
-    const chickenSubsCsv = fs.readFileSync(
-      path.join(legacyExampleDir, 'bingo-submissions-export_chicken.csv'),
-      'utf8'
-    );
-
     const persistence = createInMemoryBoardPersistence();
     const res = await executeBoardImportBatch({
-      eventId: 'chicken_strict',
-      currentDocument: emptyDoc('chicken_strict'),
+      eventId: 'synth_strict',
+      currentDocument: emptyDoc('synth_strict'),
       items: [
-        { name: 'config.json', rawInput: configJson },
-        { name: 'tiles.csv', rawInput: chickenTilesCsv },
-        { name: 'subs.csv', rawInput: chickenSubsCsv },
+        { name: 'config.json', rawInput: LEGACY_CONFIG_JSON },
+        { name: 'tiles.csv', rawInput: LEGACY_TILES_CSV },
+        { name: 'subs.csv', rawInput: LEGACY_SUBMISSIONS_CSV },
       ],
       isOnline: true,
       persistence,
@@ -227,7 +196,7 @@ describe('Legacy Migration Utilities & Real Export Datasets', () => {
     expect(() => EventConfigSchema.parse(res.document.config)).not.toThrow();
     expect(() =>
       packedTilesDocConverter.toFirestore({
-        eventId: 'chicken_strict',
+        eventId: 'synth_strict',
         tiles: res.document.tiles,
         tileOrder: res.document.tileOrder,
         version: 2,
@@ -238,17 +207,66 @@ describe('Legacy Migration Utilities & Real Export Datasets', () => {
     for (const user of Object.values(persistence.store.legacyUsers)) {
       expect(() => UserProfileSchema.parse(user)).not.toThrow();
     }
-    for (const team of Object.values(persistence.store.teams['chicken_strict'])) {
+    for (const team of Object.values(persistence.store.teams['synth_strict'])) {
       expect(() => TeamDefinitionSchema.parse(team)).not.toThrow();
     }
-    for (const member of Object.values(persistence.store.eventMembers['chicken_strict'])) {
+    for (const member of Object.values(persistence.store.eventMembers['synth_strict'])) {
       expect(() => EventMemberSchema.parse(member)).not.toThrow();
     }
-    for (const sub of persistence.store.importedSubmissions['chicken_strict']) {
+    for (const sub of persistence.store.importedSubmissions['synth_strict']) {
       expect(() => SubmissionSchema.parse(sub)).not.toThrow();
     }
-    for (const progress of Object.values(persistence.store.teamProgress['chicken_strict'])) {
+    for (const progress of Object.values(persistence.store.teamProgress['synth_strict'])) {
       expect(() => TeamProgressSchema.parse(progress)).not.toThrow();
     }
+  });
+});
+
+describe.skipIf(!hasLocalLegacyExports)('Local real legacy exports (dev machine only)', () => {
+  it('converts real AU_25 CSV tiles and chicken config/tiles/submissions exports', async () => {
+    const configJson = fs.readFileSync(
+      path.join(LEGACY_EXAMPLE_DIR, 'bingo-config-export_chicken.json'),
+      'utf8'
+    );
+    const auTilesCsv = fs.readFileSync(
+      path.join(LEGACY_EXAMPLE_DIR, 'bingo-tiles-export_AU_25.csv'),
+      'utf8'
+    );
+    const chickenTilesCsv = fs.readFileSync(
+      path.join(LEGACY_EXAMPLE_DIR, 'bingo-tiles-export_chicken.csv'),
+      'utf8'
+    );
+    const chickenSubsCsv = fs.readFileSync(
+      path.join(LEGACY_EXAMPLE_DIR, 'bingo-submissions-export_chicken.csv'),
+      'utf8'
+    );
+
+    const cfgRes = importBoardPayload(configJson, emptyDoc('au_2025'), 'au_2025');
+    expect(cfgRes.document.config.pageTitle).toBe('AU Bingo');
+    expect(cfgRes.document.config.statusStyles?.locked?.shape).toBe('hexagon');
+
+    const auRes = importBoardPayload(auTilesCsv, cfgRes.document, 'au_2025');
+    expect(auRes.tileCount).toBe(74);
+
+    const persistence = createInMemoryBoardPersistence();
+    const res = await executeBoardImportBatch({
+      eventId: 'chicken_legacy',
+      currentDocument: emptyDoc('chicken_legacy'),
+      items: [
+        { name: 'bingo-config-export_chicken.json', rawInput: configJson },
+        { name: 'bingo-tiles-export_chicken.csv', rawInput: chickenTilesCsv },
+        { name: 'bingo-submissions-export_chicken.csv', rawInput: chickenSubsCsv },
+      ],
+      isOnline: true,
+      persistence,
+    });
+
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+
+    // 118 file lines collapse to 105 real tiles due to multiline quoted Overrides (JSON)
+    expect(res.document.tileOrder.length).toBe(105);
+    // 56 file lines collapse to 53 real submission records due to multiline notes/feedback
+    expect(persistence.store.importedSubmissions['chicken_legacy'].length).toBe(53);
   });
 });

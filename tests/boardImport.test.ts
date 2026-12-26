@@ -17,10 +17,15 @@ import {
 import { buildDefaultEventConfig } from '../src/domain/eventLifecycle';
 import type { TileDefinition } from '../src/types';
 
-const legacyExampleDir = path.resolve(
-  __dirname,
-  '../_legacy_archive/Example and test config'
-);
+import {
+  LEGACY_CONFIG_JSON,
+  LEGACY_EXAMPLE_DIR,
+  LEGACY_SUBMISSIONS_CSV,
+  LEGACY_SUBMISSION_COUNT,
+  LEGACY_TILES_CSV,
+  LEGACY_TILE_COUNT,
+  hasLocalLegacyExports,
+} from './fixtures/legacyFixtures';
 
 function makeTile(id: string, overrides: Partial<TileDefinition> = {}): TileDefinition {
   return {
@@ -133,53 +138,24 @@ describe('Board Import Module', () => {
       expect(res.warnings.some((w) => w.code === 'prerequisite_cycle')).toBe(true);
     });
 
-    it('auto-detects real legacy chicken config JSON and AU_25 / chicken CSV exports', () => {
-      const chickenConfig = fs.readFileSync(
-        path.join(legacyExampleDir, 'bingo-config-export_chicken.json'),
-        'utf8'
-      );
-      const auTilesCsv = fs.readFileSync(
-        path.join(legacyExampleDir, 'bingo-tiles-export_AU_25.csv'),
-        'utf8'
-      );
-      const chickenTilesCsv = fs.readFileSync(
-        path.join(legacyExampleDir, 'bingo-tiles-export_chicken.csv'),
-        'utf8'
-      );
-
-      const cfgRes = importBoardPayload(chickenConfig, makeDoc(), 'au_2025');
+    it('auto-detects synthetic legacy config JSON and CSV exports', () => {
+      const cfgRes = importBoardPayload(LEGACY_CONFIG_JSON, makeDoc(), 'synth_2025');
       expect(cfgRes.format).toBe('legacy_1_0_json');
       expect(cfgRes.hasConfig).toBe(true);
 
-      const auRes = importBoardPayload(auTilesCsv, cfgRes.document, 'au_2025');
-      expect(auRes.format).toBe('legacy_1_0_csv');
-      expect(auRes.tileCount).toBe(74);
-
-      const chkRes = importBoardPayload(chickenTilesCsv, makeDoc(), 'chicken_legacy');
-      expect(chkRes.format).toBe('legacy_1_0_csv');
-      expect(chkRes.tileCount).toBe(105);
+      const tilesRes = importBoardPayload(LEGACY_TILES_CSV, cfgRes.document, 'synth_2025');
+      expect(tilesRes.format).toBe('legacy_1_0_csv');
+      expect(tilesRes.tileCount).toBe(LEGACY_TILE_COUNT);
     });
   });
 
   describe('Classifier & execution ordering', () => {
     it('classifies all supported formats, rejects tileOrder-only JSON, and orders Config → Tiles → Submissions', () => {
-      const chickenConfig = fs.readFileSync(
-        path.join(legacyExampleDir, 'bingo-config-export_chicken.json'),
-        'utf8'
-      );
-      const auTilesCsv = fs.readFileSync(
-        path.join(legacyExampleDir, 'bingo-tiles-export_AU_25.csv'),
-        'utf8'
-      );
-      const chickenSubsCsv = fs.readFileSync(
-        path.join(legacyExampleDir, 'bingo-submissions-export_chicken.csv'),
-        'utf8'
-      );
       const modern2 = serializeBoardExport(makeDoc({ T1: makeTile('T1') }));
 
-      const cfg = classifyImportPayload(chickenConfig, 'config.json');
-      const tiles = classifyImportPayload(auTilesCsv, 'tiles.csv');
-      const subs = classifyImportPayload(chickenSubsCsv, 'subs.csv');
+      const cfg = classifyImportPayload(LEGACY_CONFIG_JSON, 'config.json');
+      const tiles = classifyImportPayload(LEGACY_TILES_CSV, 'tiles.csv');
+      const subs = classifyImportPayload(LEGACY_SUBMISSIONS_CSV, 'subs.csv');
       const v2 = classifyImportPayload(modern2, 'board_2.0.json');
       const badCsv = classifyImportPayload('foo,bar\n1,2', 'bad.csv');
       const tileOrderOnly = classifyImportPayload(
@@ -205,19 +181,6 @@ describe('Board Import Module', () => {
 
   describe('executeBoardImportBatch pipeline', () => {
     it('executes out-of-order mixed batch (Submissions + Tiles + Config) with 1 save, 1 submission import, and 0 redundant recalcs', async () => {
-      const chickenConfig = fs.readFileSync(
-        path.join(legacyExampleDir, 'bingo-config-export_chicken.json'),
-        'utf8'
-      );
-      const chickenTilesCsv = fs.readFileSync(
-        path.join(legacyExampleDir, 'bingo-tiles-export_chicken.csv'),
-        'utf8'
-      );
-      const chickenSubsCsv = fs.readFileSync(
-        path.join(legacyExampleDir, 'bingo-submissions-export_chicken.csv'),
-        'utf8'
-      );
-
       const persistence = createInMemoryBoardPersistence();
       const saveSpy = vi.spyOn(persistence, 'saveBoard');
       const importSubsSpy = vi.spyOn(persistence, 'importLegacySubmissions');
@@ -226,9 +189,9 @@ describe('Board Import Module', () => {
         eventId: 'mixed_batch',
         currentDocument: makeDoc(),
         items: [
-          { name: 'subs.csv', rawInput: chickenSubsCsv },
-          { name: 'tiles.csv', rawInput: chickenTilesCsv },
-          { name: 'config.json', rawInput: chickenConfig },
+          { name: 'subs.csv', rawInput: LEGACY_SUBMISSIONS_CSV },
+          { name: 'tiles.csv', rawInput: LEGACY_TILES_CSV },
+          { name: 'config.json', rawInput: LEGACY_CONFIG_JSON },
         ],
         isOnline: true,
         ensureEventMeta: { setAsDefaultIfEmpty: true },
@@ -245,30 +208,21 @@ describe('Board Import Module', () => {
       expect(res.boardSaved).toBe(true);
       expect(res.hasConfig).toBe(true);
       expect(res.hasTiles).toBe(true);
-      expect(res.summary.tileCount).toBe(105);
-      expect(res.summary.submissionCount).toBe(53);
+      expect(res.summary.tileCount).toBe(LEGACY_TILE_COUNT);
+      expect(res.summary.submissionCount).toBe(LEGACY_SUBMISSION_COUNT);
       expect(res.summary.recalculated).toBe(false);
       expect(persistence.store.activeEventId).toBe('mixed_batch');
-      expect(persistence.store.eventMetas.mixed_batch.title).toBe('AU Bingo');
+      expect(persistence.store.eventMetas.mixed_batch.title).toBe('Synthetic Legacy Bingo');
     });
 
     it('recalculates team progress when tiles are imported in a batch after existing submissions', async () => {
-      const chickenTilesCsv = fs.readFileSync(
-        path.join(legacyExampleDir, 'bingo-tiles-export_chicken.csv'),
-        'utf8'
-      );
-      const chickenSubsCsv = fs.readFileSync(
-        path.join(legacyExampleDir, 'bingo-submissions-export_chicken.csv'),
-        'utf8'
-      );
-
       const persistence = createInMemoryBoardPersistence();
 
       // Batch 1: import submissions with empty tiles (falls back to 1pt/tile)
       const subsBatch = await executeBoardImportBatch({
         eventId: 'order_test',
         currentDocument: makeDoc(),
-        items: [{ name: 'subs.csv', rawInput: chickenSubsCsv }],
+        items: [{ name: 'subs.csv', rawInput: LEGACY_SUBMISSIONS_CSV }],
         isOnline: true,
         persistence,
       });
@@ -282,7 +236,7 @@ describe('Board Import Module', () => {
       const tilesBatch = await executeBoardImportBatch({
         eventId: 'order_test',
         currentDocument: makeDoc(),
-        items: [{ name: 'tiles.csv', rawInput: chickenTilesCsv }],
+        items: [{ name: 'tiles.csv', rawInput: LEGACY_TILES_CSV }],
         isOnline: true,
         persistence,
       });
@@ -296,6 +250,7 @@ describe('Board Import Module', () => {
         0
       );
       expect(rebuiltTotal).not.toBe(initialTotal);
+      expect(rebuiltTotal).toBeGreaterThan(initialTotal);
     });
 
     it('skips progress recalculation for config-only 2.0 JSON that does not alter scoreOnVerifiedOnly', async () => {
@@ -662,5 +617,51 @@ describe('Board Import Module', () => {
       }
       expect(persistence.store.saveCount).toBe(0);
     });
+  });
+});
+
+describe.skipIf(!hasLocalLegacyExports)('Local real legacy exports (dev machine only)', () => {
+  it('classifies and imports real AU_25 (74 tiles) and chicken (105 tiles, 53 submissions) exports', async () => {
+    const chickenConfig = fs.readFileSync(
+      path.join(LEGACY_EXAMPLE_DIR, 'bingo-config-export_chicken.json'),
+      'utf8'
+    );
+    const auTilesCsv = fs.readFileSync(
+      path.join(LEGACY_EXAMPLE_DIR, 'bingo-tiles-export_AU_25.csv'),
+      'utf8'
+    );
+    const chickenTilesCsv = fs.readFileSync(
+      path.join(LEGACY_EXAMPLE_DIR, 'bingo-tiles-export_chicken.csv'),
+      'utf8'
+    );
+    const chickenSubsCsv = fs.readFileSync(
+      path.join(LEGACY_EXAMPLE_DIR, 'bingo-submissions-export_chicken.csv'),
+      'utf8'
+    );
+
+    const cfgRes = importBoardPayload(chickenConfig, makeDoc(), 'au_2025');
+    expect(cfgRes.format).toBe('legacy_1_0_json');
+    expect(cfgRes.hasConfig).toBe(true);
+
+    const auRes = importBoardPayload(auTilesCsv, cfgRes.document, 'au_2025');
+    expect(auRes.format).toBe('legacy_1_0_csv');
+    expect(auRes.tileCount).toBe(74);
+
+    const persistence = createInMemoryBoardPersistence();
+    const batchRes = await executeBoardImportBatch({
+      eventId: 'chicken_local_check',
+      currentDocument: makeDoc(),
+      items: [
+        { name: 'subs.csv', rawInput: chickenSubsCsv },
+        { name: 'tiles.csv', rawInput: chickenTilesCsv },
+        { name: 'config.json', rawInput: chickenConfig },
+      ],
+      isOnline: true,
+      persistence,
+    });
+    expect(batchRes.ok).toBe(true);
+    if (!batchRes.ok) return;
+    expect(batchRes.summary.tileCount).toBe(105);
+    expect(batchRes.summary.submissionCount).toBe(53);
   });
 });
