@@ -11,10 +11,13 @@ import {
   Trash2,
 } from 'lucide-react';
 import { HelpTip } from '../../components/ui/HelpTip';
-import type {
-  BoardCanvasMeta,
-  BoardCommandResult,
-  BoardEditorCommand,
+import { BufferedNumberInput } from '../../components/ui/BufferedNumberInput';
+import {
+  MAX_VIRTUAL_DIM,
+  MIN_VIRTUAL_DIM,
+  type BoardCanvasMeta,
+  type BoardCommandResult,
+  type BoardEditorCommand,
 } from '../../domain/boardEditor';
 import type { BoardIndexEntry, ScoringMode, TileDefinition } from '../../types';
 import { ConditionBuilder } from './ConditionBuilder';
@@ -297,42 +300,59 @@ export const MultiBoardStrip: React.FC<MultiBoardStripProps> = ({
               )}
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px' }}>
-              <div>
-                <label style={{ display: 'block', fontSize: '0.74rem', color: 'var(--text-secondary)', marginBottom: '2px' }}>
-                  Virtual Width
-                </label>
-                <input
-                  type="number"
-                  className="input"
-                  disabled={isReadOnly}
-                  value={activeBoardMeta.virtualWidth}
-                  onChange={(e) =>
-                    onDispatch({
-                      type: 'update_board',
-                      boardId: activeBoard.id,
-                      canvasUpdates: { virtualWidth: Number(e.target.value) },
-                    })
-                  }
-                />
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px' }}>
+                <div>
+                  <label
+                    htmlFor="mb-virtual-width"
+                    style={{ display: 'block', fontSize: '0.74rem', color: 'var(--text-secondary)', marginBottom: '2px' }}
+                  >
+                    Virtual Width
+                  </label>
+                  <BufferedNumberInput
+                    id="mb-virtual-width"
+                    className="input"
+                    min={MIN_VIRTUAL_DIM}
+                    max={MAX_VIRTUAL_DIM}
+                    disabled={isReadOnly}
+                    aria-describedby="mb-virtual-dims-hint"
+                    value={activeBoardMeta.virtualWidth}
+                    onCommit={(nextWidth) =>
+                      onDispatch({
+                        type: 'update_board',
+                        boardId: activeBoard.id,
+                        canvasUpdates: { virtualWidth: nextWidth },
+                      })
+                    }
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor="mb-virtual-height"
+                    style={{ display: 'block', fontSize: '0.74rem', color: 'var(--text-secondary)', marginBottom: '2px' }}
+                  >
+                    Virtual Height
+                  </label>
+                  <BufferedNumberInput
+                    id="mb-virtual-height"
+                    className="input"
+                    min={MIN_VIRTUAL_DIM}
+                    max={MAX_VIRTUAL_DIM}
+                    disabled={isReadOnly}
+                    aria-describedby="mb-virtual-dims-hint"
+                    value={activeBoardMeta.virtualHeight}
+                    onCommit={(nextHeight) =>
+                      onDispatch({
+                        type: 'update_board',
+                        boardId: activeBoard.id,
+                        canvasUpdates: { virtualHeight: nextHeight },
+                      })
+                    }
+                  />
+                </div>
               </div>
-              <div>
-                <label style={{ display: 'block', fontSize: '0.74rem', color: 'var(--text-secondary)', marginBottom: '2px' }}>
-                  Virtual Height
-                </label>
-                <input
-                  type="number"
-                  className="input"
-                  disabled={isReadOnly}
-                  value={activeBoardMeta.virtualHeight}
-                  onChange={(e) =>
-                    onDispatch({
-                      type: 'update_board',
-                      boardId: activeBoard.id,
-                      canvasUpdates: { virtualHeight: Number(e.target.value) },
-                    })
-                  }
-                />
+              <div id="mb-virtual-dims-hint" style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
+                {MIN_VIRTUAL_DIM.toLocaleString()}–{MAX_VIRTUAL_DIM.toLocaleString()} px. Press Enter or click outside to apply.
               </div>
             </div>
 

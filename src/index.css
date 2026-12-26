@@ -678,3 +678,64 @@ dialog.modal-dialog::backdrop {
   line-height: 1.35;
   color: var(--text-muted);
 }
+
+/* Scoreboard Split Layout: Standings + Full-Height Activity Feed */
+.scoreboard-split-wrap {
+  container: scoreboard-split / inline-size;
+}
+
+.scoreboard-split-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1.5rem;
+}
+
+.scoreboard-standings-card {
+  min-inline-size: 0;
+}
+
+.scoreboard-activity-card {
+  display: flex;
+  flex-direction: column;
+  min-inline-size: 0;
+}
+
+.scoreboard-activity-scroll-shell {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-block-size: 0;
+}
+
+.scoreboard-activity-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-block-size: 460px;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  overscroll-behavior: contain;
+}
+
+@container scoreboard-split (inline-size >= 800px) {
+  .scoreboard-split-grid {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    align-items: stretch;
+  }
+
+  .scoreboard-activity-card--populated {
+    min-block-size: 420px;
+  }
+
+  .scoreboard-activity-card--populated .scoreboard-activity-scroll-shell {
+    flex: 1 1 0;
+    min-block-size: 0;
+  }
+
+  .scoreboard-activity-card--populated .scoreboard-activity-list {
+    position: absolute;
+    inset: 0;
+    max-block-size: none;
+    padding-inline-end: 2px;
+  }
+}

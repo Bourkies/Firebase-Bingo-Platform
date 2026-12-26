@@ -1,6 +1,7 @@
 import React, { useMemo } from 'react';
 import { Archive, Image as ImageIcon, EyeOff, Layers, Plus } from 'lucide-react';
 import { HelpTip } from '../../components/ui/HelpTip';
+import { BufferedNumberInput } from '../../components/ui/BufferedNumberInput';
 import {
   EVENT_ACCENT_PRESETS,
   buildThemeOverridesUpdate,
@@ -8,7 +9,11 @@ import {
   isEventSurfaceTintEnabled,
 } from '../../domain/eventTheme';
 import { resolveScoreboardVisibility } from '../../domain/accessPolicy';
-import type { BoardEditorCommand } from '../../domain/boardEditor';
+import {
+  MAX_VIRTUAL_DIM,
+  MIN_VIRTUAL_DIM,
+  type BoardEditorCommand,
+} from '../../domain/boardEditor';
 import { resolveEventBoards } from '../../domain/conditions';
 import type {
   AdminPrivateViewPolicy,
@@ -300,40 +305,57 @@ export const EventRulesTab: React.FC<EventRulesTabProps> = ({
               )}
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
-              <div>
-                <label style={{ display: 'block', fontSize: '0.78rem', color: 'var(--text-secondary)', marginBottom: '4px' }}>
-                  Virtual Width (px)
-                </label>
-                <input
-                  type="number"
-                  className="input"
-                  disabled={isReadOnly}
-                  value={config.virtualWidth || 3000}
-                  onChange={(e) =>
-                    onDispatch({
-                      type: 'update_config',
-                      partial: { virtualWidth: Number(e.target.value) },
-                    })
-                  }
-                />
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
+                <div>
+                  <label
+                    htmlFor="event-virtual-width"
+                    style={{ display: 'block', fontSize: '0.78rem', color: 'var(--text-secondary)', marginBottom: '4px' }}
+                  >
+                    Virtual Width (px)
+                  </label>
+                  <BufferedNumberInput
+                    id="event-virtual-width"
+                    className="input"
+                    min={MIN_VIRTUAL_DIM}
+                    max={MAX_VIRTUAL_DIM}
+                    disabled={isReadOnly}
+                    aria-describedby="event-virtual-dims-hint"
+                    value={config.virtualWidth || 3000}
+                    onCommit={(nextWidth) =>
+                      onDispatch({
+                        type: 'update_config',
+                        partial: { virtualWidth: nextWidth },
+                      })
+                    }
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor="event-virtual-height"
+                    style={{ display: 'block', fontSize: '0.78rem', color: 'var(--text-secondary)', marginBottom: '4px' }}
+                  >
+                    Virtual Height (px)
+                  </label>
+                  <BufferedNumberInput
+                    id="event-virtual-height"
+                    className="input"
+                    min={MIN_VIRTUAL_DIM}
+                    max={MAX_VIRTUAL_DIM}
+                    disabled={isReadOnly}
+                    aria-describedby="event-virtual-dims-hint"
+                    value={config.virtualHeight || 2000}
+                    onCommit={(nextHeight) =>
+                      onDispatch({
+                        type: 'update_config',
+                        partial: { virtualHeight: nextHeight },
+                      })
+                    }
+                  />
+                </div>
               </div>
-              <div>
-                <label style={{ display: 'block', fontSize: '0.78rem', color: 'var(--text-secondary)', marginBottom: '4px' }}>
-                  Virtual Height (px)
-                </label>
-                <input
-                  type="number"
-                  className="input"
-                  disabled={isReadOnly}
-                  value={config.virtualHeight || 2000}
-                  onChange={(e) =>
-                    onDispatch({
-                      type: 'update_config',
-                      partial: { virtualHeight: Number(e.target.value) },
-                    })
-                  }
-                />
+              <div id="event-virtual-dims-hint" style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
+                {MIN_VIRTUAL_DIM.toLocaleString()}–{MAX_VIRTUAL_DIM.toLocaleString()} px. Press Enter or click outside to apply.
               </div>
             </div>
 
