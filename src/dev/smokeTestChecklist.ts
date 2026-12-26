@@ -174,7 +174,7 @@ export const SMOKE_TEST_ITEMS: QaCheckItem[] = [
     section: 'Standard Board, Teams & Moderation',
     title: 'Event Admin can view Users hub & edit Admin Name',
     instructions:
-      'Open #users as Event Admin, verify member list loads cleanly and test toggling Admin Name / Force Admin Name.',
+      'Open #users as Event Admin, verify member list loads cleanly, test toggling Admin Name / Force Admin Name, and confirm the Discord column still shows the user\'s Discord name, @username, and ID.',
     preset: 'standard',
     targetEventId: STANDARD_SEED_EVENT_ID,
     persona: 'event_admin',

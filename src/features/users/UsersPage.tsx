@@ -30,7 +30,46 @@ import {
   assignUserToTeam,
 } from '../../services/firestore/roster';
 
-type SortCol = 'displayName' | 'status' | 'team' | 'role';
+type SortCol = 'displayName' | 'status' | 'discord' | 'team' | 'role';
+
+interface DiscordIdentityDisplay {
+  guildNick: string | null;
+  globalDisplay: string | null;
+  username: string | null;
+  primaryName: string | null;
+  showHandle: string | null;
+  isGuildNick: boolean;
+}
+
+function getDiscordIdentityDisplay(
+  user: UserProfile,
+  eventGuildId?: string | null
+): DiscordIdentityDisplay {
+  const clean = (val?: string | null): string | null => {
+    if (typeof val !== 'string') return null;
+    const trimmed = val.trim();
+    return trimmed.length > 0 ? trimmed : null;
+  };
+
+  const guildId = clean(eventGuildId);
+  const guildNick = guildId ? clean(user.discordGuildProfiles?.[guildId]?.nickname) : null;
+  const globalDisplay = clean(user.discordDisplayName);
+  const username = clean(user.discordUsername) || clean(user.username);
+  const primaryName = guildNick || globalDisplay || username || null;
+  const showHandle =
+    username && username.toLowerCase() !== (primaryName ?? '').toLowerCase()
+      ? username
+      : null;
+
+  return {
+    guildNick,
+    globalDisplay,
+    username,
+    primaryName,
+    showHandle,
+    isGuildNick: Boolean(guildNick),
+  };
+}
 
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
 
@@ -91,7 +130,8 @@ export const UsersPage: React.FC = () => {
         return false;
       }
       if (q) {
-        const hay = `${m?.displayName || u.displayName} ${u.discordId} ${m?.adminName || ''} ${u.discordDisplayName || ''} ${u.discordUsername || ''}`.toLowerCase();
+        const discordInfo = getDiscordIdentityDisplay(u, config.discordGuildId);
+        const hay = `${m?.displayName || u.displayName} ${u.discordId} ${m?.adminName || ''} ${discordInfo.guildNick || ''} ${discordInfo.globalDisplay || ''} ${discordInfo.username || ''}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -103,7 +143,10 @@ export const UsersPage: React.FC = () => {
       const mb = memberByUid[b.uid];
       let va = ma?.displayName || a.displayName;
       let vb = mb?.displayName || b.displayName;
-      if (sortCol === 'team') {
+      if (sortCol === 'discord') {
+        va = getDiscordIdentityDisplay(a, config.discordGuildId).primaryName || a.discordId;
+        vb = getDiscordIdentityDisplay(b, config.discordGuildId).primaryName || b.discordId;
+      } else if (sortCol === 'team') {
         va = ma?.teamId ? teams[ma.teamId]?.name || ma.teamId : 'Unassigned';
         vb = mb?.teamId ? teams[mb.teamId]?.name || mb.teamId : 'Unassigned';
       } else if (sortCol === 'role') {
@@ -115,7 +158,7 @@ export const UsersPage: React.FC = () => {
       }
       return factor * collator.compare(va, vb);
     });
-  }, [users, memberByUid, teamFilter, searchTerm, sortCol, sortDir, teams]);
+  }, [users, memberByUid, teamFilter, searchTerm, sortCol, sortDir, teams, config.discordGuildId]);
 
   if (!hasAccess) {
     return (
@@ -400,7 +443,7 @@ export const UsersPage: React.FC = () => {
             type="search"
             className="input"
             style={{ paddingLeft: '32px' }}
-            placeholder="Search name or Discord ID..."
+            placeholder="Search name, Discord, or ID..."
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
           />
@@ -443,7 +486,12 @@ export const UsersPage: React.FC = () => {
                     <ArrowUpDown size={13} aria-hidden="true" />
                   </button>
                 </th>
-                <th scope="col">Discord ID</th>
+                <th scope="col" aria-sort={sortCol === 'discord' ? sortDir : undefined}>
+                  <button type="button" onClick={() => handleSort('discord')}>
+                    <span>Discord</span>
+                    <ArrowUpDown size={13} aria-hidden="true" />
+                  </button>
+                </th>
                 <th scope="col" aria-sort={sortCol === 'role' ? sortDir : undefined}>
                   <button type="button" onClick={() => handleSort('role')}>
                     <span>Event Role</span>
@@ -485,6 +533,7 @@ export const UsersPage: React.FC = () => {
                         preference: config.displayNamePreference ?? 'discord',
                       });
 
+                  const discordInfo = getDiscordIdentityDisplay(u, config.discordGuildId);
                   const canEditName = policy.usersHub.canEditMemberAdminName(u);
                   const displayAvatar = m?.avatarUrl || u.avatarUrl;
 
@@ -502,7 +551,7 @@ export const UsersPage: React.FC = () => {
                           <div>
                             <div style={{ fontWeight: 600 }}>{m?.displayName || nameMeta.name}</div>
                             <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
-                              Source: {nameMeta.source.replace('_', ' ')}
+                              Source: {nameMeta.source.replace(/_/g, ' ')}
                             </div>
                           </div>
                         </div>
@@ -516,8 +565,47 @@ export const UsersPage: React.FC = () => {
                           <span className="badge badge-partially-complete">Pre-Join</span>
                         )}
                       </td>
-                      <td style={{ fontFamily: 'var(--font-mono)', fontSize: '0.76rem', color: 'var(--text-secondary)' }}>
-                        {u.discordId}
+                      <td>
+                        {u.isLegacyAccount ? (
+                          <div style={{ fontSize: '0.82rem', color: 'var(--text-muted)' }}>
+                            Legacy account
+                          </div>
+                        ) : !u.hasLoggedIn && !discordInfo.primaryName ? (
+                          <div style={{ fontSize: '0.82rem', color: 'var(--text-muted)' }}>
+                            Not linked yet
+                          </div>
+                        ) : (
+                          <div
+                            style={{
+                              fontSize: '0.84rem',
+                              display: 'flex',
+                              flexWrap: 'wrap',
+                              alignItems: 'baseline',
+                              gap: '4px',
+                            }}
+                          >
+                            <span
+                              style={{ fontWeight: 500 }}
+                              title={discordInfo.isGuildNick ? 'Server nickname' : undefined}
+                            >
+                              {discordInfo.primaryName || '—'}
+                            </span>
+                            {discordInfo.showHandle && (
+                              <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
+                                @{discordInfo.showHandle}
+                              </span>
+                            )}
+                          </div>
+                        )}
+                        <div
+                          style={{
+                            fontFamily: 'var(--font-mono)',
+                            fontSize: '0.73rem',
+                            color: 'var(--text-muted)',
+                          }}
+                        >
+                          {u.discordId}
+                        </div>
                       </td>
                       <td>
                         <select
