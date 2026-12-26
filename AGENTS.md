@@ -48,7 +48,7 @@ Firebase-Bingo-Platform/
 │   │   ├── board/              # Virtual resolution canvas, SVG tile renderer, Markdown description renderer, TileIdentityEmblem, tooltips & zoom controls
 │   │   ├── scoreboard/         # Zoomable progress chart, floating chart/team tooltips & clickable full Team Scorecard modal
 │   │   ├── teams/              # Interactive TeamImageCropEditor (drag + zoom framing for Team Icon & Banner)
-│   │   └── layout/             # Navbar, connection ribbon, footer, page shells
+│   │   └── layout/             # Navbar, ViewAsControls (read-only View As preview), connection ribbon, footer, page shells
 │   ├── dev/                    # DEV-only emulator personas, Standard/Multi-Board seeders & QA checklist (isolated from prod bundle)
 │   ├── domain/                 # Pure in-process domain modules (scoring, submission, roster, board, lifecycle, navigation, progressReset)
 │   ├── features/               # Feature-specific pages & modules

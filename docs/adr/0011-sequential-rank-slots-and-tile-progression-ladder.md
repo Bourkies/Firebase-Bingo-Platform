@@ -33,3 +33,8 @@ The platform originally offered one global `scoringMode` (`total_points`, `tile_
 
 - `boardEditor` keeps `rankingConfig.progressionTiers` in sync automatically on `rename_tile_id` and `delete_tile`.
 - `firestore.rules` validates optional `useTilePoints` and `rankingConfig` on `events/{eventId}/config/{docId}` while remaining backward-compatible with all existing live documents.
+
+## Post-Launch Update (2026-12-26)
+
+- **Multi-Board `showBoardPoints` / `showTotalPoints` Toggles**: Added optional booleans `showBoardPoints` and `showTotalPoints` inside `rankingConfig` (both defaulting to `true` for Rule 6 backward compatibility; fits within the existing 10-key `rankingConfig` map in `firestore.rules` with zero rules changes so PR previews work immediately). Single-board events ignore `showBoardPoints` and always show their total while `useTilePoints` is enabled.
+- **Threshold Auto-Detection & Tie-Breaker Alignment**: Added `resolveBoardProgressTarget` in `functions/src/shared/progression.ts` to extract single-board unlock/finish thresholds from the next board's `unlockConditions` or final board's `raceFinishConditions` (displaying `Board: 2 / 10 pts`, `Board: 90 / 100 pts`). Disabling `showTotalPoints` or `showBoardPoints` removes hidden metrics from default tie-breakers and fallback comparisons, warns in **Designer → Scoring** if custom slots/tie-breakers still reference them, switches the Scoreboard progress chart to Tiles Completed Over Time, and hides cross-board split points / Most Points MVP in `TeamHoverTooltip` and `TeamScorecardModal`.
