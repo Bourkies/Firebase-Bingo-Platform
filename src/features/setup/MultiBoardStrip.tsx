@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -34,6 +34,7 @@ export interface MultiBoardStripProps {
   allTileOrder: string[];
   scoringMode: ScoringMode;
   imageStatus: BoardImageStatus;
+  onResolvingChange?: (resolving: boolean) => void;
   isReadOnly: boolean;
   onDispatch: (
     command: BoardEditorCommand,
@@ -50,13 +51,41 @@ export const MultiBoardStrip: React.FC<MultiBoardStripProps> = ({
   allTileOrder,
   scoringMode,
   imageStatus,
+  onResolvingChange,
   isReadOnly,
   onDispatch,
 }) => {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const boardArtResolver = usePostimgResolver(`multiboard:${activeBoardId}`);
+
+  useEffect(() => {
+    onResolvingChange?.(boardArtResolver.isResolving);
+  }, [boardArtResolver.isResolving, onResolvingChange]);
   const activeBoard = boards.find((b) => b.id === activeBoardId) || boards[0];
   if (!activeBoard) return null;
+
+  const applyResolvedBoardArt = (
+    targetBoardId: string,
+    resolved: { url: string; lowResUrl: string | null }
+  ) => {
+    const currentUrl = activeBoardMeta.boardImageUrl || '';
+    const currentLowRes = activeBoardMeta.boardImageLowResUrl ?? null;
+    if (
+      targetBoardId === activeBoard.id &&
+      resolved.url === currentUrl &&
+      resolved.lowResUrl === currentLowRes
+    ) {
+      return;
+    }
+    onDispatch({
+      type: 'update_board',
+      boardId: targetBoardId,
+      canvasUpdates: {
+        boardImageUrl: resolved.url,
+        boardImageLowResUrl: resolved.lowResUrl,
+      },
+    });
+  };
 
   const resolveAuxImageOnBlur = (
     rawUrl: string,
@@ -297,22 +326,14 @@ export const MultiBoardStrip: React.FC<MultiBoardStripProps> = ({
                     boardId: targetBoardId,
                     canvasUpdates: { boardImageUrl: val || null },
                   });
-                  boardArtResolver.scheduleResolve(val, (nextUrl) =>
-                    onDispatch({
-                      type: 'update_board',
-                      boardId: targetBoardId,
-                      canvasUpdates: { boardImageUrl: nextUrl },
-                    })
+                  boardArtResolver.scheduleResolve(val, (resolved) =>
+                    applyResolvedBoardArt(targetBoardId, resolved)
                   );
                 }}
                 onBlur={(e) => {
                   const targetBoardId = activeBoard.id;
-                  boardArtResolver.triggerResolve(e.target.value, (nextUrl) =>
-                    onDispatch({
-                      type: 'update_board',
-                      boardId: targetBoardId,
-                      canvasUpdates: { boardImageUrl: nextUrl },
-                    })
+                  boardArtResolver.triggerResolve(e.target.value, (resolved) =>
+                    applyResolvedBoardArt(targetBoardId, resolved)
                   );
                 }}
               />
@@ -335,12 +356,7 @@ export const MultiBoardStrip: React.FC<MultiBoardStripProps> = ({
                   const targetBoardId = activeBoard.id;
                   boardArtResolver.triggerResolve(
                     activeBoardMeta.boardImageUrl || '',
-                    (nextUrl) =>
-                      onDispatch({
-                        type: 'update_board',
-                        boardId: targetBoardId,
-                        canvasUpdates: { boardImageUrl: nextUrl },
-                      }),
+                    (resolved) => applyResolvedBoardArt(targetBoardId, resolved),
                     { force: true }
                   );
                 }}

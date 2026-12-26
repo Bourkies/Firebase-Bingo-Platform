@@ -633,7 +633,17 @@ export const TileEditorTab: React.FC<TileEditorTabProps> = ({
                 type="text"
                 className="input"
                 style={{ fontSize: '0.78rem' }}
-                placeholder="Value (e.g. #ffd700, 0.7, true, https://...)"
+                placeholder={
+                  newOverrideProp === 'stampImageUrl'
+                    ? 'https://i.postimg.cc/...'
+                    : newOverrideProp === 'stampPosition'
+                      ? 'center, top-left, bottom-center...'
+                      : newOverrideProp === 'stampScale'
+                        ? 'e.g. 0.6 (1 = full tile)'
+                        : newOverrideProp === 'useStampByDefault'
+                          ? 'true or false'
+                          : 'Value (e.g. #ffd700, 0.7, true, https://...)'
+                }
                 value={newOverrideVal}
                 onChange={(e) => setNewOverrideVal(e.target.value)}
               />

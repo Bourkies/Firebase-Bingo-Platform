@@ -35,12 +35,15 @@ import {
   RefreshCw,
   Home,
   Shield,
+  Gauge,
 } from 'lucide-react';
 
 export const Navbar: React.FC = () => {
   const currentRoute = useUIStore((state) => state.currentRoute);
   const theme = useUIStore((state) => state.theme);
   const setTheme = useUIStore((state) => state.setTheme);
+  const preferLowResBoardImages = useUIStore((state) => state.preferLowResBoardImages);
+  const setPreferLowResBoardImages = useUIStore((state) => state.setPreferLowResBoardImages);
   const addToast = useUIStore((state) => state.addToast);
 
   const userProfile = useAuthStore((state) => state.userProfile);
@@ -135,6 +138,19 @@ export const Navbar: React.FC = () => {
       default:
         return <Moon size={17} />;
     }
+  };
+
+  const toggleLowResBoards = () => {
+    const next = !preferLowResBoardImages;
+    setPreferLowResBoardImages(next);
+    addToast({
+      type: 'info',
+      title: next ? 'Low-Res Boards Enabled' : 'Full-Res Boards Enabled',
+      message: next
+        ? 'Faster loads & lower memory usage (Data Saver).'
+        : 'Loading crisp full-resolution board artwork.',
+      duration: 2800,
+    });
   };
 
   const roleBadgeLabel = inEventView ? policy.roleBadgeLabel : policy.siteRoleBadgeLabel;
@@ -370,6 +386,36 @@ export const Navbar: React.FC = () => {
             </React.Suspense>
           )}
 
+          {/* Data Saver toggle for logged-out spectators */}
+          {!userProfile && (
+            <button
+              type="button"
+              onClick={toggleLowResBoards}
+              className="btn btn-secondary btn-icon"
+              aria-pressed={preferLowResBoardImages}
+              aria-label={
+                preferLowResBoardImages
+                  ? 'Low-Res Boards enabled — switch to full-res'
+                  : 'Enable Low-Res Boards (Data Saver)'
+              }
+              title={
+                preferLowResBoardImages
+                  ? 'Low-Res Boards: ON (Data Saver)'
+                  : 'Low-Res Boards: OFF (Click for Data Saver)'
+              }
+              style={{
+                borderColor: preferLowResBoardImages
+                  ? 'var(--accent-primary)'
+                  : undefined,
+                color: preferLowResBoardImages
+                  ? 'var(--accent-primary)'
+                  : undefined,
+              }}
+            >
+              <Gauge size={17} />
+            </button>
+          )}
+
           {/* Theme Switcher */}
           <button
             onClick={cycleTheme}
@@ -482,6 +528,43 @@ export const Navbar: React.FC = () => {
                       <span>Site Admin</span>
                     </button>
                   )}
+
+                  <button
+                    type="button"
+                    onClick={toggleLowResBoards}
+                    aria-pressed={preferLowResBoardImages}
+                    className="btn btn-ghost"
+                    style={{
+                      width: '100%',
+                      justifyContent: 'space-between',
+                      fontSize: '0.8rem',
+                      padding: '0.45rem 0.65rem',
+                    }}
+                  >
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.5rem' }}>
+                      <Gauge
+                        size={14}
+                        color={preferLowResBoardImages ? 'var(--accent-primary)' : undefined}
+                      />
+                      <span>Low-Res Boards</span>
+                    </span>
+                    <span
+                      style={{
+                        fontSize: '0.68rem',
+                        fontWeight: 700,
+                        padding: '1px 6px',
+                        borderRadius: '9999px',
+                        backgroundColor: preferLowResBoardImages
+                          ? 'rgba(99, 102, 241, 0.2)'
+                          : 'rgba(148, 163, 184, 0.16)',
+                        color: preferLowResBoardImages
+                          ? 'var(--accent-primary)'
+                          : 'var(--text-muted)',
+                      }}
+                    >
+                      {preferLowResBoardImages ? 'ON' : 'OFF'}
+                    </span>
+                  </button>
 
                   <button
                     type="button"

@@ -16,6 +16,7 @@ import {
 import { useEventStore } from '../../stores/eventStore';
 import { useTeamStore } from '../../stores/teamStore';
 import { useAuthStore } from '../../stores/authStore';
+import { useUIStore } from '../../stores/uiStore';
 import { navigate } from '../../stores/navigation';
 import { useEventAccessPolicy } from '../../hooks/useEventAccessPolicy';
 import { VirtualCanvas } from '../../components/board/VirtualCanvas';
@@ -32,7 +33,10 @@ import {
 import { BoardStatusLegend } from '../../components/board/BoardStatusLegend';
 import { TeamIcon } from '../../components/ui/TeamSwatch';
 import { resolveTeamColors } from '../../domain/teamColors';
-import { resolveBoardBackgroundImageUrl } from '../../domain/eventLifecycle';
+import {
+  resolveBoardBackgroundImageUrl,
+  resolveBoardLowResImageUrl,
+} from '../../domain/eventLifecycle';
 import {
   evaluateCondition,
   getTileBoardId,
@@ -74,6 +78,7 @@ export const BoardPage: React.FC = () => {
     config,
     isLoaded: isEventLoaded,
     privateBoardImageUrl,
+    privateBoardImageLowResUrl,
     tiles,
     tileOrder,
     selectedTileId,
@@ -81,6 +86,7 @@ export const BoardPage: React.FC = () => {
   } = useEventStore();
   const { teams, teamProgress, selectedTeamId, setSelectedTeamId } = useTeamStore();
   const togglePrivilegedViewMode = useAuthStore((s) => s.togglePrivilegedViewMode);
+  const preferLowResBoardImages = useUIStore((s) => s.preferLowResBoardImages);
   const policy = useEventAccessPolicy();
 
   const isArchived = policy.isArchived;
@@ -658,6 +664,26 @@ export const BoardPage: React.FC = () => {
           canUsePrivateBoardImage: policy.isEventMod,
         });
 
+  const canvasLowResBackgroundUrl = isCensored
+    ? null
+    : isMultiBoard
+      ? matchedBoardDoc
+        ? matchedBoardDoc.boardImageLowResUrl ?? null
+        : activeBoard.order === 0
+          ? resolveBoardLowResImageUrl({
+              config,
+              privateBoardImageLowResUrl,
+              isCensored,
+              canUsePrivateBoardImage: policy.isEventMod,
+            })
+          : null
+      : resolveBoardLowResImageUrl({
+          config,
+          privateBoardImageLowResUrl,
+          isCensored,
+          canUsePrivateBoardImage: policy.isEventMod,
+        });
+
   const totalCompletedCount = Object.values(progression.boardTileCounts).reduce(
     (sum, n) => sum + n,
     0
@@ -1083,6 +1109,8 @@ export const BoardPage: React.FC = () => {
           virtualWidth={canvasWidth}
           virtualHeight={canvasHeight}
           backgroundImageUrl={canvasBackgroundUrl}
+          lowResBackgroundImageUrl={canvasLowResBackgroundUrl}
+          preferLowRes={preferLowResBoardImages}
         >
           {filteredTiles.map(({ tile, status }) => (
             <SvgTile

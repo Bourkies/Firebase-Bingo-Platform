@@ -11,7 +11,11 @@ import {
   hydrateBoardCanvasMeta,
   type BoardDocument,
 } from '../src/domain/boardEditor';
-import { buildDefaultEventConfig } from '../src/domain/eventLifecycle';
+import {
+  buildDefaultEventConfig,
+  projectBoardStorage,
+} from '../src/domain/eventLifecycle';
+import { BoardDocSchema, EventConfigSchema, EventPrivateConfigSchema } from '../src/types';
 
 const SAMPLE_HTML_WITH_DOWNLOAD = `
 <html>
@@ -82,17 +86,30 @@ describe('Postimg URL parser & HTML extractor', () => {
     });
   });
 
-  it('prefers id="download" over id="direct" and og:image, stripping ?dl=1', () => {
+  it('prefers id="download" over id="direct" and og:image, stripping ?dl=1 and returning lowResUrl', () => {
     expect(extractPostimgOriginalFromHtml(SAMPLE_HTML_WITH_DOWNLOAD)).toEqual({
       resolvedUrl: 'https://i.postimg.cc/vGMX5rf6/krillion-1-plankton.jpg',
+      lowResUrl: 'https://i.postimg.cc/qvb8TCmk/krillion-1-plankton.jpg',
       source: 'download',
       infoLabel: '1500 x 2200 - JPG 1.8 MB',
     });
 
     expect(extractPostimgOriginalFromHtml(SAMPLE_HTML_DIRECT_ONLY)).toEqual({
       resolvedUrl: 'https://i.postimg.cc/AbCd1234/board.png',
+      lowResUrl: null,
       source: 'direct',
       infoLabel: null,
+    });
+
+    const sameDownloadAndDirectHtml = `
+      <a href="https://i.postimg.cc/AbCd1234/board.png?dl=1" id="download" title="1000 x 1000 - PNG 500 KB">Download</a>
+      <input type="text" id="direct" value="https://i.postimg.cc/AbCd1234/board.png">
+    `;
+    expect(extractPostimgOriginalFromHtml(sameDownloadAndDirectHtml)).toEqual({
+      resolvedUrl: 'https://i.postimg.cc/AbCd1234/board.png',
+      lowResUrl: null,
+      source: 'download',
+      infoLabel: '1000 x 1000 - PNG 500 KB',
     });
 
     const badHostHtml = `<a href="https://evil.example/img.png" id="download">Download</a>`;
@@ -101,7 +118,7 @@ describe('Postimg URL parser & HTML extractor', () => {
 });
 
 describe('resolveBoardImageUrlCore', () => {
-  it('upgrades viewer page, compressed direct, and ?dl=1 links to clean full-res URL', async () => {
+  it('upgrades viewer page, compressed direct, and ?dl=1 links to clean full-res URL with lowResUrl', async () => {
     const mockFetch = vi.fn(async () => new Response(SAMPLE_HTML_WITH_DOWNLOAD, { status: 200 }));
 
     const fromPage = await resolveBoardImageUrlCore(
@@ -110,6 +127,7 @@ describe('resolveBoardImageUrlCore', () => {
     );
     expect(fromPage).toEqual({
       resolvedUrl: 'https://i.postimg.cc/vGMX5rf6/krillion-1-plankton.jpg',
+      lowResUrl: 'https://i.postimg.cc/qvb8TCmk/krillion-1-plankton.jpg',
       provider: 'postimg',
       upgraded: true,
       infoLabel: '1500 x 2200 - JPG 1.8 MB',
@@ -125,6 +143,7 @@ describe('resolveBoardImageUrlCore', () => {
       mockFetch as unknown as typeof fetch
     );
     expect(fromCompressed.resolvedUrl).toBe('https://i.postimg.cc/vGMX5rf6/krillion-1-plankton.jpg');
+    expect(fromCompressed.lowResUrl).toBe('https://i.postimg.cc/qvb8TCmk/krillion-1-plankton.jpg');
     expect(fromCompressed.upgraded).toBe(true);
     expect(mockFetch).toHaveBeenCalledWith(
       'https://postimg.cc/qvb8TCmk',
@@ -140,6 +159,7 @@ describe('resolveBoardImageUrlCore', () => {
     );
     expect(res).toEqual({
       resolvedUrl: 'https://cdn.example.com/board.png',
+      lowResUrl: null,
       provider: null,
       upgraded: false,
       infoLabel: null,
@@ -159,6 +179,7 @@ describe('resolveBoardImageUrlCore', () => {
     );
     expect(directFallback).toEqual({
       resolvedUrl: 'https://i.postimg.cc/9V0d2q5x/hex-tile-race.png',
+      lowResUrl: null,
       provider: 'postimg',
       upgraded: true,
       infoLabel: null,
@@ -178,9 +199,10 @@ describe('multi-board image metadata isolation in boardEditor', () => {
   function makeMultiBoardDoc(): BoardDocument {
     return {
       config: {
-        ...buildDefaultEventConfig('ev_mb', 'Multi Board Event'),
+        ...buildDefaultEventConfig({ id: 'ev_mb', pageTitle: 'Multi Board Event' }),
         boardTitle: 'Board One',
         boardImageUrl: 'https://i.postimg.cc/b1/one.png',
+        boardImageLowResUrl: 'https://i.postimg.cc/b1low/one.png',
         virtualWidth: 3000,
         virtualHeight: 2000,
         boards: [
@@ -209,11 +231,13 @@ describe('multi-board image metadata isolation in boardEditor', () => {
       boardMetaById: {
         board_1: {
           boardImageUrl: 'https://i.postimg.cc/b1/one.png',
+          boardImageLowResUrl: 'https://i.postimg.cc/b1low/one.png',
           virtualWidth: 3000,
           virtualHeight: 2000,
         },
         board_2: {
           boardImageUrl: 'https://i.postimg.cc/b2/two.png',
+          boardImageLowResUrl: 'https://i.postimg.cc/b2low/two.png',
           virtualWidth: 4400,
           virtualHeight: 2800,
         },
@@ -221,7 +245,7 @@ describe('multi-board image metadata isolation in boardEditor', () => {
     };
   }
 
-  it('syncs primary config artwork & dimensions on reorder_board and delete_board', () => {
+  it('syncs primary config artwork, low-res preview & dimensions on reorder_board and delete_board', () => {
     let state = createBoardEditorState('ev_mb', makeMultiBoardDoc());
 
     const reordered = applyBoardCommand(state, {
@@ -233,6 +257,7 @@ describe('multi-board image metadata isolation in boardEditor', () => {
     state = reordered.state;
     expect(state.document.config.boardTitle).toBe('Board Two');
     expect(state.document.config.boardImageUrl).toBe('https://i.postimg.cc/b2/two.png');
+    expect(state.document.config.boardImageLowResUrl).toBe('https://i.postimg.cc/b2low/two.png');
     expect(state.document.config.virtualWidth).toBe(4400);
     expect(state.document.config.virtualHeight).toBe(2800);
 
@@ -244,8 +269,28 @@ describe('multi-board image metadata isolation in boardEditor', () => {
     state = deleted.state;
     expect(state.document.config.boardTitle).toBe('Board One');
     expect(state.document.config.boardImageUrl).toBe('https://i.postimg.cc/b1/one.png');
+    expect(state.document.config.boardImageLowResUrl).toBe('https://i.postimg.cc/b1low/one.png');
     expect(state.document.config.virtualWidth).toBe(3000);
     expect(state.document.config.virtualHeight).toBe(2000);
+  });
+
+  it('clears stale boardImageLowResUrl when manually editing boardImageUrl', () => {
+    const state = createBoardEditorState('ev_mb', makeMultiBoardDoc());
+
+    const updatedBoard = applyBoardCommand(state, {
+      type: 'update_board',
+      boardId: 'board_2',
+      canvasUpdates: { boardImageUrl: 'https://cdn.example.com/new-b2.png' },
+    });
+    expect(updatedBoard.ok).toBe(true);
+    expect(updatedBoard.state.document.boardMetaById?.board_2.boardImageLowResUrl).toBeNull();
+
+    const updatedConfig = applyBoardCommand(state, {
+      type: 'update_config',
+      partial: { boardImageUrl: 'https://cdn.example.com/new-primary.png' },
+    });
+    expect(updatedConfig.ok).toBe(true);
+    expect(updatedConfig.state.document.config.boardImageLowResUrl).toBeNull();
   });
 
   it('hydrateBoardCanvasMeta preserves local dirty edits and non-null private board_1 artwork', () => {
@@ -259,12 +304,16 @@ describe('multi-board image metadata isolation in boardEditor', () => {
       },
       board_2: {
         boardImageUrl: 'https://i.postimg.cc/b2/remote.png',
+        boardImageLowResUrl: 'https://i.postimg.cc/b2low/remote.png',
         virtualWidth: 4400,
         virtualHeight: 2800,
       },
     });
     expect(cleanHydrated.document.boardMetaById?.board_1.boardImageUrl).toBe(
       'https://i.postimg.cc/b1/one.png'
+    );
+    expect(cleanHydrated.document.boardMetaById?.board_1.boardImageLowResUrl).toBe(
+      'https://i.postimg.cc/b1low/one.png'
     );
     expect(cleanHydrated.document.boardMetaById?.board_2.boardImageUrl).toBe(
       'https://i.postimg.cc/b2/remote.png'
@@ -293,5 +342,40 @@ describe('multi-board image metadata isolation in boardEditor', () => {
     expect(dirtyHydrated.document.boardMetaById?.board_2.boardImageUrl).toBe(
       'https://i.postimg.cc/b2/local-edit.png'
     );
+  });
+
+  it('strips boardImageLowResUrl in protected events and keeps live docs without it valid', () => {
+    const config = buildDefaultEventConfig({
+      id: 'ev_priv',
+      pageTitle: 'Secret Event',
+      boardImageUrl: 'https://i.postimg.cc/full/board.jpg',
+      boardImageLowResUrl: 'https://i.postimg.cc/low/board.jpg',
+      setupModeEnabled: true,
+    });
+
+    const protectedProj = projectBoardStorage({ config, status: 'draft' });
+    expect(protectedProj.publicConfig.boardImageUrl).toBeNull();
+    expect(protectedProj.publicConfig.boardImageLowResUrl).toBeNull();
+    expect(protectedProj.privateConfig.boardImageUrl).toBe('https://i.postimg.cc/full/board.jpg');
+    expect(protectedProj.privateConfig.boardImageLowResUrl).toBe(
+      'https://i.postimg.cc/low/board.jpg'
+    );
+
+    const liveProj = projectBoardStorage({
+      config: { ...config, setupModeEnabled: false },
+      status: 'active',
+    });
+    expect(liveProj.publicConfig.boardImageLowResUrl).toBe('https://i.postimg.cc/low/board.jpg');
+
+    // Rule 6: existing live docs omitting boardImageLowResUrl parse cleanly
+    expect(() =>
+      EventConfigSchema.parse({ id: 'legacy_ev', pageTitle: 'Live Event', boardImageUrl: 'https://i.postimg.cc/a/b.jpg' })
+    ).not.toThrow();
+    expect(() =>
+      EventPrivateConfigSchema.parse({ boardImageUrl: 'https://i.postimg.cc/a/b.jpg' })
+    ).not.toThrow();
+    expect(() =>
+      BoardDocSchema.parse({ id: 'board_1', eventId: 'legacy_ev', boardImageUrl: 'https://i.postimg.cc/a/b.jpg' })
+    ).not.toThrow();
   });
 });

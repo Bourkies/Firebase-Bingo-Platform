@@ -62,6 +62,7 @@ export type EventMeta = z.infer<typeof EventMetaSchema>;
 
 export const EventPrivateConfigSchema = z.object({
   boardImageUrl: z.string().nullable().default(null),
+  boardImageLowResUrl: z.string().optional().nullable(),
   updatedAt: z.number().default(() => Date.now()),
 });
 export type EventPrivateConfig = z.infer<typeof EventPrivateConfigSchema>;
@@ -113,6 +114,7 @@ export const EventConfigSchema = z.object({
   coverImageUrl: z.string().optional().nullable().default(null),
   censoredBoardImageUrl: z.string().optional().nullable().default(null),
   boardImageUrl: z.string().optional().nullable(),
+  boardImageLowResUrl: z.string().optional().nullable(),
   virtualWidth: z.number().default(3000),
   virtualHeight: z.number().default(2000),
   boardVisibility: BoardVisibilitySchema.default('public'),

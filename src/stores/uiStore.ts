@@ -7,6 +7,7 @@ const log = createLogger('UI');
 
 interface UIState {
   theme: ThemeMode;
+  preferLowResBoardImages: boolean;
   currentRoute: AppRoute;
   pendingBareRoute: EventAppRoute | null;
   isLoading: boolean;
@@ -14,6 +15,7 @@ interface UIState {
 
   // Actions
   setTheme: (theme: ThemeMode) => void;
+  setPreferLowResBoardImages: (prefer: boolean) => void;
   setCurrentRoute: (route: AppRoute) => void;
   setPendingBareRoute: (route: EventAppRoute | null) => void;
   setLoading: (loading: boolean) => void;
@@ -23,6 +25,16 @@ interface UIState {
 }
 
 const STORAGE_THEME_KEY = 'rs_bingo_theme';
+const STORAGE_LOW_RES_KEY = 'rs_bingo_low_res_boards';
+
+const getInitialPreferLowRes = (): boolean => {
+  if (typeof window === 'undefined') return false;
+  try {
+    return localStorage.getItem(STORAGE_LOW_RES_KEY) === 'true';
+  } catch {
+    return false;
+  }
+};
 
 const getInitialTheme = (): ThemeMode => {
   if (typeof window === 'undefined') return 'dark';
@@ -50,6 +62,7 @@ export const useUIStore = create<UIState>((set, get) => {
 
   return {
     theme: initialTheme,
+    preferLowResBoardImages: getInitialPreferLowRes(),
     currentRoute: 'home',
     pendingBareRoute: null,
     isLoading: false,
@@ -59,6 +72,15 @@ export const useUIStore = create<UIState>((set, get) => {
       localStorage.setItem(STORAGE_THEME_KEY, theme);
       applyThemeToDOM(theme);
       set({ theme });
+    },
+
+    setPreferLowResBoardImages: (preferLowResBoardImages) => {
+      try {
+        localStorage.setItem(STORAGE_LOW_RES_KEY, String(preferLowResBoardImages));
+      } catch {
+        // Ignore storage quota or private browsing errors
+      }
+      set({ preferLowResBoardImages });
     },
 
     setCurrentRoute: (currentRoute) => set({ currentRoute }),

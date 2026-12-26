@@ -766,3 +766,101 @@ dialog.modal-dialog::backdrop {
   line-clamp: var(--desc-clamp-lines, 3);
   overflow: clip;
 }
+
+/* Board Designer Split Layout: Sticky Scrollable Sidebar + Aligned Canvas */
+.setup-designer-split-wrap {
+  container: setup-designer / inline-size;
+}
+
+.setup-designer-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1.25rem;
+  align-items: start;
+}
+
+.setup-designer-sidebar {
+  min-inline-size: 0;
+}
+
+.setup-designer-canvas-col {
+  display: flex;
+  flex-direction: column;
+  min-inline-size: 0;
+}
+
+.virtual-canvas--fill {
+  block-size: 68vh;
+  min-block-size: 460px;
+}
+
+@container setup-designer (inline-size >= 960px) {
+  .setup-designer-split {
+    grid-template-columns: minmax(340px, 460px) minmax(0, 1fr);
+    align-items: start;
+  }
+
+  .setup-designer-sidebar {
+    position: sticky;
+    top: calc(var(--navbar-height) + 1rem);
+    max-block-size: calc(100dvh - var(--navbar-height) - 2rem);
+    overflow-y: auto;
+    scrollbar-gutter: stable;
+    overscroll-behavior: contain;
+    padding-inline-end: 6px;
+    --scrollbar-thumb: var(--border-strong);
+    --scrollbar-track: transparent;
+    scrollbar-width: thin;
+    scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+  }
+
+  @supports not (scrollbar-color: auto) {
+    .setup-designer-sidebar {
+      scrollbar-width: auto;
+    }
+
+    .setup-designer-sidebar::-webkit-scrollbar {
+      width: 8px;
+      height: 8px;
+    }
+
+    .setup-designer-sidebar::-webkit-scrollbar-thumb {
+      background: var(--scrollbar-thumb);
+      border-radius: 4px;
+    }
+
+    .setup-designer-sidebar::-webkit-scrollbar-track {
+      background: var(--scrollbar-track);
+    }
+  }
+
+  .setup-designer-canvas-col {
+    position: sticky;
+    top: calc(var(--navbar-height) + 1rem);
+    block-size: calc(100dvh - var(--navbar-height) - 2rem);
+    min-block-size: 560px;
+  }
+
+  .virtual-canvas--fill {
+    flex: 1 1 0;
+    block-size: auto;
+    min-block-size: 0;
+  }
+}
+
+/* Spinning status icon (image loading / Postimg resolver) */
+@keyframes spin-icon {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.spin-icon {
+  animation: spin-icon 0.9s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spin-icon {
+    animation: none;
+  }
+}

@@ -214,7 +214,7 @@ export const DEFAULT_STATUS_STYLES: Record<CanonicalTileStatus, StatusStyleDefin
     hoverBorderColor: '#00b8d4',
     hoverBorderWidth: 4,
     stampImageUrl: null,
-    stampScale: 0,
+    stampScale: 1,
     stampRotation: 0,
     stampPosition: 'center',
     useStampByDefault: false,
@@ -647,11 +647,25 @@ export function resolveTileStyle(
   const rawHoverBorderWidth = parseStyleNumber(
     getProp<unknown>('hoverBorderWidth', level1.hoverBorderWidth)
   );
+  const explicitTileUseStamp = parseStyleBoolean(tileOverride.useStampByDefault);
+  const hasExplicitTileStampUrl =
+    typeof tileOverride.stampImageUrl === 'string' &&
+    tileOverride.stampImageUrl.trim().length > 0;
   const rawUseStamp =
-    parseStyleBoolean(getProp<unknown>('useStampByDefault', level1.useStampByDefault)) ??
-    Boolean(level1.useStampByDefault);
+    explicitTileUseStamp !== null
+      ? explicitTileUseStamp
+      : hasExplicitTileStampUrl
+        ? true
+        : Boolean(level1.useStampByDefault);
   const rawStampImageUrl = getProp<string | null>('stampImageUrl', level1.stampImageUrl ?? null);
+  const explicitTileStampScale = parseStyleNumber(tileOverride.stampScale);
   const rawStampScale = parseStyleNumber(getProp<unknown>('stampScale', level1.stampScale));
+  const safeStampScale =
+    explicitTileStampScale !== null
+      ? explicitTileStampScale
+      : hasExplicitTileStampUrl && (rawStampScale === null || rawStampScale <= 0)
+        ? 1
+        : (rawStampScale ?? 1);
   const rawStampRotation = parseStyleNumber(
     getProp<unknown>('stampRotation', level1.stampRotation)
   );
@@ -694,7 +708,7 @@ export function resolveTileStyle(
     shape: resolvedShape,
     useStamp: rawUseStamp && Boolean(rawStampImageUrl),
     stampImageUrl: rawStampImageUrl,
-    stampScale: rawStampScale ?? 1,
+    stampScale: safeStampScale,
     stampRotation: rawStampRotation ?? 0,
     stampPosition: rawStampPosition || 'center',
   };

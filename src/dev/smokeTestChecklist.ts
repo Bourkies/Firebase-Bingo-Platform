@@ -136,7 +136,7 @@ export const SMOKE_TEST_ITEMS: QaCheckItem[] = [
     section: 'Board Designer & Setup',
     title: 'Tile Editor, drag unlock & Undo/Redo save cleanly',
     instructions:
-      'Unlock tile dragging in #setup, nudge a tile, press Undo then Redo, and verify sync badge returns to All Synced without errors.',
+      'Unlock tile dragging in #setup, nudge a tile, press Undo then Redo, and verify sync badge returns to All Synced without errors. Also confirm a Level 3 Unlocked stampImageUrl renders on the tile, no grid lines overlay board artwork, and the Designer sidebar scrolls independently while aligned with the canvas.',
     preset: 'standard',
     targetEventId: STANDARD_SEED_EVENT_ID,
     persona: 'event_admin',
@@ -203,6 +203,16 @@ export const SMOKE_TEST_ITEMS: QaCheckItem[] = [
     persona: 'spectator',
     route: 'home',
     rateUx: true,
+  },
+  {
+    id: 'ux_progressive_board_artwork',
+    section: 'Lifecycle, Views & Responsive UX',
+    title: 'Progressive board artwork & Low-Res Boards toggle work',
+    instructions:
+      'In Board Designer, check a Postimg artwork URL saves both full-res and low-res preview links (and auto-save errors show a toast instead of failing silently). On #board, verify full-res stays cached across board switches and toggling Low-Res Boards (profile menu when signed in, gauge icon when signed out) persists across reloads.',
+    preset: 'any',
+    persona: 'event_admin',
+    route: 'board',
   },
 ];
 

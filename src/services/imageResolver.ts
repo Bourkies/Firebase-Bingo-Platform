@@ -9,6 +9,7 @@ export interface PostimgUrlInfo {
 
 export interface ResolveBoardImageUrlResponse {
   resolvedUrl: string | null;
+  lowResUrl?: string | null;
   provider: 'postimg' | null;
   upgraded: boolean;
   infoLabel: string | null;
@@ -97,11 +98,15 @@ export async function resolveBoardImageUrl(
       'resolveBoardImageUrl'
     );
     const result = await callable({ url: trimmed });
-    return result.data;
+    return {
+      ...result.data,
+      lowResUrl: result.data.lowResUrl ?? null,
+    };
   } catch {
     if (!info.isPostimg) {
       return {
         resolvedUrl: trimmed || null,
+        lowResUrl: null,
         provider: null,
         upgraded: false,
         infoLabel: null,
@@ -112,6 +117,7 @@ export async function resolveBoardImageUrl(
     if (!info.isViewerPage) {
       return {
         resolvedUrl: info.cleanedUrl,
+        lowResUrl: null,
         provider: 'postimg',
         upgraded: info.cleanedUrl !== trimmed,
         infoLabel: null,
@@ -121,6 +127,7 @@ export async function resolveBoardImageUrl(
 
     return {
       resolvedUrl: null,
+      lowResUrl: null,
       provider: 'postimg',
       upgraded: false,
       infoLabel: null,

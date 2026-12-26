@@ -54,10 +54,11 @@ rules_version = '2';
 // Document ID: private
 // Fields:
 //   - boardImageUrl: string | null (optional, <= 500 chars)
+//   - boardImageLowResUrl: string | null (optional, <= 500 chars)
 //   - updatedAt: number | timestamp (optional)
 //
 // Document ID: main (or {docId}, excluding 'private')
-// Fields: EventConfig (description, coverImageUrl, censoredBoardImageUrl, boardVisibility, setupModeEnabled, discordGuildId, displayNamePreference, theme, styles, scoringMode, scoreboardVisibility, boardUnlockOnVerifiedOnly, captainOnlySubmissions, boards, raceFinishConditions, etc.)
+// Fields: EventConfig (description, coverImageUrl, censoredBoardImageUrl, boardImageUrl, boardImageLowResUrl, boardVisibility, setupModeEnabled, discordGuildId, displayNamePreference, theme, styles, scoringMode, scoreboardVisibility, boardUnlockOnVerifiedOnly, captainOnlySubmissions, boards, raceFinishConditions, etc.)
 //
 // Subcollection: events/{eventId}/board
 // Document ID: tiles (or {docId})
@@ -65,7 +66,7 @@ rules_version = '2';
 //
 // Subcollection: events/{eventId}/boards
 // Document ID: {boardId}
-// Fields: BoardDoc (id, eventId, order, title, boardImageUrl, virtualWidth, virtualHeight, tiles map, tileOrder list, version, updatedAt)
+// Fields: BoardDoc (id, eventId, order, title, boardImageUrl, boardImageLowResUrl, virtualWidth, virtualHeight, tiles map, tileOrder list, version, updatedAt)
 //   Spoiler-gated: readable by mods, draft site admins, or public/member only for starter board or boards in teamAccess/{teamId}.unlockedBoardIds.
 //
 // Subcollection: events/{eventId}/teamAccess
@@ -405,7 +406,7 @@ service cloud.firestore {
     function isValidEventConfig(data) {
       return data.keys().hasOnly([
           'id', 'pageTitle', 'boardTitle', 'description', 'organizationName',
-          'coverImageUrl', 'censoredBoardImageUrl', 'boardImageUrl',
+          'coverImageUrl', 'censoredBoardImageUrl', 'boardImageUrl', 'boardImageLowResUrl',
           'virtualWidth', 'virtualHeight', 'boardVisibility', 'setupModeEnabled',
           'censorTilesBeforeEvent', 'scoreOnVerifiedOnly', 'unlockOnVerifiedOnly',
           'enableOverviewPage', 'adminPrivateViewPolicy', 'wikiApiUrl',
@@ -417,6 +418,7 @@ service cloud.firestore {
           'captainOnlySubmissions', 'boards', 'raceFinishConditions',
           'createdAt', 'updatedAt'
         ]) &&
+        isOptionalString(data, 'boardImageLowResUrl', 500) &&
         data.get('boardVisibility', 'public') in ['public', 'private'] &&
         (!('scoreboardVisibility' in data) || data.scoreboardVisibility == null || data.scoreboardVisibility in ['public', 'members_only', 'own_team_only', 'disabled']) &&
         (!('defaultTileLabelMode' in data) || data.defaultTileLabelMode == null || data.defaultTileLabelMode in ['name', 'id', 'both', 'none']) &&
@@ -438,8 +440,9 @@ service cloud.firestore {
     }
 
     function isValidEventPrivateConfig(data) {
-      return data.keys().hasOnly(['boardImageUrl', 'updatedAt']) &&
+      return data.keys().hasOnly(['boardImageUrl', 'boardImageLowResUrl', 'updatedAt']) &&
         isOptionalString(data, 'boardImageUrl', 500) &&
+        isOptionalString(data, 'boardImageLowResUrl', 500) &&
         isOptionalTimestampOrNumber(data, 'updatedAt');
     }
 
@@ -454,7 +457,7 @@ service cloud.firestore {
 
     function isValidBoardDoc(data, eventId, boardId) {
       return data.keys().hasOnly([
-          'id', 'eventId', 'order', 'title', 'boardImageUrl',
+          'id', 'eventId', 'order', 'title', 'boardImageUrl', 'boardImageLowResUrl',
           'virtualWidth', 'virtualHeight', 'tiles', 'tileOrder',
           'version', 'updatedAt'
         ]) &&
@@ -463,6 +466,7 @@ service cloud.firestore {
         (!('order' in data) || data.order == null || (data.order is number && data.order >= 0 && data.order <= 1000)) &&
         isOptionalString(data, 'title', 120) &&
         isOptionalString(data, 'boardImageUrl', 500) &&
+        isOptionalString(data, 'boardImageLowResUrl', 500) &&
         (!('virtualWidth' in data) || (data.virtualWidth is number && data.virtualWidth > 0 && data.virtualWidth <= 20000)) &&
         (!('virtualHeight' in data) || (data.virtualHeight is number && data.virtualHeight > 0 && data.virtualHeight <= 20000)) &&
         data.get('tiles', {}) is map && data.get('tiles', {}).size() <= 500 &&

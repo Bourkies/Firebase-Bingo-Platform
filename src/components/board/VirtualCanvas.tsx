@@ -1,8 +1,13 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react';
-import { ZoomIn, ZoomOut, Maximize2, RotateCcw } from 'lucide-react';
+import { ZoomIn, ZoomOut, Maximize2, RotateCcw, Loader2 } from 'lucide-react';
 import { clamp } from '../../utils/geometry';
 import { createLogger } from '../../utils/logger';
 import { inspectPostimgUrl } from '../../services/imageResolver';
+import {
+  getCachedBoardImage,
+  loadAndDecodeBoardImage,
+  resolveProgressiveImageStrategy,
+} from '../../utils/boardImageCache';
 
 const log = createLogger('Canvas');
 
@@ -16,11 +21,15 @@ interface VirtualCanvasProps {
   virtualWidth?: number;
   virtualHeight?: number;
   backgroundImageUrl?: string | null;
+  lowResBackgroundImageUrl?: string | null;
+  preferLowRes?: boolean;
+  statusNotice?: string | null;
   onImageDimensions?: (dims: { width: number; height: number }) => void;
   onImageStatusChange?: (status: BoardImageStatus) => void;
   onCanvasPointerMove?: (coords: { x: number; y: number }, e: React.PointerEvent) => void;
   onCanvasPointerUp?: (e: React.PointerEvent) => void;
   disablePan?: boolean;
+  fillHeight?: boolean;
   children: React.ReactNode;
 }
 
@@ -32,11 +41,15 @@ export const VirtualCanvas: React.FC<VirtualCanvasProps> = ({
   virtualWidth = 3000,
   virtualHeight = 2000,
   backgroundImageUrl,
+  lowResBackgroundImageUrl = null,
+  preferLowRes = false,
+  statusNotice = null,
   onImageDimensions,
   onImageStatusChange,
   onCanvasPointerMove,
   onCanvasPointerUp,
   disablePan = false,
+  fillHeight = false,
   children,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -59,6 +72,8 @@ export const VirtualCanvas: React.FC<VirtualCanvasProps> = ({
   const [imageLoadState, setImageLoadState] = useState<'idle' | 'loading' | 'loaded' | 'error'>(
     'idle'
   );
+  const [displayedImageUrl, setDisplayedImageUrl] = useState<string | null>(null);
+  const [isUpgradingFullRes, setIsUpgradingFullRes] = useState(false);
 
   const dragStartRef = useRef({ x: 0, y: 0 });
   const panStartRef = useRef({ x: 0, y: 0 });
@@ -71,70 +86,242 @@ export const VirtualCanvas: React.FC<VirtualCanvasProps> = ({
     setPan(nextPan);
   }, []);
 
-  // Probe background image validity & natural dimensions when backgroundImageUrl changes
+  // Probe, decode & cache background image with progressive low-res -> full-res loading
+  const trimmedBgUrl = backgroundImageUrl?.trim() || '';
+  const rawLowResUrl = lowResBackgroundImageUrl?.trim() || '';
+  const validLowResUrl =
+    rawLowResUrl &&
+    rawLowResUrl !== trimmedBgUrl &&
+    isSupportedImageScheme(rawLowResUrl)
+      ? rawLowResUrl
+      : '';
+
   useEffect(() => {
-    const trimmed = backgroundImageUrl?.trim() || '';
-    if (!trimmed) {
+    if (!trimmedBgUrl) {
+      setDisplayedImageUrl(null);
+      setIsUpgradingFullRes(false);
       setImageLoadState('idle');
       onImageStatusChangeRef.current?.({ state: 'idle' });
       return;
     }
 
-    if (!isSupportedImageScheme(trimmed)) {
+    if (!isSupportedImageScheme(trimmedBgUrl)) {
+      setDisplayedImageUrl(null);
+      setIsUpgradingFullRes(false);
       setImageLoadState('error');
       onImageStatusChangeRef.current?.({
         state: 'error',
-        url: trimmed,
+        url: trimmedBgUrl,
         reason: 'Invalid image URL — must start with https:// or http://.',
       });
       return;
     }
 
-    let active = true;
-    setImageLoadState('loading');
-    onImageStatusChangeRef.current?.({ state: 'loading', url: trimmed });
+    const fullResCached = getCachedBoardImage(trimmedBgUrl);
+    const lowResCached = validLowResUrl ? getCachedBoardImage(validLowResUrl) : null;
+    const strategy = resolveProgressiveImageStrategy({
+      fullResUrl: trimmedBgUrl,
+      lowResUrl: validLowResUrl,
+      preferLowRes,
+      fullResCached: Boolean(fullResCached),
+      lowResCached: Boolean(lowResCached),
+    });
 
-    const img = new Image();
-    img.onload = () => {
-      if (!active) return;
-      if (img.naturalWidth > 0 && img.naturalHeight > 0) {
-        setImageLoadState('loaded');
-        onImageStatusChangeRef.current?.({
-          state: 'loaded',
-          url: trimmed,
-          width: img.naturalWidth,
-          height: img.naturalHeight,
-        });
-        onImageDimensionsRef.current?.({
-          width: img.naturalWidth,
-          height: img.naturalHeight,
-        });
-      } else {
-        setImageLoadState('error');
-        onImageStatusChangeRef.current?.({
-          state: 'error',
-          url: trimmed,
-          reason: 'Image loaded with empty dimensions — check that this is a valid direct image URL.',
-        });
-      }
-    };
-    img.onerror = () => {
-      if (!active) return;
-      const info = inspectPostimgUrl(trimmed);
+    if (strategy.mode === 'idle') {
+      setDisplayedImageUrl(null);
+      setIsUpgradingFullRes(false);
+      setImageLoadState('idle');
+      onImageStatusChangeRef.current?.({ state: 'idle' });
+      return;
+    }
+
+    const reportError = (url: string) => {
+      const info = inspectPostimgUrl(url);
+      setDisplayedImageUrl(null);
+      setIsUpgradingFullRes(false);
       setImageLoadState('error');
       onImageStatusChangeRef.current?.({
         state: 'error',
-        url: trimmed,
+        url,
         reason: info.isViewerPage
           ? 'This is a Postimg webpage link, not a direct image URL.'
           : 'Image failed to load — check that this is a valid direct image URL.',
       });
     };
-    img.src = trimmed;
+
+    if (strategy.mode === 'full_res_immediate' && fullResCached) {
+      setDisplayedImageUrl(strategy.url);
+      setIsUpgradingFullRes(false);
+      setImageLoadState('loaded');
+      onImageStatusChangeRef.current?.({
+        state: 'loaded',
+        url: strategy.url,
+        width: fullResCached.width,
+        height: fullResCached.height,
+      });
+      onImageDimensionsRef.current?.({
+        width: fullResCached.width,
+        height: fullResCached.height,
+      });
+      return;
+    }
+
+    let active = true;
+
+    if (strategy.mode === 'low_res_only') {
+      setIsUpgradingFullRes(false);
+      if (lowResCached && lowResCached.url === strategy.primaryUrl) {
+        setDisplayedImageUrl(strategy.primaryUrl);
+        setImageLoadState('loaded');
+        onImageStatusChangeRef.current?.({
+          state: 'loaded',
+          url: strategy.primaryUrl,
+          width: lowResCached.width,
+          height: lowResCached.height,
+        });
+        onImageDimensionsRef.current?.({
+          width: lowResCached.width,
+          height: lowResCached.height,
+        });
+        return;
+      }
+
+      setDisplayedImageUrl(null);
+      setImageLoadState('loading');
+      onImageStatusChangeRef.current?.({ state: 'loading', url: strategy.primaryUrl });
+
+      void loadAndDecodeBoardImage(strategy.primaryUrl).then((entry) => {
+        if (!active) return;
+        if (entry.status === 'loaded' && entry.width > 0 && entry.height > 0) {
+          setDisplayedImageUrl(strategy.primaryUrl);
+          setImageLoadState('loaded');
+          onImageStatusChangeRef.current?.({
+            state: 'loaded',
+            url: strategy.primaryUrl,
+            width: entry.width,
+            height: entry.height,
+          });
+          onImageDimensionsRef.current?.({
+            width: entry.width,
+            height: entry.height,
+          });
+          return;
+        }
+        // Fallback to full-res if the low-res preview URL failed to load
+        void loadAndDecodeBoardImage(strategy.fallbackUrl).then((fallbackEntry) => {
+          if (!active) return;
+          if (
+            fallbackEntry.status === 'loaded' &&
+            fallbackEntry.width > 0 &&
+            fallbackEntry.height > 0
+          ) {
+            setDisplayedImageUrl(strategy.fallbackUrl);
+            setImageLoadState('loaded');
+            onImageStatusChangeRef.current?.({
+              state: 'loaded',
+              url: strategy.fallbackUrl,
+              width: fallbackEntry.width,
+              height: fallbackEntry.height,
+            });
+            onImageDimensionsRef.current?.({
+              width: fallbackEntry.width,
+              height: fallbackEntry.height,
+            });
+          } else {
+            reportError(strategy.fallbackUrl);
+          }
+        });
+      });
+
+      return () => {
+        active = false;
+      };
+    }
+
+    if (strategy.mode === 'progressive') {
+      let fullResReady = false;
+      let lowResShown = Boolean(strategy.initialUrl);
+
+      if (strategy.initialUrl) {
+        setDisplayedImageUrl(strategy.initialUrl);
+        setImageLoadState('loaded');
+      } else {
+        setDisplayedImageUrl(null);
+        setImageLoadState('loading');
+        onImageStatusChangeRef.current?.({ state: 'loading', url: strategy.fullResUrl });
+
+        void loadAndDecodeBoardImage(strategy.lowResUrl).then((lowEntry) => {
+          if (!active || fullResReady) return;
+          if (lowEntry.status === 'loaded' && lowEntry.width > 0 && lowEntry.height > 0) {
+            lowResShown = true;
+            setDisplayedImageUrl(strategy.lowResUrl);
+            setImageLoadState('loaded');
+            onImageDimensionsRef.current?.({
+              width: lowEntry.width,
+              height: lowEntry.height,
+            });
+          }
+        });
+      }
+
+      setIsUpgradingFullRes(true);
+      void loadAndDecodeBoardImage(strategy.fullResUrl).then((fullEntry) => {
+        if (!active) return;
+        setIsUpgradingFullRes(false);
+        if (fullEntry.status === 'loaded' && fullEntry.width > 0 && fullEntry.height > 0) {
+          fullResReady = true;
+          setDisplayedImageUrl(strategy.fullResUrl);
+          setImageLoadState('loaded');
+          onImageStatusChangeRef.current?.({
+            state: 'loaded',
+            url: strategy.fullResUrl,
+            width: fullEntry.width,
+            height: fullEntry.height,
+          });
+          onImageDimensionsRef.current?.({
+            width: fullEntry.width,
+            height: fullEntry.height,
+          });
+        } else if (!lowResShown) {
+          reportError(strategy.fullResUrl);
+        }
+      });
+
+      return () => {
+        active = false;
+      };
+    }
+
+    // full_res_only
+    setDisplayedImageUrl(null);
+    setIsUpgradingFullRes(false);
+    setImageLoadState('loading');
+    onImageStatusChangeRef.current?.({ state: 'loading', url: strategy.url });
+
+    void loadAndDecodeBoardImage(strategy.url).then((entry) => {
+      if (!active) return;
+      if (entry.status === 'loaded' && entry.width > 0 && entry.height > 0) {
+        setDisplayedImageUrl(strategy.url);
+        setImageLoadState('loaded');
+        onImageStatusChangeRef.current?.({
+          state: 'loaded',
+          url: strategy.url,
+          width: entry.width,
+          height: entry.height,
+        });
+        onImageDimensionsRef.current?.({
+          width: entry.width,
+          height: entry.height,
+        });
+      } else {
+        reportError(strategy.url);
+      }
+    });
+
     return () => {
       active = false;
     };
-  }, [backgroundImageUrl]);
+  }, [trimmedBgUrl, validLowResUrl, preferLowRes]);
 
   const fitToScreen = useCallback(() => {
     if (!containerRef.current) return;
@@ -248,11 +435,16 @@ export const VirtualCanvas: React.FC<VirtualCanvasProps> = ({
   return (
     <div
       ref={containerRef}
+      className={fillHeight ? 'virtual-canvas--fill' : undefined}
       style={{
         position: 'relative',
         width: '100%',
-        height: '75vh',
-        minHeight: '560px',
+        ...(fillHeight
+          ? {}
+          : {
+              height: '75vh',
+              minHeight: '560px',
+            }),
         background: 'radial-gradient(ellipse at center, #0f172a 0%, #020617 100%)',
         borderRadius: '12px',
         border: '1px solid var(--border-subtle)',
@@ -267,6 +459,41 @@ export const VirtualCanvas: React.FC<VirtualCanvasProps> = ({
       onPointerLeave={handlePointerUp}
       onClickCapture={handleClickCapture}
     >
+      {/* Floating Resolving / Loading Artwork Badge */}
+      {(statusNotice || imageLoadState === 'loading' || isUpgradingFullRes) && (
+        <div
+          role="status"
+          aria-live="polite"
+          style={{
+            position: 'absolute',
+            top: '14px',
+            right: '14px',
+            zIndex: 30,
+            pointerEvents: 'none',
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: '7px',
+            padding: '6px 11px',
+            borderRadius: '9999px',
+            background: 'rgba(15, 23, 42, 0.9)',
+            backdropFilter: 'blur(8px)',
+            border: '1px solid var(--border-strong)',
+            color: '#e2e8f0',
+            fontSize: '0.76rem',
+            fontWeight: 600,
+            boxShadow: 'var(--shadow-md)',
+          }}
+        >
+          <Loader2 size={14} className="spin-icon" color="var(--accent-primary)" />
+          <span>
+            {statusNotice ||
+              (isUpgradingFullRes && displayedImageUrl
+                ? 'Loading full-res artwork...'
+                : 'Loading board artwork...')}
+          </span>
+        </div>
+      )}
+
       {/* Floating Canvas Controls */}
       <div
         onPointerDown={(e) => e.stopPropagation()}
@@ -348,11 +575,37 @@ export const VirtualCanvas: React.FC<VirtualCanvasProps> = ({
           </filter>
         </defs>
 
-        {/* Optional Custom Board Background Image (keyed to prevent stale bitmap bleed across boards) */}
-        {backgroundImageUrl && imageLoadState !== 'error' && (
+        {/* Grid Guidelines only on empty canvases (never overlaid on board artwork) */}
+        {!trimmedBgUrl && (
+          <g stroke="rgba(255,255,255,0.035)" strokeWidth={1} style={{ pointerEvents: 'none' }}>
+            {Array.from({ length: Math.ceil(virtualWidth / 200) }).map((_, i) => (
+              <line
+                key={`vx_${i}`}
+                x1={i * 200}
+                y1={0}
+                x2={i * 200}
+                y2={virtualHeight}
+                vectorEffect="non-scaling-stroke"
+              />
+            ))}
+            {Array.from({ length: Math.ceil(virtualHeight / 200) }).map((_, i) => (
+              <line
+                key={`vy_${i}`}
+                x1={0}
+                y1={i * 200}
+                x2={virtualWidth}
+                y2={i * 200}
+                vectorEffect="non-scaling-stroke"
+              />
+            ))}
+          </g>
+        )}
+
+        {/* Optional Custom Board Background Image (only mounted once decoded to prevent scanline repaint) */}
+        {displayedImageUrl && imageLoadState === 'loaded' && (
           <image
-            key={backgroundImageUrl}
-            href={backgroundImageUrl}
+            key={displayedImageUrl}
+            href={displayedImageUrl}
             x={0}
             y={0}
             width={virtualWidth}
@@ -360,16 +613,6 @@ export const VirtualCanvas: React.FC<VirtualCanvasProps> = ({
             preserveAspectRatio="none"
           />
         )}
-
-        {/* Grid Guidelines in Virtual Coordinate Space */}
-        <g stroke="rgba(255,255,255,0.035)" strokeWidth={1} style={{ pointerEvents: 'none' }}>
-          {Array.from({ length: Math.ceil(virtualWidth / 200) }).map((_, i) => (
-            <line key={`vx_${i}`} x1={i * 200} y1={0} x2={i * 200} y2={virtualHeight} />
-          ))}
-          {Array.from({ length: Math.ceil(virtualHeight / 200) }).map((_, i) => (
-            <line key={`vy_${i}`} x1={0} y1={i * 200} x2={virtualWidth} y2={i * 200} />
-          ))}
-        </g>
 
         {children}
       </svg>

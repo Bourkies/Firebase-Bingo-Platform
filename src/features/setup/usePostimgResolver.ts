@@ -3,15 +3,23 @@ import { inspectPostimgUrl, resolveBoardImageUrl } from '../../services/imageRes
 
 const DEBOUNCE_MS = 450;
 
+export interface ResolvedPostimgApplyPayload {
+  url: string;
+  lowResUrl: string | null;
+}
+
 export interface PostimgResolverState {
   isResolving: boolean;
   notice: string | null;
   resolveError: string | null;
   clearNotice: () => void;
-  scheduleResolve: (rawUrl: string, applyUrl: (nextUrl: string) => void) => void;
+  scheduleResolve: (
+    rawUrl: string,
+    applyUrl: (resolved: ResolvedPostimgApplyPayload) => void
+  ) => void;
   triggerResolve: (
     rawUrl: string,
-    applyUrl: (nextUrl: string) => void,
+    applyUrl: (resolved: ResolvedPostimgApplyPayload) => void,
     options?: { force?: boolean }
   ) => void;
 }
@@ -69,7 +77,7 @@ export function usePostimgResolver(contextKey: string): PostimgResolverState {
   const runResolve = useCallback(
     (
       rawUrl: string,
-      applyUrl: (nextUrl: string) => void,
+      applyUrl: (resolved: ResolvedPostimgApplyPayload) => void,
       options?: { force?: boolean; silent?: boolean }
     ) => {
       const trimmed = rawUrl.trim();
@@ -111,10 +119,11 @@ export function usePostimgResolver(contextKey: string): PostimgResolverState {
         }
 
         if (res.resolvedUrl) {
+          const nextLowRes = res.lowResUrl ?? null;
           resolvedCanonicalsRef.current.add(res.resolvedUrl);
           if (res.upgraded && res.resolvedUrl !== trimmed) {
             latestInputRef.current = res.resolvedUrl;
-            applyUrl(res.resolvedUrl);
+            applyUrl({ url: res.resolvedUrl, lowResUrl: nextLowRes });
             if (!options?.silent) {
               setNotice(
                 res.infoLabel
@@ -122,8 +131,17 @@ export function usePostimgResolver(contextKey: string): PostimgResolverState {
                   : 'Full-res Postimg link applied'
               );
             }
-          } else if (res.infoLabel && !options?.silent) {
-            setNotice(`Full-res Postimg (${res.infoLabel})`);
+          } else {
+            if (nextLowRes) {
+              applyUrl({ url: res.resolvedUrl, lowResUrl: nextLowRes });
+            }
+            if (!options?.silent) {
+              setNotice(
+                res.infoLabel
+                  ? `Already full-res Postimg (${res.infoLabel})`
+                  : 'Already using full-res Postimg link'
+              );
+            }
           }
           if (!options?.silent) {
             setResolveError(null);
@@ -138,7 +156,7 @@ export function usePostimgResolver(contextKey: string): PostimgResolverState {
   );
 
   const scheduleResolve = useCallback(
-    (rawUrl: string, applyUrl: (nextUrl: string) => void) => {
+    (rawUrl: string, applyUrl: (resolved: ResolvedPostimgApplyPayload) => void) => {
       clearTimer();
       const trimmed = rawUrl.trim();
       latestInputRef.current = trimmed;
@@ -164,7 +182,7 @@ export function usePostimgResolver(contextKey: string): PostimgResolverState {
   const triggerResolve = useCallback(
     (
       rawUrl: string,
-      applyUrl: (nextUrl: string) => void,
+      applyUrl: (resolved: ResolvedPostimgApplyPayload) => void,
       options?: { force?: boolean }
     ) => {
       clearTimer();
