@@ -33,7 +33,8 @@ import {
 } from '../../components/board/BoardTileTooltip';
 import { BoardStatusLegend } from '../../components/board/BoardStatusLegend';
 import { TeamIcon } from '../../components/ui/TeamSwatch';
-import { resolveTeamColors, resolveTeamImageStyle } from '../../domain/teamColors';
+import { TeamBanner } from '../../components/teams/TeamBanner';
+import { resolveTeamColors } from '../../domain/teamColors';
 import {
   resolveBoardBackgroundImageUrl,
   resolveBoardLowResImageUrl,
@@ -124,7 +125,6 @@ export const BoardPage: React.FC = () => {
   const [hoveredTile, setHoveredTile] = useState<TileDefinition | null>(null);
   const [submissionModalTile, setSubmissionModalTile] = useState<TileDefinition | null>(null);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
-  const [bannerFailed, setBannerFailed] = useState(false);
 
   // Load per-event local display overrides (labels & corner points badge)
   useEffect(() => {
@@ -312,7 +312,6 @@ export const BoardPage: React.FC = () => {
   );
 
   useEffect(() => {
-    setBannerFailed(false);
     setShowBreakdown(false);
   }, [activeTeam?.id, activeTeam?.bannerUrl]);
 
@@ -894,57 +893,22 @@ export const BoardPage: React.FC = () => {
       )}
 
       {/* Team Banner (Optional) */}
-      {activeTeam?.bannerUrl && !bannerFailed && (
-        <div
-          style={{
-            marginBottom: '1rem',
-            borderRadius: 'var(--radius-md)',
-            overflow: 'hidden',
-            border: `2px solid ${activeTeamColors.primary}`,
-            boxShadow: activeTeamColors.isSolid
-              ? 'none'
-              : `0 0 0 2px ${activeTeamColors.secondary}`,
-            position: 'relative',
-            maxHeight: '180px',
-            backgroundColor: 'var(--bg-surface)',
-          }}
+      {activeTeam && (
+        <TeamBanner
+          bannerUrl={activeTeam.bannerUrl}
+          bannerCrop={activeTeam.bannerCrop}
+          teamName={activeTeam.name}
+          colors={activeTeamColors}
+          variant="board"
         >
-          <img
-            src={activeTeam.bannerUrl}
-            alt={`${activeTeam.name} banner`}
-            onError={() => setBannerFailed(true)}
-            style={{
-              width: '100%',
-              height: '160px',
-              display: 'block',
-              ...resolveTeamImageStyle(activeTeam.bannerCrop),
-            }}
-          />
-          <div
-            style={{
-              position: 'absolute',
-              inset: 0,
-              background:
-                'linear-gradient(to top, rgba(15, 23, 42, 0.85) 0%, rgba(15, 23, 42, 0.1) 60%)',
-              display: 'flex',
-              alignItems: 'flex-end',
-              padding: '0.85rem 1rem',
-              gap: '0.65rem',
-            }}
-          >
-            <TeamIcon team={activeTeam} size={32} />
-            <div>
-              <div style={{ fontWeight: 700, fontSize: '1.1rem', color: '#f8fafc', lineHeight: 1.2 }}>
-                {activeTeam.name}
-              </div>
-              {activeTeam.captainName && (
-                <div style={{ fontSize: '0.76rem', color: 'rgba(248, 250, 252, 0.8)' }}>
-                  Captain: {activeTeam.captainName}
-                </div>
-              )}
-            </div>
+          <TeamIcon team={activeTeam} size={32} />
+          <div style={{ minWidth: 0 }}>
+            <div className="team-banner-title">{activeTeam.name}</div>
+            {activeTeam.captainName && (
+              <div className="team-banner-subtitle">Captain: {activeTeam.captainName}</div>
+            )}
           </div>
-        </div>
+        </TeamBanner>
       )}
 
       {/* Multi-Board Stage Switcher (progressive disclosure: only when > 1 board) */}

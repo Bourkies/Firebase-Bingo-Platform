@@ -46,6 +46,8 @@ export const TeamImageCropSchema = z.object({
   x: z.number().min(0).max(100).default(50),
   y: z.number().min(0).max(100).default(50),
   zoom: z.number().min(1).max(3).default(1),
+  wideX: z.number().min(0).max(100).optional(),
+  wideY: z.number().min(0).max(100).optional(),
 });
 export type TeamImageCrop = z.infer<typeof TeamImageCropSchema>;
 

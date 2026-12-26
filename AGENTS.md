@@ -47,8 +47,8 @@ Firebase-Bingo-Platform/
 │   │   ├── ui/                 # Buttons, inputs, modals (`RulesDocModal`, `TypedConfirmModal`), toast, persona switcher, dev log dock
 │   │   ├── board/              # Virtual resolution canvas, SVG tile renderer, Markdown description renderer, TileIdentityEmblem, tooltips & zoom controls
 │   │   ├── scoreboard/         # Zoomable progress chart, floating chart/team tooltips & clickable full Team Scorecard modal
-│   │   ├── teams/              # Interactive TeamImageCropEditor (drag + zoom framing for Team Icon & Banner)
-│   │   └── layout/             # Navbar, ViewAsControls (read-only View As preview), connection ribbon, footer, page shells
+│   │   ├── teams/              # Responsive TeamBanner (3.6:1–6.8:1 cqi fluid banner) & interactive TeamImageCropEditor (icon crop + independent Narrow/Wide banner framing)
+│   │   └── layout/             # Responsive Navbar (B4 measured 1↔2-row desktop + <1024px auto-hide mobile bar & <dialog> drawer), ViewAsControls, connection ribbon, footer, page shells
 │   ├── dev/                    # DEV-only emulator personas, Standard/Multi-Board seeders & QA checklist (isolated from prod bundle)
 │   ├── domain/                 # Pure in-process domain modules (scoring, submission, roster, board, lifecycle, navigation, progressReset)
 │   ├── features/               # Feature-specific pages & modules
@@ -70,7 +70,7 @@ Firebase-Bingo-Platform/
 │   │   └── firebase.ts         # Firebase app, Auth, Firestore (offline cache + auto-detect long-polling), Functions init
 │   ├── stores/                 # Zustand stores (authStore, connectionStore, eventStore, teamStore, uiStore)
 │   ├── types/                  # TypeScript interfaces & Zod validation schemas
-│   ├── utils/                  # Prerequisite graph math, SVG geometry, safe tile Markdown, tileIconStamp, Rules embed resolver, board image LRU cache, auto-versioning & dev log capture
+│   ├── utils/                  # Prerequisite graph math, SVG geometry, safe tile Markdown, tileIconStamp, Rules embed resolver, mobileNavbar helpers, board image LRU cache, auto-versioning & dev log capture
 │   ├── App.tsx                 # Client-side router & provider shell
 │   ├── main.tsx                # App entrypoint
 │   └── index.css               # Design tokens, CSS custom properties, base reset
