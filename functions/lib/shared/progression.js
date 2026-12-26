@@ -18,6 +18,9 @@ exports.validateUniqueTileIdsAcrossBoards = validateUniqueTileIdsAcrossBoards;
 exports.evaluateCondition = evaluateCondition;
 exports.resolveTeamProgression = resolveTeamProgression;
 exports.resolveUseTilePoints = resolveUseTilePoints;
+exports.resolveShowBoardPoints = resolveShowBoardPoints;
+exports.resolveShowTotalPoints = resolveShowTotalPoints;
+exports.resolveBoardProgressTarget = resolveBoardProgressTarget;
 exports.getDefaultTieBreakers = getDefaultTieBreakers;
 exports.getDefaultSlotLabel = getDefaultSlotLabel;
 exports.buildRankingConfigFromPreset = buildRankingConfigFromPreset;
@@ -612,21 +615,127 @@ function resolveUseTilePoints(config) {
     }
     return config?.scoringMode !== 'tile_count';
 }
-function getDefaultTieBreakers(metric, useTilePoints) {
+function resolveShowBoardPoints(config, isMultiBoard = true) {
+    if (!resolveUseTilePoints(config) || !isMultiBoard) {
+        return false;
+    }
+    return config?.rankingConfig?.showBoardPoints !== false;
+}
+function resolveShowTotalPoints(config, isMultiBoard = false) {
+    if (!resolveUseTilePoints(config)) {
+        return false;
+    }
+    if (!isMultiBoard) {
+        return true;
+    }
+    return config?.rankingConfig?.showTotalPoints !== false;
+}
+/**
+ * Extracts a single-board unlock or race-finish target threshold for displaying
+ * `current / target` progress on a board (never exposes rival or next-board titles).
+ */
+function resolveBoardProgressTarget(params) {
+    const { boardId, boards, raceFinishConditions, tiles, useTilePoints } = params;
+    const idx = boards.findIndex((b) => b.id === boardId);
+    if (idx < 0)
+        return null;
+    const isFinalBoard = idx === boards.length - 1;
+    const source = isFinalBoard
+        ? 'race_finish'
+        : 'next_board';
+    const condition = isFinalBoard
+        ? raceFinishConditions
+        : boards[idx + 1]?.unlockConditions;
+    if (!condition || condition.length === 0)
+        return null;
+    const nonEmptyGroups = condition.filter((g) => (g.allOf || []).length > 0);
+    if (nonEmptyGroups.length === 0)
+        return null;
+    const defaultBoardId = boards[0]?.id ?? exports.DEFAULT_BOARD_ID;
+    if (useTilePoints) {
+        const pointTargets = [];
+        for (const group of nonEmptyGroups) {
+            let maxMinPoints = 0;
+            for (const clause of group.allOf || []) {
+                if (clause.type === 'board_points' &&
+                    clause.boardIds.length === 1 &&
+                    clause.boardIds[0] === boardId &&
+                    clause.minPoints > 0) {
+                    maxMinPoints = Math.max(maxMinPoints, clause.minPoints);
+                }
+            }
+            if (maxMinPoints <= 0) {
+                pointTargets.length = 0;
+                break;
+            }
+            pointTargets.push(maxMinPoints);
+        }
+        if (pointTargets.length === nonEmptyGroups.length) {
+            return {
+                kind: 'points',
+                target: Math.min(...pointTargets),
+                source,
+            };
+        }
+    }
+    const standardCount = tiles
+        ? Object.values(tiles).filter((t) => getTileBoardId(t, defaultBoardId) === boardId && !t.isBonusTile).length
+        : 0;
+    const tileTargets = [];
+    for (const group of nonEmptyGroups) {
+        let maxMinTiles = 0;
+        for (const clause of group.allOf || []) {
+            if (clause.type === 'board_tiles' &&
+                clause.boardIds.length === 1 &&
+                clause.boardIds[0] === boardId &&
+                clause.minTiles > 0) {
+                maxMinTiles = Math.max(maxMinTiles, clause.minTiles);
+            }
+            else if (clause.type === 'all_standard_tiles' &&
+                clause.boardId === boardId &&
+                standardCount > 0) {
+                maxMinTiles = Math.max(maxMinTiles, standardCount);
+            }
+        }
+        if (maxMinTiles <= 0) {
+            tileTargets.length = 0;
+            break;
+        }
+        tileTargets.push(maxMinTiles);
+    }
+    if (tileTargets.length === nonEmptyGroups.length) {
+        return {
+            kind: 'tiles',
+            target: Math.min(...tileTargets),
+            source,
+        };
+    }
+    return null;
+}
+function getDefaultTieBreakers(metric, useTilePoints, options) {
+    const allowBoardPoints = useTilePoints && options?.showBoardPoints !== false;
+    const allowTotalPoints = useTilePoints && options?.showTotalPoints !== false;
     if (metric === 'tile_progression') {
         return [
             'earliest_time',
-            useTilePoints ? 'total_points' : 'tile_count',
+            allowTotalPoints ? 'total_points' : 'tile_count',
             'last_completion_time',
         ];
     }
     if (metric === 'board_progression') {
-        return [
-            useTilePoints ? 'furthest_board_points' : 'furthest_board_tiles',
-            'furthest_board_tiles',
-            useTilePoints ? 'total_points' : 'tile_count',
-            'last_completion_time',
-        ];
+        const list = [];
+        if (allowBoardPoints) {
+            list.push('furthest_board_points');
+        }
+        list.push('furthest_board_tiles');
+        if (allowTotalPoints) {
+            list.push('total_points');
+        }
+        else if (!allowBoardPoints) {
+            list.push('tile_count');
+        }
+        list.push('last_completion_time');
+        return list;
     }
     if (metric === 'total_points') {
         return ['last_completion_time', 'tile_count'];
@@ -843,8 +952,9 @@ function compareByTieBreaker(a, b, tb, metric, useTilePoints) {
             return compareAscNullableTime(a.lastCompletionTime, b.lastCompletionTime);
     }
 }
-function compareStandingsBySlot(a, b, slot, useTilePoints) {
+function compareStandingsBySlot(a, b, slot, useTilePoints, options) {
     const effectiveMetric = slot.metric === 'total_points' && !useTilePoints ? 'tile_count' : slot.metric;
+    const allowTotalPoints = useTilePoints && options?.showTotalPoints !== false;
     // 1. Primary metric comparison
     if (effectiveMetric === 'tile_progression') {
         const aIdx = a.progressionTierIndex !== undefined && a.progressionTierIndex !== null
@@ -880,7 +990,7 @@ function compareStandingsBySlot(a, b, slot, useTilePoints) {
     // 2. Ordered tie-breakers (custom if provided, otherwise clean defaults)
     const tieBreakers = slot.tieBreakers && slot.tieBreakers.length > 0
         ? slot.tieBreakers
-        : getDefaultTieBreakers(effectiveMetric, useTilePoints);
+        : getDefaultTieBreakers(effectiveMetric, useTilePoints, options);
     for (const tb of tieBreakers) {
         const diff = compareByTieBreaker(a, b, tb, effectiveMetric, useTilePoints);
         if (diff !== 0)
@@ -888,7 +998,7 @@ function compareStandingsBySlot(a, b, slot, useTilePoints) {
     }
     // 3. Deterministic fallback when all configured tie-breakers match
     if (effectiveMetric === 'tile_progression' || effectiveMetric === 'board_progression') {
-        const secDiff = useTilePoints ? b.score - a.score : b.completedCount - a.completedCount;
+        const secDiff = allowTotalPoints ? b.score - a.score : b.completedCount - a.completedCount;
         if (secDiff !== 0)
             return secDiff;
     }
@@ -900,10 +1010,14 @@ function compareStandingsBySlot(a, b, slot, useTilePoints) {
 function rankStandingsWithConfig(items, rankingConfig, useTilePoints) {
     const remaining = [...items];
     const ranked = [];
+    const displayOptions = {
+        showBoardPoints: rankingConfig.showBoardPoints,
+        showTotalPoints: rankingConfig.showTotalPoints,
+    };
     for (const slot of rankingConfig.slots || []) {
         if (remaining.length === 0)
             break;
-        remaining.sort((a, b) => compareStandingsBySlot(a, b, slot, useTilePoints));
+        remaining.sort((a, b) => compareStandingsBySlot(a, b, slot, useTilePoints, displayOptions));
         const winner = remaining.shift();
         const effectiveMetric = slot.metric === 'total_points' && !useTilePoints ? 'tile_count' : slot.metric;
         ranked.push({
@@ -915,7 +1029,7 @@ function rankStandingsWithConfig(items, rankingConfig, useTilePoints) {
     }
     if (remaining.length > 0) {
         const remSlot = rankingConfig.remainingRule;
-        remaining.sort((a, b) => compareStandingsBySlot(a, b, remSlot, useTilePoints));
+        remaining.sort((a, b) => compareStandingsBySlot(a, b, remSlot, useTilePoints, displayOptions));
         const effectiveMetric = remSlot.metric === 'total_points' && !useTilePoints ? 'tile_count' : remSlot.metric;
         const remLabel = remSlot.label?.trim() || getDefaultSlotLabel(effectiveMetric, useTilePoints);
         for (const item of remaining) {

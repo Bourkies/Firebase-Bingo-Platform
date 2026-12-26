@@ -17,6 +17,7 @@ import {
   prepareTeamSubmission,
   reduceLiveSubmissionGuard,
   resolveContributors,
+  shouldPromptMissingContributors,
   SubmissionConflictError,
   SubmissionValidationError,
   validateSubmissionEvidence,
@@ -1274,6 +1275,31 @@ describe('Submission & Moderation Workflow Domain Module', () => {
       });
       expect(approved.history[1].notes).toBeNull();
       expect(Object.is(approved.history[1].notes, undefined)).toBe(false);
+    });
+
+    it('prompts on submit when no contributors are selected and never auto-adds actor', () => {
+      expect(shouldPromptMissingContributors('submitted', [])).toBe(true);
+      expect(shouldPromptMissingContributors('partially_complete', [])).toBe(false);
+      expect(shouldPromptMissingContributors('submitted', ['discord_1'])).toBe(false);
+      expect(shouldPromptMissingContributors('partially_complete', ['discord_1'])).toBe(false);
+
+      const roster: TeamRosterMember[] = [
+        {
+          uid: 'discord_1',
+          discordId: '1',
+          displayName: 'Alice',
+          avatarUrl: null,
+          isCaptain: true,
+          hasLoggedIn: true,
+          isLegacyAccount: false,
+        },
+      ];
+      expect(
+        resolveContributors([], roster, {
+          actor: { uid: 'discord_1', displayName: 'Alice' },
+          existing: null,
+        })
+      ).toEqual({ ids: [], names: [] });
     });
   });
 });

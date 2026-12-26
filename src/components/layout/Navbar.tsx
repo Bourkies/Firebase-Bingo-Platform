@@ -5,6 +5,7 @@ import { useAuthStore } from '@/stores/authStore';
 import { useConnectionStore } from '@/stores/connectionStore';
 import { useEventStore } from '@/stores/eventStore';
 import { useEventAccessPolicy } from '@/hooks/useEventAccessPolicy';
+import { ViewAsNavButton } from '@/components/layout/ViewAsControls';
 import { resolveEventRulesUrl } from '@/domain/eventLifecycle';
 import { resolveRulesButtonLabel, resolveRulesEmbed } from '@/utils/rulesEmbed';
 import { RulesDocModal } from '@/components/ui/RulesDocModal';
@@ -80,7 +81,7 @@ export const Navbar: React.FC = () => {
     config,
     privateRulesUrl,
     isRulesProtected: !policy.nav.rules,
-    canUsePrivateRules: policy.isEffectiveGodView,
+    canUsePrivateRules: policy.isEffectiveGodView || policy.preview.canUsePrivateRules,
   });
   const rulesEmbed = effectiveRulesUrl ? resolveRulesEmbed(effectiveRulesUrl) : null;
   const rulesButtonLabel = resolveRulesButtonLabel(config.rulesLabel);
@@ -173,7 +174,11 @@ export const Navbar: React.FC = () => {
     });
   };
 
-  const roleBadgeLabel = inEventView ? policy.roleBadgeLabel : policy.siteRoleBadgeLabel;
+  const roleBadgeLabel = inEventView
+    ? policy.preview.isActive
+      ? `Preview: ${policy.roleBadgeLabel}`
+      : policy.roleBadgeLabel
+    : policy.siteRoleBadgeLabel;
 
   const activeDisplayName = eventMember?.displayName || userProfile?.displayName || '';
   const activeAvatarUrl = eventMember?.avatarUrl || userProfile?.avatarUrl || null;
@@ -396,6 +401,8 @@ export const Navbar: React.FC = () => {
               )}
             </button>
           )}
+
+          {inEventView && policy.preview.canUse && <ViewAsNavButton />}
 
           {/* Connection Status Pill */}
           <div

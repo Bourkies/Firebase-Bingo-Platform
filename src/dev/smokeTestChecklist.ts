@@ -311,6 +311,37 @@ export const SMOKE_TEST_ITEMS: QaCheckItem[] = [
     route: 'setup',
     rateUx: true,
   },
+  {
+    id: 'admin_view_as_preview',
+    section: 'Lifecycle, Views & Responsive UX',
+    title: 'Event Admin View As read-only preview mode & sticky banner',
+    instructions:
+      'As Event Admin, open View As from the Navbar or Preview (View As) in #setup. Confirm the sticky VIEW AS PREVIEW banner appears directly under the Navbar with Role (Spectator, Player, Captain, Event Mod), Team (No Team or any team, including teams without a real captain), and State (Current Settings, Simulate Live, Simulate Censored). Verify exact Navbar tab visibility, private/draft art & Rules preview under Simulate Live vs Simulate Censored, Standings-Only fallback on private Draft events, and that submitting/saving/moderating shows "Preview Mode: No changes were saved" without writing to Firestore. Click Exit Preview to return to your starting route.',
+    preset: 'any',
+    persona: 'event_admin',
+    route: 'setup',
+    rateUx: true,
+  },
+  {
+    id: 'submission_no_auto_select_contributors',
+    section: 'Lifecycle, Views & Responsive UX',
+    title: 'New submission does not auto-select submitter & warns on empty contributors',
+    instructions:
+      'Open an untouched unlocked tile on #board and confirm no team member is pre-selected under Contributing Team Members. Enter an evidence URL and click Submit for Verification with 0 members selected — confirm the warning modal offers Back, Continue, and Select All (N) & Continue. Also confirm Save Draft does not prompt.',
+    preset: 'any',
+    route: 'board',
+  },
+  {
+    id: 'multiboard_point_display_toggles',
+    section: 'Board Designer & Setup',
+    title: 'Multi-board Show Board Points & Show Total Points toggles + threshold progress',
+    instructions:
+      'On a multi-board event with Use Tile Points ON, open #setup -> Scoring and test toggling Show Board Points and Show Total Points (confirm inline warning if a rank slot/tie-breaker references a hidden metric). With Show Total Points OFF and Show Board Points ON, confirm #board shows "Board: X / Y pts" in the header pill, board tabs, and team dropdown, and #overview hides Total Score, switches the progress chart to Tiles Over Time, and hides split points in Team Scorecards while keeping Board Pts with thresholds.',
+    preset: 'multiboard',
+    persona: 'event_admin',
+    route: 'setup',
+    rateUx: true,
+  },
 ];
 
 const DEFAULT_ITEM_RESULT: QaItemResult = {

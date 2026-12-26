@@ -63,7 +63,7 @@ function formatDateTime(ts: number | null | undefined, useUtc: boolean): string 
 }
 
 export const AdminPage: React.FC = () => {
-  const { userProfile, eventMember } = useAuthStore();
+  const { userProfile } = useAuthStore();
   const { eventId, tiles } = useEventStore();
   const { teams } = useTeamStore();
   const addToast = useUIStore((s) => s.addToast);
@@ -261,7 +261,7 @@ export const AdminPage: React.FC = () => {
   const activeTeamRoster = displayReviewSub ? teams[displayReviewSub.teamId]?.roster || [] : [];
   const selectedPreset =
     MODERATION_FEEDBACK_PRESETS.find((p) => p.id === feedbackPresetId) || DEFAULT_PRESET;
-  const selfTeamWarning = isSelfTeamReview(eventMember, displayReviewSub);
+  const selfTeamWarning = isSelfTeamReview({ teamId: policy.userTeamId }, displayReviewSub);
 
   const handleCloseReview = () => {
     selfArchivingRef.current = false;
@@ -278,6 +278,14 @@ export const AdminPage: React.FC = () => {
     }
   ) => {
     if (!displayReviewSub || !userProfile || !canActOnReview) return;
+    if (policy.preview.isReadOnly) {
+      addToast({
+        type: 'info',
+        title: 'Preview Mode',
+        message: 'No changes were saved while in View As preview mode.',
+      });
+      return;
+    }
     setActionInProgress(true);
     if (options?.archive) {
       selfArchivingRef.current = true;
@@ -381,6 +389,28 @@ export const AdminPage: React.FC = () => {
       </div>
 
       {/* Tab Bar */}
+      {policy.preview.isReadOnly && (
+        <div
+          style={{
+            marginBottom: '1rem',
+            padding: '0.7rem 1rem',
+            borderRadius: 'var(--radius-sm)',
+            backgroundColor: 'rgba(245, 158, 11, 0.14)',
+            border: '1px solid rgba(245, 158, 11, 0.45)',
+            color: '#fbbf24',
+            fontSize: '0.86rem',
+            display: 'flex',
+            alignItems: 'center',
+            gap: '8px',
+          }}
+        >
+          <AlertTriangle size={16} />
+          <span>
+            <strong>Preview Mode:</strong> Moderation &amp; score adjustment controls are interactive for testing, but actions will not be saved.
+          </span>
+        </div>
+      )}
+
       <div style={{ display: 'flex', gap: '0.5rem', marginBottom: '1.25rem', flexWrap: 'wrap' }}>
         <button
           type="button"
@@ -410,6 +440,7 @@ export const AdminPage: React.FC = () => {
           isEventAdmin={policy.isEventAdmin}
           isArchived={isArchived}
           isOffline={isOffline}
+          isPreviewReadOnly={policy.preview.isReadOnly}
           onActiveCountChange={setActiveAdjustmentsCount}
         />
       ) : (

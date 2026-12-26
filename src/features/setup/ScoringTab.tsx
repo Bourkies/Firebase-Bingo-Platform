@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowDown,
   ArrowUp,
   ChevronDown,
@@ -20,6 +21,8 @@ import {
   rankingConfigUsesMetric,
   resolveEffectiveRankingConfig,
   resolveEventBoards,
+  resolveShowBoardPoints,
+  resolveShowTotalPoints,
   resolveUseTilePoints,
 } from '../../domain/conditions';
 import type { BoardEditorCommand } from '../../domain/boardEditor';
@@ -101,6 +104,8 @@ export const ScoringTab: React.FC<ScoringTabProps> = ({
     [config.boards, config.boardTitle]
   );
   const isMultiBoard = boards.length > 1;
+  const showBoardPoints = resolveShowBoardPoints(config, isMultiBoard);
+  const showTotalPoints = resolveShowTotalPoints(config, isMultiBoard);
   const activePreset: RankingPreset = effectiveRanking.preset ?? 'total_points';
   const usesTileProgression = rankingConfigUsesMetric(
     effectiveRanking,
@@ -111,9 +116,50 @@ export const ScoringTab: React.FC<ScoringTabProps> = ({
     'board_progression'
   );
 
+  const allSlots = useMemo(
+    () => [...effectiveRanking.slots, effectiveRanking.remainingRule],
+    [effectiveRanking.slots, effectiveRanking.remainingRule]
+  );
+  const hiddenMetricConflicts = useMemo(() => {
+    const warnings: string[] = [];
+    if (useTilePoints && isMultiBoard && !showTotalPoints) {
+      const usesTotalSlot = allSlots.some((s) => s.metric === 'total_points');
+      const usesTotalTieBreaker = allSlots.some((s) =>
+        s.tieBreakers?.includes('total_points')
+      );
+      if (usesTotalSlot || usesTotalTieBreaker) {
+        warnings.push(
+          'Show Total Points is off, but at least one rank slot or custom tie-breaker still references Total Points.'
+        );
+      }
+    }
+    if (useTilePoints && isMultiBoard && !showBoardPoints) {
+      const usesBoardPtsTieBreaker = allSlots.some((s) =>
+        s.tieBreakers?.includes('furthest_board_points')
+      );
+      if (usesBoardPtsTieBreaker) {
+        warnings.push(
+          'Show Board Points is off, but a custom tie-breaker still references Furthest Board Points.'
+        );
+      }
+    }
+    return warnings;
+  }, [useTilePoints, isMultiBoard, showTotalPoints, showBoardPoints, allSlots]);
+
   const [expandedTieBreakers, setExpandedTieBreakers] = useState<Record<string, boolean>>({});
   const [showLadderManual, setShowLadderManual] = useState(false);
   const [tierAddSelection, setTierAddSelection] = useState<Record<string, string>>({});
+
+  const preservePointDisplayFlags = (ranking: RankingConfig): RankingConfig => {
+    const next: RankingConfig = { ...ranking };
+    if (effectiveRanking.showBoardPoints !== undefined && next.showBoardPoints === undefined) {
+      next.showBoardPoints = effectiveRanking.showBoardPoints;
+    }
+    if (effectiveRanking.showTotalPoints !== undefined && next.showTotalPoints === undefined) {
+      next.showTotalPoints = effectiveRanking.showTotalPoints;
+    }
+    return next;
+  };
 
   const commitRanking = (
     nextRanking: RankingConfig,
@@ -129,20 +175,32 @@ export const ScoringTab: React.FC<ScoringTabProps> = ({
     });
   };
 
+  const handleTogglePointDisplay = (
+    field: 'showBoardPoints' | 'showTotalPoints',
+    nextVal: boolean
+  ) => {
+    commitRanking({
+      ...effectiveRanking,
+      [field]: nextVal,
+    });
+  };
+
   const handleToggleUseTilePoints = (nextEnabled: boolean) => {
     const normalizeMetric = (m: RankingMetric): RankingMetric =>
       !nextEnabled && m === 'total_points' ? 'tile_count' : m;
 
     const nextRanking: RankingConfig =
       activePreset !== 'custom'
-        ? buildRankingConfigFromPreset(
-            activePreset === 'tile_count' && nextEnabled
-              ? 'total_points'
-              : activePreset === 'total_points' && !nextEnabled
-                ? 'tile_count'
-                : activePreset,
-            nextEnabled,
-            effectiveRanking.progressionTiers
+        ? preservePointDisplayFlags(
+            buildRankingConfigFromPreset(
+              activePreset === 'tile_count' && nextEnabled
+                ? 'total_points'
+                : activePreset === 'total_points' && !nextEnabled
+                  ? 'tile_count'
+                  : activePreset,
+              nextEnabled,
+              effectiveRanking.progressionTiers
+            )
           )
         : {
             ...effectiveRanking,
@@ -170,10 +228,12 @@ export const ScoringTab: React.FC<ScoringTabProps> = ({
         : preset === 'total_points'
           ? true
           : useTilePoints;
-    const nextRanking = buildRankingConfigFromPreset(
-      preset,
-      nextUsePoints,
-      effectiveRanking.progressionTiers
+    const nextRanking = preservePointDisplayFlags(
+      buildRankingConfigFromPreset(
+        preset,
+        nextUsePoints,
+        effectiveRanking.progressionTiers
+      )
     );
     commitRanking(nextRanking, nextUsePoints);
   };
@@ -228,11 +288,15 @@ export const ScoringTab: React.FC<ScoringTabProps> = ({
     const hasCustom = Boolean(slot.tieBreakers && slot.tieBreakers.length > 0);
     const activeList = hasCustom
       ? slot.tieBreakers!
-      : getDefaultTieBreakers(slot.metric, useTilePoints);
+      : getDefaultTieBreakers(slot.metric, useTilePoints, {
+          showBoardPoints,
+          showTotalPoints,
+        });
     const availableToAdd = ALL_TIE_BREAKERS.filter(
       (tb) =>
         !activeList.includes(tb) &&
-        (useTilePoints || (tb !== 'total_points' && tb !== 'furthest_board_points'))
+        (tb !== 'total_points' || showTotalPoints) &&
+        (tb !== 'furthest_board_points' || (useTilePoints && showBoardPoints))
     );
 
     const setTieBreakers = (next: RankingTieBreaker[] | undefined) => {
@@ -453,6 +517,116 @@ export const ScoringTab: React.FC<ScoringTabProps> = ({
             style={{ width: '18px', height: '18px' }}
           />
         </label>
+
+        {useTilePoints && isMultiBoard && (
+          <div
+            style={{
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '0.55rem',
+              paddingLeft: '0.85rem',
+              borderLeft: '2px solid var(--border-subtle)',
+              marginLeft: '0.25rem',
+            }}
+          >
+            <label
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: '10px',
+                cursor: isReadOnly ? 'not-allowed' : 'pointer',
+                padding: '9px 12px',
+                backgroundColor: 'var(--bg-surface-elevated)',
+                borderRadius: '8px',
+                border: '1px solid var(--border-subtle)',
+              }}
+            >
+              <div>
+                <div style={{ fontSize: '0.82rem', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '4px' }}>
+                  <span>Show Board Points</span>
+                  <HelpTip
+                    label="About Show Board Points"
+                    text="Displays per-board points and auto-detected unlock/finish thresholds (e.g. Board: 2 / 10 pts) on Board headers, board switcher tabs, and the Scoreboard Board Pts column. Turn off to hide per-board points and remove Furthest Board Points from default tie-breakers."
+                  />
+                </div>
+                <div style={{ fontSize: '0.71rem', color: 'var(--text-muted)' }}>
+                  Show per-board score &amp; threshold progress (e.g. 2 / 10 pts).
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                disabled={isReadOnly}
+                checked={showBoardPoints}
+                onChange={(e) =>
+                  handleTogglePointDisplay('showBoardPoints', e.target.checked)
+                }
+                style={{ width: '17px', height: '17px' }}
+              />
+            </label>
+
+            <label
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: '10px',
+                cursor: isReadOnly ? 'not-allowed' : 'pointer',
+                padding: '9px 12px',
+                backgroundColor: 'var(--bg-surface-elevated)',
+                borderRadius: '8px',
+                border: '1px solid var(--border-subtle)',
+              }}
+            >
+              <div>
+                <div style={{ fontSize: '0.82rem', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '4px' }}>
+                  <span>Show Total Points</span>
+                  <HelpTip
+                    label="About Show Total Points"
+                    text="Displays cumulative cross-board Total Points on Board headers, the Scoreboard Total Score column, Progress Chart, and Team Scorecards. Turn off when points only track progress toward each board's threshold."
+                  />
+                </div>
+                <div style={{ fontSize: '0.71rem', color: 'var(--text-muted)' }}>
+                  Show cumulative cross-board total points across all boards.
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                disabled={isReadOnly}
+                checked={showTotalPoints}
+                onChange={(e) =>
+                  handleTogglePointDisplay('showTotalPoints', e.target.checked)
+                }
+                style={{ width: '17px', height: '17px' }}
+              />
+            </label>
+
+            {hiddenMetricConflicts.length > 0 && (
+              <div
+                role="alert"
+                style={{
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '4px',
+                  padding: '8px 10px',
+                  borderRadius: '8px',
+                  backgroundColor: 'rgba(245, 158, 11, 0.14)',
+                  border: '1px solid rgba(245, 158, 11, 0.45)',
+                  color: '#fbbf24',
+                  fontSize: '0.74rem',
+                  lineHeight: 1.4,
+                }}
+              >
+                {hiddenMetricConflicts.map((msg) => (
+                  <div key={msg} style={{ display: 'flex', alignItems: 'flex-start', gap: '6px' }}>
+                    <AlertTriangle size={14} style={{ flexShrink: 0, marginTop: '2px' }} />
+                    <span>{msg}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
 
         <div
           style={{

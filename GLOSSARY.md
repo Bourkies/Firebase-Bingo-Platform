@@ -76,6 +76,10 @@ _Avoid_: mod view, bypass mode
 The default competitor-equivalent view on Board and Scoreboard where Admins experience the same visibility, censorship, setup-mode, overview, and private-board team locks as a player on their own team, while retaining access to staff hubs (`Review Queue`, `Teams`, `Users & Roles`, `Designer`).
 _Avoid_: player mode, limited admin view
 
+**View As Preview**:
+An ephemeral, client-side, read-only Event Admin preview mode (never persisted to Firestore) for inspecting the current event as a **Spectator**, **Player**, **Captain** (even if a team has no real captain assigned), or **Event Mod**, with any team or no team, and under **Current Settings**, **Simulate Live**, or **Simulate Censored**. Respects the `force_own_team_if_player` Fair-Play lock on private boards and intercepts all mutation actions before writing to Firestore.
+_Avoid_: impersonation mode, fake login
+
 **Admin Name**:
 An event-scoped name entered by an Event Admin for a member (`events/{eventId}/members/{uid}.adminName`). Acts as a pre-join placeholder under Discord-first priority, becomes the primary display name under Admin-first priority, or overrides Discord unconditionally when **Force Admin Name** (`forceAdminName`) is enabled.
 _Avoid_: pre-join name, admin override

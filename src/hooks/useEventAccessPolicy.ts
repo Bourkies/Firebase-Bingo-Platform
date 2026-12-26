@@ -2,6 +2,7 @@ import { useMemo } from 'react';
 import { useAuthStore } from '../stores/authStore';
 import { useEventStore } from '../stores/eventStore';
 import { useConnectionStore } from '../stores/connectionStore';
+import { useUIStore } from '../stores/uiStore';
 import {
   resolveEventAccessPolicy,
   type EventAccessPolicy,
@@ -17,10 +18,13 @@ export function useEventAccessPolicy(): EventAccessPolicy {
   const events = useEventStore((s) => s.events);
   const config = useEventStore((s) => s.config);
 
+  const viewAs = useUIStore((s) => s.viewAs);
+
   const isOnline = useConnectionStore((s) => s.isOnline);
   const isDbConnected = useConnectionStore((s) => s.isDbConnected);
 
   const eventMeta = events.find((e) => e.id === eventId) ?? null;
+  const activeViewAs = viewAs && viewAs.eventId === eventId ? viewAs : null;
 
   return useMemo(
     () =>
@@ -29,6 +33,7 @@ export function useEventAccessPolicy(): EventAccessPolicy {
         eventMember,
         userMemberships,
         privilegedViewMode,
+        viewAs: activeViewAs,
         config,
         eventMeta,
         isOnline,
@@ -39,10 +44,12 @@ export function useEventAccessPolicy(): EventAccessPolicy {
       eventMember,
       userMemberships,
       privilegedViewMode,
+      activeViewAs,
       config.boardVisibility,
       config.adminPrivateViewPolicy,
       config.setupModeEnabled,
       config.censorTilesBeforeEvent,
+      config.showRulesWhenCensored,
       config.enableOverviewPage,
       config.scoreboardVisibility,
       config.captainOnlySubmissions,

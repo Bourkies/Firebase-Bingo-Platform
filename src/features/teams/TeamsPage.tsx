@@ -107,14 +107,16 @@ export const TeamsPage: React.FC = () => {
   const allTeamsList = useMemo(() => Object.values(teams), [teams]);
 
   const activeTeam: TeamDefinition | undefined = useMemo(() => {
-    if (!eventAdmin && eventMember?.teamId && teams[eventMember.teamId]) {
-      return teams[eventMember.teamId];
+    if (!eventAdmin) {
+      return policy.teamsHub.myCaptainTeamId
+        ? teams[policy.teamsHub.myCaptainTeamId]
+        : undefined;
     }
     if (selectedTeamId && teams[selectedTeamId]) {
       return teams[selectedTeamId];
     }
     return allTeamsList[0];
-  }, [eventAdmin, eventMember?.teamId, selectedTeamId, teams, allTeamsList]);
+  }, [eventAdmin, policy.teamsHub.myCaptainTeamId, selectedTeamId, teams, allTeamsList]);
 
   useEffect(() => {
     if (!eventAdmin) {
@@ -199,9 +201,20 @@ export const TeamsPage: React.FC = () => {
     setEditSecondary(hex);
   };
 
+  const blockIfPreview = (): boolean => {
+    if (!policy.preview.isReadOnly) return false;
+    addToast({
+      type: 'info',
+      title: 'Preview Mode',
+      message: 'No changes were saved while in View As preview mode.',
+    });
+    return true;
+  };
+
   const handleSaveTeamBranding = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!activeTeam || !canEditBranding) return;
+    if (blockIfPreview()) return;
     setIsSavingTeam(true);
     try {
       await updateTeamBranding({
@@ -240,6 +253,7 @@ export const TeamsPage: React.FC = () => {
   const handleCreateTeam = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!policy.teamsHub.canCreateTeam || isCreatingTeam) return;
+    if (blockIfPreview()) return;
     const cleanId = (newTeamId || newTeamName)
       .trim()
       .toLowerCase()
@@ -274,6 +288,7 @@ export const TeamsPage: React.FC = () => {
 
   const handleConfirmDeleteTeam = async (mode: ResetCleanupMode) => {
     if (!activeTeam || !policy.teamsHub.canDeleteTeam || isDeletingTeam) return;
+    if (blockIfPreview()) return;
     setIsDeletingTeam(true);
     try {
       const actor = {
@@ -305,6 +320,7 @@ export const TeamsPage: React.FC = () => {
 
   const handleConfirmResetTeam = async (mode: ResetCleanupMode) => {
     if (!activeTeam || !policy.teamsHub.canResetTeamProgress || isResettingTeam) return;
+    if (blockIfPreview()) return;
     setIsResettingTeam(true);
     try {
       const actor = {
@@ -338,6 +354,7 @@ export const TeamsPage: React.FC = () => {
 
   const handleAddExistingUser = async () => {
     if (!activeTeam || !selectedExistingOption || !canMutateRoster || isAddingMember) return;
+    if (blockIfPreview()) return;
     if (
       selectedExistingOption.currentTeamId &&
       selectedExistingOption.currentTeamId !== activeTeam.id &&
@@ -378,6 +395,7 @@ export const TeamsPage: React.FC = () => {
   const handlePreRegisterIntoTeam = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!activeTeam || !canMutateRoster || isPreRegistering) return;
+    if (blockIfPreview()) return;
     const cleanId = preDiscordId.trim();
     if (!isValidDiscordSnowflake(cleanId)) {
       addToast({
@@ -417,6 +435,7 @@ export const TeamsPage: React.FC = () => {
 
   const handleRemoveFromTeam = async (uid: string, displayName: string) => {
     if (!activeTeam || !canMutateRoster || busyMemberUid) return;
+    if (blockIfPreview()) return;
     setBusyMemberUid(uid);
     try {
       await removeUserFromTeam(eventId, uid);
@@ -438,6 +457,7 @@ export const TeamsPage: React.FC = () => {
 
   const handleMakeCaptain = async (uid: string, displayName: string) => {
     if (!activeTeam || !policy.teamsHub.canPromoteCaptain || busyMemberUid) return;
+    if (blockIfPreview()) return;
     const u = allUsers.find((usr) => usr.uid === uid);
     if (!u) return;
     setBusyMemberUid(uid);
@@ -467,6 +487,7 @@ export const TeamsPage: React.FC = () => {
 
   const handleToggleVotedMvp = async (uid: string, displayName: string) => {
     if (!activeTeam || !policy.teamsHub.canSetVotedMvps || busyVotedMvpUid) return;
+    if (blockIfPreview()) return;
     const currentVoted = activeTeam.votedMvpIds || [];
     const isCurrentlyVoted = currentVoted.includes(uid);
     const nextVoted = isCurrentlyVoted
@@ -562,10 +583,34 @@ export const TeamsPage: React.FC = () => {
         )}
       </div>
 
+      {policy.preview.isReadOnly && (
+        <div
+          style={{
+            marginBottom: '1rem',
+            padding: '0.7rem 1rem',
+            borderRadius: 'var(--radius-sm)',
+            backgroundColor: 'rgba(245, 158, 11, 0.14)',
+            border: '1px solid rgba(245, 158, 11, 0.45)',
+            color: '#fbbf24',
+            fontSize: '0.86rem',
+            display: 'flex',
+            alignItems: 'center',
+            gap: '8px',
+          }}
+        >
+          <ShieldAlert size={16} />
+          <span>
+            <strong>Preview Mode:</strong> Captain branding &amp; Voted MVP controls are interactive for testing, but edits will not be saved.
+          </span>
+        </div>
+      )}
+
       {!activeTeam ? (
         <div className="card" style={{ textAlign: 'center', padding: '2.5rem', marginBottom: '1.25rem' }}>
           <p style={{ color: 'var(--text-muted)', margin: 0 }}>
-            No teams registered in this event yet.
+            {policy.preview.isActive
+              ? 'No team selected. Pick a team in the View As banner above (or create a team first) to preview its Captain dashboard.'
+              : 'No teams registered in this event yet.'}
           </p>
         </div>
       ) : (

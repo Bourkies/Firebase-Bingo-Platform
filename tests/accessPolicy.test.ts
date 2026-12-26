@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
+  normalizeViewAsSelection,
   resolveEventAccessPolicy,
   resolveScoreboardVisibility,
   type EventAccessPolicyInput,
@@ -887,6 +888,263 @@ describe('Event Access Policy', () => {
       expect(godViewAdmin.submission.canViewDetails('team_a')).toBe(true);
       expect(godViewAdmin.submission.canViewDetails('team_b')).toBe(true);
       expect(godViewAdmin.submission.canViewDetails(null)).toBe(false);
+    });
+  });
+
+  describe('Event Admin View As preview mode', () => {
+    it('normalizeViewAsSelection clears team for spectator and auto-selects first team for captain when available', () => {
+      expect(
+        normalizeViewAsSelection(
+          { role: 'spectator', teamId: 'team_a', eventState: 'current' },
+          ['team_a', 'team_b']
+        )
+      ).toEqual({ role: 'spectator', teamId: null, eventState: 'current' });
+
+      expect(
+        normalizeViewAsSelection(
+          { role: 'captain', teamId: null, eventState: 'simulate_live' },
+          ['team_a', 'team_b']
+        )
+      ).toEqual({ role: 'captain', teamId: 'team_a', eventState: 'simulate_live' });
+
+      expect(
+        normalizeViewAsSelection(
+          { role: 'captain', teamId: null, eventState: 'simulate_live' },
+          []
+        )
+      ).toEqual({ role: 'captain', teamId: null, eventState: 'simulate_live' });
+
+      expect(
+        normalizeViewAsSelection(
+          { role: 'player', teamId: 'missing_team', eventState: 'current' },
+          ['team_a', 'team_b']
+        )
+      ).toEqual({ role: 'player', teamId: null, eventState: 'current' });
+
+      expect(
+        normalizeViewAsSelection(
+          { role: 'captain', teamId: 'missing_team', eventState: 'current' },
+          ['team_a', 'team_b']
+        )
+      ).toEqual({ role: 'captain', teamId: 'team_a', eventState: 'current' });
+    });
+
+    it('restricts preview.canUse to Event Admins and ignores viewAs for all other roles', () => {
+      const admin = resolveEventAccessPolicy(
+        baseInput({
+          userProfile: makeProfile(),
+          eventMember: makeMember({ role: 'event_admin', teamId: null }),
+        })
+      );
+      expect(admin.preview.canUse).toBe(true);
+      expect(admin.preview.isActive).toBe(false);
+
+      const nonAdmins: EventAccessPolicyInput[] = [
+        baseInput({ viewAs: { role: 'captain', teamId: 'team_a', eventState: 'simulate_live' } }),
+        baseInput({
+          userProfile: makeProfile({ isSiteAdmin: true }),
+          eventMember: null,
+          viewAs: { role: 'event_mod', teamId: null, eventState: 'simulate_live' },
+        }),
+        baseInput({
+          userProfile: makeProfile(),
+          eventMember: makeMember({ role: 'event_mod', teamId: null }),
+          viewAs: { role: 'player', teamId: 'team_a', eventState: 'simulate_live' },
+        }),
+        baseInput({
+          userProfile: makeProfile(),
+          eventMember: makeMember({ role: 'player', teamId: 'team_a', isCaptain: true }),
+          viewAs: { role: 'spectator', teamId: null, eventState: 'simulate_live' },
+        }),
+      ];
+
+      for (const input of nonAdmins) {
+        const res = resolveEventAccessPolicy(input);
+        expect(res.preview.canUse).toBe(false);
+        expect(res.preview.isActive).toBe(false);
+        expect(res.preview.isReadOnly).toBe(false);
+      }
+    });
+
+    it('enforces Fair-Play lock on private boards with force_own_team_if_player', () => {
+      const playingAdmin = resolveEventAccessPolicy(
+        baseInput({
+          userProfile: makeProfile(),
+          eventMember: makeMember({ role: 'event_admin', teamId: 'team_a' }),
+          config: {
+            ...baseConfig,
+            boardVisibility: 'private',
+            adminPrivateViewPolicy: 'force_own_team_if_player',
+          },
+          viewAs: { role: 'captain', teamId: 'team_b', eventState: 'simulate_live' },
+        })
+      );
+      expect(playingAdmin.preview.canUse).toBe(false);
+      expect(playingAdmin.preview.isActive).toBe(false);
+      expect(playingAdmin.userTeamId).toBe('team_a');
+
+      const teamlessAdmin = resolveEventAccessPolicy(
+        baseInput({
+          userProfile: makeProfile(),
+          eventMember: makeMember({ role: 'event_admin', teamId: null }),
+          config: {
+            ...baseConfig,
+            boardVisibility: 'private',
+            adminPrivateViewPolicy: 'force_own_team_if_player',
+          },
+          viewAs: { role: 'captain', teamId: 'team_b', eventState: 'simulate_live' },
+        })
+      );
+      expect(teamlessAdmin.preview.canUse).toBe(true);
+      expect(teamlessAdmin.preview.isActive).toBe(true);
+      expect(teamlessAdmin.userTeamId).toBe('team_b');
+    });
+
+    it('simulates Spectator, Player, Captain, and Event Mod permissions accurately', () => {
+      const adminProfile = makeProfile({ isSiteAdmin: true });
+      const adminMember = makeMember({ role: 'event_admin', teamId: null });
+      const privateCaptainConfig: EventAccessPolicyInput['config'] = {
+        ...baseConfig,
+        boardVisibility: 'private',
+        scoreboardVisibility: 'members_only',
+        captainOnlySubmissions: true,
+      };
+
+      const spectator = resolveEventAccessPolicy(
+        baseInput({
+          userProfile: adminProfile,
+          eventMember: adminMember,
+          privilegedViewMode: 'god_view',
+          config: privateCaptainConfig,
+          viewAs: { role: 'spectator', teamId: 'team_a', eventState: 'current' },
+        })
+      );
+      expect(spectator.preview.isActive).toBe(true);
+      expect(spectator.preview.isReadOnly).toBe(true);
+      expect(spectator.isAuthenticated).toBe(false);
+      expect(spectator.userTeamId).toBeNull();
+      expect(spectator.godView.showToggle).toBe(false);
+      expect(spectator.nav.reviewQueue).toBe(false);
+      expect(spectator.nav.designer).toBe(false);
+      expect(spectator.nav.teams).toBe(false);
+      expect(spectator.nav.users).toBe(false);
+      expect(spectator.scoreboard.blockedReason).toBe('auth_required');
+      expect(spectator.board.filterVisibleTeams(sampleTeams)).toEqual({});
+      expect(spectator.submission.canEdit('team_a', 'unlocked')).toBe(false);
+      expect(spectator.siteAdmin.canAccess).toBe(false);
+
+      const player = resolveEventAccessPolicy(
+        baseInput({
+          userProfile: adminProfile,
+          eventMember: adminMember,
+          config: privateCaptainConfig,
+          viewAs: { role: 'player', teamId: 'team_a', eventState: 'current' },
+        })
+      );
+      expect(player.roleBadgeLabel).toBe('Player');
+      expect(player.submission.isOwnTeam('team_a')).toBe(true);
+      expect(player.submission.canEdit('team_a', 'unlocked')).toBe(false);
+      expect(player.nav.teams).toBe(false);
+      expect(player.nav.reviewQueue).toBe(false);
+      expect(player.nav.designer).toBe(false);
+      expect(player.board.filterVisibleTeams(sampleTeams)).toEqual({ team_a: sampleTeams.team_a });
+
+      const teamlessPlayer = resolveEventAccessPolicy(
+        baseInput({
+          userProfile: adminProfile,
+          eventMember: adminMember,
+          config: privateCaptainConfig,
+          viewAs: { role: 'player', teamId: null, eventState: 'current' },
+        })
+      );
+      expect(teamlessPlayer.userTeamId).toBeNull();
+      expect(teamlessPlayer.submission.isOwnTeam('team_a')).toBe(false);
+      expect(teamlessPlayer.board.filterVisibleTeams(sampleTeams)).toEqual({});
+
+      const captain = resolveEventAccessPolicy(
+        baseInput({
+          userProfile: adminProfile,
+          eventMember: adminMember,
+          config: privateCaptainConfig,
+          viewAs: { role: 'captain', teamId: 'team_b', eventState: 'current' },
+        })
+      );
+      expect(captain.roleBadgeLabel).toBe('Captain');
+      expect(captain.nav.teams).toBe(true);
+      expect(captain.teamsHub.myCaptainTeamId).toBe('team_b');
+      expect(captain.teamsHub.canEditBranding).toBe(true);
+      expect(captain.teamsHub.canSetVotedMvps).toBe(true);
+      expect(captain.teamsHub.canMutateRoster).toBe(false);
+      expect(captain.submission.canEdit('team_b', 'unlocked')).toBe(true);
+      expect(captain.submission.canEdit('team_a', 'unlocked')).toBe(false);
+
+      const mod = resolveEventAccessPolicy(
+        baseInput({
+          userProfile: adminProfile,
+          eventMember: adminMember,
+          privilegedViewMode: 'god_view',
+          config: privateCaptainConfig,
+          viewAs: { role: 'event_mod', teamId: 'team_a', eventState: 'current' },
+        })
+      );
+      expect(mod.roleBadgeLabel).toBe('Event Mod');
+      expect(mod.isEffectiveGodView).toBe(false);
+      expect(mod.godView.showToggle).toBe(false);
+      expect(mod.nav.reviewQueue).toBe(true);
+      expect(mod.nav.designer).toBe(false);
+      expect(mod.nav.users).toBe(false);
+      expect(mod.reviewQueue.canModerate).toBe(true);
+      expect(mod.reviewQueue.canManageAdjustments).toBe(true);
+      expect(mod.preview.realIsEventAdmin).toBe(true);
+      expect(mod.preview.realIsEventMod).toBe(true);
+    });
+
+    it('simulates Current, Live, and Censored event states on a draft setup event', () => {
+      const draftInput = (
+        eventState: 'current' | 'simulate_live' | 'simulate_censored',
+        showRulesWhenCensored = false
+      ) =>
+        resolveEventAccessPolicy(
+          baseInput({
+            userProfile: makeProfile(),
+            eventMember: makeMember({ role: 'event_admin', teamId: null }),
+            eventStatus: 'draft',
+            config: {
+              ...baseConfig,
+              setupModeEnabled: true,
+              censorTilesBeforeEvent: true,
+              showRulesWhenCensored,
+            },
+            viewAs: { role: 'player', teamId: 'team_a', eventState },
+          })
+        );
+
+      const current = draftInput('current');
+      expect(current.eventAccess.isBlocked).toBe(true);
+      expect(current.eventAccess.blockedReason).toBe('draft');
+      expect(current.preview.canUsePrivateBoardArt).toBe(false);
+      expect(current.preview.canUsePrivateRules).toBe(false);
+
+      const live = draftInput('simulate_live');
+      expect(live.eventAccess.isBlocked).toBe(false);
+      expect(live.board.isBlockedBySetupMode).toBe(false);
+      expect(live.board.isCensored).toBe(false);
+      expect(live.preview.canUsePrivateBoardArt).toBe(true);
+      expect(live.preview.canUsePrivateRules).toBe(true);
+      expect(live.nav.rules).toBe(true);
+
+      const censoredHiddenRules = draftInput('simulate_censored', false);
+      expect(censoredHiddenRules.eventAccess.isBlocked).toBe(false);
+      expect(censoredHiddenRules.board.isCensored).toBe(true);
+      expect(censoredHiddenRules.scoreboard.blockedReason).toBe('censored');
+      expect(censoredHiddenRules.preview.canUsePrivateBoardArt).toBe(false);
+      expect(censoredHiddenRules.nav.rules).toBe(false);
+      expect(censoredHiddenRules.preview.canUsePrivateRules).toBe(false);
+
+      const censoredShownRules = draftInput('simulate_censored', true);
+      expect(censoredShownRules.board.isCensored).toBe(true);
+      expect(censoredShownRules.nav.rules).toBe(true);
+      expect(censoredShownRules.preview.canUsePrivateRules).toBe(true);
     });
   });
 });

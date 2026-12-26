@@ -30,6 +30,7 @@ import { resolveUseTilePoints } from '../../domain/conditions';
 import {
   isPreviewableImageUrl,
   resolveContributors,
+  shouldPromptMissingContributors,
   SubmissionConflictError,
   validateSubmissionEvidence,
 } from '../../domain/submission';
@@ -88,6 +89,10 @@ export const SubmissionModal: React.FC<SubmissionModalProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [lightbox, setLightbox] = useState<{ url: string; alt: string } | null>(null);
   const [lightboxZoom, setLightboxZoom] = useState<number>(1);
+  const [showNoContributorsConfirm, setShowNoContributorsConfirm] = useState(false);
+  const [pendingSubmitActionLabel, setPendingSubmitActionLabel] = useState<string | undefined>(
+    undefined
+  );
 
   const tileStateRef = useRef(tileState);
   tileStateRef.current = tileState;
@@ -124,11 +129,11 @@ export const SubmissionModal: React.FC<SubmissionModalProps> = ({
         setNotes('');
       } else {
         setEvidenceItems([makeEmptyEvidence(1)]);
-        setSelectedPlayerIds(userProfile && isMyTeam ? [userProfile.uid] : []);
+        setSelectedPlayerIds([]);
         setNotes('');
       }
     },
-    [userProfile, isMyTeam]
+    []
   );
 
   const guard = useLiveSubmissionGuard({
@@ -155,12 +160,16 @@ export const SubmissionModal: React.FC<SubmissionModalProps> = ({
     if (!entityKey || !tile) {
       resetGuard();
       setLightbox(null);
+      setShowNoContributorsConfirm(false);
+      setPendingSubmitActionLabel(undefined);
       return;
     }
     let active = true;
     resetGuard(entityKey);
     setError(null);
     setLightbox(null);
+    setShowNoContributorsConfirm(false);
+    setPendingSubmitActionLabel(undefined);
 
     if (!canViewDetails || !teamId) {
       receiveFallbackSnapshot(entityKey, null);
@@ -237,7 +246,11 @@ export const SubmissionModal: React.FC<SubmissionModalProps> = ({
 
   const handleSave = async (
     targetStatus: 'partially_complete' | 'submitted',
-    actionLabel?: string
+    actionLabel?: string,
+    options?: {
+      overridePlayerIds?: string[];
+      skipEmptyContributorsCheck?: boolean;
+    }
   ) => {
     setError(null);
     if (!teamId) {
@@ -255,9 +268,28 @@ export const SubmissionModal: React.FC<SubmissionModalProps> = ({
       return;
     }
 
+    const effectiveSelectedIds = options?.overridePlayerIds ?? selectedPlayerIds;
+    if (
+      !options?.skipEmptyContributorsCheck &&
+      shouldPromptMissingContributors(targetStatus, effectiveSelectedIds)
+    ) {
+      setPendingSubmitActionLabel(actionLabel);
+      setShowNoContributorsConfirm(true);
+      return;
+    }
+
+    if (policy.preview.isReadOnly) {
+      addToast({
+        type: 'info',
+        title: 'Preview Mode',
+        message: 'No changes were saved while in View As preview mode.',
+      });
+      return;
+    }
+
     setIsSaving(true);
     try {
-      const { ids, names } = resolveContributors(selectedPlayerIds, roster, {
+      const { ids, names } = resolveContributors(effectiveSelectedIds, roster, {
         actor: { uid: userProfile.uid, displayName: userProfile.displayName },
         existing: existingSub,
       });
@@ -466,6 +498,27 @@ export const SubmissionModal: React.FC<SubmissionModalProps> = ({
               <RefreshCw size={13} />
               <span>Load Latest</span>
             </button>
+          </div>
+        )}
+
+        {hasTeam && canViewDetails && policy.preview.isReadOnly && allowEdit && (
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: '8px',
+              padding: '10px 12px',
+              borderRadius: '8px',
+              backgroundColor: 'rgba(245, 158, 11, 0.14)',
+              border: '1px solid rgba(245, 158, 11, 0.45)',
+              color: '#fbbf24',
+              fontSize: '0.85rem',
+            }}
+          >
+            <AlertTriangle size={16} />
+            <span>
+              <strong>Preview Mode:</strong> Form is interactive for testing, but submissions will not be saved.
+            </span>
           </div>
         )}
 
@@ -956,6 +1009,76 @@ export const SubmissionModal: React.FC<SubmissionModalProps> = ({
             </div>
           </>
         )}
+      </div>
+    </ModalDialog>
+
+    <ModalDialog
+      isOpen={showNoContributorsConfirm}
+      onClose={() => setShowNoContributorsConfirm(false)}
+      maxWidth="480px"
+      title="No Contributing Members Selected"
+    >
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'flex-start',
+            gap: '10px',
+            padding: '10px 12px',
+            borderRadius: '8px',
+            backgroundColor: 'rgba(245, 158, 11, 0.14)',
+            border: '1px solid rgba(245, 158, 11, 0.45)',
+            color: '#fbbf24',
+            fontSize: '0.88rem',
+            lineHeight: 1.5,
+          }}
+        >
+          <AlertTriangle size={18} style={{ flexShrink: 0, marginTop: '2px' }} />
+          <span>
+            No contributing team members are selected for this submission. MVP credit is split across selected contributors — are you sure you want to submit with no members selected?
+          </span>
+        </div>
+
+        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            className="btn btn-secondary"
+            onClick={() => setShowNoContributorsConfirm(false)}
+          >
+            Back
+          </button>
+          <button
+            type="button"
+            className="btn btn-secondary"
+            onClick={() => {
+              const label = pendingSubmitActionLabel;
+              setShowNoContributorsConfirm(false);
+              void handleSave('submitted', label, { skipEmptyContributorsCheck: true });
+            }}
+          >
+            Continue
+          </button>
+          {roster.length > 0 && (
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => {
+                const label = pendingSubmitActionLabel;
+                const allIds = roster.map((m) => m.uid);
+                markDirty();
+                setSelectedPlayerIds(allIds);
+                setShowNoContributorsConfirm(false);
+                void handleSave('submitted', label, {
+                  overridePlayerIds: allIds,
+                  skipEmptyContributorsCheck: true,
+                });
+              }}
+            >
+              <Users size={15} />
+              <span>Select All ({roster.length}) &amp; Continue</span>
+            </button>
+          )}
+        </div>
       </div>
     </ModalDialog>
 

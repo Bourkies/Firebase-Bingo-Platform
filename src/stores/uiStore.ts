@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import type { ViewAsSelection, ViewAsSession } from '@/domain/accessPolicy';
 import type { EventAppRoute } from '@/domain/navigation';
 import type { ThemeMode, AppRoute, ToastMessage } from '@/types/ui';
 import { createLogger } from '@/utils/logger';
@@ -10,6 +11,7 @@ interface UIState {
   preferLowResBoardImages: boolean;
   currentRoute: AppRoute;
   pendingBareRoute: EventAppRoute | null;
+  viewAs: ViewAsSession | null;
   isLoading: boolean;
   toasts: ToastMessage[];
 
@@ -18,6 +20,9 @@ interface UIState {
   setPreferLowResBoardImages: (prefer: boolean) => void;
   setCurrentRoute: (route: AppRoute) => void;
   setPendingBareRoute: (route: EventAppRoute | null) => void;
+  startViewAs: (session: ViewAsSession) => void;
+  updateViewAs: (partial: Partial<ViewAsSelection>) => void;
+  clearViewAs: () => void;
   setLoading: (loading: boolean) => void;
   addToast: (toast: Omit<ToastMessage, 'id'>) => string;
   removeToast: (id: string) => void;
@@ -65,6 +70,7 @@ export const useUIStore = create<UIState>((set, get) => {
     preferLowResBoardImages: getInitialPreferLowRes(),
     currentRoute: 'home',
     pendingBareRoute: null,
+    viewAs: null,
     isLoading: false,
     toasts: [],
 
@@ -86,6 +92,29 @@ export const useUIStore = create<UIState>((set, get) => {
     setCurrentRoute: (currentRoute) => set({ currentRoute }),
 
     setPendingBareRoute: (pendingBareRoute) => set({ pendingBareRoute }),
+
+    startViewAs: (session) =>
+      set({
+        viewAs:
+          session.role === 'spectator'
+            ? { ...session, teamId: null }
+            : session,
+      }),
+
+    updateViewAs: (partial) =>
+      set((state) => {
+        if (!state.viewAs) return state;
+        const next: ViewAsSession = {
+          ...state.viewAs,
+          ...partial,
+        };
+        if (next.role === 'spectator') {
+          next.teamId = null;
+        }
+        return { viewAs: next };
+      }),
+
+    clearViewAs: () => set({ viewAs: null }),
 
     setLoading: (isLoading) => set({ isLoading }),
 
