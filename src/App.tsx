@@ -15,6 +15,10 @@ import {
   formatDocumentTitle,
   resolveOAuthCallback,
 } from '@/domain/navigation';
+import {
+  applyEventThemeToRoot,
+  resolveEventThemeVariables,
+} from '@/domain/eventTheme';
 import { Navbar } from '@/components/layout/Navbar';
 import { ConnectionRibbon } from '@/components/layout/ConnectionRibbon';
 import { Footer } from '@/components/layout/Footer';
@@ -122,6 +126,7 @@ class RouteErrorBoundary extends React.Component<RouteErrorBoundaryProps, RouteE
 
 export const App: React.FC = () => {
   const currentRoute = useUIStore((state) => state.currentRoute);
+  const theme = useUIStore((state) => state.theme);
   const pendingBareRoute = useUIStore((state) => state.pendingBareRoute);
   const isLoading = useUIStore((state) => state.isLoading);
   const addToast = useUIStore((state) => state.addToast);
@@ -295,6 +300,18 @@ export const App: React.FC = () => {
       siteTitle,
     });
   }, [currentRoute, config.pageTitle, siteTitle]);
+
+  // Apply curated event accent theme while inside an event, cleanly restoring defaults outside
+  useEffect(() => {
+    if (!inEventView) {
+      applyEventThemeToRoot({});
+      return;
+    }
+    applyEventThemeToRoot(resolveEventThemeVariables(config.themeOverrides, theme));
+    return () => {
+      applyEventThemeToRoot({});
+    };
+  }, [inEventView, config.themeOverrides, theme]);
 
   const renderActiveView = () => {
     if (pendingBareRoute) {

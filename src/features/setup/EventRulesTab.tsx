@@ -1,6 +1,12 @@
 import React, { useMemo } from 'react';
 import { Archive, Image as ImageIcon, EyeOff, Layers, Plus } from 'lucide-react';
 import { HelpTip } from '../../components/ui/HelpTip';
+import {
+  EVENT_ACCENT_PRESETS,
+  buildThemeOverridesUpdate,
+  getEventAccentPresetId,
+  isEventSurfaceTintEnabled,
+} from '../../domain/eventTheme';
 import { resolveScoreboardVisibility } from '../../domain/accessPolicy';
 import type { BoardEditorCommand } from '../../domain/boardEditor';
 import { resolveEventBoards } from '../../domain/conditions';
@@ -412,6 +418,130 @@ export const EventRulesTab: React.FC<EventRulesTabProps> = ({
               }
             />
           </div>
+        </div>
+
+        {/* Curated Event Accent Theme */}
+        <div
+          style={{
+            padding: '10px 12px',
+            borderRadius: '8px',
+            backgroundColor: 'var(--bg-surface-elevated)',
+            border: '1px solid var(--border-subtle)',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '8px',
+          }}
+        >
+          <div style={{ fontSize: '0.84rem', fontWeight: 700, display: 'flex', alignItems: 'center' }}>
+            <span>Page Accent Theme</span>
+            <HelpTip
+              label="About Page Accent Theme"
+              text="Choose a curated accent palette matched to your board artwork. All presets are pre-tuned for contrast across Dark, Light, and Aussie modes."
+            />
+          </div>
+          {(() => {
+            const activePresetId = getEventAccentPresetId(config.themeOverrides);
+            const surfaceTintOn = isEventSurfaceTintEnabled(config.themeOverrides);
+            return (
+              <>
+                <div
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: 'repeat(auto-fit, minmax(125px, 1fr))',
+                    gap: '6px',
+                  }}
+                >
+                  {EVENT_ACCENT_PRESETS.map((preset) => {
+                    const isSelected = activePresetId === preset.id;
+                    return (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        disabled={isReadOnly}
+                        onClick={() =>
+                          onDispatch({
+                            type: 'update_config',
+                            partial: {
+                              themeOverrides: buildThemeOverridesUpdate(
+                                config.themeOverrides,
+                                preset.id,
+                                preset.id === 'default' ? false : surfaceTintOn
+                              ),
+                            },
+                          })
+                        }
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '7px',
+                          padding: '6px 8px',
+                          borderRadius: '6px',
+                          border: isSelected
+                            ? '1.5px solid var(--accent-primary)'
+                            : '1px solid var(--border-subtle)',
+                          backgroundColor: isSelected
+                            ? 'var(--accent-glow)'
+                            : 'var(--bg-surface)',
+                          color: 'var(--text-primary)',
+                          fontSize: '0.76rem',
+                          fontWeight: isSelected ? 700 : 500,
+                          cursor: isReadOnly ? 'not-allowed' : 'pointer',
+                          textAlign: 'left',
+                        }}
+                      >
+                        <span
+                          aria-hidden="true"
+                          style={{
+                            width: '14px',
+                            height: '14px',
+                            borderRadius: '50%',
+                            flexShrink: 0,
+                            background: `linear-gradient(135deg, ${preset.swatchPrimary} 0%, ${preset.swatchSecondary} 100%)`,
+                            border: '1px solid rgba(255, 255, 255, 0.25)',
+                          }}
+                        />
+                        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          {preset.label}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+                <label
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '8px',
+                    fontSize: '0.78rem',
+                    color:
+                      activePresetId === 'default' ? 'var(--text-muted)' : 'var(--text-secondary)',
+                    cursor:
+                      isReadOnly || activePresetId === 'default' ? 'not-allowed' : 'pointer',
+                    marginTop: '2px',
+                  }}
+                >
+                  <input
+                    type="checkbox"
+                    disabled={isReadOnly || activePresetId === 'default'}
+                    checked={activePresetId !== 'default' && surfaceTintOn}
+                    onChange={(e) =>
+                      onDispatch({
+                        type: 'update_config',
+                        partial: {
+                          themeOverrides: buildThemeOverridesUpdate(
+                            config.themeOverrides,
+                            activePresetId,
+                            e.target.checked
+                          ),
+                        },
+                      })
+                    }
+                  />
+                  <span>Subtle background surface tint</span>
+                </label>
+              </>
+            );
+          })()}
         </div>
 
         <div>

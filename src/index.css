@@ -42,15 +42,15 @@
   --status-unlocked-border: #4b5563;
   --status-unlocked-text: #d1d5db;
   
-  --status-submitted-bg: rgba(245, 158, 11, 0.15);
-  --status-submitted-border: #f59e0b;
-  --status-submitted-text: #fbbf24;
-  --status-submitted-glow: rgba(245, 158, 11, 0.3);
+  --status-submitted-bg: rgba(56, 189, 248, 0.15);
+  --status-submitted-border: #38bdf8;
+  --status-submitted-text: #7dd3fc;
+  --status-submitted-glow: rgba(56, 189, 248, 0.3);
   
-  --status-partially-complete-bg: rgba(56, 189, 248, 0.15);
-  --status-partially-complete-border: #38bdf8;
-  --status-partially-complete-text: #7dd3fc;
-  --status-partially-complete-glow: rgba(56, 189, 248, 0.3);
+  --status-partially-complete-bg: rgba(245, 158, 11, 0.15);
+  --status-partially-complete-border: #f59e0b;
+  --status-partially-complete-text: #fbbf24;
+  --status-partially-complete-glow: rgba(245, 158, 11, 0.3);
   
   --status-verified-bg: rgba(16, 185, 129, 0.15);
   --status-verified-border: #10b981;
@@ -120,15 +120,15 @@
   --status-unlocked-border: #94a3b8;
   --status-unlocked-text: #334155;
   
-  --status-submitted-bg: rgba(245, 158, 11, 0.1);
-  --status-submitted-border: #d97706;
-  --status-submitted-text: #b45309;
-  --status-submitted-glow: rgba(245, 158, 11, 0.2);
+  --status-submitted-bg: rgba(2, 132, 199, 0.1);
+  --status-submitted-border: #0284c7;
+  --status-submitted-text: #0369a1;
+  --status-submitted-glow: rgba(2, 132, 199, 0.2);
   
-  --status-partially-complete-bg: rgba(2, 132, 199, 0.1);
-  --status-partially-complete-border: #0284c7;
-  --status-partially-complete-text: #0369a1;
-  --status-partially-complete-glow: rgba(2, 132, 199, 0.2);
+  --status-partially-complete-bg: rgba(245, 158, 11, 0.1);
+  --status-partially-complete-border: #d97706;
+  --status-partially-complete-text: #b45309;
+  --status-partially-complete-glow: rgba(245, 158, 11, 0.2);
   
   --status-verified-bg: rgba(16, 185, 129, 0.1);
   --status-verified-border: #059669;
@@ -179,15 +179,15 @@
   --status-unlocked-border: #3f6648;
   --status-unlocked-text: #e2edd8;
   
-  --status-submitted-bg: rgba(245, 158, 11, 0.2);
-  --status-submitted-border: #f59e0b;
-  --status-submitted-text: #fcd34d;
-  --status-submitted-glow: rgba(245, 158, 11, 0.35);
+  --status-submitted-bg: rgba(56, 189, 248, 0.15);
+  --status-submitted-border: #38bdf8;
+  --status-submitted-text: #7dd3fc;
+  --status-submitted-glow: rgba(56, 189, 248, 0.3);
   
-  --status-partially-complete-bg: rgba(56, 189, 248, 0.15);
-  --status-partially-complete-border: #38bdf8;
-  --status-partially-complete-text: #7dd3fc;
-  --status-partially-complete-glow: rgba(56, 189, 248, 0.3);
+  --status-partially-complete-bg: rgba(245, 158, 11, 0.2);
+  --status-partially-complete-border: #f59e0b;
+  --status-partially-complete-text: #fcd34d;
+  --status-partially-complete-glow: rgba(245, 158, 11, 0.35);
   
   --status-verified-bg: rgba(74, 222, 128, 0.2);
   --status-verified-border: #4ade80;

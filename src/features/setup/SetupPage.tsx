@@ -29,6 +29,10 @@ import {
 } from '../../domain/boardEditor';
 import { getTileBoardId, resolveEventBoards } from '../../domain/conditions';
 import { resolveBoardBackgroundImageUrl } from '../../domain/eventLifecycle';
+import {
+  applyEventThemeToRoot,
+  resolveEventThemeVariables,
+} from '../../domain/eventTheme';
 import { STYLE_EDITOR_STATUS_ORDER, TILE_STATUS_META } from '../../domain/tileStyle';
 import { createLogger } from '../../utils/logger';
 import type { EventStatus, TileProgressStatus, TileShape } from '../../types';
@@ -52,6 +56,7 @@ export const SetupPage: React.FC = () => {
     isLoaded,
   } = useEventStore();
   const addToast = useUIStore((s) => s.addToast);
+  const theme = useUIStore((s) => s.theme);
   const policy = useEventAccessPolicy();
 
   const siteAdmin = policy.isSiteAdmin;
@@ -141,6 +146,14 @@ export const SetupPage: React.FC = () => {
   useEffect(() => {
     setImageDims(null);
   }, [activeBoardMeta.boardImageUrl]);
+
+  // Live preview of draft event accent theme while editing in Setup; restore saved theme on leave
+  useEffect(() => {
+    applyEventThemeToRoot(resolveEventThemeVariables(draftConfig.themeOverrides, theme));
+    return () => {
+      applyEventThemeToRoot(resolveEventThemeVariables(config.themeOverrides, theme));
+    };
+  }, [draftConfig.themeOverrides, config.themeOverrides, theme]);
 
   const prereqLines = useMemo(
     () => computePrereqLines(activeBoardSlice.tiles, prereqVisMode, selectedTileId),
