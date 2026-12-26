@@ -140,7 +140,7 @@ describe('Event Access Policy', () => {
         users: false,
         designer: false,
       });
-      expect(p.scoreboard.canSeeContributorNames).toBe(false);
+      expect(p.scoreboard.canSeeContributorNames).toBe(true);
       expect(p.submission.canEdit('team_a', 'unlocked')).toBe(false);
       expect(p.nav.getVisibleEvents(sampleEvents, 'ev_active').map((e) => e.id)).toEqual([
         'ev_active',
@@ -769,6 +769,7 @@ describe('Event Access Policy', () => {
       );
       expect(spectator.scoreboard.visibility).toBe('public');
       expect(spectator.scoreboard.isStandingsOnly).toBe(true);
+      expect(spectator.scoreboard.canSeeContributorNames).toBe(false);
       expect(spectator.scoreboard.blockedReason).toBeNull();
       expect(spectator.nav.scoreboard).toBe(true);
 
@@ -797,6 +798,7 @@ describe('Event Access Policy', () => {
       );
       expect(memberMembersOnly.scoreboard.blockedReason).toBeNull();
       expect(memberMembersOnly.scoreboard.isStandingsOnly).toBe(true);
+      expect(memberMembersOnly.scoreboard.canSeeContributorNames).toBe(false);
       expect(memberMembersOnly.nav.scoreboard).toBe(true);
     });
 

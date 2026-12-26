@@ -68,6 +68,13 @@ export interface ScoreChartPoint {
   timestamp: number;
   activeTeamId: string;
   scores: Record<string, number>;
+  kind: 'tile' | 'adjustment';
+  delta: number;
+  tileId: string | null;
+  tileName: string | null;
+  isBonusTile: boolean;
+  players: string[];
+  reason: string | null;
 }
 
 export interface MvpLeader {
@@ -592,7 +599,17 @@ export function buildScoreboard(params: BuildScoreboardParams): ScoreboardSnapsh
     useTilePoints
   );
 
-  const chartEvents: Array<{ teamId: string; points: number; timestamp: number }> = [];
+  const chartEvents: Array<{
+    teamId: string;
+    points: number;
+    timestamp: number;
+    kind: 'tile' | 'adjustment';
+    tileId: string | null;
+    tileName: string | null;
+    isBonusTile: boolean;
+    players: string[];
+    reason: string | null;
+  }> = [];
   const activityItems: ScoreActivityItem[] = [];
   const teamMvps: TeamMvpSummary[] = [];
   const teamScorecards: Record<string, TeamScorecard> = {};
@@ -619,12 +636,28 @@ export function buildScoreboard(params: BuildScoreboardParams): ScoreboardSnapsh
       const chartDelta = useTilePoints ? pts : 1;
       const compTs = resolveCompletionTime(state);
 
-      if (chartDelta > 0 && compTs > 0) {
-        chartEvents.push({ teamId: team.id, points: chartDelta, timestamp: compTs });
-      }
-
       const uniqueContributors = dedupePlayerIds(state.playerIds || [], state.players || []);
       const splitPts = uniqueContributors.length > 0 ? pts / uniqueContributors.length : 0;
+      const resolvedPlayers =
+        uniqueContributors.length > 0
+          ? uniqueContributors.map((c) =>
+              resolvePlayerDisplayName(c.uid, c.fallbackName, rosterByUid)
+            )
+          : state.players || [];
+
+      if (chartDelta > 0 && compTs > 0) {
+        chartEvents.push({
+          teamId: team.id,
+          points: chartDelta,
+          timestamp: compTs,
+          kind: 'tile',
+          tileId,
+          tileName: tile?.name || tileId,
+          isBonusTile: Boolean(tile?.isBonusTile),
+          players: resolvedPlayers,
+          reason: null,
+        });
+      }
 
       for (const contributor of uniqueContributors) {
         const displayName = resolvePlayerDisplayName(
@@ -647,13 +680,6 @@ export function buildScoreboard(params: BuildScoreboardParams): ScoreboardSnapsh
       }
 
       if (includeInFiltered) {
-        const resolvedPlayers =
-          uniqueContributors.length > 0
-            ? uniqueContributors.map((c) =>
-                resolvePlayerDisplayName(c.uid, c.fallbackName, rosterByUid)
-              )
-            : state.players || [];
-
         activityItems.push({
           teamId: team.id,
           teamName: team.name,
@@ -792,7 +818,17 @@ export function buildScoreboard(params: BuildScoreboardParams): ScoreboardSnapsh
       for (const adj of adjustments) {
         if (adj.teamId !== team.id || adj.isRevoked) continue;
         if (adj.delta !== 0 && adj.createdAt > 0) {
-          chartEvents.push({ teamId: team.id, points: adj.delta, timestamp: adj.createdAt });
+          chartEvents.push({
+            teamId: team.id,
+            points: adj.delta,
+            timestamp: adj.createdAt,
+            kind: 'adjustment',
+            tileId: null,
+            tileName: null,
+            isBonusTile: false,
+            players: [],
+            reason: adj.reason,
+          });
         }
       }
     }
@@ -835,6 +871,13 @@ export function buildScoreboard(params: BuildScoreboardParams): ScoreboardSnapsh
       timestamp: ev.timestamp,
       activeTeamId: ev.teamId,
       scores: { ...runningScores },
+      kind: ev.kind,
+      delta: ev.points,
+      tileId: ev.tileId,
+      tileName: ev.tileName,
+      isBonusTile: ev.isBonusTile,
+      players: ev.players,
+      reason: ev.reason,
     };
   });
 

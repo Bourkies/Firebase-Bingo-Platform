@@ -771,6 +771,74 @@ dialog.modal-dialog::backdrop {
   word-break: break-word;
 }
 
+.chart-point-tooltip {
+  min-width: 240px;
+  max-width: min(360px, calc(100vw - 24px));
+  gap: 8px;
+}
+
+.chart-point-tooltip-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.chart-point-tooltip-item + .chart-point-tooltip-item {
+  padding-top: 8px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.chart-point-tooltip-title {
+  font-size: 0.85rem;
+  font-weight: 700;
+  line-height: 1.3;
+  color: var(--text-primary);
+  word-break: break-word;
+}
+
+.chart-point-tooltip-reason {
+  font-size: 0.78rem;
+  color: var(--text-secondary);
+  line-height: 1.35;
+  word-break: break-word;
+}
+
+.chart-point-tooltip-delta {
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.chart-point-tooltip-delta--pos {
+  color: #34d399;
+}
+
+.chart-point-tooltip-delta--neg {
+  color: #f87171;
+}
+
+.scoreboard-chart-toolbar {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.scoreboard-chart-zoom-badge {
+  font-size: 0.74rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+  min-width: 3.1em;
+  text-align: center;
+}
+
+.scoreboard-chart-hint {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  text-align: center;
+  margin-top: 4px;
+}
+
 /* Safe Markdown Tile Descriptions */
 .tile-md {
   display: flex;

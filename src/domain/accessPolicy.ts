@@ -419,7 +419,7 @@ export function resolveEventAccessPolicy(input: EventAccessPolicyInput): EventAc
       canViewAllTeams,
       isTeamLockedToOwn,
       filterVisibleTeams,
-      canSeeContributorNames: isAuthenticated,
+      canSeeContributorNames: scoreboardBlockedReason === null && !isStandingsOnly,
     },
 
     submission: {

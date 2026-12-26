@@ -277,6 +277,17 @@ export const SMOKE_TEST_ITEMS: QaCheckItem[] = [
     route: 'overview',
     rateUx: true,
   },
+  {
+    id: 'scoreboard_chart_tooltip_zoom',
+    section: 'Lifecycle, Views & Responsive UX',
+    title: 'Scoreboard chart floating tooltip, zoom, pan & reset',
+    instructions:
+      'On #overview (Scoreboard), hover a dot on the Points/Tiles Over Time chart and confirm a floating tooltip shows team, tile/adjustment, new total (+delta), contributors, and timestamp without shifting the page below. Test +/−/Reset buttons, Ctrl+scroll zoom (confirm normal wheel still scrolls page), double-click zoom, drag-to-pan, and mobile 375px fit + touch pinch/tap.',
+    preset: 'any',
+    persona: 'spectator',
+    route: 'overview',
+    rateUx: true,
+  },
 ];
 
 const DEFAULT_ITEM_RESULT: QaItemResult = {

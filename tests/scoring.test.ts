@@ -139,6 +139,15 @@ describe('Scoring & Progress Engine', () => {
     // Chart is ordered ascending by completedAt; activity feed descending
     expect(snapshot.chartSeries.map((p) => p.activeTeamId)).toEqual(['team_a', 'team_b']);
     expect(snapshot.chartSeries.map((p) => p.timestamp)).toEqual([1000, 1500]);
+    expect(snapshot.chartSeries[0]).toMatchObject({
+      kind: 'tile',
+      tileId: 'T1',
+      tileName: 'Bandos Hilt',
+      delta: 10,
+      isBonusTile: false,
+      players: [],
+      reason: null,
+    });
     expect(snapshot.activityFeed.map((i) => i.teamId)).toEqual(['team_b', 'team_a']);
     expect(snapshot.activityFeed.map((i) => i.timestamp)).toEqual([1500, 1000]);
   });
@@ -193,6 +202,7 @@ describe('Scoring & Progress Engine', () => {
     });
     expect(gatedBoard.standings[0].score).toBe(4);
     expect(gatedBoard.chartSeries).toHaveLength(1);
+    expect(gatedBoard.chartSeries[0].players).toEqual(['Alice']);
     expect(gatedBoard.activityFeed).toHaveLength(1);
     expect(gatedBoard.teamMvps[0].pointsMvp.value).toBe(4);
 
@@ -620,6 +630,32 @@ describe('Scoring & Progress Engine', () => {
       expect(progressB.boardScores?.plankton).toBe(0);
       expect(progressB.totalScore).toBe(0);
       expect(progressB.adjustmentScore).toBe(-50);
+
+      const boardSnapshot = buildScoreboard({
+        teams: {
+          team_a: makeTeam({ id: 'team_a', name: 'Team A' }),
+          team_b: makeTeam({ id: 'team_b', name: 'Team B' }),
+        },
+        teamProgress: { team_a: progressA, team_b: progressB },
+        tiles,
+        rules: { scoreOnVerifiedOnly: true, boards, boardUnlockOnVerifiedOnly: true },
+        adjustments,
+      });
+
+      const bonusPoint = boardSnapshot.chartSeries.find((p) => p.tileId === 'P_BONUS');
+      expect(bonusPoint).toMatchObject({
+        kind: 'tile',
+        activeTeamId: 'team_a',
+        isBonusTile: true,
+        delta: 5,
+      });
+
+      const adjPoints = boardSnapshot.chartSeries.filter((p) => p.kind === 'adjustment');
+      expect(adjPoints).toHaveLength(3);
+      expect(adjPoints.map((p) => p.delta)).toContain(2);
+      expect(adjPoints.map((p) => p.delta)).toContain(3);
+      expect(adjPoints.map((p) => p.delta)).toContain(-50);
+      expect(adjPoints.every((p) => p.reason === 'Manual adjustment')).toBe(true);
     });
 
     it('ranks teams by completed tile count in tile_count mode', () => {
