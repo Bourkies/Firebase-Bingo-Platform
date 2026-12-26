@@ -34,6 +34,8 @@ import {
 } from '../../domain/eventLifecycle';
 import {
   applyEventThemeToRoot,
+  getEventCanvasBackground,
+  resolveCanvasBackdropColor,
   resolveEventThemeVariables,
 } from '../../domain/eventTheme';
 import { STYLE_EDITOR_STATUS_ORDER, TILE_STATUS_META } from '../../domain/tileStyle';
@@ -186,6 +188,13 @@ export const SetupPage: React.FC = () => {
       applyEventThemeToRoot(resolveEventThemeVariables(config.themeOverrides, theme));
     };
   }, [draftConfig.themeOverrides, config.themeOverrides, theme]);
+
+  const eventDefaultBackdropColor = getEventCanvasBackground(draftConfig.themeOverrides);
+  const canvasBackdropColor = resolveCanvasBackdropColor({
+    boardCanvasBackgroundColor: isMultiBoard ? activeBoardMeta.canvasBackgroundColor : null,
+    themeOverrides: draftConfig.themeOverrides,
+    isCensored: false,
+  });
 
   const prereqLines = useMemo(
     () => computePrereqLines(activeBoardSlice.tiles, prereqVisMode, selectedTileId),
@@ -372,6 +381,7 @@ export const SetupPage: React.FC = () => {
           allTiles={draftTiles}
           allTileOrder={draftOrder}
           scoringMode={draftConfig.scoringMode ?? 'total_points'}
+          eventDefaultBackdropColor={eventDefaultBackdropColor}
           imageStatus={imageStatus}
           onResolvingChange={setIsResolvingBoardArt}
           isReadOnly={isReadOnly}
@@ -516,6 +526,7 @@ export const SetupPage: React.FC = () => {
             virtualHeight={activeBoardMeta.virtualHeight || 2000}
             backgroundImageUrl={activeBoardMeta.boardImageUrl}
             lowResBackgroundImageUrl={activeBoardMeta.boardImageLowResUrl ?? null}
+            canvasBackgroundColor={canvasBackdropColor}
             preferLowRes={preferLowResBoardImages}
             statusNotice={isResolvingBoardArt ? 'Resolving full-resolution Postimg link...' : null}
             onImageStatusChange={setImageStatus}

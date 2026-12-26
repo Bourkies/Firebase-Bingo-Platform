@@ -410,6 +410,50 @@ export function resolveEventThemeVariables(
   return vars;
 }
 
+export function normalizeHexColor(raw: string | null | undefined): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim().toLowerCase();
+  if (!trimmed) return null;
+  if (/^#[0-9a-f]{6}$/.test(trimmed)) return trimmed;
+  const shortMatch = /^#([0-9a-f])([0-9a-f])([0-9a-f])$/.exec(trimmed);
+  if (shortMatch) {
+    return `#${shortMatch[1]}${shortMatch[1]}${shortMatch[2]}${shortMatch[2]}${shortMatch[3]}${shortMatch[3]}`;
+  }
+  return null;
+}
+
+export function getEventCanvasBackground(
+  themeOverrides: Record<string, string> | null | undefined
+): string | null {
+  return normalizeHexColor(themeOverrides?.canvasBackground);
+}
+
+export function buildCanvasBackgroundThemeUpdate(
+  current: Record<string, string> | null | undefined,
+  color: string | null
+): Record<string, string> | null {
+  const next: Record<string, string> = { ...(current ?? {}) };
+  const normalized = normalizeHexColor(color);
+  if (normalized) {
+    next.canvasBackground = normalized;
+  } else {
+    delete next.canvasBackground;
+  }
+  return Object.keys(next).length > 0 ? next : null;
+}
+
+export function resolveCanvasBackdropColor(params: {
+  boardCanvasBackgroundColor?: string | null;
+  themeOverrides?: Record<string, string> | null;
+  isCensored?: boolean;
+}): string | null {
+  const eventDefault = getEventCanvasBackground(params.themeOverrides);
+  if (params.isCensored) {
+    return eventDefault;
+  }
+  return normalizeHexColor(params.boardCanvasBackgroundColor) ?? eventDefault;
+}
+
 export function applyEventThemeToRoot(
   vars: Record<string, string>,
   root?: HTMLElement | null

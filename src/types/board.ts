@@ -41,6 +41,7 @@ export const BoardDocSchema = z.object({
   title: z.string().default('Main Board'),
   boardImageUrl: z.string().nullable().default(null),
   boardImageLowResUrl: z.string().optional().nullable(),
+  canvasBackgroundColor: z.string().optional().nullable(),
   virtualWidth: z.number().positive().default(3000),
   virtualHeight: z.number().positive().default(2000),
   tiles: z.record(TileDefinitionSchema).default({}),

@@ -272,6 +272,7 @@ export function useBoardEditor(options: UseBoardEditorOptions) {
           metaById[d.id] = {
             boardImageUrl: d.boardImageUrl ?? null,
             boardImageLowResUrl: d.boardImageLowResUrl ?? null,
+            canvasBackgroundColor: d.canvasBackgroundColor ?? null,
             virtualWidth: d.virtualWidth || 3000,
             virtualHeight: d.virtualHeight || 2000,
           };

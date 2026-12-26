@@ -66,7 +66,7 @@ rules_version = '2';
 //
 // Subcollection: events/{eventId}/boards
 // Document ID: {boardId}
-// Fields: BoardDoc (id, eventId, order, title, boardImageUrl, boardImageLowResUrl, virtualWidth, virtualHeight, tiles map, tileOrder list, version, updatedAt)
+// Fields: BoardDoc (id, eventId, order, title, boardImageUrl, boardImageLowResUrl, canvasBackgroundColor, virtualWidth, virtualHeight, tiles map, tileOrder list, version, updatedAt)
 //   Spoiler-gated: readable by mods, draft site admins, or public/member only for starter board or boards in teamAccess/{teamId}.unlockedBoardIds.
 //
 // Subcollection: events/{eventId}/teamAccess
@@ -458,7 +458,7 @@ service cloud.firestore {
     function isValidBoardDoc(data, eventId, boardId) {
       return data.keys().hasOnly([
           'id', 'eventId', 'order', 'title', 'boardImageUrl', 'boardImageLowResUrl',
-          'virtualWidth', 'virtualHeight', 'tiles', 'tileOrder',
+          'canvasBackgroundColor', 'virtualWidth', 'virtualHeight', 'tiles', 'tileOrder',
           'version', 'updatedAt'
         ]) &&
         data.get('id', boardId) == boardId &&
@@ -467,6 +467,7 @@ service cloud.firestore {
         isOptionalString(data, 'title', 120) &&
         isOptionalString(data, 'boardImageUrl', 500) &&
         isOptionalString(data, 'boardImageLowResUrl', 500) &&
+        isOptionalString(data, 'canvasBackgroundColor', 32) &&
         (!('virtualWidth' in data) || (data.virtualWidth is number && data.virtualWidth > 0 && data.virtualWidth <= 20000)) &&
         (!('virtualHeight' in data) || (data.virtualHeight is number && data.virtualHeight > 0 && data.virtualHeight <= 20000)) &&
         data.get('tiles', {}) is map && data.get('tiles', {}).size() <= 500 &&

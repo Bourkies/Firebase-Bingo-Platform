@@ -162,6 +162,7 @@ export const STARTER_TEMPLATE_TILES: Record<string, TileDefinition> = {
 export interface BoardCanvasMeta {
   boardImageUrl: string | null;
   boardImageLowResUrl?: string | null;
+  canvasBackgroundColor?: string | null;
   virtualWidth: number;
   virtualHeight: number;
 }
@@ -342,11 +343,13 @@ export function getBoardCanvasMeta(
     return {
       ...saved,
       boardImageLowResUrl: saved.boardImageLowResUrl ?? null,
+      canvasBackgroundColor: saved.canvasBackgroundColor ?? null,
     };
   }
   return {
     boardImageUrl: doc.config.boardImageUrl ?? null,
     boardImageLowResUrl: doc.config.boardImageLowResUrl ?? null,
+    canvasBackgroundColor: null,
     virtualWidth: doc.config.virtualWidth || 3000,
     virtualHeight: doc.config.virtualHeight || 2000,
   };
@@ -957,6 +960,7 @@ export function applyBoardCommand(
         nextMetaById[existingBoards[0].id] = {
           boardImageUrl: doc.config.boardImageUrl ?? null,
           boardImageLowResUrl: doc.config.boardImageLowResUrl ?? null,
+          canvasBackgroundColor: null,
           virtualWidth: doc.config.virtualWidth || 3000,
           virtualHeight: doc.config.virtualHeight || 2000,
         };
@@ -964,6 +968,7 @@ export function applyBoardCommand(
       nextMetaById[newBoardId] = {
         boardImageUrl: null,
         boardImageLowResUrl: null,
+        canvasBackgroundColor: null,
         virtualWidth: doc.config.virtualWidth || 3000,
         virtualHeight: doc.config.virtualHeight || 2000,
       };
@@ -1030,6 +1035,10 @@ export function applyBoardCommand(
         const updatedMeta: BoardCanvasMeta = {
           boardImageUrl: nextImageUrl,
           boardImageLowResUrl: nextLowResUrl,
+          canvasBackgroundColor:
+            command.canvasUpdates.canvasBackgroundColor !== undefined
+              ? command.canvasUpdates.canvasBackgroundColor
+              : (currentMeta.canvasBackgroundColor ?? null),
           virtualWidth:
             command.canvasUpdates.virtualWidth !== undefined
               ? clampVirtualDimension(

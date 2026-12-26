@@ -258,6 +258,7 @@ export const boardDocConverter: FirestoreDataConverter<BoardDoc> = {
       title: valid.title,
       boardImageUrl: valid.boardImageUrl,
       boardImageLowResUrl: valid.boardImageLowResUrl ?? null,
+      canvasBackgroundColor: valid.canvasBackgroundColor ?? null,
       virtualWidth: valid.virtualWidth,
       virtualHeight: valid.virtualHeight,
       tiles: serializeTilesForFirestore(valid.tiles),
