@@ -1,0 +1,57 @@
+name: CI (Typecheck, Test & Build)
+
+on:
+  push:
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Verify SPA & Cloud Functions (Node 22)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            functions/package-lock.json
+
+      - name: Install root dependencies
+        run: npm ci
+
+      - name: Type check SPA
+        run: npm run typecheck
+
+      - name: Run Vitest unit test suite
+        run: npm run test
+
+      - name: Build production SPA bundle
+        run: npm run build
+        env:
+          VITE_USE_EMULATORS: "false"
+
+      - name: Verify zero dev-only leakage in production bundle
+        run: |
+          if grep -rnE "devSignInAsPersona|DEV_PERSONAS|seedFullTestDatabase|seedMultiBoardRaceEvent|SMOKE_TEST_ITEMS|DevLogDock|DevQaChecklist|SandboxPage" dist/assets/*.js; then
+            echo "ERROR: Dev-only code leaked into production dist/ bundle!"
+            exit 1
+          fi
+          echo "Verified 0 dev-only references in dist/assets/*.js"
+
+      - name: Install Cloud Functions dependencies
+        run: npm --prefix functions ci
+
+      - name: Build Cloud Functions
+        run: npm --prefix functions run build

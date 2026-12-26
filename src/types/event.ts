@@ -1,0 +1,149 @@
+import { z } from 'zod';
+import {
+  normalizeShapeName,
+  normalizeStatusStylesMap,
+  parseStyleBoolean,
+  parseStyleNumber,
+} from '../domain/tileStyle';
+import {
+  BoardIndexEntrySchema,
+  ScoreboardVisibilitySchema,
+  ScoringModeSchema,
+} from './board';
+import { ConditionExpressionSchema } from './condition';
+import type { DisplayNamePreference } from './user';
+
+export {
+  ScoreboardVisibilitySchema,
+  ScoringModeSchema,
+  type ScoreboardVisibility,
+  type ScoringMode,
+} from './board';
+
+export const BoardVisibilitySchema = z.enum(['public', 'private']);
+export type BoardVisibility = z.infer<typeof BoardVisibilitySchema>;
+
+export const EventStatusSchema = z.enum(['draft', 'active', 'archived']);
+export type EventStatus = z.infer<typeof EventStatusSchema>;
+
+export const DisplayNamePreferenceSchema: z.ZodType<DisplayNamePreference> = z.enum([
+  'discord',
+  'admin',
+]);
+
+export const EventMetaSchema = z.object({
+  id: z.string().min(1),
+  title: z.string().default('OSRS Clan Bingo'),
+  organizationName: z.string().default('Community Platform'),
+  description: z.string().nullable().default(null),
+  coverImageUrl: z.string().nullable().default(null),
+  previewImageUrl: z.string().nullable().default(null),
+  status: EventStatusSchema.default('draft'),
+  setupModeEnabled: z.boolean().default(false),
+  censorTilesBeforeEvent: z.boolean().default(false),
+  enableOverviewPage: z.boolean().default(true),
+  isHiddenFromHome: z.boolean().default(false),
+  isLegacyImport: z.boolean().default(false),
+  startTime: z.number().nullable().default(null),
+  endTime: z.number().nullable().default(null),
+  createdAt: z.number().default(() => Date.now()),
+  updatedAt: z.number().default(() => Date.now()),
+  scoringMode: ScoringModeSchema.optional(),
+  scoreboardVisibility: ScoreboardVisibilitySchema.optional(),
+  boardUnlockOnVerifiedOnly: z.boolean().optional(),
+  captainOnlySubmissions: z.boolean().optional(),
+  boards: z.array(BoardIndexEntrySchema).optional(),
+  raceFinishConditions: ConditionExpressionSchema.optional(),
+});
+export type EventMeta = z.infer<typeof EventMetaSchema>;
+
+export const EventPrivateConfigSchema = z.object({
+  boardImageUrl: z.string().nullable().default(null),
+  updatedAt: z.number().default(() => Date.now()),
+});
+export type EventPrivateConfig = z.infer<typeof EventPrivateConfigSchema>;
+
+export const AppRegistryConfigSchema = z.object({
+  activeEventId: z.string().default('default'),
+  siteTitle: z.string().default('OSRS Clan Bingo'),
+  updatedAt: z.number().default(() => Date.now()),
+});
+export type AppRegistryConfig = z.infer<typeof AppRegistryConfigSchema>;
+
+export const AdminPrivateViewPolicySchema = z.enum([
+  'allow_toggle',
+  'force_own_team_if_player',
+  'all_teams',
+]);
+export type AdminPrivateViewPolicy = z.infer<typeof AdminPrivateViewPolicySchema>;
+
+export const StatusStyleDefinitionSchema = z.object({
+  color: z.string().default('#000000'),
+  opacity: z.preprocess((v) => parseStyleNumber(v) ?? v, z.number()).default(0.4),
+  borderColor: z.string().default('transparent'),
+  borderWidth: z.preprocess((v) => parseStyleNumber(v) ?? v, z.number()).default(0),
+  hoverBorderColor: z.string().default('#00b8d4'),
+  hoverBorderWidth: z.preprocess((v) => parseStyleNumber(v) ?? v, z.number()).default(4),
+  stampImageUrl: z.string().optional().nullable(),
+  stampScale: z.preprocess((v) => parseStyleNumber(v) ?? v, z.number()).default(1),
+  stampRotation: z.preprocess((v) => parseStyleNumber(v) ?? v, z.number()).default(0),
+  stampPosition: z.string().default('center'),
+  useStampByDefault: z
+    .preprocess((v) => parseStyleBoolean(v) ?? v, z.boolean())
+    .default(false),
+  shape: z
+    .preprocess(
+      (v) => (typeof v === 'string' && v.trim() ? normalizeShapeName(v, 'rectangle') : null),
+      z.string().optional().nullable()
+    )
+    .optional()
+    .nullable(),
+});
+export type StatusStyleDefinition = z.infer<typeof StatusStyleDefinitionSchema>;
+
+export const EventConfigSchema = z.object({
+  id: z.string().default('default'),
+  pageTitle: z.string().default('OSRS Community Bingo'),
+  boardTitle: z.string().default('Main Bingo Board'),
+  organizationName: z.string().default('Community Platform'),
+  description: z.string().nullable().default(null),
+  coverImageUrl: z.string().optional().nullable().default(null),
+  censoredBoardImageUrl: z.string().optional().nullable().default(null),
+  boardImageUrl: z.string().optional().nullable(),
+  virtualWidth: z.number().default(3000),
+  virtualHeight: z.number().default(2000),
+  boardVisibility: BoardVisibilitySchema.default('public'),
+  setupModeEnabled: z.boolean().default(false),
+  censorTilesBeforeEvent: z.boolean().default(false),
+  scoreOnVerifiedOnly: z.boolean().default(true),
+  unlockOnVerifiedOnly: z.boolean().default(false),
+  enableOverviewPage: z.boolean().default(true),
+  adminPrivateViewPolicy: AdminPrivateViewPolicySchema.default('allow_toggle'),
+  discordGuildId: z.string().nullable().default(null),
+  displayNamePreference: DisplayNamePreferenceSchema.default('discord'),
+  wikiApiUrl: z.string().default('https://oldschool.runescape.wiki/api.php'),
+  startTime: z.number().nullable().default(null),
+  endTime: z.number().nullable().default(null),
+  showTileNames: z.boolean().default(true),
+  showScoreboard: z.boolean().default(true),
+  maxPageWidth: z.union([z.number(), z.string()]).default(1600),
+  welcomeMessage: z.string().optional().nullable(),
+  evidenceFieldLabel: z.string().default('Evidence links:'),
+  loadFirstTeamByDefault: z.boolean().default(false),
+  color: z.string().default('#a0a0a0'),
+  statusStyles: z
+    .preprocess(
+      (val) => (val === null || val === undefined ? val : normalizeStatusStylesMap(val)),
+      z.record(StatusStyleDefinitionSchema).optional().nullable()
+    ),
+  themeOverrides: z.record(z.string()).optional().nullable(),
+  createdAt: z.number().default(() => Date.now()),
+  updatedAt: z.number().default(() => Date.now()),
+  scoringMode: ScoringModeSchema.optional(),
+  scoreboardVisibility: ScoreboardVisibilitySchema.optional(),
+  boardUnlockOnVerifiedOnly: z.boolean().optional(),
+  captainOnlySubmissions: z.boolean().optional(),
+  boards: z.array(BoardIndexEntrySchema).optional(),
+  raceFinishConditions: ConditionExpressionSchema.optional(),
+});
+export type EventConfig = z.infer<typeof EventConfigSchema>;

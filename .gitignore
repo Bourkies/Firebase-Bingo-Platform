@@ -1,32 +1,44 @@
-# Dependencies
-/node_modules
+# Node / Dependencies
+node_modules/
+dist/
+dist-ssr/
+*.local
+
+# TypeScript build cache
+*.tsbuildinfo
+vite.config.js
+vite.config.d.ts
 
 # Firebase
 # IMPORTANT: Never commit your service account keys or web app config!
 *.json
+!package.json
+!package-lock.json
+!tsconfig.json
+!tsconfig.app.json
+!tsconfig.node.json
 !firebase.json
+!firestore.indexes.json
 .firebaserc
-firebase.json
 firebase-config.js
-.github/workflows/*.yml # Ignore active workflows
-!.github/workflows/*.txt # But DO track our .txt templates
-/firebase-data/*
+/firebase-data/
+**/firebase-data/
+firestore-debug.log
+**/firestore-debug.log
+ui-debug.log
 
+# Workflows (track active GitHub Actions .yml workflows and .example.txt templates)
+!.github/workflows/*.yml
+!.github/workflows/*.txt
 
-# Custom user files
+# Custom user files & caches
 project-notes.md
 Test_Plan.xlx
-
-# Custom user folders
-Example and test config/*
-tools/homie_hunt_creator/.cache/*
-tools/homie_hunt_creator/output/*
-!tools/homie_hunt_creator/HHC_config.example.json
-
-# Local Development / Seeds
-# dev/seed.html
-# dev/seedController.js
-
+**/.cache/
+**/output/
+!_legacy_archive/tools/homie_hunt_creator/HHC_config.example.json
+Example and test config/
+_legacy_archive/Example and test config/
 
 # Logs
 *.log
@@ -42,11 +54,20 @@ Thumbs.db
 
 # Python
 __pycache__/
+**/__pycache__/
 *.py[cod]
 *$py.class
+.venv
+venv/
+env/
 
 # Environments
 .env
-.venv
-env/
-venv/
+.env.*
+!.env.example
+
+# IDE
+.idea/
+.vscode/*
+!.vscode/settings.json
+!.vscode/extensions.json

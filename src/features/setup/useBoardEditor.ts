@@ -1,0 +1,610 @@
+import { useState, useEffect, useRef, useCallback } from 'react';
+import {
+  createBoardEditorState,
+  hydrateBoardCanvasMeta,
+  reconcileRemoteBoard,
+  acceptRemoteBoard,
+  dismissRemoteBoard,
+  markBoardSaved,
+  applyBoardCommand,
+  type BoardCanvasMeta,
+  type BoardDocument,
+  type BoardEditorCommand,
+  type BoardEditorState,
+  type BoardPersistenceAdapter,
+} from '../../domain/boardEditor';
+import {
+  executeBoardImportBatch,
+  serializeBoardExport,
+  type ImportBatchInputItem,
+} from '../../domain/boardImport';
+import {
+  firestoreBoardPersistence,
+  listBoardDocs,
+} from '../../services/firestore/board';
+import { useConnectionStore } from '../../stores/connectionStore';
+import { useUIStore } from '../../stores/uiStore';
+import type { EventConfig, EventMeta, TileBounds, TileDefinition } from '../../types';
+import { createLogger } from '../../utils/logger';
+
+const log = createLogger('Setup');
+
+export type EditorSyncStatus = 'saved' | 'saving' | 'unsaved' | 'offline';
+
+export interface UseBoardEditorOptions {
+  eventId: string;
+  events: EventMeta[];
+  config: EventConfig;
+  tiles: Record<string, TileDefinition>;
+  tileOrder: string[];
+  isLoaded: boolean;
+  isReadOnly: boolean;
+  siteAdmin: boolean;
+  persistence?: BoardPersistenceAdapter;
+}
+
+interface DragGestureState {
+  mode: 'move' | 'resize';
+  tileId: string;
+  origBounds: TileBounds;
+  pushedHistory: boolean;
+}
+
+const READ_ONLY_COMMANDS = new Set<BoardEditorCommand['type']>([
+  'select_tile',
+  'select_board',
+]);
+
+export function useBoardEditor(options: UseBoardEditorOptions) {
+  const {
+    eventId,
+    events,
+    config,
+    tiles,
+    tileOrder,
+    isLoaded,
+    isReadOnly,
+    siteAdmin,
+    persistence = firestoreBoardPersistence,
+  } = options;
+
+  const isDbConnected = useConnectionStore((s) => s.isDbConnected);
+  const addToast = useUIStore((s) => s.addToast);
+
+  const [state, setState] = useState<BoardEditorState>(() =>
+    createBoardEditorState(eventId, { config, tiles, tileOrder })
+  );
+  const [syncStatus, setSyncStatus] = useState<EditorSyncStatus>(
+    isDbConnected ? 'saved' : 'offline'
+  );
+  const [isImporting, setIsImporting] = useState(false);
+
+  const stateRef = useRef<BoardEditorState>(state);
+  const autoSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const saveInFlightRef = useRef(false);
+  const dragGestureRef = useRef<DragGestureState | null>(null);
+  const gestureStartVirtualRef = useRef<{ x: number; y: number } | null>(null);
+  const metaRef = useRef({
+    eventId,
+    events,
+    isLoaded,
+    isReadOnly,
+    siteAdmin,
+    isDbConnected,
+  });
+
+  useEffect(() => {
+    metaRef.current = {
+      eventId,
+      events,
+      isLoaded,
+      isReadOnly,
+      siteAdmin,
+      isDbConnected,
+    };
+  }, [eventId, events, isLoaded, isReadOnly, siteAdmin, isDbConnected]);
+
+  const commitState = useCallback((next: BoardEditorState) => {
+    stateRef.current = next;
+    setState(next);
+  }, []);
+
+  const clearAutoSaveTimer = useCallback(() => {
+    if (autoSaveTimerRef.current) {
+      clearTimeout(autoSaveTimerRef.current);
+      autoSaveTimerRef.current = null;
+    }
+  }, []);
+
+  const getEnsureMetaOption = useCallback(
+    (targetEventId: string) => {
+      const { events: evList, siteAdmin: isAdmin } = metaRef.current;
+      if (isAdmin && !evList.some((e) => e.id === targetEventId)) {
+        return { setAsDefaultIfEmpty: evList.length === 0 };
+      }
+      return undefined;
+    },
+    []
+  );
+
+  const performSave = useCallback(
+    async (
+      targetEventId: string,
+      docToSave: BoardDocument,
+      opts: { showToast?: boolean; isBackgroundFlush?: boolean } = {}
+    ): Promise<boolean> => {
+      clearAutoSaveTimer();
+      if (!opts.isBackgroundFlush) {
+        setSyncStatus('saving');
+      }
+      saveInFlightRef.current = true;
+      try {
+        await persistence.saveBoard({
+          eventId: targetEventId,
+          document: docToSave,
+          ensureEventMeta: getEnsureMetaOption(targetEventId),
+        });
+        // Update editor state only if still viewing the same event
+        if (stateRef.current.eventId === targetEventId) {
+          const next = markBoardSaved(stateRef.current, docToSave);
+          commitState(next);
+          if (!next.isDirty) {
+            setSyncStatus('saved');
+          } else {
+            setSyncStatus(metaRef.current.isDbConnected ? 'unsaved' : 'offline');
+          }
+        }
+        if (opts.showToast) {
+          addToast({
+            type: 'success',
+            title: 'Board Saved',
+            message: 'Event rules and all tiles synced to Firestore.',
+          });
+        }
+        return true;
+      } catch (err) {
+        log.error('Board save failed:', err);
+        if (stateRef.current.eventId === targetEventId) {
+          setSyncStatus(metaRef.current.isDbConnected ? 'unsaved' : 'offline');
+        }
+        if (opts.showToast) {
+          addToast({
+            type: 'error',
+            title: 'Save Failed',
+            message: err instanceof Error ? err.message : 'Error saving board.',
+          });
+        }
+        return false;
+      } finally {
+        saveInFlightRef.current = false;
+      }
+    },
+    [addToast, clearAutoSaveTimer, commitState, getEnsureMetaOption, persistence]
+  );
+
+  const scheduleAutoSave = useCallback(() => {
+    const meta = metaRef.current;
+    if (!meta.isLoaded || meta.isReadOnly) return;
+    if (!meta.isDbConnected) {
+      clearAutoSaveTimer();
+      setSyncStatus('offline');
+      return;
+    }
+
+    setSyncStatus('unsaved');
+    clearAutoSaveTimer();
+    autoSaveTimerRef.current = setTimeout(() => {
+      const current = stateRef.current;
+      const latestMeta = metaRef.current;
+      if (!current.isDirty || !latestMeta.isLoaded || latestMeta.isReadOnly) return;
+      if (!latestMeta.isDbConnected) {
+        setSyncStatus('offline');
+        return;
+      }
+      void performSave(current.eventId, current.document);
+    }, 1500);
+  }, [clearAutoSaveTimer, performSave]);
+
+  // Reconcile incoming remote snapshots & flush dirty draft on event switch
+  const prevEventIdRef = useRef<string>(eventId);
+  useEffect(() => {
+    const remoteDoc: BoardDocument = { config, tiles, tileOrder };
+    if (prevEventIdRef.current !== eventId) {
+      const prevState = stateRef.current;
+      const prevMeta = metaRef.current;
+      clearAutoSaveTimer();
+      if (prevState.isDirty && prevMeta.isLoaded && !prevMeta.isReadOnly && prevMeta.isDbConnected) {
+        void persistence.saveBoard({
+          eventId: prevState.eventId,
+          document: prevState.document,
+          ensureEventMeta: getEnsureMetaOption(prevState.eventId),
+        });
+      }
+      prevEventIdRef.current = eventId;
+      const resetState = createBoardEditorState(eventId, remoteDoc);
+      commitState(resetState);
+      setSyncStatus(isDbConnected ? 'saved' : 'offline');
+      return;
+    }
+
+    const next = reconcileRemoteBoard(stateRef.current, eventId, remoteDoc);
+    if (next !== stateRef.current) {
+      commitState(next);
+      if (!next.isDirty && !saveInFlightRef.current) {
+        setSyncStatus(isDbConnected ? 'saved' : 'offline');
+      }
+    }
+  }, [
+    eventId,
+    config,
+    tiles,
+    tileOrder,
+    isDbConnected,
+    clearAutoSaveTimer,
+    commitState,
+    getEnsureMetaOption,
+    persistence,
+  ]);
+
+  // Hydrate per-board real artwork/dimensions for multi-board events once on load
+  const hydratedMultiBoardEventRef = useRef<string | null>(null);
+  const isMultiBoard = Boolean(config.boards && config.boards.length > 1);
+  useEffect(() => {
+    if (!isLoaded || !isMultiBoard) return;
+    if (hydratedMultiBoardEventRef.current === eventId) return;
+    hydratedMultiBoardEventRef.current = eventId;
+    let cancelled = false;
+    void listBoardDocs(eventId)
+      .then((docs) => {
+        if (cancelled || docs.length === 0) return;
+        const metaById: Record<string, BoardCanvasMeta> = {};
+        for (const d of docs) {
+          metaById[d.id] = {
+            boardImageUrl: d.boardImageUrl ?? null,
+            virtualWidth: d.virtualWidth || 3000,
+            virtualHeight: d.virtualHeight || 2000,
+          };
+        }
+        commitState(hydrateBoardCanvasMeta(stateRef.current, metaById));
+      })
+      .catch((err) => {
+        log.warn(`Could not hydrate per-board canvas metadata for [${eventId}]:`, err);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [eventId, isLoaded, isMultiBoard, commitState]);
+
+  // Update sync badge & resume save when reconnecting online
+  useEffect(() => {
+    if (!isDbConnected) {
+      clearAutoSaveTimer();
+      setSyncStatus(stateRef.current.isDirty ? 'offline' : 'offline');
+      return;
+    }
+    if (stateRef.current.isDirty && isLoaded && !isReadOnly) {
+      scheduleAutoSave();
+    } else if (!saveInFlightRef.current) {
+      setSyncStatus('saved');
+    }
+  }, [isDbConnected, isLoaded, isReadOnly, clearAutoSaveTimer, scheduleAutoSave]);
+
+  // Flush unsaved edits on unmount when online & writable
+  useEffect(() => {
+    return () => {
+      clearAutoSaveTimer();
+      const current = stateRef.current;
+      const meta = metaRef.current;
+      if (current.isDirty && meta.isLoaded && !meta.isReadOnly && meta.isDbConnected) {
+        void persistence.saveBoard({
+          eventId: current.eventId,
+          document: current.document,
+          ensureEventMeta: getEnsureMetaOption(current.eventId),
+        });
+      }
+    };
+  }, [clearAutoSaveTimer, getEnsureMetaOption, persistence]);
+
+  // Warn before closing tab only while unsaved or actively saving
+  useEffect(() => {
+    if (!state.isDirty && syncStatus !== 'saving') return;
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
+  }, [state.isDirty, syncStatus]);
+
+  const dispatch = useCallback(
+    (command: BoardEditorCommand, options?: { skipAutoSave?: boolean; silent?: boolean }) => {
+      if (isReadOnly && !READ_ONLY_COMMANDS.has(command.type)) {
+        return { ok: false as const, error: 'Archived events are read-only.', state: stateRef.current };
+      }
+
+      const result = applyBoardCommand(stateRef.current, command);
+      if (!result.ok) {
+        if (!options?.silent) {
+          addToast({ type: 'error', title: 'Invalid Action', message: result.error });
+        }
+        return result;
+      }
+
+      commitState(result.state);
+      if (
+        !options?.skipAutoSave &&
+        !READ_ONLY_COMMANDS.has(command.type) &&
+        result.state.isDirty
+      ) {
+        scheduleAutoSave();
+      } else if (!result.state.isDirty && !saveInFlightRef.current) {
+        clearAutoSaveTimer();
+        setSyncStatus(metaRef.current.isDbConnected ? 'saved' : 'offline');
+      }
+      return result;
+    },
+    [addToast, clearAutoSaveTimer, commitState, isReadOnly, scheduleAutoSave]
+  );
+
+  // Undo / Redo keyboard shortcuts
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (isReadOnly) return;
+      const targetTag = (e.target as HTMLElement)?.tagName?.toLowerCase();
+      if (targetTag === 'input' || targetTag === 'textarea' || targetTag === 'select') return;
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+        e.preventDefault();
+        if (e.shiftKey) dispatch({ type: 'redo' });
+        else dispatch({ type: 'undo' });
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') {
+        e.preventDefault();
+        dispatch({ type: 'redo' });
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [dispatch, isReadOnly]);
+
+  const saveNow = useCallback(async () => {
+    if (isReadOnly) {
+      addToast({
+        type: 'warning',
+        title: 'Archived',
+        message: 'Archived events are read-only.',
+      });
+      return;
+    }
+    if (!isDbConnected) {
+      setSyncStatus('offline');
+      addToast({
+        type: 'warning',
+        title: 'Offline',
+        message: 'Edits are kept in your local draft until Firebase reconnects.',
+      });
+      return;
+    }
+    await performSave(stateRef.current.eventId, stateRef.current.document, {
+      showToast: true,
+    });
+  }, [addToast, isDbConnected, isReadOnly, performSave]);
+
+  const acceptRemote = useCallback(() => {
+    clearAutoSaveTimer();
+    const next = acceptRemoteBoard(stateRef.current);
+    commitState(next);
+    setSyncStatus(metaRef.current.isDbConnected ? 'saved' : 'offline');
+  }, [clearAutoSaveTimer, commitState]);
+
+  const dismissRemote = useCallback(() => {
+    commitState(dismissRemoteBoard(stateRef.current));
+  }, [commitState]);
+
+  const importUnified = useCallback(
+    async (items: ImportBatchInputItem[]): Promise<boolean> => {
+      if (isReadOnly) return false;
+      const current = stateRef.current;
+
+      setIsImporting(true);
+      clearAutoSaveTimer();
+      try {
+        const res = await executeBoardImportBatch({
+          eventId: current.eventId,
+          currentDocument: current.document,
+          items,
+          isOnline: metaRef.current.isDbConnected,
+          ensureEventMeta: getEnsureMetaOption(current.eventId),
+          persistence,
+        });
+
+        if (!res.ok) {
+          if (
+            res.boardSaved &&
+            res.document &&
+            stateRef.current.eventId === current.eventId
+          ) {
+            dispatch(
+              {
+                type: 'apply_imported_board',
+                document: res.document,
+                hasTiles: Boolean(res.hasTiles),
+                warnings: res.warnings ?? [],
+              },
+              { skipAutoSave: true, silent: true }
+            );
+            commitState(markBoardSaved(stateRef.current, res.document));
+            setSyncStatus('saved');
+          }
+          addToast({
+            type: res.code === 'empty' || res.code === 'offline' ? 'warning' : 'error',
+            title: res.title,
+            message: res.error,
+          });
+          return false;
+        }
+
+        if (res.boardChanged && stateRef.current.eventId === current.eventId) {
+          dispatch(
+            {
+              type: 'apply_imported_board',
+              document: res.document,
+              hasTiles: res.hasTiles,
+              warnings: res.warnings,
+            },
+            { skipAutoSave: true, silent: true }
+          );
+
+          if (res.boardSaved) {
+            commitState(markBoardSaved(stateRef.current, res.document));
+            setSyncStatus('saved');
+          } else {
+            setSyncStatus('offline');
+            addToast({
+              type: 'warning',
+              title: 'Board Imported to Local Draft',
+              message: 'Offline — changes will sync when Firebase reconnects.',
+            });
+            return true;
+          }
+        }
+
+        const { summary } = res;
+        const summaryParts: string[] = [];
+        if (summary.hasConfig) {
+          summaryParts.push(`config "${summary.pageTitle}"`);
+        }
+        if (summary.hasTiles) {
+          summaryParts.push(`${summary.tileCount} tiles`);
+        }
+        if (summary.submissionCount > 0) {
+          summaryParts.push(
+            `${summary.submissionCount} submissions (${summary.teamCount} teams, ${summary.legacyUserCount} legacy players)`
+          );
+        }
+        if (summary.recalculated) {
+          summaryParts.push('team scores recalculated');
+        }
+        if (summary.warningCount > 0) {
+          summaryParts.push(`${summary.warningCount} prerequisite warning(s)`);
+        }
+
+        addToast({
+          type: summary.warningCount > 0 ? 'warning' : 'success',
+          title: 'Import Complete',
+          message: `Imported ${summaryParts.join(', ')} into "${current.eventId}".`,
+        });
+        return true;
+      } catch (err) {
+        log.error('Unified import failed:', err);
+        addToast({
+          type: 'error',
+          title: 'Import Failed',
+          message: err instanceof Error ? err.message : 'Error importing files.',
+        });
+        return false;
+      } finally {
+        setIsImporting(false);
+      }
+    },
+    [addToast, clearAutoSaveTimer, commitState, dispatch, getEnsureMetaOption, isReadOnly, persistence]
+  );
+
+  const exportBoard = useCallback(() => {
+    const current = stateRef.current;
+    const blob = new Blob([serializeBoardExport(current.document)], {
+      type: 'application/json',
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${(current.document.config.pageTitle || current.eventId)
+      .toLowerCase()
+      .replace(/\s+/g, '_')}_board_2.0.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  }, []);
+
+  // Drag-to-move & Resize gesture handlers
+  const startTileDrag = useCallback(
+    (tile: TileDefinition, isDragLocked: boolean) => {
+      if (isDragLocked || isReadOnly) return;
+      dispatch({ type: 'select_tile', tileId: tile.id }, { skipAutoSave: true });
+      dragGestureRef.current = {
+        mode: 'move',
+        tileId: tile.id,
+        origBounds: { ...tile.bounds },
+        pushedHistory: false,
+      };
+      gestureStartVirtualRef.current = null;
+    },
+    [dispatch, isReadOnly]
+  );
+
+  const startTileResize = useCallback(
+    (tile: TileDefinition, isDragLocked: boolean) => {
+      if (isDragLocked || isReadOnly) return;
+      dragGestureRef.current = {
+        mode: 'resize',
+        tileId: tile.id,
+        origBounds: { ...tile.bounds },
+        pushedHistory: false,
+      };
+      gestureStartVirtualRef.current = null;
+    },
+    [isReadOnly]
+  );
+
+  const handleCanvasPointerMove = useCallback(
+    (coords: { x: number; y: number }) => {
+      const g = dragGestureRef.current;
+      if (!g) return;
+      if (!gestureStartVirtualRef.current) {
+        gestureStartVirtualRef.current = coords;
+        return;
+      }
+      const dx = Math.round(coords.x - gestureStartVirtualRef.current.x);
+      const dy = Math.round(coords.y - gestureStartVirtualRef.current.y);
+      if (Math.abs(dx) < 2 && Math.abs(dy) < 2) return;
+
+      if (!g.pushedHistory) {
+        dispatch({ type: 'begin_drag_snapshot' }, { skipAutoSave: true });
+        g.pushedHistory = true;
+      }
+      dispatch(
+        {
+          type: 'apply_drag_gesture',
+          tileId: g.tileId,
+          mode: g.mode,
+          origBounds: g.origBounds,
+          dx,
+          dy,
+        },
+        { skipAutoSave: true }
+      );
+    },
+    [dispatch]
+  );
+
+  const handleCanvasPointerUp = useCallback(() => {
+    if (dragGestureRef.current?.pushedHistory) {
+      scheduleAutoSave();
+    }
+    dragGestureRef.current = null;
+    gestureStartVirtualRef.current = null;
+  }, [scheduleAutoSave]);
+
+  return {
+    state,
+    syncStatus,
+    isImporting,
+    dispatch,
+    saveNow,
+    acceptRemote,
+    dismissRemote,
+    importUnified,
+    exportBoard,
+    startTileDrag,
+    startTileResize,
+    handleCanvasPointerMove,
+    handleCanvasPointerUp,
+  };
+}

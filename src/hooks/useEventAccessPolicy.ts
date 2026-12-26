@@ -1,0 +1,54 @@
+import { useMemo } from 'react';
+import { useAuthStore } from '../stores/authStore';
+import { useEventStore } from '../stores/eventStore';
+import { useConnectionStore } from '../stores/connectionStore';
+import {
+  resolveEventAccessPolicy,
+  type EventAccessPolicy,
+} from '../domain/accessPolicy';
+
+export function useEventAccessPolicy(): EventAccessPolicy {
+  const userProfile = useAuthStore((s) => s.userProfile);
+  const eventMember = useAuthStore((s) => s.eventMember);
+  const userMemberships = useAuthStore((s) => s.userMemberships);
+  const privilegedViewMode = useAuthStore((s) => s.privilegedViewMode);
+
+  const eventId = useEventStore((s) => s.eventId);
+  const events = useEventStore((s) => s.events);
+  const config = useEventStore((s) => s.config);
+
+  const isOnline = useConnectionStore((s) => s.isOnline);
+  const isDbConnected = useConnectionStore((s) => s.isDbConnected);
+
+  const eventMeta = events.find((e) => e.id === eventId) ?? null;
+
+  return useMemo(
+    () =>
+      resolveEventAccessPolicy({
+        userProfile,
+        eventMember,
+        userMemberships,
+        privilegedViewMode,
+        config,
+        eventMeta,
+        isOnline,
+        isDbConnected,
+      }),
+    [
+      userProfile,
+      eventMember,
+      userMemberships,
+      privilegedViewMode,
+      config.boardVisibility,
+      config.adminPrivateViewPolicy,
+      config.setupModeEnabled,
+      config.censorTilesBeforeEvent,
+      config.enableOverviewPage,
+      config.scoreboardVisibility,
+      config.captainOnlySubmissions,
+      eventMeta,
+      isOnline,
+      isDbConnected,
+    ]
+  );
+}

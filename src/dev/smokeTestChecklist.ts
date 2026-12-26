@@ -1,0 +1,426 @@
+import type { AppRoute } from '@/types/ui';
+import type { MockPersonaKey } from './personas';
+import {
+  MULTI_BOARD_SEED_EVENT_ID,
+  STANDARD_SEED_EVENT_ID,
+} from './seedFirestore';
+
+export type QaCheckStatus = 'pending' | 'pass' | 'fail' | 'skip';
+
+export interface QaCheckItem {
+  id: string;
+  section: string;
+  title: string;
+  instructions: string;
+  preset: 'standard' | 'multiboard' | 'any';
+  targetEventId?: string;
+  persona?: MockPersonaKey;
+  route?: AppRoute;
+  rateUx?: boolean;
+}
+
+export interface QaItemResult {
+  status: QaCheckStatus;
+  rating: number | null;
+  notes: string;
+  updatedAt: number;
+}
+
+export interface QaChecklistState {
+  items: Record<string, QaItemResult>;
+  generalNotes: string;
+}
+
+export const QA_CHECKLIST_STORAGE_KEY = 'bingo_dev_qa_checklist_v1';
+
+export const SMOKE_TEST_ITEMS: QaCheckItem[] = [
+  // Section 1: Multi-Board Race & Permissions
+  {
+    id: 'mb_captain_only_guard',
+    section: 'Multi-Board Race & Permissions',
+    title: 'Captain-only submission guard blocks regular players',
+    instructions:
+      'Open any unlocked tile on Lumbridge Foothills as BloodMage (regular player) and confirm submissions are blocked with a clear message.',
+    preset: 'multiboard',
+    targetEventId: MULTI_BOARD_SEED_EVENT_ID,
+    persona: 'player_zamorak',
+    route: 'board',
+  },
+  {
+    id: 'mb_spoiler_lock',
+    section: 'Multi-Board Race & Permissions',
+    title: 'Locked boards hide spoilers and show LockedBoardView',
+    instructions:
+      'As Saradomin captain (HolyPaladin), switch to Morytania Depths and Wilderness Summit tabs and verify titles/tiles stay spoiler-protected.',
+    preset: 'multiboard',
+    targetEventId: MULTI_BOARD_SEED_EVENT_ID,
+    persona: 'player_saradomin',
+    route: 'board',
+    rateUx: true,
+  },
+  {
+    id: 'mb_approve_gate_unlock',
+    section: 'Multi-Board Race & Permissions',
+    title: 'Approving gate tile unlocks Tier 2 and awards auto-bonus',
+    instructions:
+      'As Event Mod, open Review Queue, approve Zamorak\'s Expedition Gate I (test optional completedAt datetime override), then check Zamorak\'s board.',
+    preset: 'multiboard',
+    targetEventId: MULTI_BOARD_SEED_EVENT_ID,
+    persona: 'event_mod',
+    route: 'admin',
+    rateUx: true,
+  },
+  {
+    id: 'mb_standings_only',
+    section: 'Multi-Board Race & Permissions',
+    title: 'Standings Only scoreboard stays spoiler-free',
+    instructions:
+      'As Saradomin captain, open #overview (Scoreboard) on the private race event. Verify Guthix Druids lead cleanly without leaking tile states or player names.',
+    preset: 'multiboard',
+    targetEventId: MULTI_BOARD_SEED_EVENT_ID,
+    persona: 'player_saradomin',
+    route: 'overview',
+    rateUx: true,
+  },
+  {
+    id: 'mb_adjustments_revoke',
+    section: 'Multi-Board Race & Permissions',
+    title: 'Manual Score Adjustment add & revoke updates standings',
+    instructions:
+      'In #admin -> Score Adjustments, add a +2 event bonus for Zamorak, confirm it appears on #scoreboard, then revoke it with a reason.',
+    preset: 'multiboard',
+    targetEventId: MULTI_BOARD_SEED_EVENT_ID,
+    persona: 'event_admin',
+    route: 'admin',
+    rateUx: true,
+  },
+  {
+    id: 'mb_relock_on_revert',
+    section: 'Multi-Board Race & Permissions',
+    title: 'Reverting gate tile re-locks Morytania Depths live',
+    instructions:
+      'As Event Mod in #admin, revert Zamorak\'s Expedition Gate I from verified to needs_action, then check #board as Zamorak captain to verify Tier 2 re-locks.',
+    preset: 'multiboard',
+    targetEventId: MULTI_BOARD_SEED_EVENT_ID,
+    persona: 'event_mod',
+    route: 'admin',
+  },
+
+  // Section 2: Board Designer & Setup
+  {
+    id: 'setup_rules_helptips',
+    section: 'Board Designer & Setup',
+    title: 'Event Rules controls & HelpTip (?) popovers feel clear',
+    instructions:
+      'Open #setup -> Event Rules as Event Admin. Test scoring mode, scoreboard visibility, and click several (?) HelpTip buttons for clarity.',
+    preset: 'multiboard',
+    targetEventId: MULTI_BOARD_SEED_EVENT_ID,
+    persona: 'event_admin',
+    route: 'setup',
+    rateUx: true,
+  },
+  {
+    id: 'setup_multiboard_strip',
+    section: 'Board Designer & Setup',
+    title: 'Multi-Board strip & Condition Builder are intuitive',
+    instructions:
+      'Switch between Lumbridge Foothills, Morytania Depths, and Wilderness Summit in #setup; inspect unlock conditions and F_BONUS auto-bonus settings.',
+    preset: 'multiboard',
+    targetEventId: MULTI_BOARD_SEED_EVENT_ID,
+    persona: 'event_admin',
+    route: 'setup',
+    rateUx: true,
+  },
+  {
+    id: 'setup_tile_editor_drag',
+    section: 'Board Designer & Setup',
+    title: 'Tile Editor, drag unlock & Undo/Redo save cleanly',
+    instructions:
+      'Unlock tile dragging in #setup, nudge a tile, press Undo then Redo, and verify sync badge returns to All Synced without errors.',
+    preset: 'standard',
+    targetEventId: STANDARD_SEED_EVENT_ID,
+    persona: 'event_admin',
+    route: 'setup',
+    rateUx: true,
+  },
+
+  // Section 3: Standard Board, Teams & Moderation
+  {
+    id: 'std_resubmit_feedback',
+    section: 'Standard Board, Teams & Moderation',
+    title: 'Needs Action feedback banner & resubmit loop works',
+    instructions:
+      'Open Saradomin\'s flagged tile on Gielinor Championship 2026 (or Cowhide Stack on Expedition Race), verify moderator feedback shows, and resubmit.',
+    preset: 'standard',
+    targetEventId: STANDARD_SEED_EVENT_ID,
+    persona: 'player_saradomin',
+    route: 'board',
+    rateUx: true,
+  },
+  {
+    id: 'std_teams_branding',
+    section: 'Standard Board, Teams & Moderation',
+    title: 'Captain team colorway & branding editor works',
+    instructions:
+      'Open #teams as Zamorak captain, tweak team colorway/name, confirm swatch updates, and verify non-captains cannot edit rosters.',
+    preset: 'standard',
+    targetEventId: STANDARD_SEED_EVENT_ID,
+    persona: 'captain_zamorak',
+    route: 'teams',
+    rateUx: true,
+  },
+  {
+    id: 'std_users_admin_name',
+    section: 'Standard Board, Teams & Moderation',
+    title: 'Event Admin can view Users hub & edit Admin Name',
+    instructions:
+      'Open #users as Event Admin, verify member list loads cleanly, test toggling Admin Name / Force Admin Name, and confirm the Discord column still shows the user\'s Discord name, @username, and ID.',
+    preset: 'standard',
+    targetEventId: STANDARD_SEED_EVENT_ID,
+    persona: 'event_admin',
+    route: 'users',
+  },
+
+  // Section 4: Lifecycle, Views & Responsive UX
+  {
+    id: 'ux_archived_readonly',
+    section: 'Lifecycle, Views & Responsive UX',
+    title: 'Archived event locks down writes cleanly',
+    instructions:
+      'Open Winter Bingo 2025 (Archive) from Home or switcher, verify read-only badges appear, and try toggling lifecycle status back/forth cleanly.',
+    preset: 'standard',
+    targetEventId: 'event_2025_archive',
+    persona: 'event_admin',
+    route: 'setup',
+  },
+  {
+    id: 'ux_home_themes_mobile',
+    section: 'Lifecycle, Views & Responsive UX',
+    title: 'Home cards, themes & narrow viewport look crisp',
+    instructions:
+      'Check Home, Board, and Scoreboard across Dark/Light/Aussie themes and shrink browser width to mobile size. Note any overflow or spacing issues.',
+    preset: 'any',
+    persona: 'spectator',
+    route: 'home',
+    rateUx: true,
+  },
+];
+
+const DEFAULT_ITEM_RESULT: QaItemResult = {
+  status: 'pending',
+  rating: null,
+  notes: '',
+  updatedAt: 0,
+};
+
+function getDefaultStorage(): Storage | null {
+  try {
+    return typeof window !== 'undefined' ? window.localStorage : null;
+  } catch {
+    return null;
+  }
+}
+
+function clampRating(raw: number | null | undefined): number | null {
+  if (raw === null || raw === undefined || !Number.isFinite(raw)) return null;
+  return Math.max(1, Math.min(5, Math.round(raw)));
+}
+
+function isValidStatus(value: unknown): value is QaCheckStatus {
+  return value === 'pending' || value === 'pass' || value === 'fail' || value === 'skip';
+}
+
+export function createEmptyQaChecklistState(): QaChecklistState {
+  return { items: {}, generalNotes: '' };
+}
+
+export function loadQaChecklistState(
+  storage: Storage | null = getDefaultStorage()
+): QaChecklistState {
+  if (!storage) return createEmptyQaChecklistState();
+  try {
+    const raw = storage.getItem(QA_CHECKLIST_STORAGE_KEY);
+    if (!raw) return createEmptyQaChecklistState();
+    const parsed: unknown = JSON.parse(raw);
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+      return createEmptyQaChecklistState();
+    }
+    const obj = parsed as Record<string, unknown>;
+    const items: Record<string, QaItemResult> = {};
+    if (typeof obj.items === 'object' && obj.items !== null && !Array.isArray(obj.items)) {
+      for (const [id, value] of Object.entries(obj.items as Record<string, unknown>)) {
+        if (typeof value !== 'object' || value === null || Array.isArray(value)) continue;
+        const entry = value as Record<string, unknown>;
+        items[id] = {
+          status: isValidStatus(entry.status) ? entry.status : 'pending',
+          rating: typeof entry.rating === 'number' ? clampRating(entry.rating) : null,
+          notes: typeof entry.notes === 'string' ? entry.notes : '',
+          updatedAt: typeof entry.updatedAt === 'number' ? entry.updatedAt : 0,
+        };
+      }
+    }
+    return {
+      items,
+      generalNotes: typeof obj.generalNotes === 'string' ? obj.generalNotes : '',
+    };
+  } catch {
+    return createEmptyQaChecklistState();
+  }
+}
+
+export function saveQaChecklistState(
+  state: QaChecklistState,
+  storage: Storage | null = getDefaultStorage()
+): void {
+  if (!storage) return;
+  try {
+    storage.setItem(QA_CHECKLIST_STORAGE_KEY, JSON.stringify(state));
+  } catch {
+    // Ignore storage quota or private browsing write failures in dev helper
+  }
+}
+
+export function applyQaItemPatch(
+  state: QaChecklistState,
+  itemId: string,
+  patch: Partial<Pick<QaItemResult, 'status' | 'rating' | 'notes'>>,
+  now: number = Date.now()
+): QaChecklistState {
+  const prev = state.items[itemId] ?? DEFAULT_ITEM_RESULT;
+  const next: QaItemResult = {
+    status: patch.status !== undefined ? patch.status : prev.status,
+    rating: patch.rating !== undefined ? clampRating(patch.rating) : prev.rating,
+    notes: patch.notes !== undefined ? patch.notes : prev.notes,
+    updatedAt: now,
+  };
+  return {
+    ...state,
+    items: {
+      ...state.items,
+      [itemId]: next,
+    },
+  };
+}
+
+let currentState: QaChecklistState = loadQaChecklistState();
+const listeners = new Set<() => void>();
+
+function emit(): void {
+  saveQaChecklistState(currentState);
+  listeners.forEach((fn) => {
+    try {
+      fn();
+    } catch {
+      // Prevent listener errors from breaking sibling subscribers
+    }
+  });
+}
+
+export function getQaChecklistState(): QaChecklistState {
+  return currentState;
+}
+
+export function subscribeQaChecklist(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+export function updateQaCheckItem(
+  itemId: string,
+  patch: Partial<Pick<QaItemResult, 'status' | 'rating' | 'notes'>>
+): void {
+  currentState = applyQaItemPatch(currentState, itemId, patch);
+  emit();
+}
+
+export function setQaGeneralNotes(generalNotes: string): void {
+  currentState = { ...currentState, generalNotes };
+  emit();
+}
+
+export function resetQaChecklist(): void {
+  currentState = createEmptyQaChecklistState();
+  emit();
+}
+
+const STATUS_LABEL: Record<QaCheckStatus, string> = {
+  pass: '[PASS]',
+  fail: '[FAIL]',
+  skip: '[SKIP]',
+  pending: '[ ]',
+};
+
+export function formatQaMarkdownReport(
+  state: QaChecklistState,
+  opts?: {
+    errorCount?: number;
+    warnCount?: number;
+    activeEventId?: string;
+    items?: QaCheckItem[];
+  }
+): string {
+  const items = opts?.items ?? SMOKE_TEST_ITEMS;
+  let pass = 0;
+  let fail = 0;
+  let skip = 0;
+  let pending = 0;
+  const ratings: number[] = [];
+
+  for (const item of items) {
+    const res = state.items[item.id] ?? DEFAULT_ITEM_RESULT;
+    if (res.status === 'pass') pass += 1;
+    else if (res.status === 'fail') fail += 1;
+    else if (res.status === 'skip') skip += 1;
+    else pending += 1;
+    if (res.rating !== null) ratings.push(res.rating);
+  }
+
+  const avgRating =
+    ratings.length > 0
+      ? `${(ratings.reduce((sum, n) => sum + n, 0) / ratings.length).toFixed(1)} / 5 (${ratings.length} rated)`
+      : 'None yet';
+
+  const lines: string[] = [
+    '### Local QA Smoke Test Report',
+    `- **Generated:** ${new Date().toISOString()}`,
+    `- **Summary:** ${pass} Pass · ${fail} Fail · ${skip} Skip · ${pending} Pending (of ${items.length})`,
+    `- **Average UX Rating:** ${avgRating}`,
+  ];
+  if (opts?.activeEventId) {
+    lines.push(`- **Active Event:** ${opts.activeEventId}`);
+  }
+  if (opts?.errorCount !== undefined || opts?.warnCount !== undefined) {
+    lines.push(
+      `- **Dev Log Health:** ${opts.errorCount ?? 0} error(s), ${opts.warnCount ?? 0} warning(s)`
+    );
+  }
+
+  const sections = new Map<string, QaCheckItem[]>();
+  for (const item of items) {
+    const group = sections.get(item.section);
+    if (group) group.push(item);
+    else sections.set(item.section, [item]);
+  }
+
+  for (const [section, sectionItems] of sections.entries()) {
+    lines.push('', `#### ${section}`);
+    for (const item of sectionItems) {
+      const res = state.items[item.id] ?? DEFAULT_ITEM_RESULT;
+      const ratingText = res.rating !== null ? ` _(UX: ${res.rating}/5)_` : '';
+      lines.push(`- ${STATUS_LABEL[res.status]} **${item.title}**${ratingText}`);
+      const trimmedNotes = res.notes.trim();
+      if (trimmedNotes) {
+        lines.push(`  - Notes: ${trimmedNotes}`);
+      }
+    }
+  }
+
+  const general = state.generalNotes.trim();
+  if (general) {
+    lines.push('', '#### Overall UX & Polish Notes', general);
+  }
+
+  return lines.join('\n');
+}

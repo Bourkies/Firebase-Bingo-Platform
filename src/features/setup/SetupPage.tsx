@@ -1,0 +1,547 @@
+import React, { useState, useEffect, useMemo } from 'react';
+import {
+  Sliders,
+  Settings,
+  Layers,
+  Palette,
+  Download,
+  CheckCircle2,
+  Database,
+  Clock,
+  RefreshCw,
+  ShieldAlert,
+  Link,
+  Lock,
+  Unlock,
+  WifiOff,
+  AlertCircle,
+} from 'lucide-react';
+import { useEventStore } from '../../stores/eventStore';
+import { useUIStore } from '../../stores/uiStore';
+import { useEventAccessPolicy } from '../../hooks/useEventAccessPolicy';
+import { VirtualCanvas } from '../../components/board/VirtualCanvas';
+import { SvgTile, type TileLabelMode } from '../../components/board/SvgTile';
+import { updateEventLifecycle } from '../../services/firestore/eventLifecycle';
+import {
+  computePrereqLines,
+  filterBoardTiles,
+  getBoardCanvasMeta,
+} from '../../domain/boardEditor';
+import { getTileBoardId, resolveEventBoards } from '../../domain/conditions';
+import { resolveBoardBackgroundImageUrl } from '../../domain/eventLifecycle';
+import {
+  applyEventThemeToRoot,
+  resolveEventThemeVariables,
+} from '../../domain/eventTheme';
+import { STYLE_EDITOR_STATUS_ORDER, TILE_STATUS_META } from '../../domain/tileStyle';
+import { createLogger } from '../../utils/logger';
+import type { EventStatus, TileProgressStatus, TileShape } from '../../types';
+
+const log = createLogger('Setup');
+import { useBoardEditor } from './useBoardEditor';
+import { EventRulesTab } from './EventRulesTab';
+import { TileEditorTab } from './TileEditorTab';
+import { StatusStylesTab } from './StatusStylesTab';
+import { ImportExportTab } from './ImportExportTab';
+import { MultiBoardStrip } from './MultiBoardStrip';
+
+export const SetupPage: React.FC = () => {
+  const {
+    eventId,
+    events,
+    config,
+    privateBoardImageUrl,
+    tiles,
+    tileOrder,
+    isLoaded,
+  } = useEventStore();
+  const addToast = useUIStore((s) => s.addToast);
+  const theme = useUIStore((s) => s.theme);
+  const policy = useEventAccessPolicy();
+
+  const siteAdmin = policy.isSiteAdmin;
+  const adminAccess = policy.designer.canAccess;
+  const eventMeta = events.find((e) => e.id === eventId);
+  const isArchived = policy.isArchived;
+  const isReadOnly = policy.designer.isReadOnly;
+
+  const effectiveConfig = useMemo(
+    () => ({
+      ...config,
+      boardImageUrl: resolveBoardBackgroundImageUrl({
+        config,
+        privateBoardImageUrl,
+        isCensored: false,
+        canUsePrivateBoardImage: true,
+      }),
+    }),
+    [config, privateBoardImageUrl]
+  );
+
+  const [activeTab, setActiveTab] = useState<'rules' | 'tiles' | 'styles' | 'export'>('rules');
+  const [previewStatus, setPreviewStatus] = useState<TileProgressStatus | 'default'>('default');
+  const [labelMode, setLabelMode] = useState<TileLabelMode>('both');
+  const [isTileDragLocked, setIsTileDragLocked] = useState<boolean>(true);
+  const [prereqVisMode, setPrereqVisMode] = useState<'hide' | 'selected' | 'all'>('hide');
+  const [imageDims, setImageDims] = useState<{ width: number; height: number } | null>(null);
+
+  const editor = useBoardEditor({
+    eventId,
+    events,
+    config: effectiveConfig,
+    tiles,
+    tileOrder,
+    isLoaded,
+    isReadOnly,
+    siteAdmin,
+  });
+
+  const {
+    state: editorState,
+    syncStatus,
+    isImporting,
+    dispatch,
+    saveNow,
+    acceptRemote,
+    dismissRemote,
+    importUnified,
+    exportBoard,
+    startTileDrag,
+    startTileResize,
+    handleCanvasPointerMove,
+    handleCanvasPointerUp,
+  } = editor;
+
+  const draftConfig = editorState.document.config;
+  const draftTiles = editorState.document.tiles;
+  const draftOrder = editorState.document.tileOrder;
+  const selectedTileId = editorState.selectedTileId;
+  const activeBoardId = editorState.activeBoardId;
+
+  const boards = useMemo(
+    () => resolveEventBoards(draftConfig.boards, draftConfig.boardTitle || 'Main Board'),
+    [draftConfig.boards, draftConfig.boardTitle]
+  );
+  const isMultiBoard = boards.length > 1;
+  const activeBoardMeta = useMemo(
+    () => getBoardCanvasMeta(editorState.document, activeBoardId),
+    [editorState.document, activeBoardId]
+  );
+  const activeBoardSlice = useMemo(
+    () => filterBoardTiles(editorState.document, activeBoardId),
+    [editorState.document, activeBoardId]
+  );
+  const tileCountsByBoard = useMemo(() => {
+    const counts: Record<string, number> = {};
+    const defaultId = boards[0]?.id || 'board_1';
+    for (const id of draftOrder) {
+      const t = draftTiles[id];
+      if (!t) continue;
+      const bid = getTileBoardId(t, defaultId);
+      counts[bid] = (counts[bid] || 0) + 1;
+    }
+    return counts;
+  }, [boards, draftOrder, draftTiles]);
+
+  useEffect(() => {
+    setImageDims(null);
+  }, [activeBoardMeta.boardImageUrl]);
+
+  // Live preview of draft event accent theme while editing in Setup; restore saved theme on leave
+  useEffect(() => {
+    applyEventThemeToRoot(resolveEventThemeVariables(draftConfig.themeOverrides, theme));
+    return () => {
+      applyEventThemeToRoot(resolveEventThemeVariables(config.themeOverrides, theme));
+    };
+  }, [draftConfig.themeOverrides, config.themeOverrides, theme]);
+
+  const prereqLines = useMemo(
+    () => computePrereqLines(activeBoardSlice.tiles, prereqVisMode, selectedTileId),
+    [prereqVisMode, selectedTileId, activeBoardSlice.tiles]
+  );
+
+  if (!adminAccess) {
+    return (
+      <div style={{ padding: '3rem 1.5rem', maxWidth: '800px', margin: '0 auto', textAlign: 'center' }}>
+        <div className="card">
+          <ShieldAlert size={48} color="var(--danger)" style={{ marginBottom: '1rem' }} />
+          <h2 style={{ fontSize: '1.5rem', marginBottom: '0.5rem' }}>Event Admin Access Required</h2>
+          <p style={{ color: 'var(--text-secondary)' }}>
+            Only Event Admins can configure event rules, board layouts, and tile styling.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  const handleLifecycleChange = async (nextStatus: EventStatus, nextHidden?: boolean) => {
+    if (!policy.designer.canManageLifecycle) return;
+    try {
+      await updateEventLifecycle({
+        eventId,
+        status: nextStatus,
+        isHiddenFromHome: nextHidden,
+      });
+      addToast({
+        type: 'success',
+        title: 'Event Visibility Updated',
+        message:
+          nextStatus === 'archived'
+            ? nextHidden
+              ? 'Event archived and hidden from non-staff.'
+              : 'Event archived (publicly viewable in read-only mode).'
+            : `Event status set to ${nextStatus}.`,
+      });
+    } catch (err) {
+      log.error(`Failed to update lifecycle for [${eventId}]:`, err);
+      addToast({
+        type: 'error',
+        title: 'Update Failed',
+        message: err instanceof Error ? err.message : 'Unable to update event status.',
+      });
+    }
+  };
+
+  const handleShapeAppliedBoardWide = (shape: TileShape) => {
+    addToast({
+      type: 'success',
+      title: 'Shape Applied Board-Wide',
+      message: `Updated all status styles and ${draftOrder.length} tiles to "${shape}".`,
+    });
+  };
+
+  const syncBadgeClass =
+    syncStatus === 'saved'
+      ? 'badge-verified'
+      : syncStatus === 'saving'
+        ? 'badge-partially-complete'
+        : syncStatus === 'offline'
+          ? 'badge-needs-action'
+          : 'badge-unlocked';
+
+  const syncBadgeLabel =
+    syncStatus === 'saved'
+      ? 'All Synced'
+      : syncStatus === 'saving'
+        ? 'Saving...'
+        : syncStatus === 'offline'
+          ? 'Offline — edits kept in local draft'
+          : 'Unsaved';
+
+  return (
+    <div style={{ padding: '1.25rem', maxWidth: '1600px', margin: '0 auto', width: '100%' }}>
+      {/* Top Header */}
+      <div
+        className="card"
+        style={{
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          flexWrap: 'wrap',
+          gap: '1rem',
+          marginBottom: '1rem',
+        }}
+      >
+        <div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.2rem' }}>
+            <Sliders size={22} color="var(--accent-primary)" />
+            <h1 style={{ fontSize: '1.35rem', margin: 0 }}>Board Designer & Event Setup</h1>
+            <span className="badge badge-unlocked">{eventMeta?.status || 'active'}</span>
+            {isArchived && <span className="badge badge-locked">Read-Only</span>}
+          </div>
+          <p style={{ color: 'var(--text-secondary)', margin: 0, fontSize: '0.85rem' }}>
+            Configure event lifecycle, visibility, rules, tiles, Level 1/3 styles, and legacy imports.
+          </p>
+        </div>
+
+        <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', gap: '4px', backgroundColor: 'var(--bg-surface-elevated)', padding: '4px', borderRadius: '8px' }}>
+            {(
+              [
+                { id: 'rules', label: 'Event Rules', icon: <Settings size={14} /> },
+                { id: 'tiles', label: 'Tile Editor', icon: <Layers size={14} /> },
+                { id: 'styles', label: 'Tile Status', icon: <Palette size={14} /> },
+                { id: 'export', label: 'Import / Export', icon: <Download size={14} /> },
+              ] as const
+            ).map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                className={`btn ${activeTab === tab.id ? 'btn-primary' : 'btn-ghost'}`}
+                style={{ padding: '0.45rem 0.85rem', fontSize: '0.84rem' }}
+                onClick={() => setActiveTab(tab.id)}
+              >
+                {tab.icon}
+                <span>{tab.label}</span>
+              </button>
+            ))}
+          </div>
+
+          <span className={`badge ${syncBadgeClass}`}>
+            {syncStatus === 'saved' && <CheckCircle2 size={12} />}
+            {syncStatus === 'saving' && <RefreshCw size={12} />}
+            {syncStatus === 'unsaved' && <Clock size={12} />}
+            {syncStatus === 'offline' && <WifiOff size={12} />}
+            <span>{syncBadgeLabel}</span>
+          </span>
+
+          <button
+            type="button"
+            className="btn btn-secondary"
+            onClick={() => void saveNow()}
+            disabled={!isLoaded || isReadOnly}
+          >
+            <Database size={14} color="#10b981" />
+            <span>Save Now</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Non-destructive remote conflict banner */}
+      {editorState.remotePending && (
+        <div
+          className="card"
+          style={{
+            marginBottom: '1rem',
+            padding: '0.75rem 1rem',
+            borderColor: '#f59e0b',
+            backgroundColor: 'rgba(245, 158, 11, 0.12)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            gap: '0.75rem',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.88rem' }}>
+            <AlertCircle size={18} color="#f59e0b" />
+            <span>
+              <strong>Board updated remotely.</strong> Your local unsaved draft has been kept intact.
+            </span>
+          </div>
+          <div style={{ display: 'flex', gap: '8px' }}>
+            <button type="button" className="btn btn-secondary" onClick={dismissRemote}>
+              Keep My Draft
+            </button>
+            <button type="button" className="btn btn-primary" onClick={acceptRemote}>
+              Load Latest
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Multi-Board Switcher Strip (progressive disclosure: only when > 1 board) */}
+      {isMultiBoard && (
+        <MultiBoardStrip
+          boards={boards}
+          activeBoardId={activeBoardId}
+          activeBoardMeta={activeBoardMeta}
+          tileCountsByBoard={tileCountsByBoard}
+          allTiles={draftTiles}
+          allTileOrder={draftOrder}
+          scoringMode={draftConfig.scoringMode ?? 'total_points'}
+          imageDims={imageDims}
+          isReadOnly={isReadOnly}
+          onDispatch={dispatch}
+        />
+      )}
+
+      {/* Main Split Layout */}
+      <div
+        style={{
+          display: 'grid',
+          gridTemplateColumns: 'minmax(350px, 470px) 1fr',
+          gap: '1.25rem',
+          alignItems: 'start',
+        }}
+      >
+        {/* Left Settings Panel */}
+        <div>
+          {activeTab === 'rules' && (
+            <EventRulesTab
+              eventMeta={eventMeta}
+              config={draftConfig}
+              tiles={draftTiles}
+              tileOrder={draftOrder}
+              canManageLifecycle={policy.designer.canManageLifecycle}
+              isReadOnly={isReadOnly}
+              imageDims={imageDims}
+              onDispatch={dispatch}
+              onLifecycleChange={handleLifecycleChange}
+            />
+          )}
+
+          {activeTab === 'tiles' && (
+            <TileEditorTab
+              config={draftConfig}
+              tiles={activeBoardSlice.tiles}
+              tileOrder={activeBoardSlice.tileOrder}
+              allTiles={draftTiles}
+              allTileOrder={draftOrder}
+              selectedTileId={selectedTileId}
+              canUndo={editorState.past.length > 0}
+              canRedo={editorState.future.length > 0}
+              isReadOnly={isReadOnly}
+              onDispatch={dispatch}
+            />
+          )}
+
+          {activeTab === 'styles' && (
+            <StatusStylesTab
+              config={draftConfig}
+              isReadOnly={isReadOnly}
+              onDispatch={dispatch}
+              onShapeAppliedBoardWide={handleShapeAppliedBoardWide}
+            />
+          )}
+
+          {activeTab === 'export' && (
+            <ImportExportTab
+              isReadOnly={isReadOnly}
+              isImporting={isImporting}
+              importWarnings={editorState.lastImportWarnings}
+              onLoadStarterTemplate={() => dispatch({ type: 'load_starter_template' })}
+              onExportBoard={exportBoard}
+              onImportUnified={importUnified}
+              onFileError={(fileName) =>
+                addToast({
+                  type: 'error',
+                  title: 'File Read Failed',
+                  message: `Could not read "${fileName}".`,
+                })
+              }
+            />
+          )}
+        </div>
+
+        {/* Right Side: Live Interactive Designer Canvas */}
+        <div>
+          <div
+            className="card"
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              padding: '8px 12px',
+              marginBottom: '10px',
+              flexWrap: 'wrap',
+              gap: '8px',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flexWrap: 'wrap' }}>
+              <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>Preview:</span>
+              {(['default', ...STYLE_EDITOR_STATUS_ORDER] as const).map((st) => (
+                <button
+                  key={st}
+                  type="button"
+                  className={`btn ${previewStatus === st ? 'btn-primary' : 'btn-ghost'}`}
+                  style={{ padding: '3px 8px', fontSize: '0.74rem' }}
+                  onClick={() => setPreviewStatus(st)}
+                >
+                  {st === 'default' ? 'Default' : TILE_STATUS_META[st].shortLabel}
+                </button>
+              ))}
+            </div>
+
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+              <select
+                className="input"
+                style={{ width: 'auto', padding: '3px 6px', fontSize: '0.75rem' }}
+                value={labelMode}
+                onChange={(e) => setLabelMode(e.target.value as TileLabelMode)}
+              >
+                <option value="both">ID + Name</option>
+                <option value="id">IDs Only</option>
+                <option value="name">Names Only</option>
+                <option value="none">Hidden</option>
+              </select>
+
+              <button
+                type="button"
+                className={`btn ${prereqVisMode !== 'hide' ? 'btn-primary' : 'btn-secondary'}`}
+                style={{ padding: '4px 8px', fontSize: '0.75rem' }}
+                onClick={() =>
+                  setPrereqVisMode((m) =>
+                    m === 'hide' ? 'selected' : m === 'selected' ? 'all' : 'hide'
+                  )
+                }
+              >
+                <Link size={13} />
+                <span>Lines: {prereqVisMode}</span>
+              </button>
+
+              <button
+                type="button"
+                className={`btn ${isTileDragLocked ? 'btn-secondary' : 'btn-primary'}`}
+                style={{ padding: '4px 8px', fontSize: '0.75rem' }}
+                disabled={isReadOnly}
+                onClick={() => setIsTileDragLocked((v) => !v)}
+              >
+                {isTileDragLocked ? <Lock size={13} /> : <Unlock size={13} />}
+                <span>{isTileDragLocked ? 'Drag Locked' : 'Drag Unlocked'}</span>
+              </button>
+            </div>
+          </div>
+
+          <VirtualCanvas
+            virtualWidth={activeBoardMeta.virtualWidth || 3000}
+            virtualHeight={activeBoardMeta.virtualHeight || 2000}
+            backgroundImageUrl={activeBoardMeta.boardImageUrl}
+            onImageDimensions={setImageDims}
+            onCanvasPointerMove={handleCanvasPointerMove}
+            onCanvasPointerUp={handleCanvasPointerUp}
+          >
+            {prereqLines.map((line, idx) => (
+              <line
+                key={`prereq_${idx}`}
+                x1={line.x1}
+                y1={line.y1}
+                x2={line.x2}
+                y2={line.y2}
+                stroke="#38bdf8"
+                strokeWidth={3}
+                strokeDasharray="8 6"
+                strokeOpacity={0.85}
+                style={{ pointerEvents: 'none' }}
+              />
+            ))}
+
+            {activeBoardSlice.tileOrder.map((id) => {
+              const tile = activeBoardSlice.tiles[id];
+              if (!tile) return null;
+              const renderedStatus: TileProgressStatus =
+                previewStatus !== 'default'
+                  ? previewStatus
+                  : selectedTileId === tile.id
+                    ? 'unlocked'
+                    : 'locked';
+
+              return (
+                <SvgTile
+                  key={tile.id}
+                  tile={tile}
+                  status={renderedStatus}
+                  eventConfig={draftConfig}
+                  isSelected={selectedTileId === tile.id}
+                  isEditable={!isTileDragLocked && !isReadOnly}
+                  labelDisplayMode={labelMode}
+                  onClick={(t) => {
+                    dispatch({ type: 'select_tile', tileId: t.id }, { skipAutoSave: true });
+                    if (activeTab !== 'tiles') setActiveTab('tiles');
+                  }}
+                  onDragStart={(_e, t) => {
+                    startTileDrag(t, isTileDragLocked);
+                    if (!isTileDragLocked && !isReadOnly && activeTab !== 'tiles') {
+                      setActiveTab('tiles');
+                    }
+                  }}
+                  onResizeStart={(_e, t) => startTileResize(t, isTileDragLocked)}
+                />
+              );
+            })}
+          </VirtualCanvas>
+        </div>
+      </div>
+    </div>
+  );
+};

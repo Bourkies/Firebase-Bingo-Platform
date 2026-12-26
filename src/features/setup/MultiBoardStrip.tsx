@@ -1,0 +1,432 @@
+import React, { useState } from 'react';
+import {
+  ArrowLeft,
+  ArrowRight,
+  ChevronDown,
+  ChevronUp,
+  Image as ImageIcon,
+  Layers,
+  Plus,
+  Settings2,
+  Trash2,
+} from 'lucide-react';
+import { HelpTip } from '../../components/ui/HelpTip';
+import type {
+  BoardCanvasMeta,
+  BoardCommandResult,
+  BoardEditorCommand,
+} from '../../domain/boardEditor';
+import type { BoardIndexEntry, ScoringMode, TileDefinition } from '../../types';
+import { ConditionBuilder } from './ConditionBuilder';
+
+export interface MultiBoardStripProps {
+  boards: BoardIndexEntry[];
+  activeBoardId: string;
+  activeBoardMeta: BoardCanvasMeta;
+  tileCountsByBoard: Record<string, number>;
+  allTiles: Record<string, TileDefinition>;
+  allTileOrder: string[];
+  scoringMode: ScoringMode;
+  imageDims: { width: number; height: number } | null;
+  isReadOnly: boolean;
+  onDispatch: (
+    command: BoardEditorCommand,
+    options?: { skipAutoSave?: boolean }
+  ) => BoardCommandResult;
+}
+
+export const MultiBoardStrip: React.FC<MultiBoardStripProps> = ({
+  boards,
+  activeBoardId,
+  activeBoardMeta,
+  tileCountsByBoard,
+  allTiles,
+  allTileOrder,
+  scoringMode,
+  imageDims,
+  isReadOnly,
+  onDispatch,
+}) => {
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const activeBoard = boards.find((b) => b.id === activeBoardId) || boards[0];
+  if (!activeBoard) return null;
+
+  const activeIdx = boards.findIndex((b) => b.id === activeBoard.id);
+
+  const handleDeleteBoard = () => {
+    if (boards.length <= 1 || isReadOnly) return;
+    if (
+      !confirm(
+        `Delete board "${activeBoard.title}" and all ${tileCountsByBoard[activeBoard.id] || 0} tiles on it? References to it in unlock rules will be removed.`
+      )
+    ) {
+      return;
+    }
+    onDispatch({ type: 'delete_board', boardId: activeBoard.id });
+  };
+
+  return (
+    <div
+      className="card"
+      style={{
+        marginBottom: '1rem',
+        padding: '0.75rem 1rem',
+        display: 'flex',
+        flexDirection: 'column',
+        gap: '0.75rem',
+      }}
+    >
+      {/* Top Board Switcher Bar */}
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          flexWrap: 'wrap',
+          gap: '0.5rem',
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+          <span
+            style={{
+              fontSize: '0.78rem',
+              fontWeight: 600,
+              color: 'var(--text-secondary)',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '4px',
+              marginRight: '4px',
+            }}
+          >
+            <Layers size={14} />
+            <span>Boards:</span>
+          </span>
+
+          {boards.map((b) => {
+            const isActive = b.id === activeBoard.id;
+            return (
+              <button
+                key={b.id}
+                type="button"
+                className={`btn ${isActive ? 'btn-primary' : 'btn-secondary'}`}
+                style={{ padding: '0.32rem 0.7rem', fontSize: '0.78rem' }}
+                onClick={() =>
+                  onDispatch({ type: 'select_board', boardId: b.id }, { skipAutoSave: true })
+                }
+              >
+                <span>
+                  {b.order + 1}. {b.title} ({tileCountsByBoard[b.id] || 0})
+                </span>
+              </button>
+            );
+          })}
+
+          <button
+            type="button"
+            className="btn btn-ghost"
+            style={{ padding: '0.32rem 0.65rem', fontSize: '0.78rem' }}
+            disabled={isReadOnly}
+            onClick={() => {
+              onDispatch({ type: 'add_board' });
+              setSettingsOpen(true);
+            }}
+          >
+            <Plus size={14} />
+            <span>Add Board</span>
+          </button>
+        </div>
+
+        <button
+          type="button"
+          className="btn btn-secondary"
+          style={{ padding: '0.32rem 0.7rem', fontSize: '0.78rem' }}
+          onClick={() => setSettingsOpen((v) => !v)}
+        >
+          <Settings2 size={14} />
+          <span>Board Settings</span>
+          {settingsOpen ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+        </button>
+      </div>
+
+      {/* Collapsible Active Board Settings Drawer */}
+      {settingsOpen && (
+        <div
+          style={{
+            borderTop: '1px solid var(--border-subtle)',
+            paddingTop: '0.75rem',
+            display: 'grid',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))',
+            gap: '1rem',
+          }}
+        >
+          {/* Left Column: Identity, Order, Spoiler Artwork */}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
+            <div style={{ display: 'flex', gap: '6px', alignItems: 'flex-end' }}>
+              <div style={{ flex: 1 }}>
+                <label
+                  htmlFor="mb-board-title"
+                  style={{ display: 'block', fontSize: '0.75rem', color: 'var(--text-secondary)', marginBottom: '3px' }}
+                >
+                  Board Title
+                </label>
+                <input
+                  id="mb-board-title"
+                  type="text"
+                  className="input"
+                  disabled={isReadOnly}
+                  value={activeBoard.title}
+                  onChange={(e) =>
+                    onDispatch({
+                      type: 'update_board',
+                      boardId: activeBoard.id,
+                      updates: { title: e.target.value },
+                    })
+                  }
+                />
+              </div>
+
+              <button
+                type="button"
+                className="btn btn-secondary btn-icon"
+                disabled={isReadOnly || activeIdx <= 0}
+                title="Move board earlier"
+                onClick={() =>
+                  onDispatch({
+                    type: 'reorder_board',
+                    boardId: activeBoard.id,
+                    direction: 'up',
+                  })
+                }
+              >
+                <ArrowLeft size={14} />
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary btn-icon"
+                disabled={isReadOnly || activeIdx >= boards.length - 1}
+                title="Move board later"
+                onClick={() =>
+                  onDispatch({
+                    type: 'reorder_board',
+                    boardId: activeBoard.id,
+                    direction: 'down',
+                  })
+                }
+              >
+                <ArrowRight size={14} />
+              </button>
+              <button
+                type="button"
+                className="btn btn-danger btn-icon"
+                disabled={isReadOnly || boards.length <= 1}
+                title="Delete board"
+                onClick={handleDeleteBoard}
+              >
+                <Trash2 size={14} />
+              </button>
+            </div>
+
+            <label style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', fontSize: '0.8rem', cursor: 'pointer' }}>
+              <input
+                type="checkbox"
+                disabled={isReadOnly}
+                checked={Boolean(activeBoard.hideTitleUntilUnlocked)}
+                onChange={(e) =>
+                  onDispatch({
+                    type: 'update_board',
+                    boardId: activeBoard.id,
+                    updates: { hideTitleUntilUnlocked: e.target.checked },
+                  })
+                }
+              />
+              <span>Hide board title until unlocked</span>
+              <HelpTip
+                label="About hiding board title"
+                text="Shows 'Board N (Locked)' instead of the board title to teams that have not unlocked it yet."
+              />
+            </label>
+
+            <div>
+              <label
+                htmlFor="mb-board-art"
+                style={{ display: 'block', fontSize: '0.75rem', color: 'var(--text-secondary)', marginBottom: '3px' }}
+              >
+                Real Board Artwork URL
+                <HelpTip
+                  label="About real board artwork"
+                  text="Stored inside this board's rules-gated document so teams cannot inspect or read it before unlocking."
+                />
+              </label>
+              <input
+                id="mb-board-art"
+                type="text"
+                className="input"
+                disabled={isReadOnly}
+                placeholder="https://i.postimg.cc/..."
+                value={activeBoardMeta.boardImageUrl || ''}
+                onChange={(e) =>
+                  onDispatch({
+                    type: 'update_board',
+                    boardId: activeBoard.id,
+                    canvasUpdates: { boardImageUrl: e.target.value || null },
+                  })
+                }
+              />
+              {imageDims && (
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '4px', fontSize: '0.74rem', color: 'var(--text-muted)' }}>
+                  <span>
+                    <ImageIcon size={12} style={{ verticalAlign: 'middle', marginRight: '4px' }} />
+                    {imageDims.width}×{imageDims.height}px
+                  </span>
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    style={{ padding: '2px 8px', fontSize: '0.72rem' }}
+                    disabled={isReadOnly}
+                    onClick={() =>
+                      onDispatch({
+                        type: 'match_image_aspect',
+                        imageWidth: imageDims.width,
+                        imageHeight: imageDims.height,
+                      })
+                    }
+                  >
+                    Match Aspect Ratio
+                  </button>
+                </div>
+              )}
+            </div>
+
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px' }}>
+              <div>
+                <label style={{ display: 'block', fontSize: '0.74rem', color: 'var(--text-secondary)', marginBottom: '2px' }}>
+                  Virtual Width
+                </label>
+                <input
+                  type="number"
+                  className="input"
+                  disabled={isReadOnly}
+                  value={activeBoardMeta.virtualWidth}
+                  onChange={(e) =>
+                    onDispatch({
+                      type: 'update_board',
+                      boardId: activeBoard.id,
+                      canvasUpdates: { virtualWidth: Number(e.target.value) },
+                    })
+                  }
+                />
+              </div>
+              <div>
+                <label style={{ display: 'block', fontSize: '0.74rem', color: 'var(--text-secondary)', marginBottom: '2px' }}>
+                  Virtual Height
+                </label>
+                <input
+                  type="number"
+                  className="input"
+                  disabled={isReadOnly}
+                  value={activeBoardMeta.virtualHeight}
+                  onChange={(e) =>
+                    onDispatch({
+                      type: 'update_board',
+                      boardId: activeBoard.id,
+                      canvasUpdates: { virtualHeight: Number(e.target.value) },
+                    })
+                  }
+                />
+              </div>
+            </div>
+
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px' }}>
+              <div>
+                <label style={{ display: 'block', fontSize: '0.74rem', color: 'var(--text-secondary)', marginBottom: '2px' }}>
+                  Cover Image (Optional)
+                </label>
+                <input
+                  type="text"
+                  className="input"
+                  disabled={isReadOnly}
+                  placeholder="Spoiler-safe teaser..."
+                  value={activeBoard.coverImageUrl || ''}
+                  onChange={(e) =>
+                    onDispatch({
+                      type: 'update_board',
+                      boardId: activeBoard.id,
+                      updates: { coverImageUrl: e.target.value || null },
+                    })
+                  }
+                />
+              </div>
+              <div>
+                <label style={{ display: 'block', fontSize: '0.74rem', color: 'var(--text-secondary)', marginBottom: '2px' }}>
+                  Censored Board (Optional)
+                  <HelpTip
+                    label="About censored board image"
+                    text="Shown when players click a locked board tab. Leave blank to hide board artwork completely until unlocked."
+                  />
+                </label>
+                <input
+                  type="text"
+                  className="input"
+                  disabled={isReadOnly}
+                  placeholder="Blank = no board shown"
+                  value={activeBoard.censoredBoardImageUrl || ''}
+                  onChange={(e) =>
+                    onDispatch({
+                      type: 'update_board',
+                      boardId: activeBoard.id,
+                      updates: { censoredBoardImageUrl: e.target.value || null },
+                    })
+                  }
+                />
+              </div>
+            </div>
+          </div>
+
+          {/* Right Column: Unlock Conditions */}
+          <div
+            style={{
+              padding: '10px 12px',
+              borderRadius: '8px',
+              backgroundColor: 'var(--bg-surface-elevated)',
+              border: '1px solid var(--border-subtle)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '8px',
+            }}
+          >
+            <div style={{ fontSize: '0.84rem', fontWeight: 700, display: 'flex', alignItems: 'center' }}>
+              <span>Board Unlock Conditions</span>
+              <HelpTip
+                label="About board unlock conditions"
+                text="Teams unlock this board automatically once any OR-group is met. Controlled by 'Board Unlocks Require Verified' in Event Rules."
+              />
+            </div>
+
+            {activeBoard.order === 0 ? (
+              <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>
+                The first board is always unlocked from the start of the event.
+              </div>
+            ) : (
+              <ConditionBuilder
+                value={activeBoard.unlockConditions || []}
+                boards={boards}
+                tiles={allTiles}
+                tileOrder={allTileOrder}
+                scoringMode={scoringMode}
+                isReadOnly={isReadOnly}
+                emptyLabel="No unlock conditions set (this board is unlocked immediately)."
+                onChange={(next) =>
+                  onDispatch({
+                    type: 'update_board',
+                    boardId: activeBoard.id,
+                    updates: { unlockConditions: next },
+                  })
+                }
+              />
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

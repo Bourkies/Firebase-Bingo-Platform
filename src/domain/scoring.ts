@@ -1,0 +1,665 @@
+import {
+  DEFAULT_BOARD_ID,
+  type BoardIndexEntry,
+  type ConditionExpression,
+  type ScoreAdjustment,
+  type ScoringMode,
+  type StandingsSummaryDoc,
+  type StandingsSummaryEntry,
+  type Submission,
+  type TeamAccessDoc,
+  type TeamDefinition,
+  type TeamProgress,
+  type TileDefinition,
+  type TileProgressState,
+  type TileProgressStatus,
+} from '../types';
+import { resolveEventBoards, resolveTeamProgression } from './conditions';
+import { resolveTeamColors } from './teamColors';
+
+export interface ScoringRules {
+  scoreOnVerifiedOnly: boolean;
+  scoringMode?: ScoringMode;
+  boardUnlockOnVerifiedOnly?: boolean;
+  boards?: BoardIndexEntry[];
+  raceFinishConditions?: ConditionExpression;
+}
+
+export interface TeamStanding {
+  team: TeamDefinition;
+  progress: TeamProgress;
+  score: number;
+  completedCount: number;
+  completionPercentage: number;
+  lastCompletionTime: number;
+  hardTilesCompleted: number;
+  furthestBoardId: string | null;
+  furthestBoardOrder: number;
+  furthestBoardScore: number;
+  furthestBoardTileCount: number;
+  finishedAt: number | null;
+  boardScores: Record<string, number>;
+  boardTileCounts: Record<string, number>;
+  bonusTileScore: number;
+  adjustmentScore: number;
+}
+
+export interface ScoreChartPoint {
+  timestamp: number;
+  activeTeamId: string;
+  scores: Record<string, number>;
+}
+
+export interface MvpLeader {
+  uid: string | null;
+  name: string;
+  value: number;
+}
+
+export interface TeamMvpSummary {
+  teamId: string;
+  teamName: string;
+  teamColor: string;
+  teamSecondaryColor: string;
+  teamIconUrl: string | null;
+  pointsMvp: MvpLeader;
+  tilesMvp: MvpLeader;
+}
+
+export interface ScoreActivityItem {
+  teamId: string;
+  teamName: string;
+  teamColor: string;
+  teamSecondaryColor: string;
+  teamIconUrl: string | null;
+  tileId: string;
+  tileName: string;
+  status: TileProgressStatus;
+  timestamp: number;
+  players: string[];
+  playerIds: string[];
+  evidenceUrl: string | null;
+}
+
+export interface ScoreboardSnapshot {
+  standings: TeamStanding[];
+  chartSeries: ScoreChartPoint[];
+  teamMvps: TeamMvpSummary[];
+  activityFeed: ScoreActivityItem[];
+  overallPointsLeaderExclTop2TeamId: string | null;
+}
+
+export interface BuildTeamProgressParams {
+  teamId: string;
+  submissions: Submission[];
+  tiles: Record<string, TileDefinition>;
+  rules: ScoringRules;
+  adjustments?: ScoreAdjustment[];
+  accessOverride?: Pick<
+    TeamAccessDoc,
+    'manualUnlockedBoardIds' | 'manualLockedBoardIds'
+  > | null;
+  updatedAt?: number;
+}
+
+export interface BuildScoreboardParams {
+  teams: Record<string, TeamDefinition>;
+  teamProgress: Record<string, TeamProgress>;
+  tiles: Record<string, TileDefinition>;
+  rules: ScoringRules;
+  adjustments?: ScoreAdjustment[];
+  filterTeamId?: string | null;
+  activityLimit?: number;
+}
+
+function isTileScored(status: string, scoreOnVerifiedOnly: boolean): boolean {
+  return scoreOnVerifiedOnly
+    ? status === 'verified'
+    : status === 'verified' || status === 'submitted';
+}
+
+function isHardTier(tier?: string | null): boolean {
+  return tier === 'hard' || tier === 'elite' || tier === 'master';
+}
+
+function resolveCompletionTime(state: TileProgressState): number {
+  return state.completedAt ?? state.timestamp ?? state.verifiedAt ?? 0;
+}
+
+function compareByEarliestTimeThenCount(a: TeamStanding, b: TeamStanding): number {
+  if (a.lastCompletionTime === 0 && b.lastCompletionTime === 0) {
+    return b.completedCount - a.completedCount;
+  }
+  if (a.lastCompletionTime === 0) return 1;
+  if (b.lastCompletionTime === 0) return -1;
+  if (a.lastCompletionTime !== b.lastCompletionTime) {
+    return a.lastCompletionTime - b.lastCompletionTime;
+  }
+  return b.completedCount - a.completedCount;
+}
+
+function makeStandingComparator(scoringMode: ScoringMode) {
+  return (a: TeamStanding, b: TeamStanding): number => {
+    if (scoringMode === 'tile_count') {
+      if (b.completedCount !== a.completedCount) {
+        return b.completedCount - a.completedCount;
+      }
+      return compareByEarliestTimeThenCount(a, b);
+    }
+
+    if (scoringMode === 'board_race') {
+      const aFinished = a.finishedAt !== null;
+      const bFinished = b.finishedAt !== null;
+      if (aFinished !== bFinished) return aFinished ? -1 : 1;
+      if (aFinished && bFinished && a.finishedAt !== b.finishedAt) {
+        return (a.finishedAt ?? 0) - (b.finishedAt ?? 0);
+      }
+      if (b.furthestBoardOrder !== a.furthestBoardOrder) {
+        return b.furthestBoardOrder - a.furthestBoardOrder;
+      }
+      if (b.furthestBoardScore !== a.furthestBoardScore) {
+        return b.furthestBoardScore - a.furthestBoardScore;
+      }
+      if (b.furthestBoardTileCount !== a.furthestBoardTileCount) {
+        return b.furthestBoardTileCount - a.furthestBoardTileCount;
+      }
+      if (b.score !== a.score) return b.score - a.score;
+      return compareByEarliestTimeThenCount(a, b);
+    }
+
+    // Default: 'total_points'
+    if (b.score !== a.score) return b.score - a.score;
+    return compareByEarliestTimeThenCount(a, b);
+  };
+}
+
+function dedupePlayerIds(
+  playerIds: string[],
+  players: string[]
+): Array<{ uid: string; fallbackName: string }> {
+  const seen = new Set<string>();
+  const result: Array<{ uid: string; fallbackName: string }> = [];
+
+  for (let i = 0; i < playerIds.length; i++) {
+    const uid = playerIds[i]?.trim();
+    if (!uid || seen.has(uid)) continue;
+    seen.add(uid);
+    result.push({
+      uid,
+      fallbackName: players[i]?.trim() || '',
+    });
+  }
+
+  return result;
+}
+
+function resolvePlayerDisplayName(
+  uid: string,
+  fallbackName: string,
+  rosterByUid: Map<string, string>
+): string {
+  return rosterByUid.get(uid) || fallbackName || uid;
+}
+
+function createEmptyProgress(teamId: string, updatedAt: number): TeamProgress {
+  return {
+    teamId,
+    tileStates: {},
+    totalScore: 0,
+    completedTileCount: 0,
+    lastSubmissionTime: null,
+    lastVerificationTime: null,
+    lastCompletionTime: null,
+    tieBreakers: {
+      totalCompletionTimeMs: 0,
+      hardTilesCompleted: 0,
+      mvpPlayerId: null,
+      firstToFinalTileTime: null,
+    },
+    updatedAt,
+  };
+}
+
+/**
+ * Builds a team's cached TeamProgress document deterministically from submissions, board tiles,
+ * optional multi-board unlock conditions, auto-complete Bonus Tiles, and manual Score Adjustments.
+ * - Filters to active (unarchived) submissions for the specified team.
+ * - Resolves duplicate submissions per tileId by latest submittedAt (>= wins).
+ * - Uses scoreOnVerifiedOnly strictly as the approval gate; Completion Time always prioritizes completedAt.
+ */
+export function buildTeamProgress(params: BuildTeamProgressParams): TeamProgress {
+  const {
+    teamId,
+    submissions,
+    tiles,
+    rules,
+    adjustments = [],
+    accessOverride = null,
+    updatedAt = Date.now(),
+  } = params;
+  const { scoreOnVerifiedOnly } = rules;
+
+  const latestByTile: Record<string, Submission> = {};
+  for (const sub of submissions) {
+    if (sub.teamId !== teamId || sub.isArchived) continue;
+    const prev = latestByTile[sub.tileId];
+    if (!prev || sub.submittedAt >= prev.submittedAt) {
+      latestByTile[sub.tileId] = sub;
+    }
+  }
+
+  const baseTileStates: Record<string, TileProgressState> = {};
+  let lastSubmissionTime: number | null = null;
+  let lastVerificationTime: number | null = null;
+
+  for (const [tileId, sub] of Object.entries(latestByTile)) {
+    const tile = tiles[tileId];
+    const points = tile?.points ?? 1;
+    const scored = isTileScored(sub.status, scoreOnVerifiedOnly);
+
+    const completedAt =
+      sub.status === 'verified' || sub.status === 'submitted'
+        ? sub.completedAt ?? sub.submittedAt
+        : null;
+    const verifiedAt =
+      sub.status === 'verified'
+        ? sub.reviewedAt ?? sub.completedAt ?? sub.submittedAt
+        : null;
+
+    baseTileStates[tileId] = {
+      status: sub.status,
+      timestamp: sub.submittedAt,
+      completedAt,
+      verifiedAt,
+      verifiedBy: sub.status === 'verified' ? sub.reviewedBy?.displayName || 'Mod' : null,
+      playerIds: sub.contributingPlayerIds || [],
+      players: sub.contributingPlayers || [],
+      pointsAwarded: scored ? points : 0,
+      evidence: sub.evidence || [],
+      evidenceUrl: sub.evidenceUrl || sub.evidence?.[0]?.url || null,
+      submissionId: sub.id,
+      adminFeedback: sub.adminFeedback || null,
+    };
+
+    if (lastSubmissionTime === null || sub.submittedAt > lastSubmissionTime) {
+      lastSubmissionTime = sub.submittedAt;
+    }
+    if (verifiedAt !== null && (lastVerificationTime === null || verifiedAt > lastVerificationTime)) {
+      lastVerificationTime = verifiedAt;
+    }
+  }
+
+  const teamAdjustments = adjustments.filter((adj) => adj.teamId === teamId && !adj.isRevoked);
+  const progression = resolveTeamProgression({
+    boards: rules.boards,
+    tiles,
+    baseTileStates,
+    adjustments: teamAdjustments,
+    scoreOnVerifiedOnly,
+    boardUnlockOnVerifiedOnly: rules.boardUnlockOnVerifiedOnly,
+    raceFinishConditions: rules.raceFinishConditions,
+    accessOverride,
+  });
+
+  let completedTileCount = 0;
+  let lastCompletionTime: number | null = null;
+  let hardTilesCompleted = 0;
+  const mvpPointsByUid = new Map<string, number>();
+
+  for (const [tileId, state] of Object.entries(progression.tileStates)) {
+    if (!isTileScored(state.status, scoreOnVerifiedOnly)) continue;
+    const tile = tiles[tileId];
+    const points = tile?.points ?? state.pointsAwarded ?? 1;
+
+    completedTileCount += 1;
+    const compTs = resolveCompletionTime(state);
+    if (compTs > 0 && (lastCompletionTime === null || compTs > lastCompletionTime)) {
+      lastCompletionTime = compTs;
+    }
+    if (isHardTier(tile?.tier)) {
+      hardTilesCompleted += 1;
+    }
+
+    const uniqueContributors = dedupePlayerIds(state.playerIds || [], state.players || []);
+    if (uniqueContributors.length > 0 && points > 0) {
+      const splitPts = points / uniqueContributors.length;
+      for (const contributor of uniqueContributors) {
+        mvpPointsByUid.set(
+          contributor.uid,
+          (mvpPointsByUid.get(contributor.uid) || 0) + splitPts
+        );
+      }
+    }
+  }
+
+  let mvpPlayerId: string | null = null;
+  let topMvpPoints = 0;
+  for (const [uid, pts] of mvpPointsByUid.entries()) {
+    if (pts > topMvpPoints) {
+      topMvpPoints = pts;
+      mvpPlayerId = uid;
+    }
+  }
+
+  const result: TeamProgress = {
+    teamId,
+    tileStates: progression.tileStates,
+    totalScore: progression.totalScore,
+    completedTileCount,
+    lastSubmissionTime,
+    lastVerificationTime,
+    lastCompletionTime,
+    tieBreakers: {
+      totalCompletionTimeMs: 0,
+      hardTilesCompleted,
+      mvpPlayerId,
+      firstToFinalTileTime: progression.finishedAt,
+    },
+    updatedAt,
+  };
+
+  // Only emit optional ADR-0010 fields when multi-board / bonus / adjustment / race features
+  // are active so standard single-board events remain compatible with pre-Milestone-2 rules.
+  const shouldEmitExtendedFields =
+    progression.hasAdvancedFeatures ||
+    Boolean(rules.scoringMode && rules.scoringMode !== 'total_points');
+
+  if (shouldEmitExtendedFields) {
+    result.boardScores = progression.boardScores;
+    result.boardTileCounts = progression.boardTileCounts;
+    result.boardStandardTileCounts = progression.boardStandardTileCounts;
+    result.bonusTileScore = progression.bonusTileScore;
+    result.adjustmentScore = progression.adjustmentScore;
+    result.unlockedBoardIds = progression.unlockedBoardIds;
+    result.furthestBoardId = progression.furthestBoardId;
+    result.furthestBoardOrder = progression.furthestBoardOrder;
+    result.finishedAt = progression.finishedAt;
+  }
+
+  return result;
+}
+
+/**
+ * Derives standings, stepped chart series, per-team MVP Credit (keyed strictly by uid),
+ * recent scored activity feed, and 3rd-place-style overall points leader (excl. top 2)
+ * from cached TeamProgress documents, live tile definitions, and optional Score Adjustments.
+ */
+export function buildScoreboard(params: BuildScoreboardParams): ScoreboardSnapshot {
+  const {
+    teams,
+    teamProgress,
+    tiles,
+    rules,
+    adjustments = [],
+    filterTeamId = null,
+    activityLimit = 25,
+  } = params;
+  const { scoreOnVerifiedOnly } = rules;
+  const scoringMode: ScoringMode = rules.scoringMode ?? 'total_points';
+  const boards = resolveEventBoards(rules.boards);
+  const totalTilesCount = Math.max(1, Object.keys(tiles).length);
+  const effectiveFilter = filterTeamId && filterTeamId !== 'all' ? filterTeamId : null;
+
+  const standings: TeamStanding[] = Object.values(teams)
+    .map((team) => {
+      const progress = teamProgress[team.id] || createEmptyProgress(team.id, 0);
+      const teamAdjustments = adjustments.filter(
+        (adj) => adj.teamId === team.id && !adj.isRevoked
+      );
+
+      const progression = resolveTeamProgression({
+        boards,
+        tiles,
+        baseTileStates: progress.tileStates || {},
+        adjustments: teamAdjustments,
+        scoreOnVerifiedOnly,
+        boardUnlockOnVerifiedOnly: rules.boardUnlockOnVerifiedOnly,
+        raceFinishConditions: rules.raceFinishConditions,
+      });
+
+      let completedCount = 0;
+      let lastCompletionTime = 0;
+      let hardTilesCompleted = 0;
+
+      for (const [tileId, state] of Object.entries(progression.tileStates)) {
+        if (!isTileScored(state.status, scoreOnVerifiedOnly)) continue;
+        const tile = tiles[tileId];
+        completedCount += 1;
+
+        const compTs = resolveCompletionTime(state);
+        if (compTs > lastCompletionTime) {
+          lastCompletionTime = compTs;
+        }
+        if (isHardTier(tile?.tier)) {
+          hardTilesCompleted += 1;
+        }
+      }
+
+      if (lastCompletionTime === 0) {
+        lastCompletionTime = progress.lastCompletionTime || 0;
+      }
+
+      const furthestBoardId =
+        progression.furthestBoardId ??
+        progress.furthestBoardId ??
+        boards[0]?.id ??
+        DEFAULT_BOARD_ID;
+      const furthestBoardOrder = progression.furthestBoardOrder;
+      const furthestBoardScore = furthestBoardId
+        ? progression.boardScores[furthestBoardId] ?? 0
+        : 0;
+      const furthestBoardTileCount = furthestBoardId
+        ? progression.boardTileCounts[furthestBoardId] ?? 0
+        : 0;
+
+      return {
+        team,
+        progress: {
+          ...progress,
+          tileStates: progression.tileStates,
+        },
+        score: progression.totalScore,
+        completedCount,
+        completionPercentage: Math.round((completedCount / totalTilesCount) * 100),
+        lastCompletionTime,
+        hardTilesCompleted,
+        furthestBoardId,
+        furthestBoardOrder,
+        furthestBoardScore,
+        furthestBoardTileCount,
+        finishedAt: progression.finishedAt,
+        boardScores: progression.boardScores,
+        boardTileCounts: progression.boardTileCounts,
+        bonusTileScore: progression.bonusTileScore,
+        adjustmentScore: progression.adjustmentScore,
+      };
+    })
+    .sort(makeStandingComparator(scoringMode));
+
+  const chartEvents: Array<{ teamId: string; points: number; timestamp: number }> = [];
+  const activityItems: ScoreActivityItem[] = [];
+  const teamMvps: TeamMvpSummary[] = [];
+
+  for (const standing of standings) {
+    const { team, progress } = standing;
+    const teamColors = resolveTeamColors(team);
+    const includeInFiltered = !effectiveFilter || team.id === effectiveFilter;
+
+    const rosterByUid = new Map<string, string>();
+    for (const member of team.roster || []) {
+      if (member.uid && member.displayName) {
+        rosterByUid.set(member.uid, member.displayName);
+      }
+    }
+
+    const mvpStats = new Map<string, { name: string; points: number; tiles: number }>();
+
+    for (const [tileId, state] of Object.entries(progress.tileStates || {})) {
+      if (!isTileScored(state.status, scoreOnVerifiedOnly)) continue;
+      const tile = tiles[tileId];
+      const pts = tile?.points ?? state.pointsAwarded ?? 0;
+      const compTs = resolveCompletionTime(state);
+
+      if (pts > 0 && compTs > 0) {
+        chartEvents.push({ teamId: team.id, points: pts, timestamp: compTs });
+      }
+
+      if (includeInFiltered) {
+        const uniqueContributors = dedupePlayerIds(state.playerIds || [], state.players || []);
+        const resolvedPlayers =
+          uniqueContributors.length > 0
+            ? uniqueContributors.map((c) =>
+                resolvePlayerDisplayName(c.uid, c.fallbackName, rosterByUid)
+              )
+            : state.players || [];
+
+        activityItems.push({
+          teamId: team.id,
+          teamName: team.name,
+          teamColor: teamColors.primary,
+          teamSecondaryColor: teamColors.secondary,
+          teamIconUrl: team.iconUrl ?? null,
+          tileId,
+          tileName: tile?.name || tileId,
+          status: state.status,
+          timestamp: compTs,
+          players: resolvedPlayers,
+          playerIds: state.playerIds || [],
+          evidenceUrl: state.evidenceUrl || state.evidence?.[0]?.url || null,
+        });
+
+        if (uniqueContributors.length > 0) {
+          const splitPts = pts / uniqueContributors.length;
+          for (const contributor of uniqueContributors) {
+            const displayName = resolvePlayerDisplayName(
+              contributor.uid,
+              contributor.fallbackName,
+              rosterByUid
+            );
+            const existing = mvpStats.get(contributor.uid);
+            if (existing) {
+              existing.name = displayName;
+              existing.points += splitPts;
+              existing.tiles += 1;
+            } else {
+              mvpStats.set(contributor.uid, {
+                name: displayName,
+                points: splitPts,
+                tiles: 1,
+              });
+            }
+          }
+        }
+      }
+    }
+
+    for (const adj of adjustments) {
+      if (adj.teamId !== team.id || adj.isRevoked) continue;
+      if (adj.delta !== 0 && adj.createdAt > 0) {
+        chartEvents.push({ teamId: team.id, points: adj.delta, timestamp: adj.createdAt });
+      }
+    }
+
+    if (includeInFiltered && mvpStats.size > 0) {
+      let pointsMvp: MvpLeader = { uid: null, name: 'N/A', value: 0 };
+      let tilesMvp: MvpLeader = { uid: null, name: 'N/A', value: 0 };
+
+      for (const [uid, stat] of mvpStats.entries()) {
+        if (stat.points > pointsMvp.value) {
+          pointsMvp = { uid, name: stat.name, value: stat.points };
+        }
+        if (stat.tiles > tilesMvp.value) {
+          tilesMvp = { uid, name: stat.name, value: stat.tiles };
+        }
+      }
+
+      teamMvps.push({
+        teamId: team.id,
+        teamName: team.name,
+        teamColor: teamColors.primary,
+        teamSecondaryColor: teamColors.secondary,
+        teamIconUrl: team.iconUrl ?? null,
+        pointsMvp,
+        tilesMvp,
+      });
+    }
+  }
+
+  chartEvents.sort((a, b) => a.timestamp - b.timestamp);
+
+  const runningScores: Record<string, number> = {};
+  for (const teamId of Object.keys(teams)) {
+    runningScores[teamId] = 0;
+  }
+
+  const chartSeries: ScoreChartPoint[] = chartEvents.map((ev) => {
+    runningScores[ev.teamId] = Math.max(0, (runningScores[ev.teamId] || 0) + ev.points);
+    return {
+      timestamp: ev.timestamp,
+      activeTeamId: ev.teamId,
+      scores: { ...runningScores },
+    };
+  });
+
+  const activityFeed = activityItems
+    .sort((a, b) => b.timestamp - a.timestamp)
+    .slice(0, activityLimit);
+
+  // Determine the highest-points team outside 1st & 2nd place (e.g. K'rillion's 3rd-place prize)
+  let overallPointsLeaderExclTop2TeamId: string | null = null;
+  if (standings.length > 2) {
+    const candidates = standings
+      .slice(2)
+      .filter((s) => s.score > 0)
+      .sort((a, b) => {
+        if (b.score !== a.score) return b.score - a.score;
+        return compareByEarliestTimeThenCount(a, b);
+      });
+    overallPointsLeaderExclTop2TeamId = candidates[0]?.team.id ?? null;
+  }
+
+  return {
+    standings,
+    chartSeries,
+    teamMvps,
+    activityFeed,
+    overallPointsLeaderExclTop2TeamId,
+  };
+}
+
+/**
+ * Projects a ScoreboardSnapshot into a 1-read spoiler-free StandingsSummaryDoc.
+ * Never includes `tileStates`, player identities, or submission evidence.
+ */
+export function buildStandingsSummary(params: {
+  eventId: string;
+  snapshot: ScoreboardSnapshot;
+  scoringMode?: ScoringMode;
+  updatedAt?: number;
+}): StandingsSummaryDoc {
+  const entries: StandingsSummaryEntry[] = params.snapshot.standings.map(
+    (standing, index) => ({
+      teamId: standing.team.id,
+      rank: index + 1,
+      score: standing.score,
+      completedCount: standing.completedCount,
+      furthestBoardId: standing.furthestBoardId,
+      furthestBoardOrder: standing.furthestBoardOrder,
+      furthestBoardScore: standing.furthestBoardScore,
+      furthestBoardTileCount: standing.furthestBoardTileCount,
+      finishedAt: standing.finishedAt,
+      lastCompletionTime: standing.lastCompletionTime,
+      boardScores: { ...standing.boardScores },
+      boardTileCounts: { ...standing.boardTileCounts },
+      bonusTileScore: standing.bonusTileScore,
+      adjustmentScore: standing.adjustmentScore,
+    })
+  );
+
+  return {
+    eventId: params.eventId,
+    scoringMode: params.scoringMode ?? 'total_points',
+    entries,
+    updatedAt: params.updatedAt ?? Date.now(),
+  };
+}

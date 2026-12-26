@@ -1,134 +1,929 @@
 rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model (Multi-Event Discord-First Bingo Platform)
+// ===============================================================
+//
+// Collection: config (doc: app)
+// Document ID: app
+// Fields:
+//   - activeEventId: string (required, 1..64 chars)
+//   - siteTitle: string (required, 1..120 chars)
+//   - updatedAt: number | timestamp (optional)
+//
+// Collection: users
+// Document ID: discord_{discordId} (17-20 digit snowflake) or legacy_{slug}
+// Fields:
+//   - uid: string (optional, immutable, matches doc ID)
+//   - discordId: string (required, 1..64 chars)
+//   - isLegacyAccount: bool (optional)
+//   - hasLoggedIn: bool (optional)
+//   - isSiteAdmin: bool (optional, site-admin privileged)
+//   - discordUsername: string | null (optional, <= 100 chars)
+//   - discordDisplayName: string | null (optional, <= 100 chars)
+//   - discordGuildProfiles: map | null (optional, <= 50 entries)
+//   - displayName: string (optional, <= 100 chars)
+//   - username: string (optional, <= 100 chars)
+//   - avatarUrl: string | null (optional, <= 500 chars)
+//   - privilegedViewMode: string (optional, 'competitor' | 'god_view')
+//   - createdForEventId: string | null (optional, <= 64 chars)
+//   - createdAt: number | timestamp (optional, immutable)
+//   - updatedAt: number | timestamp (optional)
+//
+// Collection: events
+// Document ID: {eventId}
+// Fields:
+//   - id: string (optional, matches eventId)
+//   - title: string (optional, <= 120 chars)
+//   - description: string | null (optional, <= 1000 chars)
+//   - organizationName: string (optional, <= 120 chars)
+//   - coverImageUrl: string | null (optional, <= 500 chars)
+//   - previewImageUrl: string | null (optional, <= 500 chars)
+//   - status: string (optional, 'draft' | 'active' | 'archived')
+//   - setupModeEnabled: bool (optional)
+//   - censorTilesBeforeEvent: bool (optional)
+//   - enableOverviewPage: bool (optional)
+//   - isHiddenFromHome: bool (optional)
+//   - isLegacyImport: bool (optional)
+//   - startTime: number | timestamp | null (optional)
+//   - endTime: number | timestamp | null (optional)
+//   - createdAt: number | timestamp (optional, immutable)
+//   - updatedAt: number | timestamp (optional)
+//
+// Subcollection: events/{eventId}/config
+// Document ID: private
+// Fields:
+//   - boardImageUrl: string | null (optional, <= 500 chars)
+//   - updatedAt: number | timestamp (optional)
+//
+// Document ID: main (or {docId}, excluding 'private')
+// Fields: EventConfig (description, coverImageUrl, censoredBoardImageUrl, boardVisibility, setupModeEnabled, discordGuildId, displayNamePreference, theme, styles, scoringMode, scoreboardVisibility, boardUnlockOnVerifiedOnly, captainOnlySubmissions, boards, raceFinishConditions, etc.)
+//
+// Subcollection: events/{eventId}/board
+// Document ID: tiles (or {docId})
+// Fields: Legacy PackedTilesDoc (eventId, tiles map, tileOrder list, version, updatedAt)
+//
+// Subcollection: events/{eventId}/boards
+// Document ID: {boardId}
+// Fields: BoardDoc (id, eventId, order, title, boardImageUrl, virtualWidth, virtualHeight, tiles map, tileOrder list, version, updatedAt)
+//   Spoiler-gated: readable by mods, draft site admins, or public/member only for starter board or boards in teamAccess/{teamId}.unlockedBoardIds.
+//
+// Subcollection: events/{eventId}/teamAccess
+// Document ID: {teamId}
+// Fields: TeamAccessDoc (teamId, unlockedBoardIds, manualUnlockedBoardIds, manualLockedBoardIds, updatedAt)
+//   Trusted unlock state: never writable by players/captains (Event Admins & Admin SDK only).
+//
+// Subcollection: events/{eventId}/adjustments
+// Document ID: {adjId}
+// Fields: ScoreAdjustment (id, eventId, teamId, scope, boardId, delta, reason, actorUid, actorName, createdAt, isRevoked, revokedAt, revokedByUid, revokedByName, revokeReason)
+//   Audited manual score adjustments: core fields immutable on update (mods may only revoke).
+//
+// Subcollection: events/{eventId}/standings
+// Document ID: summary
+// Fields: StandingsSummaryDoc (eventId, scoringMode, entries list, updatedAt)
+//   1-read spoiler-free leaderboard summary (gated by scoreboardVisibility and censorTilesBeforeEvent).
+//
+// Subcollection: events/{eventId}/members
+// Document ID: {memberUid}
+// Fields:
+//   - uid: string (optional, matches memberUid)
+//   - discordId: string (required, 1..64 chars)
+//   - eventId: string (optional, matches eventId)
+//   - role: string (optional, 'event_admin' | 'event_mod' | 'player')
+//   - teamId: string | null (optional, <= 64 chars)
+//   - isCaptain: bool (optional)
+//   - displayName: string (optional, <= 100 chars)
+//   - adminName: string | null (optional, <= 100 chars)
+//   - forceAdminName: bool (optional)
+//   - avatarUrl: string | null (optional, <= 500 chars)
+//   - updatedAt: number | timestamp (optional)
+//
+// Subcollection: events/{eventId}/teams
+// Document ID: {teamId}
+// Fields:
+//   - id: string (optional, matches teamId)
+//   - name: string (required, 1..80 chars)
+//   - color: string (optional, <= 32 chars)
+//   - primaryColor: string | null (optional, <= 32 chars)
+//   - secondaryColor: string | null (optional, <= 32 chars)
+//   - captainId: string | null (optional, <= 64 chars)
+//   - captainName: string | null (optional, <= 100 chars)
+//   - iconUrl: string | null (optional, <= 500 chars)
+//   - bannerUrl: string | null (optional, <= 500 chars)
+//   - members: list (optional, <= 100 items)
+//   - roster: list (optional, <= 100 items)
+//   - createdAt: number | timestamp (optional, immutable)
+//   - updatedAt: number | timestamp (optional)
+//
+// Subcollection: events/{eventId}/progress
+// Document ID: {teamId}
+// Fields: TeamProgress (teamId, tileStates map, totalScore, completedTileCount, timestamps, tieBreakers, boardScores, boardTileCounts, boardStandardTileCounts, bonusTileScore, adjustmentScore, unlockedBoardIds, furthestBoardId, furthestBoardOrder, finishedAt, updatedAt)
+//
+// Subcollection: events/{eventId}/submissions
+// Document ID: {subId}
+// Fields: Submission (id, eventId, tileId, teamId, submittedBy, evidence, status, history, etc.)
+//
+// ===============================================================
+
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    // --- NEW: Role-based helper functions ---
+    // ===============================================================
+    // Core Auth & Validation Helpers
+    // ===============================================================
     function isAuth() {
       return request.auth != null;
     }
-    function userPath() {
-      return /databases/$(database)/documents/users/$(request.auth.token.email);
-    }
-    function getUserData() {
-      // UPDATED: Fetch user data using Email as Document ID, matching Architecture.md
-      return get(userPath()).data;
-    }
-    function isAdmin() {
-      // Use .get() for safety, matching the storage rule. This ensures it handles missing fields gracefully.
-      return isAuth() && exists(userPath()) && getUserData().get('isAdmin', false) == true;
-    }
-    function isEventMod() {
-      return isAuth() && exists(userPath()) && (getUserData().get('isEventMod', false) == true || isAdmin());
-    }
-    function isCaptainOfTeam(teamName) {
-      // A captain is defined by the captainId field in a document in the /teams collection.
-      // Return false if teamId is null or not a string.
-      return isAuth() && teamName != null && teamName is string &&
-             (get(/databases/$(database)/documents/teams/$(teamName)).data.captainId == request.auth.uid ||
-              get(/databases/$(database)/documents/teams/$(teamName)).data.captainId == request.auth.token.email);
-    }
-    
-    function isCensored() {
-      return exists(/databases/$(database)/documents/config/main) && 
-             get(/databases/$(database)/documents/config/main).data.get('censorTilesBeforeEvent', false) == true;
-    }
-    function isSetupMode() {
-      return exists(/databases/$(database)/documents/config/main) && 
-             get(/databases/$(database)/documents/config/main).data.get('setupModeEnabled', false) == true;
+
+    function isAuthenticated() {
+      return isAuth();
     }
 
-    // Config and Tiles are publicly readable, but only Admins can modify them via the setup page.
-    match /config/{docId} {
-      // UPDATED: Hide config (including board image) from non-admins when in Setup Mode.
-      allow read: if isAdmin() || !isSetupMode();
-      allow write: if isAdmin();
-    }
-    match /tiles/{tileId} {
-      // UPDATED: If Setup Mode is on, ONLY Admins can read.
-      // Otherwise, revert to standard censorship logic.
-      allow read: if isAdmin() || (!isSetupMode() && (!isCensored() || isEventMod()));
-      allow write: if isAdmin();
+    function isOwner(userId) {
+      return isAuth() && request.auth.uid == userId;
     }
 
-    // NEW: Teams are publicly readable, but only Admins can modify them.
-    // This rule is required to create, update, or delete team documents from the setup page.
-    match /teams/{teamId} {
-      allow read: if true;
-      // Admin can do anything.
-      // Players can update their own team (specifically for aggregation fields like bingoState).
-      // We restrict players to only updating the 'bingoState' field to prevent tampering with team names.
-      allow update: if isAdmin() || (
-        isAuth() && getUserData().team == teamId && 
-        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['bingoState'])
+    function isOptionalString(data, field, maxLen) {
+      let v = data.get(field, null);
+      return v == null || (v is string && v.size() <= maxLen);
+    }
+
+    function isOptionalBool(data, field) {
+      let v = data.get(field, null);
+      return v == null || v is bool;
+    }
+
+    function isOptionalNumber(data, field) {
+      let v = data.get(field, null);
+      return v == null || v is number;
+    }
+
+    function isOptionalMap(data, field, maxSize) {
+      let v = data.get(field, null);
+      return v == null || (v is map && v.size() <= maxSize);
+    }
+
+    function isOptionalList(data, field, maxSize) {
+      let v = data.get(field, null);
+      return v == null || (v is list && v.size() <= maxSize);
+    }
+
+    function isOptionalTimestampOrNumber(data, field) {
+      let v = data.get(field, null);
+      return v == null || v is number || v is timestamp;
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    // ===============================================================
+    // Global & Multi-Event RBAC Helpers (Max 2-3 get() calls per check)
+    // ===============================================================
+    function isSiteAdmin() {
+      return isAuth() &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('isSiteAdmin', false) == true;
+    }
+
+    function eventDoc(eventId) {
+      return /databases/$(database)/documents/events/$(eventId);
+    }
+
+    function isEventArchived(eventId) {
+      return exists(eventDoc(eventId)) &&
+        get(eventDoc(eventId)).data.get('status', 'draft') == 'archived';
+    }
+
+    function isEventDraft(eventId) {
+      return exists(eventDoc(eventId)) &&
+        get(eventDoc(eventId)).data.get('status', 'draft') == 'draft';
+    }
+
+    function isEventHiddenArchived(eventId) {
+      return exists(eventDoc(eventId)) &&
+        get(eventDoc(eventId)).data.get('status', 'draft') == 'archived' &&
+        get(eventDoc(eventId)).data.get('isHiddenFromHome', false) == true;
+    }
+
+    function isEventRestrictedFromPublic(eventId) {
+      return isEventDraft(eventId) ||
+        isSetupMode(eventId) ||
+        isEventHiddenArchived(eventId);
+    }
+
+    function eventMemberDoc(eventId, uid) {
+      return /databases/$(database)/documents/events/$(eventId)/members/$(uid);
+    }
+
+    function isEventMember(eventId) {
+      return isAuth() && exists(eventMemberDoc(eventId, request.auth.uid));
+    }
+
+    function getEventMember(eventId) {
+      return get(eventMemberDoc(eventId, request.auth.uid)).data;
+    }
+
+    function isEventAdmin(eventId) {
+      return isEventMember(eventId) &&
+        getEventMember(eventId).get('role', 'player') == 'event_admin';
+    }
+
+    function isEventMod(eventId) {
+      return isEventAdmin(eventId) || (
+        isEventMember(eventId) &&
+        getEventMember(eventId).get('role', 'player') == 'event_mod'
       );
-      allow create, delete: if isAdmin();
     }
 
-    // NEW: Styles are publicly readable, but only Admins can modify them.
-    match /styles/{styleId} {
-      // UPDATED: Hide styles in setup mode.
-      allow read: if isAdmin() || !isSetupMode();
-      allow write: if isAdmin();
+    function isEventCaptainOfTeam(eventId, teamId) {
+      return isEventAdmin(eventId) || (
+        teamId is string &&
+        teamId != '' &&
+        isEventMember(eventId) &&
+        getEventMember(eventId).get('isCaptain', false) == true &&
+        getEventMember(eventId).get('teamId', null) == teamId
+      );
     }
 
-    match /submissions/{subId} {
-      // Read is allowed if:
-      // 1. Setup Mode is OFF (or user is Admin), AND
-      // 2. The board is not private, OR
-      // 2. The user is an Event Mod/Admin, OR
-      // 3. The user is logged in and requesting a submission for their own team.
-      allow read: if isAdmin() || (
-                     !isSetupMode() && (
-                       get(/databases/$(database)/documents/config/main).data.boardVisibility != 'private' ||
-                       isEventMod() || (isAuth() && getUserData().team == resource.data.Team)
-                     )
-                   );
-
-      // A logged-in user can create a submission, but only for their own team.
-      allow create: if request.auth != null &&
-                      getUserData().team == request.resource.data.Team;
-
-      // An update is allowed if you are an Event Mod, OR
-      // if you are on the submission's team AND you are not changing the team field.
-      allow update: if isAuth() &&
-                      ( isEventMod() ||
-                        (getUserData().team == resource.data.Team &&
-                         request.resource.data.Team == resource.data.Team) );
-
-      allow delete: if isEventMod();
+    function isEventTeamMember(eventId, teamId) {
+      return isEventMod(eventId) || (
+        teamId is string &&
+        teamId != '' &&
+        isEventMember(eventId) &&
+        getEventMember(eventId).get('teamId', null) == teamId
+      );
     }
 
-    match /users/{userEmail} {
-      // UPDATED: Allow any authenticated user to read/list user profiles.
-      // This is required for the public scoreboard to resolve player names from UIDs/Emails.
+    function isSetupMode(eventId) {
+      return exists(/databases/$(database)/documents/events/$(eventId)/config/main) &&
+        get(/databases/$(database)/documents/events/$(eventId)/config/main).data.get('setupModeEnabled', false) == true;
+    }
+
+    function isPrivateBoard(eventId) {
+      return exists(/databases/$(database)/documents/events/$(eventId)/config/main) &&
+        get(/databases/$(database)/documents/events/$(eventId)/config/main).data.get('boardVisibility', 'public') == 'private';
+    }
+
+    function isCensored(eventId) {
+      return exists(/databases/$(database)/documents/events/$(eventId)/config/main) &&
+        get(/databases/$(database)/documents/events/$(eventId)/config/main).data.get('censorTilesBeforeEvent', false) == true;
+    }
+
+    function isCaptainOnlySubmissions(eventId) {
+      return exists(/databases/$(database)/documents/events/$(eventId)/config/main) &&
+        get(/databases/$(database)/documents/events/$(eventId)/config/main).data.get('captainOnlySubmissions', false) == true;
+    }
+
+    function isStrictTeamCaptain(eventId, teamId) {
+      return teamId is string &&
+        teamId != '' &&
+        isEventMember(eventId) &&
+        getEventMember(eventId).get('isCaptain', false) == true &&
+        getEventMember(eventId).get('teamId', null) == teamId;
+    }
+
+    function canMemberSubmitForTeam(eventId, teamId) {
+      return isCaptainOnlySubmissions(eventId)
+        ? isStrictTeamCaptain(eventId, teamId)
+        : isEventTeamMember(eventId, teamId);
+    }
+
+    function isPublicStarterBoardFromConfig(cfg, boardId) {
+      let rawBoards = cfg.get('boards', null);
+      let boards = rawBoards is list ? rawBoards : [];
+      return (boards.size() == 0 && boardId == 'board_1') ||
+        (boards.size() > 0 &&
+         boards[0] is map &&
+         boards[0].get('id', '') == boardId &&
+         boards[0].get('unlockConditions', []) is list &&
+         boards[0].get('unlockConditions', []).size() == 0);
+    }
+
+    function isPublicStarterBoard(eventId, boardId) {
+      let configPath = /databases/$(database)/documents/events/$(eventId)/config/main;
+      return (!exists(configPath) && boardId == 'board_1') ||
+        (exists(configPath) && isPublicStarterBoardFromConfig(get(configPath).data, boardId));
+    }
+
+    function isBoardUnlockedForTeam(eventId, teamId, boardId) {
+      return teamId is string &&
+        teamId != '' &&
+        exists(/databases/$(database)/documents/events/$(eventId)/teamAccess/$(teamId)) &&
+        get(/databases/$(database)/documents/events/$(eventId)/teamAccess/$(teamId)).data.get('unlockedBoardIds', []) is list &&
+        boardId in get(/databases/$(database)/documents/events/$(eventId)/teamAccess/$(teamId)).data.get('unlockedBoardIds', []);
+    }
+
+    function isBoardUnlockedForCaller(eventId, boardId) {
+      return isEventMember(eventId) &&
+        isBoardUnlockedForTeam(eventId, getEventMember(eventId).get('teamId', null), boardId);
+    }
+
+    function resolveScoreboardVisibilityFromConfig(cfg) {
+      let explicit = cfg.get('scoreboardVisibility', null);
+      return explicit != null
+        ? explicit
+        : (
+            cfg.get('enableOverviewPage', true) == false
+              ? 'disabled'
+              : (cfg.get('boardVisibility', 'public') == 'private' ? 'own_team_only' : 'public')
+          );
+    }
+
+    function resolveScoreboardVisibility(eventId) {
+      let configPath = /databases/$(database)/documents/events/$(eventId)/config/main;
+      return !exists(configPath)
+        ? 'public'
+        : resolveScoreboardVisibilityFromConfig(get(configPath).data);
+    }
+
+    function canCallerReadStandingsSummary(eventId) {
+      let vis = resolveScoreboardVisibility(eventId);
+      return vis == 'public' || (vis == 'members_only' && isEventMember(eventId));
+    }
+
+    // ===============================================================
+    // Domain Validators (Used in BOTH create and update rules)
+    // ===============================================================
+    function isValidAppConfig(data) {
+      return data.keys().hasOnly(['activeEventId', 'siteTitle', 'updatedAt']) &&
+        data.activeEventId is string && data.activeEventId.size() >= 1 && data.activeEventId.size() <= 64 &&
+        data.siteTitle is string && data.siteTitle.size() >= 1 && data.siteTitle.size() <= 120 &&
+        isOptionalTimestampOrNumber(data, 'updatedAt');
+    }
+
+    function isValidUser(data, userId) {
+      return data.keys().hasOnly([
+          'uid', 'discordId', 'isLegacyAccount', 'hasLoggedIn', 'isSiteAdmin',
+          'discordUsername', 'discordDisplayName', 'discordGuildProfiles',
+          'displayName', 'username', 'avatarUrl', 'privilegedViewMode',
+          'createdForEventId', 'createdAt', 'updatedAt'
+        ]) &&
+        (!('uid' in data) || data.uid == null || (data.uid is string && data.uid == userId && data.uid.size() <= 64)) &&
+        data.discordId is string && data.discordId.size() >= 1 && data.discordId.size() <= 64 &&
+        isOptionalBool(data, 'isLegacyAccount') &&
+        isOptionalBool(data, 'hasLoggedIn') &&
+        isOptionalBool(data, 'isSiteAdmin') &&
+        isOptionalString(data, 'discordUsername', 100) &&
+        isOptionalString(data, 'discordDisplayName', 100) &&
+        (!('discordGuildProfiles' in data) || data.discordGuildProfiles == null || (data.discordGuildProfiles is map && data.discordGuildProfiles.size() <= 50)) &&
+        isOptionalString(data, 'displayName', 100) &&
+        isOptionalString(data, 'username', 100) &&
+        isOptionalString(data, 'avatarUrl', 500) &&
+        (!('privilegedViewMode' in data) || data.privilegedViewMode == null || data.privilegedViewMode in ['competitor', 'god_view']) &&
+        isOptionalString(data, 'createdForEventId', 64) &&
+        isOptionalTimestampOrNumber(data, 'createdAt') &&
+        isOptionalTimestampOrNumber(data, 'updatedAt');
+    }
+
+    function isValidEventMeta(data, eventId) {
+      return data.keys().hasOnly([
+          'id', 'title', 'description', 'organizationName',
+          'coverImageUrl', 'previewImageUrl', 'status',
+          'setupModeEnabled', 'censorTilesBeforeEvent',
+          'enableOverviewPage', 'isHiddenFromHome', 'isLegacyImport',
+          'startTime', 'endTime', 'createdAt', 'updatedAt'
+        ]) &&
+        data.get('id', eventId) == eventId &&
+        isOptionalString(data, 'title', 120) &&
+        isOptionalString(data, 'description', 1000) &&
+        isOptionalString(data, 'organizationName', 120) &&
+        isOptionalString(data, 'coverImageUrl', 500) &&
+        isOptionalString(data, 'previewImageUrl', 500) &&
+        data.get('status', 'draft') in ['draft', 'active', 'archived'] &&
+        isOptionalBool(data, 'setupModeEnabled') &&
+        isOptionalBool(data, 'censorTilesBeforeEvent') &&
+        isOptionalBool(data, 'enableOverviewPage') &&
+        isOptionalBool(data, 'isHiddenFromHome') &&
+        isOptionalBool(data, 'isLegacyImport') &&
+        isOptionalTimestampOrNumber(data, 'startTime') &&
+        isOptionalTimestampOrNumber(data, 'endTime') &&
+        isOptionalTimestampOrNumber(data, 'createdAt') &&
+        isOptionalTimestampOrNumber(data, 'updatedAt');
+    }
+
+    function isValidEventConfig(data) {
+      return data.keys().hasOnly([
+          'id', 'pageTitle', 'boardTitle', 'description', 'organizationName',
+          'coverImageUrl', 'censoredBoardImageUrl', 'boardImageUrl',
+          'virtualWidth', 'virtualHeight', 'boardVisibility', 'setupModeEnabled',
+          'censorTilesBeforeEvent', 'scoreOnVerifiedOnly', 'unlockOnVerifiedOnly',
+          'enableOverviewPage', 'adminPrivateViewPolicy', 'wikiApiUrl',
+          'startTime', 'endTime', 'showTileNames', 'showScoreboard', 'maxPageWidth',
+          'welcomeMessage', 'evidenceFieldLabel', 'loadFirstTeamByDefault',
+          'discordGuildId', 'displayNamePreference', 'color', 'statusStyles', 'themeOverrides',
+          'scoringMode', 'scoreboardVisibility', 'boardUnlockOnVerifiedOnly',
+          'captainOnlySubmissions', 'boards', 'raceFinishConditions',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.get('boardVisibility', 'public') in ['public', 'private'] &&
+        (!('scoreboardVisibility' in data) || data.scoreboardVisibility == null || data.scoreboardVisibility in ['public', 'members_only', 'own_team_only', 'disabled']) &&
+        isOptionalBool(data, 'setupModeEnabled') &&
+        isOptionalBool(data, 'censorTilesBeforeEvent') &&
+        isOptionalBool(data, 'captainOnlySubmissions') &&
+        isOptionalBool(data, 'enableOverviewPage') &&
+        data.get('adminPrivateViewPolicy', 'allow_toggle') in ['allow_toggle', 'force_own_team_if_player', 'all_teams'] &&
+        (!('scoringMode' in data) || data.scoringMode == null || data.scoringMode in ['total_points', 'tile_count', 'board_race']) &&
+        isOptionalList(data, 'boards', 30) &&
+        isOptionalList(data, 'raceFinishConditions', 20) &&
+        isOptionalMap(data, 'statusStyles', 20) &&
+        isOptionalMap(data, 'themeOverrides', 50) &&
+        isOptionalBool(data, 'boardUnlockOnVerifiedOnly') &&
+        isOptionalBool(data, 'scoreOnVerifiedOnly') &&
+        isOptionalBool(data, 'unlockOnVerifiedOnly');
+    }
+
+    function isValidEventPrivateConfig(data) {
+      return data.keys().hasOnly(['boardImageUrl', 'updatedAt']) &&
+        isOptionalString(data, 'boardImageUrl', 500) &&
+        isOptionalTimestampOrNumber(data, 'updatedAt');
+    }
+
+    function isValidLegacyBoardDoc(data) {
+      return data.keys().hasOnly(['eventId', 'tiles', 'tileOrder', 'version', 'updatedAt']) &&
+        isOptionalString(data, 'eventId', 64) &&
+        data.get('tiles', {}) is map && data.get('tiles', {}).size() <= 500 &&
+        data.get('tileOrder', []) is list && data.get('tileOrder', []).size() <= 500 &&
+        data.get('version', 2) is number &&
+        isOptionalTimestampOrNumber(data, 'updatedAt');
+    }
+
+    function isValidBoardDoc(data, eventId, boardId) {
+      return data.keys().hasOnly([
+          'id', 'eventId', 'order', 'title', 'boardImageUrl',
+          'virtualWidth', 'virtualHeight', 'tiles', 'tileOrder',
+          'version', 'updatedAt'
+        ]) &&
+        data.get('id', boardId) == boardId &&
+        data.get('eventId', eventId) == eventId &&
+        (!('order' in data) || data.order == null || (data.order is number && data.order >= 0 && data.order <= 1000)) &&
+        isOptionalString(data, 'title', 120) &&
+        isOptionalString(data, 'boardImageUrl', 500) &&
+        (!('virtualWidth' in data) || (data.virtualWidth is number && data.virtualWidth > 0 && data.virtualWidth <= 20000)) &&
+        (!('virtualHeight' in data) || (data.virtualHeight is number && data.virtualHeight > 0 && data.virtualHeight <= 20000)) &&
+        data.get('tiles', {}) is map && data.get('tiles', {}).size() <= 500 &&
+        data.get('tileOrder', []) is list && data.get('tileOrder', []).size() <= 500 &&
+        data.get('version', 3) is number &&
+        isOptionalTimestampOrNumber(data, 'updatedAt');
+    }
+
+    function isValidTeamAccess(data, teamId) {
+      return data.keys().hasOnly([
+          'teamId', 'unlockedBoardIds', 'manualUnlockedBoardIds',
+          'manualLockedBoardIds', 'updatedAt'
+        ]) &&
+        data.get('teamId', teamId) == teamId &&
+        data.get('unlockedBoardIds', []) is list && data.get('unlockedBoardIds', []).size() <= 30 &&
+        data.get('manualUnlockedBoardIds', []) is list && data.get('manualUnlockedBoardIds', []).size() <= 30 &&
+        data.get('manualLockedBoardIds', []) is list && data.get('manualLockedBoardIds', []).size() <= 30 &&
+        isOptionalTimestampOrNumber(data, 'updatedAt');
+    }
+
+    function isValidScoreAdjustment(data, eventId, adjId) {
+      return data.keys().hasOnly([
+          'id', 'eventId', 'teamId', 'scope', 'boardId', 'delta',
+          'reason', 'actorUid', 'actorName', 'createdAt',
+          'isRevoked', 'revokedAt', 'revokedByUid', 'revokedByName', 'revokeReason'
+        ]) &&
+        data.get('id', adjId) == adjId &&
+        data.get('eventId', eventId) == eventId &&
+        data.teamId is string && data.teamId.size() >= 1 && data.teamId.size() <= 64 &&
+        data.scope in ['event', 'board'] &&
+        (
+          (data.scope == 'board' && data.get('boardId', null) is string && data.get('boardId', '').size() >= 1 && data.get('boardId', '').size() <= 64) ||
+          (data.scope == 'event' && isOptionalString(data, 'boardId', 64))
+        ) &&
+        data.delta is number && data.delta != 0 && data.delta >= -100000 && data.delta <= 100000 &&
+        data.reason is string && data.reason.size() >= 1 && data.reason.size() <= 500 &&
+        data.actorUid is string && data.actorUid.size() >= 1 && data.actorUid.size() <= 64 &&
+        data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 100 &&
+        isOptionalTimestampOrNumber(data, 'createdAt') &&
+        isOptionalBool(data, 'isRevoked') &&
+        isOptionalTimestampOrNumber(data, 'revokedAt') &&
+        isOptionalString(data, 'revokedByUid', 64) &&
+        isOptionalString(data, 'revokedByName', 100) &&
+        isOptionalString(data, 'revokeReason', 500);
+    }
+
+    function isValidStandingsSummary(data, eventId) {
+      return data.keys().hasOnly(['eventId', 'scoringMode', 'entries', 'updatedAt']) &&
+        data.get('eventId', eventId) == eventId &&
+        data.get('scoringMode', 'total_points') in ['total_points', 'tile_count', 'board_race'] &&
+        data.get('entries', []) is list && data.get('entries', []).size() <= 200 &&
+        isOptionalTimestampOrNumber(data, 'updatedAt');
+    }
+
+    function isValidEventMember(data, eventId, memberUid) {
+      return data.keys().hasOnly([
+          'uid', 'discordId', 'eventId', 'role', 'teamId',
+          'isCaptain', 'displayName', 'adminName', 'forceAdminName', 'avatarUrl', 'updatedAt'
+        ]) &&
+        data.get('uid', memberUid) == memberUid &&
+        data.discordId is string && data.discordId.size() >= 1 && data.discordId.size() <= 64 &&
+        data.get('eventId', eventId) == eventId &&
+        data.get('role', 'player') in ['event_admin', 'event_mod', 'player'] &&
+        isOptionalString(data, 'teamId', 64) &&
+        isOptionalBool(data, 'isCaptain') &&
+        isOptionalString(data, 'displayName', 100) &&
+        isOptionalString(data, 'adminName', 100) &&
+        isOptionalBool(data, 'forceAdminName') &&
+        isOptionalString(data, 'avatarUrl', 500) &&
+        isOptionalTimestampOrNumber(data, 'updatedAt');
+    }
+
+    function isValidTeam(data, teamId) {
+      return data.keys().hasOnly([
+          'id', 'name', 'color', 'primaryColor', 'secondaryColor',
+          'captainId', 'captainName', 'iconUrl', 'bannerUrl',
+          'members', 'roster', 'createdAt', 'updatedAt'
+        ]) &&
+        data.get('id', teamId) == teamId &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+        isOptionalString(data, 'color', 32) &&
+        isOptionalString(data, 'primaryColor', 32) &&
+        isOptionalString(data, 'secondaryColor', 32) &&
+        isOptionalString(data, 'captainId', 64) &&
+        isOptionalString(data, 'captainName', 100) &&
+        isOptionalString(data, 'iconUrl', 500) &&
+        isOptionalString(data, 'bannerUrl', 500) &&
+        data.get('members', []) is list && data.get('members', []).size() <= 100 &&
+        data.get('roster', []) is list && data.get('roster', []).size() <= 100 &&
+        isOptionalTimestampOrNumber(data, 'createdAt') &&
+        isOptionalTimestampOrNumber(data, 'updatedAt');
+    }
+
+    function isValidTeamProgress(data, teamId) {
+      return data.keys().hasOnly([
+          'teamId', 'tileStates', 'totalScore', 'completedTileCount',
+          'lastSubmissionTime', 'lastVerificationTime', 'lastCompletionTime',
+          'tieBreakers', 'boardScores', 'boardTileCounts', 'boardStandardTileCounts',
+          'bonusTileScore', 'adjustmentScore', 'unlockedBoardIds',
+          'furthestBoardId', 'furthestBoardOrder', 'finishedAt',
+          'updatedAt'
+        ]) &&
+        data.get('teamId', teamId) == teamId &&
+        data.get('tileStates', {}) is map && data.get('tileStates', {}).size() <= 500 &&
+        data.get('totalScore', 0) is number && data.get('totalScore', 0) >= 0 && data.get('totalScore', 0) <= 1000000 &&
+        data.get('completedTileCount', 0) is number && data.get('completedTileCount', 0) >= 0 && data.get('completedTileCount', 0) <= 1000 &&
+        isOptionalTimestampOrNumber(data, 'lastSubmissionTime') &&
+        isOptionalTimestampOrNumber(data, 'lastVerificationTime') &&
+        isOptionalTimestampOrNumber(data, 'lastCompletionTime') &&
+        (!('tieBreakers' in data) || data.tieBreakers == null || (data.tieBreakers is map && data.tieBreakers.size() <= 10)) &&
+        isOptionalMap(data, 'boardScores', 30) &&
+        isOptionalMap(data, 'boardTileCounts', 30) &&
+        isOptionalMap(data, 'boardStandardTileCounts', 30) &&
+        isOptionalNumber(data, 'bonusTileScore') &&
+        isOptionalNumber(data, 'adjustmentScore') &&
+        isOptionalList(data, 'unlockedBoardIds', 30) &&
+        isOptionalString(data, 'furthestBoardId', 64) &&
+        isOptionalNumber(data, 'furthestBoardOrder') &&
+        isOptionalTimestampOrNumber(data, 'finishedAt') &&
+        isOptionalTimestampOrNumber(data, 'updatedAt');
+    }
+
+    function isValidSubmission(data, eventId, subId) {
+      return data.keys().hasOnly([
+          'id', 'eventId', 'tileId', 'tileName', 'teamId', 'teamName',
+          'submittedBy', 'contributingPlayerIds', 'contributingPlayers',
+          'evidence', 'evidenceUrl', 'notes', 'status', 'adminFeedback',
+          'reviewedBy', 'reviewedAt', 'submittedAt', 'completedAt',
+          'isArchived', 'history'
+        ]) &&
+        data.get('id', subId) == subId &&
+        data.get('eventId', eventId) == eventId &&
+        data.tileId is string && data.tileId.size() >= 1 && data.tileId.size() <= 100 &&
+        isOptionalString(data, 'tileName', 150) &&
+        data.teamId is string && data.teamId.size() >= 1 && data.teamId.size() <= 64 &&
+        isOptionalString(data, 'teamName', 100) &&
+        data.submittedBy is map && data.submittedBy.size() <= 10 &&
+        data.get('contributingPlayerIds', []) is list && data.get('contributingPlayerIds', []).size() <= 50 &&
+        data.get('contributingPlayers', []) is list && data.get('contributingPlayers', []).size() <= 50 &&
+        data.get('evidence', []) is list && data.get('evidence', []).size() <= 20 &&
+        isOptionalString(data, 'evidenceUrl', 1000) &&
+        isOptionalString(data, 'notes', 2000) &&
+        data.get('status', 'submitted') in ['partially_complete', 'submitted', 'needs_action', 'verified'] &&
+        isOptionalString(data, 'adminFeedback', 2000) &&
+        (!('reviewedBy' in data) || data.reviewedBy == null || (data.reviewedBy is map && data.reviewedBy.size() <= 10)) &&
+        isOptionalTimestampOrNumber(data, 'reviewedAt') &&
+        isOptionalTimestampOrNumber(data, 'submittedAt') &&
+        isOptionalTimestampOrNumber(data, 'completedAt') &&
+        isOptionalBool(data, 'isArchived') &&
+        data.get('history', []) is list && data.get('history', []).size() <= 100;
+    }
+
+    function isValidMemberSubmissionCreate(eventId, data) {
+      let targetStatus = data.get('status', 'submitted');
+      let completedAt = data.get('completedAt', null);
+      return canMemberSubmitForTeam(eventId, data.get('teamId', '')) &&
+        targetStatus in ['partially_complete', 'submitted'] &&
+        data.get('isArchived', false) == false &&
+        data.get('adminFeedback', null) == null &&
+        data.get('reviewedBy', null) == null &&
+        data.get('reviewedAt', null) == null &&
+        (
+          (targetStatus == 'partially_complete' && completedAt == null) ||
+          (targetStatus == 'submitted' && (completedAt is number || completedAt is timestamp))
+        );
+    }
+
+    function isValidMemberSubmissionUpdate(eventId, prev, next) {
+      let prevStatus = prev.get('status', '');
+      let nextStatus = next.get('status', '');
+      let prevCompletedAt = prev.get('completedAt', null);
+      let nextCompletedAt = next.get('completedAt', null);
+      let prevFeedback = prev.get('adminFeedback', null);
+      let nextFeedback = next.get('adminFeedback', null);
+      return canMemberSubmitForTeam(eventId, prev.get('teamId', '')) &&
+        prev.get('isArchived', false) == false &&
+        prevStatus != 'verified' &&
+        nextStatus in ['partially_complete', 'submitted'] &&
+        areImmutableFieldsUnchanged([
+          'id', 'eventId', 'tileId', 'teamId', 'submittedBy',
+          'submittedAt', 'reviewedBy', 'reviewedAt', 'isArchived'
+        ]) &&
+        (nextFeedback == prevFeedback || (nextStatus == 'submitted' && nextFeedback == null)) &&
+        (
+          (
+            nextStatus == 'partially_complete' &&
+            (
+              (prevStatus == 'submitted' && nextCompletedAt == null) ||
+              (prevStatus != 'submitted' && nextCompletedAt == prevCompletedAt)
+            )
+          ) ||
+          (
+            nextStatus == 'submitted' &&
+            (
+              (prevCompletedAt != null && nextCompletedAt == prevCompletedAt) ||
+              (prevCompletedAt == null && (nextCompletedAt is number || nextCompletedAt is timestamp))
+            )
+          )
+        ) &&
+        next.get('history', []).size() >= prev.get('history', []).size();
+    }
+
+    // ===============================================================
+    // Global Collections
+    // ===============================================================
+
+    // Global App Registry (`config/app`)
+    match /config/app {
+      allow read: if true;
+      allow create, update: if isSiteAdmin() && isValidAppConfig(request.resource.data);
+      allow delete: if isSiteAdmin();
+    }
+
+    // Global Users Registry (`users/{userId}`)
+    match /users/{userId} {
       allow read: if isAuth();
 
-      allow create: if request.auth.token.email == userEmail; // A user can create their own profile on first sign-in.
-
-      // Update is allowed if:
-      allow update: if
-        // 1. You are an Admin (can change anything).
-        isAdmin() ||
-        // 2. You are an Event Mod (can change anything except making someone an admin).
-        (isEventMod() && request.resource.data.isAdmin == resource.data.isAdmin) ||
-        // 3. You are a Captain changing ONLY the 'team' field of a user you are captain of.
+      allow create: if isValidUser(request.resource.data, userId) && (
+        isSiteAdmin() ||
         (
-          (isCaptainOfTeam(resource.data.team) || isCaptainOfTeam(request.resource.data.team)) &&
-          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['team'])
+          isOwner(userId) &&
+          userId.matches('^discord_\\d{17,20}$') &&
+          request.resource.data.get('isSiteAdmin', false) == false &&
+          request.resource.data.get('isLegacyAccount', false) == false
         ) ||
-        // 4. You are updating your OWN profile, under specific conditions.
         (
-          request.auth.token.email == userEmail &&
-          // You cannot make yourself an admin or mod.
-          request.resource.data.get('isAdmin', false) == resource.data.get('isAdmin', false) &&
-          request.resource.data.get('isEventMod', false) == resource.data.get('isEventMod', false) &&
-          // You can only change your displayName (if not locked), hasSetDisplayName flag, and backfill your email.
-          (resource.data.get('isNameLocked', false) == false || request.resource.data.displayName == resource.data.displayName) &&
-          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['displayName', 'hasSetDisplayName', 'email'])
+          userId.matches('^discord_\\d{17,20}$') &&
+          request.resource.data.get('hasLoggedIn', false) == false &&
+          request.resource.data.get('isSiteAdmin', false) == false &&
+          request.resource.data.get('isLegacyAccount', false) == false &&
+          request.resource.data.get('createdForEventId', '') is string &&
+          request.resource.data.createdForEventId != '' &&
+          !request.resource.data.createdForEventId.matches('.*/.*') &&
+          isEventAdmin(request.resource.data.createdForEventId)
+        )
+      );
+
+      allow update: if isValidUser(request.resource.data, userId) && (
+        isSiteAdmin() ||
+        (
+          isOwner(userId) &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'privilegedViewMode',
+            'updatedAt'
+          ])
+        )
+      );
+
+      allow delete: if isSiteAdmin();
+    }
+
+    // ===============================================================
+    // CollectionGroup Support for Memberships (`members`)
+    // ===============================================================
+    match /{path=**}/members/{memberId} {
+      allow read: if isAuth() && (
+        isSiteAdmin() ||
+        resource.data.get('uid', '') == request.auth.uid
+      );
+    }
+
+    // ===============================================================
+    // Multi-Event Scoped Architecture (`events/{eventId}/...`)
+    // ===============================================================
+    match /events/{eventId} {
+      allow read: if true;
+      allow create: if isSiteAdmin() && isValidEventMeta(request.resource.data, eventId);
+      allow update: if isValidEventMeta(request.resource.data, eventId) &&
+        isEventAdmin(eventId) &&
+        areImmutableFieldsUnchanged(['id', 'createdAt', 'isLegacyImport']) &&
+        (!isEventArchived(eventId) ||
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'status', 'isHiddenFromHome', 'previewImageUrl', 'updatedAt'
+          ]));
+      allow delete: if isSiteAdmin() && isEventDraft(eventId);
+
+      // Private Event Configuration (`events/{eventId}/config/private`)
+      // Placed before `config/{docId}` and excluded in the wildcard rule below so reads stay restricted.
+      match /config/private {
+        allow read: if isEventMod(eventId);
+        allow create: if isValidEventPrivateConfig(request.resource.data) && (
+          isSiteAdmin() ||
+          (!isEventArchived(eventId) && isEventAdmin(eventId))
+        );
+        allow update: if isValidEventPrivateConfig(request.resource.data) &&
+          !isEventArchived(eventId) && isEventAdmin(eventId);
+        allow delete: if (isSiteAdmin() && isEventDraft(eventId)) ||
+          (!isEventArchived(eventId) && isEventAdmin(eventId));
+      }
+
+      // Event Configuration (`events/{eventId}/config/{docId}`)
+      match /config/{docId} {
+        allow read: if docId != 'private';
+        allow create: if docId != 'private' && (
+          isSiteAdmin() ||
+          (!isEventArchived(eventId) && isEventAdmin(eventId))
+        ) && isValidEventConfig(request.resource.data);
+        allow update: if docId != 'private' &&
+          !isEventArchived(eventId) &&
+          isEventAdmin(eventId) &&
+          isValidEventConfig(request.resource.data);
+        allow delete: if docId != 'private' && (
+          (isSiteAdmin() && isEventDraft(eventId)) ||
+          (!isEventArchived(eventId) && isEventAdmin(eventId))
+        );
+      }
+
+      // Bundled Board Tiles (`events/{eventId}/board/{docId}`) — legacy single-board doc
+      match /board/{docId} {
+        allow read: if isEventMod(eventId) || !isEventRestrictedFromPublic(eventId);
+        allow create: if isValidLegacyBoardDoc(request.resource.data) && (
+          isSiteAdmin() ||
+          (!isEventArchived(eventId) && isEventAdmin(eventId))
+        );
+        allow update: if isValidLegacyBoardDoc(request.resource.data) &&
+          !isEventArchived(eventId) && isEventAdmin(eventId);
+        allow delete: if (isSiteAdmin() && isEventDraft(eventId)) ||
+          (!isEventArchived(eventId) && isEventAdmin(eventId));
+      }
+
+      // Multi-Board Spoiler-Gated Board Docs (`events/{eventId}/boards/{boardId}`)
+      match /boards/{boardId} {
+        allow read: if isEventMod(eventId) ||
+          (isSiteAdmin() && isEventDraft(eventId)) ||
+          (
+            !isEventRestrictedFromPublic(eventId) &&
+            (isPublicStarterBoard(eventId, boardId) || isBoardUnlockedForCaller(eventId, boardId))
+          );
+        allow create: if isValidBoardDoc(request.resource.data, eventId, boardId) && (
+          isSiteAdmin() ||
+          (!isEventArchived(eventId) && isEventAdmin(eventId))
+        );
+        allow update: if isValidBoardDoc(request.resource.data, eventId, boardId) &&
+          !isEventArchived(eventId) && isEventAdmin(eventId);
+        allow delete: if (isSiteAdmin() && isEventDraft(eventId)) ||
+          (!isEventArchived(eventId) && isEventAdmin(eventId));
+      }
+
+      // Trusted Team Board Access (`events/{eventId}/teamAccess/{teamId}`)
+      // Cloud Functions Admin SDK bypasses rules; regular players/captains can never write.
+      match /teamAccess/{teamId} {
+        allow read: if isEventMod(eventId) ||
+          (isSiteAdmin() && isEventDraft(eventId)) || (
+          !isEventRestrictedFromPublic(eventId) &&
+          (!isPrivateBoard(eventId) || isEventTeamMember(eventId, teamId))
+        );
+        allow create, update: if !isEventArchived(eventId) &&
+          isEventAdmin(eventId) &&
+          isValidTeamAccess(request.resource.data, teamId);
+        allow delete: if (isSiteAdmin() && isEventDraft(eventId)) ||
+          (!isEventArchived(eventId) && isEventAdmin(eventId));
+      }
+
+      // Audited Score Adjustments (`events/{eventId}/adjustments/{adjId}`)
+      match /adjustments/{adjId} {
+        allow read: if isEventMod(eventId) ||
+          (isSiteAdmin() && isEventDraft(eventId)) || (
+          !isEventRestrictedFromPublic(eventId) &&
+          (!isPrivateBoard(eventId) || isEventTeamMember(eventId, resource.data.get('teamId', '')))
+        );
+        allow create: if isEventMod(eventId) &&
+          !isEventArchived(eventId) &&
+          isValidScoreAdjustment(request.resource.data, eventId, adjId) &&
+          request.resource.data.get('isRevoked', false) == false;
+        allow update: if isEventMod(eventId) &&
+          !isEventArchived(eventId) &&
+          isValidScoreAdjustment(request.resource.data, eventId, adjId) &&
+          areImmutableFieldsUnchanged([
+            'id', 'eventId', 'teamId', 'scope', 'boardId', 'delta',
+            'reason', 'actorUid', 'actorName', 'createdAt'
+          ]);
+        allow delete: if isSiteAdmin() && isEventDraft(eventId);
+      }
+
+      // 1-Read Spoiler-Free Standings Summary (`events/{eventId}/standings/{docId}`)
+      match /standings/{docId} {
+        allow read: if isEventMod(eventId) ||
+          (isSiteAdmin() && isEventDraft(eventId)) || (
+          docId == 'summary' &&
+          !isEventRestrictedFromPublic(eventId) &&
+          !isCensored(eventId) &&
+          canCallerReadStandingsSummary(eventId)
+        );
+        allow create, update: if !isEventArchived(eventId) &&
+          isEventAdmin(eventId) &&
+          docId == 'summary' &&
+          isValidStandingsSummary(request.resource.data, eventId);
+        allow delete: if (isSiteAdmin() && isEventDraft(eventId)) ||
+          (!isEventArchived(eventId) && isEventAdmin(eventId));
+      }
+
+      // Event Membership & Roles (`events/{eventId}/members/{memberUid}`)
+      match /members/{memberUid} {
+        allow read: if isSiteAdmin() || isEventMod(eventId) || isOwner(memberUid);
+
+        allow create, update: if isValidEventMember(request.resource.data, eventId, memberUid) && (
+          isSiteAdmin() ||
+          (!isEventArchived(eventId) && isEventAdmin(eventId))
         );
 
-      // Admin can delete users (e.g. for cleanup/seeding).
-      allow delete: if isAdmin();
+        allow delete: if isSiteAdmin() || (!isEventArchived(eventId) && isEventAdmin(eventId));
+      }
+
+      // Teams Registry (`events/{eventId}/teams/{teamId}`)
+      match /teams/{teamId} {
+        allow read: if true;
+        allow create: if isValidTeam(request.resource.data, teamId) &&
+          !isEventArchived(eventId) && isEventAdmin(eventId);
+        allow update: if isValidTeam(request.resource.data, teamId) &&
+          !isEventArchived(eventId) && (
+            (
+              isEventAdmin(eventId) &&
+              areImmutableFieldsUnchanged(['id', 'createdAt'])
+            ) ||
+            (
+              isEventCaptainOfTeam(eventId, teamId) &&
+              request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                'name', 'color', 'primaryColor', 'secondaryColor', 'iconUrl', 'bannerUrl', 'updatedAt'
+              ])
+            )
+          );
+        allow delete: if (isSiteAdmin() && isEventDraft(eventId)) ||
+          (!isEventArchived(eventId) && isEventAdmin(eventId));
+      }
+
+      // Team Progress (`events/{eventId}/progress/{teamId}`)
+      match /progress/{teamId} {
+        allow read: if isEventMod(eventId) ||
+          (isSiteAdmin() && isEventDraft(eventId)) || (
+          !isEventRestrictedFromPublic(eventId) &&
+          (!isPrivateBoard(eventId) || isEventTeamMember(eventId, teamId))
+        );
+        allow create, update: if isValidTeamProgress(request.resource.data, teamId) &&
+          !isEventArchived(eventId) &&
+          (isEventMod(eventId) || canMemberSubmitForTeam(eventId, teamId));
+        allow delete: if (isSiteAdmin() && isEventDraft(eventId)) ||
+          (!isEventArchived(eventId) && isEventAdmin(eventId));
+      }
+
+      // Submissions (`events/{eventId}/submissions/{subId}`)
+      match /submissions/{subId} {
+        allow read: if isEventMod(eventId) ||
+          (isSiteAdmin() && isEventDraft(eventId)) ||
+          isEventTeamMember(eventId, resource.data.get('teamId', ''));
+
+        allow create: if isValidSubmission(request.resource.data, eventId, subId) &&
+          !isEventArchived(eventId) && (
+            isEventMod(eventId) ||
+            isValidMemberSubmissionCreate(eventId, request.resource.data)
+          );
+
+        allow update: if isValidSubmission(request.resource.data, eventId, subId) &&
+          !isEventArchived(eventId) && (
+            isEventMod(eventId) ||
+            isValidMemberSubmissionUpdate(eventId, resource.data, request.resource.data)
+          );
+
+        allow delete: if (isSiteAdmin() && isEventDraft(eventId)) ||
+          (!isEventArchived(eventId) && isEventAdmin(eventId));
+      }
+    }
+
+    // Default deny everything else
+    match /{document=**} {
+      allow read, write: if false;
     }
   }
 }
