@@ -19,7 +19,12 @@ import { useAuthStore } from '../../stores/authStore';
 import { navigate } from '../../stores/navigation';
 import { useEventAccessPolicy } from '../../hooks/useEventAccessPolicy';
 import { VirtualCanvas } from '../../components/board/VirtualCanvas';
-import { SvgTile } from '../../components/board/SvgTile';
+import {
+  SvgTile,
+  resolveDefaultTileLabelMode,
+  resolveShowTilePointsBadge,
+  type TileLabelMode,
+} from '../../components/board/SvgTile';
 import {
   BoardTileTooltip,
   computeTooltipCoords,
@@ -100,10 +105,62 @@ export const BoardPage: React.FC = () => {
   const [showBreakdown, setShowBreakdown] = useState<boolean>(false);
 
   const [activeFilter, setActiveFilter] = useState<string>('all');
+  const [labelModeOverride, setLabelModeOverride] = useState<TileLabelMode | null>(null);
+  const [showPointsBadgeOverride, setShowPointsBadgeOverride] = useState<boolean | null>(null);
   const [hoveredTile, setHoveredTile] = useState<TileDefinition | null>(null);
   const [submissionModalTile, setSubmissionModalTile] = useState<TileDefinition | null>(null);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [bannerFailed, setBannerFailed] = useState(false);
+
+  // Load per-event local display overrides (labels & corner points badge)
+  useEffect(() => {
+    try {
+      const savedLabel = window.localStorage.getItem(`bingo_board_label_mode_${eventId}`);
+      if (
+        savedLabel === 'name' ||
+        savedLabel === 'id' ||
+        savedLabel === 'both' ||
+        savedLabel === 'none'
+      ) {
+        setLabelModeOverride(savedLabel);
+      } else {
+        setLabelModeOverride(null);
+      }
+      const savedPoints = window.localStorage.getItem(`bingo_board_points_badge_${eventId}`);
+      if (savedPoints === 'true') setShowPointsBadgeOverride(true);
+      else if (savedPoints === 'false') setShowPointsBadgeOverride(false);
+      else setShowPointsBadgeOverride(null);
+    } catch {
+      setLabelModeOverride(null);
+      setShowPointsBadgeOverride(null);
+    }
+  }, [eventId]);
+
+  const effectiveLabelMode: TileLabelMode =
+    labelModeOverride ?? resolveDefaultTileLabelMode(config);
+  const effectiveShowPointsBadge = resolveShowTilePointsBadge(
+    config,
+    showPointsBadgeOverride
+  );
+
+  const handleLabelModeChange = (nextMode: TileLabelMode) => {
+    setLabelModeOverride(nextMode);
+    try {
+      window.localStorage.setItem(`bingo_board_label_mode_${eventId}`, nextMode);
+    } catch {
+      // Ignore storage quota / private browsing errors
+    }
+  };
+
+  const handleTogglePointsBadge = () => {
+    const next = !effectiveShowPointsBadge;
+    setShowPointsBadgeOverride(next);
+    try {
+      window.localStorage.setItem(`bingo_board_points_badge_${eventId}`, String(next));
+    } catch {
+      // Ignore storage quota / private browsing errors
+    }
+  };
 
   const tooltipRef = useRef<HTMLDivElement | null>(null);
   const lastPointerRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
@@ -917,9 +974,9 @@ export const BoardPage: React.FC = () => {
             </select>
           </div>
 
-          {/* Filter Pills */}
+          {/* Filter Pills & Local Display Controls */}
           {isActiveBoardUnlocked && (
-            <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', alignItems: 'center' }}>
               {[
                 { id: 'all', label: 'All' },
                 ...BOARD_FILTER_STATUS_ORDER.map((st) => ({
@@ -937,6 +994,33 @@ export const BoardPage: React.FC = () => {
                   {f.label}
                 </button>
               ))}
+
+              <select
+                className="input"
+                aria-label="Tile labels"
+                title="Tile label display"
+                style={{ width: 'auto', padding: '5px 8px', fontSize: '0.78rem' }}
+                value={effectiveLabelMode}
+                onChange={(e) => handleLabelModeChange(e.target.value as TileLabelMode)}
+              >
+                <option value="none">Labels: Hidden</option>
+                <option value="id">Labels: IDs Only</option>
+                <option value="name">Labels: Names Only</option>
+                <option value="both">Labels: ID + Name</option>
+              </select>
+
+              {!hidePoints && (
+                <button
+                  type="button"
+                  className={`btn ${effectiveShowPointsBadge ? 'btn-primary' : 'btn-secondary'}`}
+                  style={{ padding: '5px 10px', fontSize: '0.78rem' }}
+                  aria-pressed={effectiveShowPointsBadge}
+                  title="Show or hide corner points badge on tiles (hover tooltips still show points)"
+                  onClick={handleTogglePointsBadge}
+                >
+                  {effectiveShowPointsBadge ? 'Points: On' : 'Points: Off'}
+                </button>
+              )}
             </div>
           )}
         </div>
@@ -1010,6 +1094,8 @@ export const BoardPage: React.FC = () => {
               isPrereqHighlighted={hoveredPrereqIds.has(tile.id)}
               isCensored={isCensored}
               allowLockedClick={policy.board.canClickLockedTiles}
+              labelDisplayMode={effectiveLabelMode}
+              showPointsBadgeOverride={showPointsBadgeOverride}
               onClick={handleTileClick}
               onMouseEnter={(e, t) => {
                 lastPointerRef.current = { x: e.clientX, y: e.clientY };

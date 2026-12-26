@@ -4,6 +4,7 @@ import {
   buildChartTimeTicks,
   computeScoreboardChartDimensions,
 } from '../src/features/scoreboard/ScoreboardPage';
+import { hasTruncatedOverflow } from '../src/features/home/HomePage';
 
 describe('commitBufferedNumber (BufferedNumberInput)', () => {
   it('commits valid numeric strings and detects no-op unchanged values', () => {
@@ -122,5 +123,14 @@ describe('buildChartTimeTicks (ScoreboardPage)', () => {
     const ticks = buildChartTimeTicks(start, end, 1200);
     expect(ticks).toHaveLength(5);
     expect(new Set(ticks.map((t) => t.label)).size).toBe(5);
+  });
+});
+
+describe('hasTruncatedOverflow (HomePage)', () => {
+  it('detects real overflow while ignoring sub-pixel rounding', () => {
+    expect(hasTruncatedOverflow(120, 80)).toBe(true);
+    expect(hasTruncatedOverflow(81, 80)).toBe(false);
+    expect(hasTruncatedOverflow(80, 80)).toBe(false);
+    expect(hasTruncatedOverflow(Number.NaN, 80)).toBe(false);
   });
 });

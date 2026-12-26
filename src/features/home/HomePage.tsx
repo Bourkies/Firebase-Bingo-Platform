@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   LayoutGrid,
   Trophy,
@@ -12,6 +12,8 @@ import {
   Calendar,
   ArrowRight,
   Wrench,
+  ChevronDown,
+  ChevronUp,
 } from 'lucide-react';
 import { useEventStore } from '@/stores/eventStore';
 import { useAuthStore } from '@/stores/authStore';
@@ -116,6 +118,11 @@ interface EventCardProps {
   onOpenDesigner: (eventId: string) => void;
 }
 
+export function hasTruncatedOverflow(scrollHeight: number, clientHeight: number): boolean {
+  if (!Number.isFinite(scrollHeight) || !Number.isFinite(clientHeight)) return false;
+  return scrollHeight > clientHeight + 1;
+}
+
 const EventCard: React.FC<EventCardProps> = ({
   event,
   featured = false,
@@ -126,10 +133,36 @@ const EventCard: React.FC<EventCardProps> = ({
   onOpenDesigner,
 }) => {
   const [imgFailed, setImgFailed] = useState(false);
+  const [isDescriptionExpanded, setIsDescriptionExpanded] = useState(false);
+  const [isDescriptionTruncated, setIsDescriptionTruncated] = useState(false);
+  const descriptionRef = useRef<HTMLParagraphElement>(null);
 
   useEffect(() => {
     setImgFailed(false);
   }, [event.previewImageUrl]);
+
+  useEffect(() => {
+    setIsDescriptionExpanded(false);
+  }, [event.id]);
+
+  useEffect(() => {
+    if (isDescriptionExpanded) return;
+    const el = descriptionRef.current;
+    if (!el || !event.description) {
+      setIsDescriptionTruncated(false);
+      return;
+    }
+
+    const measure = () => {
+      setIsDescriptionTruncated(hasTruncatedOverflow(el.scrollHeight, el.clientHeight));
+    };
+    measure();
+
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [event.description, featured, isDescriptionExpanded]);
 
   const badges = getEventStatusBadges(event, nowMs);
   const timing = getEventTimingText(event, nowMs);
@@ -234,6 +267,7 @@ const EventCard: React.FC<EventCardProps> = ({
       tabIndex={0}
       onClick={() => onOpenBoard(event.id)}
       onKeyDown={(e) => {
+        if (e.target !== e.currentTarget) return;
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();
           onOpenBoard(event.id);
@@ -304,20 +338,50 @@ const EventCard: React.FC<EventCardProps> = ({
           </div>
 
           {event.description && (
-            <p
-              style={{
-                margin: 0,
-                fontSize: featured ? '0.92rem' : '0.84rem',
-                color: 'var(--text-secondary)',
-                lineHeight: 1.5,
-                display: '-webkit-box',
-                WebkitLineClamp: featured ? 4 : 3,
-                WebkitBoxOrient: 'vertical',
-                overflow: 'hidden',
-              }}
-            >
-              {event.description}
-            </p>
+            <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: '0.25rem' }}>
+              <p
+                ref={descriptionRef}
+                className={
+                  isDescriptionExpanded
+                    ? 'home-event-description'
+                    : 'home-event-description home-event-description--clamped'
+                }
+                style={
+                  {
+                    fontSize: featured ? '0.92rem' : '0.84rem',
+                    '--desc-clamp-lines': featured ? 4 : 3,
+                  } as React.CSSProperties & Record<'--desc-clamp-lines', number>
+                }
+              >
+                {event.description}
+              </p>
+              {(isDescriptionTruncated || isDescriptionExpanded) && (
+                <button
+                  type="button"
+                  aria-expanded={isDescriptionExpanded}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setIsDescriptionExpanded((prev) => !prev);
+                  }}
+                  onKeyDown={(e) => e.stopPropagation()}
+                  style={{
+                    background: 'none',
+                    border: 'none',
+                    padding: '2px 0',
+                    fontSize: '0.78rem',
+                    fontWeight: 600,
+                    color: 'var(--accent-primary)',
+                    cursor: 'pointer',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '3px',
+                  }}
+                >
+                  <span>{isDescriptionExpanded ? 'Show less' : 'Read more'}</span>
+                  {isDescriptionExpanded ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+                </button>
+              )}
+            </div>
           )}
         </div>
 

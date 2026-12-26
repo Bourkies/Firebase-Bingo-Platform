@@ -409,7 +409,8 @@ service cloud.firestore {
           'virtualWidth', 'virtualHeight', 'boardVisibility', 'setupModeEnabled',
           'censorTilesBeforeEvent', 'scoreOnVerifiedOnly', 'unlockOnVerifiedOnly',
           'enableOverviewPage', 'adminPrivateViewPolicy', 'wikiApiUrl',
-          'startTime', 'endTime', 'showTileNames', 'showScoreboard', 'maxPageWidth',
+          'startTime', 'endTime', 'showTileNames', 'defaultTileLabelMode',
+          'showTilePointsBadge', 'tileLabelFontSize', 'showScoreboard', 'maxPageWidth',
           'welcomeMessage', 'evidenceFieldLabel', 'loadFirstTeamByDefault',
           'discordGuildId', 'displayNamePreference', 'color', 'statusStyles', 'themeOverrides',
           'scoringMode', 'scoreboardVisibility', 'boardUnlockOnVerifiedOnly',
@@ -418,6 +419,9 @@ service cloud.firestore {
         ]) &&
         data.get('boardVisibility', 'public') in ['public', 'private'] &&
         (!('scoreboardVisibility' in data) || data.scoreboardVisibility == null || data.scoreboardVisibility in ['public', 'members_only', 'own_team_only', 'disabled']) &&
+        (!('defaultTileLabelMode' in data) || data.defaultTileLabelMode == null || data.defaultTileLabelMode in ['name', 'id', 'both', 'none']) &&
+        isOptionalBool(data, 'showTilePointsBadge') &&
+        (!('tileLabelFontSize' in data) || data.tileLabelFontSize == null || (data.tileLabelFontSize is number && data.tileLabelFontSize >= 8 && data.tileLabelFontSize <= 120)) &&
         isOptionalBool(data, 'setupModeEnabled') &&
         isOptionalBool(data, 'censorTilesBeforeEvent') &&
         isOptionalBool(data, 'captainOnlySubmissions') &&

@@ -2,6 +2,8 @@ import React, { useMemo } from 'react';
 import { Archive, EyeOff, Layers, Plus } from 'lucide-react';
 import { HelpTip } from '../../components/ui/HelpTip';
 import { BufferedNumberInput } from '../../components/ui/BufferedNumberInput';
+import { AutoGrowTextarea } from '../../components/ui/AutoGrowTextarea';
+import { resolveDefaultTileLabelMode } from '../../components/board/SvgTile';
 import type { BoardImageStatus } from '../../components/board/VirtualCanvas';
 import { resolveBoardImageUrl } from '../../services/imageResolver';
 import {
@@ -26,6 +28,7 @@ import type {
   ScoreboardVisibility,
   ScoringMode,
   TileDefinition,
+  TileLabelMode,
 } from '../../types';
 import { ConditionBuilder } from './ConditionBuilder';
 import { BoardImageStatusBar } from './BoardImageStatusBar';
@@ -198,13 +201,18 @@ export const EventRulesTab: React.FC<EventRulesTabProps> = ({
         </div>
 
         <div>
-          <label style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-secondary)', marginBottom: '4px' }}>
+          <label
+            htmlFor="event-description"
+            style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-secondary)', marginBottom: '4px' }}
+          >
             Event Description (Optional — shown on Home Page cards)
           </label>
-          <textarea
-            className="input"
-            rows={2}
+          <AutoGrowTextarea
+            id="event-description"
+            rows={3}
+            maxLength={1000}
             disabled={isReadOnly}
+            aria-describedby="event-description-count"
             placeholder="Brief description of the event format, prizes, or theme..."
             value={config.description || ''}
             onChange={(e) =>
@@ -214,6 +222,17 @@ export const EventRulesTab: React.FC<EventRulesTabProps> = ({
               })
             }
           />
+          <div
+            id="event-description-count"
+            style={{
+              fontSize: '0.72rem',
+              color: 'var(--text-muted)',
+              textAlign: 'right',
+              marginTop: '3px',
+            }}
+          >
+            {(config.description || '').length} / 1,000
+          </div>
         </div>
 
         <div>
@@ -795,11 +814,14 @@ export const EventRulesTab: React.FC<EventRulesTabProps> = ({
         </div>
 
         <div>
-          <label style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-secondary)', marginBottom: '4px' }}>
+          <label
+            htmlFor="event-welcome-message"
+            style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-secondary)', marginBottom: '4px' }}
+          >
             Welcome Announcement
           </label>
-          <textarea
-            className="input"
+          <AutoGrowTextarea
+            id="event-welcome-message"
             rows={2}
             disabled={isReadOnly}
             value={config.welcomeMessage || ''}
@@ -879,6 +901,140 @@ export const EventRulesTab: React.FC<EventRulesTabProps> = ({
           </div>
         </div>
 
+        {/* Board Tile Display Defaults */}
+        <div
+          style={{
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '10px',
+            padding: '12px',
+            backgroundColor: 'var(--bg-surface-elevated)',
+            borderRadius: '8px',
+            border: '1px solid var(--border-subtle)',
+          }}
+        >
+          <div style={{ fontSize: '0.86rem', fontWeight: 700 }}>Board Tile Display</div>
+
+          <div>
+            <label
+              htmlFor="event-default-tile-labels"
+              style={{ display: 'block', fontSize: '0.78rem', color: 'var(--text-secondary)', marginBottom: '4px' }}
+            >
+              Default Tile Labels
+              <HelpTip
+                label="About Default Tile Labels"
+                text="Controls what text overlay draws on tiles by default. Players can override this locally on the Board page."
+              />
+            </label>
+            <select
+              id="event-default-tile-labels"
+              className="input"
+              disabled={isReadOnly}
+              value={resolveDefaultTileLabelMode(config)}
+              onChange={(e) => {
+                const nextMode = e.target.value as TileLabelMode;
+                onDispatch({
+                  type: 'update_config',
+                  partial: {
+                    defaultTileLabelMode: nextMode,
+                    showTileNames: nextMode !== 'none',
+                  },
+                });
+              }}
+            >
+              <option value="none">Hidden</option>
+              <option value="id">IDs Only</option>
+              <option value="name">Names Only</option>
+              <option value="both">ID + Name</option>
+            </select>
+          </div>
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+            <label
+              htmlFor="event-tile-label-size-mode"
+              style={{ display: 'block', fontSize: '0.78rem', color: 'var(--text-secondary)' }}
+            >
+              Tile Label Font Size
+              <HelpTip
+                label="About Tile Label Font Size"
+                text="Auto scales text per tile size. Fixed applies the same virtual-pixel font size across every tile (useful when tile sizes vary)."
+              />
+            </label>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr auto', gap: '8px', alignItems: 'center' }}>
+              <select
+                id="event-tile-label-size-mode"
+                className="input"
+                disabled={isReadOnly}
+                value={config.tileLabelFontSize ? 'fixed' : 'auto'}
+                onChange={(e) =>
+                  onDispatch({
+                    type: 'update_config',
+                    partial: {
+                      tileLabelFontSize: e.target.value === 'fixed' ? 28 : null,
+                    },
+                  })
+                }
+              >
+                <option value="auto">Auto (Scale per tile)</option>
+                <option value="fixed">Fixed (Uniform px)</option>
+              </select>
+              {config.tileLabelFontSize ? (
+                <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+                  <BufferedNumberInput
+                    id="event-tile-label-size-px"
+                    aria-label="Fixed tile label font size in pixels"
+                    className="input"
+                    style={{ width: '78px' }}
+                    min={8}
+                    max={120}
+                    disabled={isReadOnly}
+                    value={config.tileLabelFontSize}
+                    onCommit={(nextSize) =>
+                      onDispatch({
+                        type: 'update_config',
+                        partial: { tileLabelFontSize: nextSize },
+                      })
+                    }
+                  />
+                  <span style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>px</span>
+                </div>
+              ) : null}
+            </div>
+          </div>
+
+          {scoringMode !== 'tile_count' && (
+            <label
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: '10px',
+                cursor: 'pointer',
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: '4px', fontSize: '0.84rem', fontWeight: 600 }}>
+                <span>Show Tile Points Badge</span>
+                <HelpTip
+                  label="About Show Tile Points Badge"
+                  text="Shows or hides the corner points pill on each tile. Hover tooltips still show points unless Tile Count Only mode is enabled."
+                />
+              </div>
+              <input
+                type="checkbox"
+                disabled={isReadOnly}
+                checked={config.showTilePointsBadge !== false}
+                onChange={(e) =>
+                  onDispatch({
+                    type: 'update_config',
+                    partial: { showTilePointsBadge: e.target.checked },
+                  })
+                }
+                style={{ width: '18px', height: '18px' }}
+              />
+            </label>
+          )}
+        </div>
+
         {/* Gameplay Toggles */}
         <div
           style={{
@@ -927,12 +1083,6 @@ export const EventRulesTab: React.FC<EventRulesTabProps> = ({
                 key: 'captainOnlySubmissions' as const,
                 label: 'Captain-Only Submissions',
                 tip: 'Only designated team captains can submit or edit screenshots (enforced in security rules).',
-                show: true,
-              },
-              {
-                key: 'showTileNames' as const,
-                label: 'Show Tile Names by Default',
-                tip: 'Draws text labels directly on board tiles.',
                 show: true,
               },
             ]

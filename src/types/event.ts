@@ -31,6 +31,9 @@ export const DisplayNamePreferenceSchema: z.ZodType<DisplayNamePreference> = z.e
   'admin',
 ]);
 
+export const TileLabelModeSchema = z.enum(['name', 'id', 'both', 'none']);
+export type TileLabelMode = z.infer<typeof TileLabelModeSchema>;
+
 export const EventMetaSchema = z.object({
   id: z.string().min(1),
   title: z.string().default('OSRS Clan Bingo'),
@@ -125,6 +128,9 @@ export const EventConfigSchema = z.object({
   startTime: z.number().nullable().default(null),
   endTime: z.number().nullable().default(null),
   showTileNames: z.boolean().default(true),
+  defaultTileLabelMode: TileLabelModeSchema.optional().nullable().default(null),
+  showTilePointsBadge: z.boolean().optional().default(true),
+  tileLabelFontSize: z.number().min(8).max(120).optional().nullable().default(null),
   showScoreboard: z.boolean().default(true),
   maxPageWidth: z.union([z.number(), z.string()]).default(1600),
   welcomeMessage: z.string().optional().nullable(),
