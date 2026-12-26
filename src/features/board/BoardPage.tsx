@@ -42,7 +42,10 @@ import { resolveCanvasBackdropColor } from '../../domain/eventTheme';
 import {
   evaluateCondition,
   getTileBoardId,
+  resolveBoardProgressTarget,
   resolveEventBoards,
+  resolveShowBoardPoints,
+  resolveShowTotalPoints,
   resolveTeamProgression,
   resolveUseTilePoints,
 } from '../../domain/conditions';
@@ -93,7 +96,8 @@ export const BoardPage: React.FC = () => {
 
   const isArchived = policy.isArchived;
   const isAdminGodView = policy.godView.isActive;
-  const hidePoints = !resolveUseTilePoints(config);
+  const useTilePoints = resolveUseTilePoints(config);
+  const hidePoints = !useTilePoints;
   const scoreOnVerifiedOnly = config.scoreOnVerifiedOnly !== false;
   const boardUnlockOnVerifiedOnly = config.boardUnlockOnVerifiedOnly !== false;
   const unlockOnVerifiedOnly = Boolean(config.unlockOnVerifiedOnly);
@@ -103,6 +107,8 @@ export const BoardPage: React.FC = () => {
     [config.boards, config.boardTitle]
   );
   const isMultiBoard = boards.length > 1;
+  const showBoardPoints = resolveShowBoardPoints(config, isMultiBoard);
+  const showTotalPoints = resolveShowTotalPoints(config, isMultiBoard);
   const defaultBoardId = boards[0]?.id || 'board_1';
 
   const [activeBoardId, setActiveBoardId] = useState<string>(defaultBoardId);
@@ -712,6 +718,36 @@ export const BoardPage: React.FC = () => {
 
   const activeBoardScore = progression.boardScores[activeBoard.id] ?? 0;
   const activeBoardTilesDone = progression.boardTileCounts[activeBoard.id] ?? 0;
+  const boardTargetsById = useMemo(() => {
+    const map = new Map<string, ReturnType<typeof resolveBoardProgressTarget>>();
+    for (const b of boards) {
+      map.set(
+        b.id,
+        resolveBoardProgressTarget({
+          boardId: b.id,
+          boards,
+          raceFinishConditions: config.raceFinishConditions,
+          tiles: mergedTiles,
+          useTilePoints,
+        })
+      );
+    }
+    return map;
+  }, [boards, config.raceFinishConditions, mergedTiles, useTilePoints]);
+  const activeBoardTarget = boardTargetsById.get(activeBoard.id) ?? null;
+  const activeBoardAdjustmentScore = useMemo(
+    () =>
+      teamAdjustments
+        .filter((adj) => adj.scope === 'board' && adj.boardId === activeBoard.id)
+        .reduce((sum, adj) => sum + adj.delta, 0),
+    [teamAdjustments, activeBoard.id]
+  );
+  const breakdownAdjustments =
+    isMultiBoard && !showTotalPoints
+      ? teamAdjustments.filter(
+          (adj) => adj.scope === 'board' && adj.boardId === activeBoard.id
+        )
+      : teamAdjustments;
   const canvasWidth =
     (isMultiBoard && matchedBoardDoc ? matchedBoardDoc.virtualWidth : config.virtualWidth) || 3000;
   const canvasHeight =
@@ -947,6 +983,7 @@ export const BoardPage: React.FC = () => {
                 : b.title;
             const bScore = progression.boardScores[b.id] ?? 0;
             const bTiles = progression.boardTileCounts[b.id] ?? 0;
+            const bTarget = boardTargetsById.get(b.id) ?? null;
 
             return (
               <button
@@ -966,7 +1003,9 @@ export const BoardPage: React.FC = () => {
                 </span>
                 {isUnlocked && activeTeam && (
                   <span style={{ fontSize: '0.72rem', opacity: 0.85 }}>
-                    ({hidePoints ? `${bTiles} tiles` : `${bScore} pts`})
+                    {showBoardPoints
+                      ? `(${bScore}${bTarget?.kind === 'points' ? `/${bTarget.target}` : ''} pts)`
+                      : `(${bTiles}${bTarget?.kind === 'tiles' ? `/${bTarget.target}` : ''} tiles)`}
                   </span>
                 )}
               </button>
@@ -1015,14 +1054,36 @@ export const BoardPage: React.FC = () => {
                 }}
                 onClick={() => setShowBreakdown((v) => !v)}
               >
-                {hidePoints ? (
+                {!useTilePoints || (!showBoardPoints && !showTotalPoints) ? (
                   <span>
-                    {isMultiBoard ? `${activeBoardTilesDone} on board • ` : ''}
-                    {totalCompletedCount} Tiles
+                    {isMultiBoard
+                      ? `Board: ${activeBoardTilesDone}${activeBoardTarget?.kind === 'tiles' ? ` / ${activeBoardTarget.target}` : ''} tiles • Total: ${totalCompletedCount} tiles`
+                      : `${totalCompletedCount} Tiles`}
+                  </span>
+                ) : isMultiBoard ? (
+                  <span>
+                    {showBoardPoints && (
+                      <span>
+                        Board:{' '}
+                        <strong>
+                          {activeBoardScore}
+                          {activeBoardTarget?.kind === 'points' ? ` / ${activeBoardTarget.target}` : ''} pts
+                        </strong>
+                      </span>
+                    )}
+                    {showBoardPoints && showTotalPoints && ' • '}
+                    {showTotalPoints && (
+                      <span>
+                        Total: <strong>{progression.totalScore} pts</strong>
+                        {progression.bonusTileScore > 0 ? ` (+${progression.bonusTileScore} bonus)` : ''}
+                        {progression.adjustmentScore !== 0
+                          ? ` (${progression.adjustmentScore > 0 ? '+' : ''}${progression.adjustmentScore} adj)`
+                          : ''}
+                      </span>
+                    )}
                   </span>
                 ) : (
                   <span>
-                    {isMultiBoard ? `${activeBoardScore} board • ` : ''}
                     <strong>{progression.totalScore} pts</strong>
                     {progression.bonusTileScore > 0 ? ` (+${progression.bonusTileScore} bonus)` : ''}
                     {progression.adjustmentScore !== 0
@@ -1030,8 +1091,8 @@ export const BoardPage: React.FC = () => {
                       : ''}
                   </span>
                 )}
-                {!hidePoints &&
-                  (progression.bonusTileScore > 0 || teamAdjustments.length > 0) &&
+                {useTilePoints &&
+                  (showBoardPoints || showTotalPoints) &&
                   (showBreakdown ? <ChevronUp size={13} /> : <ChevronDown size={13} />)}
               </button>
             )}
@@ -1095,14 +1156,16 @@ export const BoardPage: React.FC = () => {
             {Object.values(visibleTeams).map((team) => {
               const isMine = team.id === userTeamId;
               const p = teamProgress[team.id];
+              const summaryLabel =
+                isMultiBoard && showBoardPoints && !showTotalPoints
+                  ? `${p?.boardScores?.[activeBoard.id] ?? 0}${activeBoardTarget?.kind === 'points' ? `/${activeBoardTarget.target}` : ''} pts`
+                  : hidePoints || !showTotalPoints
+                    ? `${p?.completedTileCount || 0} tiles`
+                    : `${p?.totalScore || 0} pts`;
               return (
                 <option key={team.id} value={team.id}>
                   {team.name}
-                  {isMine ? ' (Your Team)' : ''} (
-                  {hidePoints
-                    ? `${p?.completedTileCount || 0} tiles`
-                    : `${p?.totalScore || 0} pts`}
-                  )
+                  {isMine ? ' (Your Team)' : ''} ({summaryLabel})
                 </option>
               );
             })}
@@ -1111,7 +1174,7 @@ export const BoardPage: React.FC = () => {
       </div>
 
       {/* Expandable Score / Bonus / Adjustments Breakdown */}
-      {showBreakdown && activeTeam && !hidePoints && (
+      {showBreakdown && activeTeam && useTilePoints && (showBoardPoints || showTotalPoints) && (
         <div
           className="card"
           style={{
@@ -1124,20 +1187,35 @@ export const BoardPage: React.FC = () => {
           }}
         >
           <div style={{ display: 'flex', gap: '1.25rem', flexWrap: 'wrap' }}>
+            {isMultiBoard && showBoardPoints && (
+              <span>
+                <strong>This Board:</strong> {activeBoardScore}
+                {activeBoardTarget?.kind === 'points' ? ` / ${activeBoardTarget.target}` : ''} pts
+              </span>
+            )}
+            {showTotalPoints && (
+              <>
+                <span>
+                  <strong>Total:</strong> {progression.totalScore} pts
+                </span>
+                <span>
+                  <strong>Bonus Tiles:</strong> +{progression.bonusTileScore} pts
+                </span>
+              </>
+            )}
             <span>
-              <strong>Total:</strong> {progression.totalScore} pts
-            </span>
-            <span>
-              <strong>Bonus Tiles:</strong> +{progression.bonusTileScore} pts
-            </span>
-            <span>
-              <strong>Manual Adjustments:</strong>{' '}
-              {progression.adjustmentScore > 0 ? `+${progression.adjustmentScore}` : progression.adjustmentScore} pts
+              <strong>{showTotalPoints ? 'Manual Adjustments:' : 'Board Adjustments:'}</strong>{' '}
+              {(showTotalPoints ? progression.adjustmentScore : activeBoardAdjustmentScore) > 0
+                ? `+${showTotalPoints ? progression.adjustmentScore : activeBoardAdjustmentScore}`
+                : showTotalPoints
+                  ? progression.adjustmentScore
+                  : activeBoardAdjustmentScore}{' '}
+              pts
             </span>
           </div>
-          {teamAdjustments.length > 0 && (
+          {breakdownAdjustments.length > 0 && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', marginTop: '4px' }}>
-              {teamAdjustments.map((adj) => {
+              {breakdownAdjustments.map((adj) => {
                 const boardName =
                   adj.scope === 'board' && adj.boardId
                     ? boards.find((b) => b.id === adj.boardId)?.title || adj.boardId

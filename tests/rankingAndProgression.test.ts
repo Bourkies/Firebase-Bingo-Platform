@@ -3,8 +3,12 @@ import {
   buildRankingConfigFromPreset,
   computeValidlyReachedTileIds,
   evaluateTileProgressionLadder,
+  getDefaultTieBreakers,
   rankStandingsWithConfig,
+  resolveBoardProgressTarget,
   resolveEffectiveRankingConfig,
+  resolveShowBoardPoints,
+  resolveShowTotalPoints,
   resolveUseTilePoints,
 } from '../src/domain/conditions';
 import { buildScoreboard, buildStandingsSummary } from '../src/domain/scoring';
@@ -395,5 +399,171 @@ describe('Configurable Ranking Slots & Tile Progression Ladder', () => {
     expect(resolveEffectiveRankingConfig(legacyRace).remainingRule.metric).toBe(
       'board_progression'
     );
+    expect(resolveShowBoardPoints(legacyRace, true)).toBe(true);
+    expect(resolveShowTotalPoints(legacyRace, true)).toBe(true);
+    expect(resolveShowBoardPoints(legacyRace, false)).toBe(false);
+    expect(resolveShowTotalPoints(legacyRace, false)).toBe(true);
+  });
+
+  it('resolves Show Board Points / Show Total Points toggles and simplifies default tie-breakers', () => {
+    const boardPtsOnlyCfg = EventConfigSchema.parse({
+      id: 'ev_board_pts_only',
+      useTilePoints: true,
+      scoringMode: 'board_race',
+      rankingConfig: {
+        preset: 'board_race',
+        slots: [],
+        remainingRule: { metric: 'board_progression' },
+        progressionTiers: [],
+        showBoardPoints: true,
+        showTotalPoints: false,
+      },
+    });
+    expect(resolveShowBoardPoints(boardPtsOnlyCfg, true)).toBe(true);
+    expect(resolveShowTotalPoints(boardPtsOnlyCfg, true)).toBe(false);
+    expect(resolveShowBoardPoints(boardPtsOnlyCfg, false)).toBe(false);
+    expect(resolveShowTotalPoints(boardPtsOnlyCfg, false)).toBe(true);
+
+    expect(
+      getDefaultTieBreakers('board_progression', true, {
+        showBoardPoints: true,
+        showTotalPoints: false,
+      })
+    ).toEqual([
+      'furthest_board_points',
+      'furthest_board_tiles',
+      'last_completion_time',
+    ]);
+
+    expect(
+      getDefaultTieBreakers('board_progression', true, {
+        showBoardPoints: false,
+        showTotalPoints: false,
+      })
+    ).toEqual(['furthest_board_tiles', 'tile_count', 'last_completion_time']);
+
+    expect(
+      getDefaultTieBreakers('tile_progression', true, {
+        showBoardPoints: true,
+        showTotalPoints: false,
+      })
+    ).toEqual(['earliest_time', 'tile_count', 'last_completion_time']);
+
+    // When showTotalPoints is false and board metrics tie, fallback uses tile count (not total score)
+    const ranked = rankStandingsWithConfig(
+      [
+        {
+          id: 'high_total',
+          score: 999,
+          completedCount: 5,
+          lastCompletionTime: 200,
+          furthestBoardOrder: 2,
+          furthestBoardScore: 10,
+          furthestBoardTileCount: 3,
+          finishedAt: null,
+        },
+        {
+          id: 'more_tiles',
+          score: 50,
+          completedCount: 8,
+          lastCompletionTime: 200,
+          furthestBoardOrder: 2,
+          furthestBoardScore: 10,
+          furthestBoardTileCount: 3,
+          finishedAt: null,
+        },
+      ],
+      boardPtsOnlyCfg.rankingConfig!,
+      true
+    );
+    expect(ranked.map((r) => r.id)).toEqual(['more_tiles', 'high_total']);
+  });
+
+  it('extracts per-board point and tile thresholds from next board unlock and race finish conditions', () => {
+    const boards = [
+      {
+        id: 'plankton',
+        order: 0,
+        title: 'Plankton',
+        hideTitleUntilUnlocked: false,
+        coverImageUrl: null,
+        censoredBoardImageUrl: null,
+        unlockConditions: [],
+      },
+      {
+        id: 'shrimp',
+        order: 1,
+        title: 'Shrimp',
+        hideTitleUntilUnlocked: false,
+        coverImageUrl: null,
+        censoredBoardImageUrl: null,
+        unlockConditions: [
+          {
+            allOf: [
+              { type: 'tile' as const, tileId: 'P1' },
+              { type: 'board_points' as const, boardIds: ['plankton'], minPoints: 10 },
+            ],
+          },
+        ],
+      },
+      {
+        id: 'krillion',
+        order: 2,
+        title: 'One in a Krillion',
+        hideTitleUntilUnlocked: false,
+        coverImageUrl: null,
+        censoredBoardImageUrl: null,
+        unlockConditions: [
+          {
+            allOf: [{ type: 'board_tiles' as const, boardIds: ['shrimp'], minTiles: 4 }],
+          },
+        ],
+      },
+    ];
+
+    const raceFinishConditions = [
+      {
+        allOf: [
+          { type: 'tile' as const, tileId: 'O16' },
+          { type: 'board_points' as const, boardIds: ['krillion'], minPoints: 100 },
+        ],
+      },
+    ];
+
+    expect(
+      resolveBoardProgressTarget({
+        boardId: 'plankton',
+        boards,
+        raceFinishConditions,
+        useTilePoints: true,
+      })
+    ).toEqual({ kind: 'points', target: 10, source: 'next_board' });
+
+    expect(
+      resolveBoardProgressTarget({
+        boardId: 'shrimp',
+        boards,
+        raceFinishConditions,
+        useTilePoints: true,
+      })
+    ).toEqual({ kind: 'tiles', target: 4, source: 'next_board' });
+
+    expect(
+      resolveBoardProgressTarget({
+        boardId: 'krillion',
+        boards,
+        raceFinishConditions,
+        useTilePoints: true,
+      })
+    ).toEqual({ kind: 'points', target: 100, source: 'race_finish' });
+
+    expect(
+      resolveBoardProgressTarget({
+        boardId: 'krillion',
+        boards,
+        raceFinishConditions: [],
+        useTilePoints: true,
+      })
+    ).toBeNull();
   });
 });

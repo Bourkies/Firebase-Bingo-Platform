@@ -331,6 +331,17 @@ export const SMOKE_TEST_ITEMS: QaCheckItem[] = [
     preset: 'any',
     route: 'board',
   },
+  {
+    id: 'multiboard_point_display_toggles',
+    section: 'Board Designer & Setup',
+    title: 'Multi-board Show Board Points & Show Total Points toggles + threshold progress',
+    instructions:
+      'On a multi-board event with Use Tile Points ON, open #setup -> Scoring and test toggling Show Board Points and Show Total Points (confirm inline warning if a rank slot/tie-breaker references a hidden metric). With Show Total Points OFF and Show Board Points ON, confirm #board shows "Board: X / Y pts" in the header pill, board tabs, and team dropdown, and #overview hides Total Score, switches the progress chart to Tiles Over Time, and hides split points in Team Scorecards while keeping Board Pts with thresholds.',
+    preset: 'multiboard',
+    persona: 'event_admin',
+    route: 'setup',
+    rateUx: true,
+  },
 ];
 
 const DEFAULT_ITEM_RESULT: QaItemResult = {

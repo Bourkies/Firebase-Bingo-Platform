@@ -55,6 +55,8 @@ export const RankingConfigSchema = z.object({
   slots: z.array(RankingSlotSchema).default([]),
   remainingRule: RankingSlotSchema.default({ metric: 'total_points' }),
   progressionTiers: z.array(ProgressionTierSchema).default([]),
+  showBoardPoints: z.boolean().optional(),
+  showTotalPoints: z.boolean().optional(),
 });
 export type RankingConfig = z.infer<typeof RankingConfigSchema>;
 
