@@ -739,3 +739,30 @@ dialog.modal-dialog::backdrop {
     padding-inline-end: 2px;
   }
 }
+
+/* Auto-growing Textareas (Setup Event Description & Welcome Message) */
+.auto-grow-textarea {
+  field-sizing: content;
+  inline-size: 100%;
+  block-size: auto;
+  min-block-size: 3.5lh;
+  max-block-size: 18lh;
+  resize: vertical;
+}
+
+/* Home Page Event Card Descriptions */
+.home-event-description {
+  margin: 0;
+  color: var(--text-secondary);
+  line-height: 1.5;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+.home-event-description--clamped {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: var(--desc-clamp-lines, 3);
+  line-clamp: var(--desc-clamp-lines, 3);
+  overflow: clip;
+}

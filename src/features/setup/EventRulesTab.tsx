@@ -2,6 +2,7 @@ import React, { useMemo } from 'react';
 import { Archive, EyeOff, Layers, Plus } from 'lucide-react';
 import { HelpTip } from '../../components/ui/HelpTip';
 import { BufferedNumberInput } from '../../components/ui/BufferedNumberInput';
+import { AutoGrowTextarea } from '../../components/ui/AutoGrowTextarea';
 import type { BoardImageStatus } from '../../components/board/VirtualCanvas';
 import { resolveBoardImageUrl } from '../../services/imageResolver';
 import {
@@ -198,13 +199,18 @@ export const EventRulesTab: React.FC<EventRulesTabProps> = ({
         </div>
 
         <div>
-          <label style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-secondary)', marginBottom: '4px' }}>
+          <label
+            htmlFor="event-description"
+            style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-secondary)', marginBottom: '4px' }}
+          >
             Event Description (Optional — shown on Home Page cards)
           </label>
-          <textarea
-            className="input"
-            rows={2}
+          <AutoGrowTextarea
+            id="event-description"
+            rows={3}
+            maxLength={1000}
             disabled={isReadOnly}
+            aria-describedby="event-description-count"
             placeholder="Brief description of the event format, prizes, or theme..."
             value={config.description || ''}
             onChange={(e) =>
@@ -214,6 +220,17 @@ export const EventRulesTab: React.FC<EventRulesTabProps> = ({
               })
             }
           />
+          <div
+            id="event-description-count"
+            style={{
+              fontSize: '0.72rem',
+              color: 'var(--text-muted)',
+              textAlign: 'right',
+              marginTop: '3px',
+            }}
+          >
+            {(config.description || '').length} / 1,000
+          </div>
         </div>
 
         <div>
@@ -795,11 +812,14 @@ export const EventRulesTab: React.FC<EventRulesTabProps> = ({
         </div>
 
         <div>
-          <label style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-secondary)', marginBottom: '4px' }}>
+          <label
+            htmlFor="event-welcome-message"
+            style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-secondary)', marginBottom: '4px' }}
+          >
             Welcome Announcement
           </label>
-          <textarea
-            className="input"
+          <AutoGrowTextarea
+            id="event-welcome-message"
             rows={2}
             disabled={isReadOnly}
             value={config.welcomeMessage || ''}
