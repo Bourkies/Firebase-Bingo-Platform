@@ -133,7 +133,7 @@ describe('Local QA Smoke Test Checklist (src/dev/smokeTestChecklist.ts)', () => 
     expect(report).toContain('- [PASS] **Captain-only submission guard blocks regular players**');
     expect(report).toContain('  - Notes: Blocked regular player properly.');
     expect(report).toContain('- [FAIL] **Standings Only scoreboard stays spoiler-free** _(UX: 2/5)_');
-    expect(report).toContain('- [SKIP] **Event Admin can view Users hub & edit Admin Name**');
+    expect(report).toContain('- [SKIP] **Users hub is event-scoped with search-or-ID add & removal**');
     expect(report).toContain('#### Overall UX & Polish Notes');
     expect(report).toContain('Check dark mode contrast on HelpTips.');
   });

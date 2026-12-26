@@ -223,6 +223,31 @@ const firestoreRosterAdapter: RosterStoreAdapter = {
     });
   },
 
+  async removeMemberFromEvent(eventId, uid) {
+    const memberRef = eventMemberDocRef(eventId, uid);
+    const existingMemberSnap = await getDoc(memberRef);
+    if (!existingMemberSnap.exists()) return;
+    const hintTeamId = existingMemberSnap.data().teamId ?? null;
+
+    await runTransaction(db, async (tx) => {
+      const mSnap = await tx.get(memberRef);
+      if (!mSnap.exists()) return;
+      const existingMember = mSnap.data();
+      const effectiveTeamId = existingMember.teamId ?? hintTeamId ?? null;
+      const team = effectiveTeamId
+        ? ((await tx.get(teamDocRef(eventId, effectiveTeamId))).data() ?? null)
+        : null;
+
+      const plan = planRemoveMemberFromTeam({ uid, existingMember, team });
+      if (plan.nextTeam) {
+        tx.set(teamDocRef(eventId, plan.nextTeam.id), plan.nextTeam);
+      }
+      tx.delete(memberRef);
+    });
+
+    log.info(`Removed member [${uid}] from event [${eventId}]`);
+  },
+
   async updateEventMemberRole(params) {
     const { eventId, user, role, eventConfig } = params;
     const memberRef = eventMemberDocRef(eventId, user.uid);
@@ -382,6 +407,7 @@ const rosterService = createRosterService(firestoreRosterAdapter);
 export const preRegisterAndAssignMember = rosterService.preRegisterAndAssignMember;
 export const assignUserToTeam = rosterService.assignUserToTeam;
 export const removeUserFromTeam = rosterService.removeUserFromTeam;
+export const removeMemberFromEvent = rosterService.removeMemberFromEvent;
 export const updateEventMemberRole = rosterService.updateEventMemberRole;
 export const updateEventMemberIdentity = rosterService.updateEventMemberIdentity;
 export const createTeam = rosterService.createTeam;

@@ -1,8 +1,11 @@
 import { describe, it, expect } from 'vitest';
 import {
+  classifyDiscordMemberAddInput,
   createInMemoryRosterAdapter,
   createRosterService,
+  filterAddableDiscordUsers,
 } from '../src/domain/roster';
+import type { UserProfile } from '../src/types';
 import {
   TEAM_COLOR_PALETTE,
   TeamColorConflictError,
@@ -191,5 +194,176 @@ describe('Deep Roster & Team Branding Service (In-Memory Adapter)', () => {
     expect(adapter.state.progressIds.has('t1')).toBe(false);
     expect(adapter.state.members.get(`ev1::${u.uid}`)?.teamId).toBeNull();
     expect(adapter.state.members.get(`ev1::${u.uid}`)?.isCaptain).toBe(false);
+  });
+
+  it('removes a member from an event atomically while preserving global user and other events', async () => {
+    const { adapter, roster } = setup();
+    await roster.createTeam({ eventId: 'ev1', id: 't1', name: 'Alpha' });
+
+    const u = await roster.preRegisterAndAssignMember({
+      eventId: 'ev1',
+      discordId: '100000000000000040',
+      adminName: 'Ev1Name',
+      teamId: 't1',
+      isCaptain: true,
+    });
+    // Also register the same user in another event
+    await roster.preRegisterAndAssignMember({
+      eventId: 'ev2',
+      discordId: '100000000000000040',
+      adminName: 'Ev2Name',
+      teamId: null,
+    });
+
+    await roster.removeMemberFromEvent('ev1', u.uid);
+
+    expect(adapter.state.members.has(`ev1::${u.uid}`)).toBe(false);
+    expect(adapter.state.teams.get('t1')?.captainId).toBeNull();
+    expect(adapter.state.teams.get('t1')?.captainName).toBeNull();
+    expect(adapter.state.teams.get('t1')?.roster).toHaveLength(0);
+    expect(adapter.state.teams.get('t1')?.members).toHaveLength(0);
+    // Global profile & other event stay intact
+    expect(adapter.state.users.has(u.uid)).toBe(true);
+    expect(adapter.state.members.get(`ev2::${u.uid}`)?.adminName).toBe('Ev2Name');
+
+    // Idempotent second call
+    await expect(roster.removeMemberFromEvent('ev1', u.uid)).resolves.toBeUndefined();
+  });
+
+  it('filters addable Discord-linked users and classifies unified Add Member inputs', () => {
+    const baseUser: UserProfile = {
+      uid: 'discord_100000000000000101',
+      discordId: '100000000000000101',
+      isLegacyAccount: false,
+      hasLoggedIn: true,
+      isSiteAdmin: false,
+      discordUsername: 'cooluser',
+      discordDisplayName: 'Cool Global',
+      discordGuildProfiles: {
+        guild_1: { nickname: 'ClanNick', avatarUrl: null },
+      },
+      username: 'cooluser',
+      displayName: 'Cool Global',
+      avatarUrl: null,
+      privilegedViewMode: 'competitor',
+      createdForEventId: null,
+      createdAt: 1,
+      updatedAt: 1,
+    };
+    const alreadyMember: UserProfile = {
+      ...baseUser,
+      uid: 'discord_100000000000000102',
+      discordId: '100000000000000102',
+      discordUsername: 'in_event',
+      discordDisplayName: 'Already Here',
+      displayName: 'Already Here',
+      discordGuildProfiles: {},
+    };
+    const preJoinUser: UserProfile = {
+      ...baseUser,
+      uid: 'discord_100000000000000103',
+      discordId: '100000000000000103',
+      hasLoggedIn: false,
+      discordUsername: null,
+      discordDisplayName: null,
+      displayName: '100000000000000103',
+      discordGuildProfiles: {},
+    };
+    const legacyUser: UserProfile = {
+      ...baseUser,
+      uid: 'legacy_old_player',
+      discordId: 'legacy_old_player',
+      isLegacyAccount: true,
+      hasLoggedIn: false,
+      discordUsername: null,
+      discordDisplayName: null,
+      displayName: 'Old Player',
+      discordGuildProfiles: {},
+    };
+
+    const allUsers = [baseUser, alreadyMember, preJoinUser, legacyUser];
+    const existingMemberUids = new Set([alreadyMember.uid]);
+    const usersByDiscordId = new Map(
+      allUsers.filter((u) => !u.isLegacyAccount).map((u) => [u.discordId, u])
+    );
+
+    // Search excludes legacy, pre-join, and already-registered members
+    expect(
+      filterAddableDiscordUsers({
+        users: allUsers,
+        existingMemberUids,
+        query: '',
+        eventGuildId: 'guild_1',
+      }).map((u) => u.uid)
+    ).toEqual([baseUser.uid]);
+
+    // Matches guild nickname, global display name, @handle, and snowflake
+    expect(
+      filterAddableDiscordUsers({
+        users: allUsers,
+        existingMemberUids,
+        query: 'clannick',
+        eventGuildId: 'guild_1',
+      })
+    ).toHaveLength(1);
+    expect(
+      filterAddableDiscordUsers({
+        users: allUsers,
+        existingMemberUids,
+        query: 'cooluser',
+        eventGuildId: 'guild_1',
+      })
+    ).toHaveLength(1);
+    expect(
+      filterAddableDiscordUsers({
+        users: allUsers,
+        existingMemberUids,
+        query: '100000000000000101',
+        eventGuildId: 'guild_1',
+      })
+    ).toHaveLength(1);
+
+    expect(
+      classifyDiscordMemberAddInput({
+        rawInput: '',
+        usersByDiscordId,
+        existingMemberUids,
+      }).kind
+    ).toBe('empty');
+    expect(
+      classifyDiscordMemberAddInput({
+        rawInput: 'clannick',
+        usersByDiscordId,
+        existingMemberUids,
+      }).kind
+    ).toBe('search_only');
+    expect(
+      classifyDiscordMemberAddInput({
+        rawInput: alreadyMember.discordId,
+        usersByDiscordId,
+        existingMemberUids,
+      }).kind
+    ).toBe('already_member');
+    expect(
+      classifyDiscordMemberAddInput({
+        rawInput: baseUser.discordId,
+        usersByDiscordId,
+        existingMemberUids,
+      }).kind
+    ).toBe('existing_linked');
+    expect(
+      classifyDiscordMemberAddInput({
+        rawInput: preJoinUser.discordId,
+        usersByDiscordId,
+        existingMemberUids,
+      }).kind
+    ).toBe('existing_prejoin');
+    expect(
+      classifyDiscordMemberAddInput({
+        rawInput: '999999999999999999',
+        usersByDiscordId,
+        existingMemberUids,
+      }).kind
+    ).toBe('new_prejoin');
   });
 });

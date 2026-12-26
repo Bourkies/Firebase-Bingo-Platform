@@ -1,5 +1,6 @@
 import {
   extractDiscordId,
+  isValidDiscordSnowflake,
   makeLegacyAccountUid,
   makeUserUid,
   resolveEventAvatarUrl,
@@ -541,6 +542,7 @@ export interface RosterStoreAdapter {
   preRegisterAndAssignMember(params: RosterPreRegisterParams): Promise<UserProfile>;
   assignUserToTeam(params: RosterAssignParams): Promise<EventMember>;
   removeUserFromTeam(eventId: string, uid: string): Promise<void>;
+  removeMemberFromEvent(eventId: string, uid: string): Promise<void>;
   updateEventMemberRole(params: RosterMemberRoleParams): Promise<EventMember>;
   updateEventMemberIdentity(params: RosterMemberIdentityParams): Promise<EventMember>;
   createTeam(params: RosterCreateTeamParams): Promise<TeamDefinition>;
@@ -553,12 +555,104 @@ export function createRosterService(adapter: RosterStoreAdapter): RosterStoreAda
     preRegisterAndAssignMember: (params) => adapter.preRegisterAndAssignMember(params),
     assignUserToTeam: (params) => adapter.assignUserToTeam(params),
     removeUserFromTeam: (eventId, uid) => adapter.removeUserFromTeam(eventId, uid),
+    removeMemberFromEvent: (eventId, uid) => adapter.removeMemberFromEvent(eventId, uid),
     updateEventMemberRole: (params) => adapter.updateEventMemberRole(params),
     updateEventMemberIdentity: (params) => adapter.updateEventMemberIdentity(params),
     createTeam: (params) => adapter.createTeam(params),
     updateTeamBranding: (params) => adapter.updateTeamBranding(params),
     deleteTeam: (eventId, teamId) => adapter.deleteTeam(eventId, teamId),
   };
+}
+
+// ============================================================================
+// Pure Event Member Search & Add-Input Classification Helpers
+// ============================================================================
+
+const rosterSearchCollator = new Intl.Collator(undefined, {
+  numeric: true,
+  sensitivity: 'base',
+});
+
+/**
+ * Filters existing Discord-linked accounts that are not yet registered in the current event.
+ * Excludes legacy accounts and pre-join stubs (which have no global Discord profile to display).
+ */
+export function filterAddableDiscordUsers(params: {
+  users: UserProfile[];
+  existingMemberUids: Set<string>;
+  query: string;
+  eventGuildId?: string | null;
+  limit?: number;
+}): UserProfile[] {
+  const { users, existingMemberUids, query, eventGuildId, limit = 8 } = params;
+  const q = query.trim().toLowerCase();
+  const cleanGuildId = eventGuildId?.trim() || null;
+
+  const matches = users.filter((u) => {
+    if (u.isLegacyAccount || !u.hasLoggedIn) return false;
+    if (existingMemberUids.has(u.uid)) return false;
+    if (!q) return true;
+
+    const guildNick = cleanGuildId ? u.discordGuildProfiles?.[cleanGuildId]?.nickname || '' : '';
+    const hay = `${guildNick} ${u.discordDisplayName || ''} ${u.discordUsername || ''} ${u.username || ''} ${u.displayName || ''} ${u.discordId}`.toLowerCase();
+    return hay.includes(q);
+  });
+
+  const labelFor = (u: UserProfile) => {
+    const guildNick = cleanGuildId ? u.discordGuildProfiles?.[cleanGuildId]?.nickname : null;
+    return guildNick?.trim() || u.discordDisplayName?.trim() || u.discordUsername?.trim() || u.displayName || u.discordId;
+  };
+
+  return matches
+    .sort((a, b) => rosterSearchCollator.compare(labelFor(a), labelFor(b)))
+    .slice(0, limit);
+}
+
+export type DiscordMemberAddInputKind =
+  | 'empty'
+  | 'search_only'
+  | 'already_member'
+  | 'existing_linked'
+  | 'existing_prejoin'
+  | 'new_prejoin';
+
+export interface DiscordMemberAddInputClassification {
+  kind: DiscordMemberAddInputKind;
+  discordId: string | null;
+  matchedUser: UserProfile | null;
+}
+
+/**
+ * Classifies what an admin has typed or selected in the unified Add Member input:
+ * either a search phrase for Discord-linked accounts or a 17–20 digit Discord snowflake.
+ */
+export function classifyDiscordMemberAddInput(params: {
+  rawInput: string;
+  usersByDiscordId: Map<string, UserProfile>;
+  existingMemberUids: Set<string>;
+}): DiscordMemberAddInputClassification {
+  const trimmed = params.rawInput.trim();
+  if (!trimmed) {
+    return { kind: 'empty', discordId: null, matchedUser: null };
+  }
+
+  if (!isValidDiscordSnowflake(trimmed)) {
+    return { kind: 'search_only', discordId: null, matchedUser: null };
+  }
+
+  const uid = makeUserUid(trimmed);
+  const matchedUser = params.usersByDiscordId.get(trimmed) ?? null;
+
+  if (params.existingMemberUids.has(uid)) {
+    return { kind: 'already_member', discordId: trimmed, matchedUser };
+  }
+  if (matchedUser && !matchedUser.isLegacyAccount && matchedUser.hasLoggedIn) {
+    return { kind: 'existing_linked', discordId: trimmed, matchedUser };
+  }
+  if (matchedUser && !matchedUser.isLegacyAccount) {
+    return { kind: 'existing_prejoin', discordId: trimmed, matchedUser };
+  }
+  return { kind: 'new_prejoin', discordId: trimmed, matchedUser: null };
 }
 
 // ============================================================================
@@ -676,6 +770,17 @@ export function createInMemoryRosterAdapter(
       if (plan.nextTeam) {
         state.teams.set(plan.nextTeam.id, plan.nextTeam);
       }
+    },
+
+    async removeMemberFromEvent(eventId, uid) {
+      const existingMember = state.members.get(memberKey(eventId, uid)) ?? null;
+      if (!existingMember) return;
+      const team = existingMember.teamId ? state.teams.get(existingMember.teamId) ?? null : null;
+      const plan = planRemoveMemberFromTeam({ uid, existingMember, team });
+      if (plan.nextTeam) {
+        state.teams.set(plan.nextTeam.id, plan.nextTeam);
+      }
+      state.members.delete(memberKey(eventId, uid));
     },
 
     async updateEventMemberRole(params) {

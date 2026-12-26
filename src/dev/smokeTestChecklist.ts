@@ -172,9 +172,9 @@ export const SMOKE_TEST_ITEMS: QaCheckItem[] = [
   {
     id: 'std_users_admin_name',
     section: 'Standard Board, Teams & Moderation',
-    title: 'Event Admin can view Users hub & edit Admin Name',
+    title: 'Users hub is event-scoped with search-or-ID add & removal',
     instructions:
-      'Open #users as Event Admin, verify member list loads cleanly, test toggling Admin Name / Force Admin Name, and confirm the Discord column still shows the user\'s Discord name, @username, and ID.',
+      'Open #users as Event Admin, verify only members of this event appear (no unrelated legacy accounts), verify role labels show None / Event Mod / Event Admin and unassigned team shows Spectator (No Team), test adding by Discord-linked search or snowflake ID, editing Admin Name / Force Admin Name, and removing a member via confirmation modal.',
     preset: 'standard',
     targetEventId: STANDARD_SEED_EVENT_ID,
     persona: 'event_admin',
