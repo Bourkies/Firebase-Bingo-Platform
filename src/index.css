@@ -599,6 +599,67 @@ dialog.modal-dialog::backdrop {
   box-shadow: var(--shadow-md);
 }
 
+.help-tip-popover--wide {
+  width: min(440px, calc(100vw - 24px));
+  max-width: min(440px, calc(100vw - 24px));
+  max-height: min(72vh, 520px);
+  overflow-y: auto;
+  padding: 0.85rem 1rem;
+  scrollbar-width: thin;
+  overscroll-behavior: contain;
+}
+
+.help-tip-guide {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+
+.help-tip-guide-title {
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: var(--text-primary);
+  border-bottom: 1px solid var(--border-subtle);
+  padding-bottom: 0.35rem;
+}
+
+.help-tip-guide-section {
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--accent-primary);
+  margin-top: 0.15rem;
+}
+
+.help-tip-guide-list {
+  margin: 0;
+  padding-left: 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.help-tip-guide-list li {
+  font-size: 0.76rem;
+  color: var(--text-secondary);
+  line-height: 1.45;
+}
+
+.help-tip-guide-list strong {
+  color: var(--text-primary);
+}
+
+.help-tip-guide-note {
+  font-size: 0.73rem;
+  color: var(--text-muted);
+  padding: 0.45rem 0.6rem;
+  border-radius: var(--radius-sm);
+  background-color: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--border-subtle);
+  line-height: 1.45;
+}
+
 @supports (position-area: block-start) {
   .help-tip-popover {
     inset: auto;

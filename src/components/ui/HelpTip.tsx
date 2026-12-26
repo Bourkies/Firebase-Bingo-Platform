@@ -1,8 +1,10 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
 
 export interface HelpTipProps {
-  text: string;
+  text?: string;
+  content?: React.ReactNode;
   label?: string;
+  size?: 'default' | 'wide';
 }
 
 let cachedSupportsPopoverHint: boolean | null = null;
@@ -21,13 +23,21 @@ function supportsPopoverHint(): boolean {
 
 /**
  * Concise self-documenting "?" toggletip using the native Popover API (`popover="hint"`),
- * with progressive enhancement for browsers lacking `popover="hint"` or CSS Anchor Positioning.
+ * with click-to-toggle `popover="auto"` support for rich formatted reference guides
+ * and progressive enhancement for browsers lacking `popover="hint"`.
  */
-export const HelpTip: React.FC<HelpTipProps> = ({ text, label = 'More information' }) => {
+export const HelpTip: React.FC<HelpTipProps> = ({
+  text,
+  content,
+  label = 'More information',
+  size = 'default',
+}) => {
   const rawId = useId();
   const popoverId = `help-tip-${rawId.replace(/[^a-zA-Z0-9_-]/g, '')}`;
   const popoverRef = useRef<HTMLDivElement | null>(null);
   const [isOpen, setIsOpen] = useState(false);
+
+  const isRich = content !== undefined || size === 'wide';
 
   useEffect(() => {
     const el = popoverRef.current;
@@ -35,7 +45,7 @@ export const HelpTip: React.FC<HelpTipProps> = ({ text, label = 'More informatio
 
     const handleBeforeToggle = (event: Event) => {
       const toggleEvent = event as Event & { newState?: string };
-      if (!supportsPopoverHint() && toggleEvent.newState === 'open') {
+      if (!isRich && !supportsPopoverHint() && toggleEvent.newState === 'open') {
         el.setAttribute('popover', 'auto');
       }
     };
@@ -51,16 +61,21 @@ export const HelpTip: React.FC<HelpTipProps> = ({ text, label = 'More informatio
       el.removeEventListener('beforetoggle', handleBeforeToggle);
       el.removeEventListener('toggle', handleToggle);
     };
-  }, []);
+  }, [isRich]);
 
-  const triggerAttrs = {
-    interestfor: popoverId,
-    popovertarget: popoverId,
-    popovertargetaction: 'show',
-  } as Record<string, string>;
+  const triggerAttrs = isRich
+    ? ({
+        popovertarget: popoverId,
+        popovertargetaction: 'toggle',
+      } as Record<string, string>)
+    : ({
+        interestfor: popoverId,
+        popovertarget: popoverId,
+        popovertargetaction: 'show',
+      } as Record<string, string>);
 
   const popoverAttrs = {
-    popover: 'hint',
+    popover: isRich ? 'auto' : 'hint',
   } as Record<string, string>;
 
   return (
@@ -77,11 +92,12 @@ export const HelpTip: React.FC<HelpTipProps> = ({ text, label = 'More informatio
       <div
         ref={popoverRef}
         id={popoverId}
-        role="tooltip"
-        className="help-tip-popover"
+        role={isRich ? 'region' : 'tooltip'}
+        aria-label={isRich ? label : undefined}
+        className={`help-tip-popover${size === 'wide' ? ' help-tip-popover--wide' : ''}`}
         {...popoverAttrs}
       >
-        {text}
+        {content ?? text}
       </div>
     </span>
   );
