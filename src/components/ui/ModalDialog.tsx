@@ -12,6 +12,7 @@ interface ModalDialogProps {
   onClose: () => void;
   title: React.ReactNode;
   subtitle?: React.ReactNode;
+  leadingVisual?: React.ReactNode;
   maxWidth?: string;
   dismissible?: boolean;
   showCloseButton?: boolean;
@@ -29,6 +30,7 @@ export const ModalDialog: React.FC<ModalDialogProps> = ({
   onClose,
   title,
   subtitle,
+  leadingVisual,
   maxWidth = '640px',
   dismissible = true,
   showCloseButton = true,
@@ -157,26 +159,36 @@ export const ModalDialog: React.FC<ModalDialogProps> = ({
           marginBottom: '1rem',
         }}
       >
-        <div style={{ minWidth: 0 }}>
-          <h1
-            id={titleId}
-            style={{
-              margin: 0,
-              fontSize: '1.25rem',
-              fontWeight: 700,
-              display: 'flex',
-              alignItems: 'center',
-              gap: '0.5rem',
-              flexWrap: 'wrap',
-            }}
-          >
-            {title}
-          </h1>
-          {subtitle && (
-            <div style={{ fontSize: '0.82rem', color: 'var(--text-muted)', marginTop: '0.25rem' }}>
-              {subtitle}
-            </div>
-          )}
+        <div
+          style={{
+            display: 'flex',
+            alignItems: leadingVisual ? 'center' : 'flex-start',
+            gap: leadingVisual ? '0.85rem' : 0,
+            minWidth: 0,
+          }}
+        >
+          {leadingVisual}
+          <div style={{ minWidth: 0 }}>
+            <h1
+              id={titleId}
+              style={{
+                margin: 0,
+                fontSize: '1.25rem',
+                fontWeight: 700,
+                display: 'flex',
+                alignItems: 'center',
+                gap: '0.5rem',
+                flexWrap: 'wrap',
+              }}
+            >
+              {title}
+            </h1>
+            {subtitle && (
+              <div style={{ fontSize: '0.82rem', color: 'var(--text-muted)', marginTop: '0.25rem' }}>
+                {subtitle}
+              </div>
+            )}
+          </div>
         </div>
         {showCloseButton && dismissible && (
           <button

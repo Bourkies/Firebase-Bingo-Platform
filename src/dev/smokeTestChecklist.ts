@@ -300,6 +300,17 @@ export const SMOKE_TEST_ITEMS: QaCheckItem[] = [
     route: 'board',
     rateUx: true,
   },
+  {
+    id: 'setup_tile_identity_icons',
+    section: 'Board Designer & Setup',
+    title: 'Tile Identity Icon composer & player-facing placements (P2 / R4C / P5 / P6)',
+    instructions:
+      'In #setup -> Tile Editor, open Tile Identity Icon -> Add Icon. Test polite cached Wiki Search, Wiki File: URL thumbnail scaling (96/160/240px), and Direct/GIF/Postimg URL (prefers low-res). Add 2+ layers and confirm existing layers never reset on add; test drag, scale, rotate, flip, layer reorder, and explicit Arrange presets. Confirm the emblem appears in the Tile Modal (64px), Recent Scored Activity R4C (44px right, Team Icon 44px left, inline contributors), Board Tooltip (44px), and Chart Tooltip (36px) — and tiles without icons show zero blank boxes.',
+    preset: 'any',
+    persona: 'event_admin',
+    route: 'setup',
+    rateUx: true,
+  },
 ];
 
 const DEFAULT_ITEM_RESULT: QaItemResult = {

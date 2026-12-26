@@ -182,6 +182,39 @@ describe('Zod Schema Validation & Multi-Event RBAC Tests', () => {
       expect(packedDoc.tiles['A1'].points).toBe(10);
       expect(packedDoc.tileOrder).toEqual(['A1', 'A2']);
     });
+
+    it('keeps live tiles without iconStamp valid and validates multi-layer iconStamp bounds (Rule 6)', () => {
+      const legacy = TileDefinitionSchema.parse({ id: 'L1', name: 'Live Tile' });
+      expect(legacy.iconStamp).toBeUndefined();
+
+      const stamped = TileDefinitionSchema.parse({
+        id: 'S1',
+        name: 'Vorkath',
+        iconStamp: {
+          frame: 'darkcircle',
+          shadow: true,
+          layers: [
+            { url: 'https://oldschool.runescape.wiki/images/thumb/Vorkath.png', x: 42, y: 44, scale: 0.84, rotation: 0 },
+            { url: 'https://oldschool.runescape.wiki/images/thumb/Visage.png', x: 74, y: 74, scale: 0.48, rotation: -8 },
+          ],
+        },
+      });
+      expect(stamped.iconStamp?.layers).toHaveLength(2);
+
+      expect(() =>
+        TileDefinitionSchema.parse({
+          id: 'BAD',
+          name: 'Too Many Layers',
+          iconStamp: {
+            frame: 'badge',
+            shadow: true,
+            layers: Array.from({ length: 7 }, (_, i) => ({
+              url: `https://example.com/${i}.png`,
+            })),
+          },
+        })
+      ).toThrow();
+    });
   });
 
   describe('TeamDefinitionSchema & TeamProgressSchema', () => {

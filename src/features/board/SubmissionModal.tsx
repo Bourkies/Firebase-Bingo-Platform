@@ -37,6 +37,8 @@ import { resolveTeamColors } from '../../domain/teamColors';
 import { TeamColorSwatch } from '../../components/ui/TeamSwatch';
 import { ModalDialog } from '../../components/ui/ModalDialog';
 import { TileDescriptionMarkdown } from '../../components/board/TileDescriptionMarkdown';
+import { TileIdentityEmblem } from '../../components/board/TileIdentityEmblem';
+import { resolveTileIdentityStamp } from '../../utils/tileIconStamp';
 import { createLogger } from '../../utils/logger';
 
 const log = createLogger('Board');
@@ -348,6 +350,7 @@ export const SubmissionModal: React.FC<SubmissionModalProps> = ({
     !hasTeam ||
     !canViewDetails ||
     (!allowEdit && effectiveStatus === 'locked' && !hasRecordedEvidence);
+  const tileStamp = resolveTileIdentityStamp(tile);
 
   const openLightbox = (url: string, alt: string) => {
     setLightbox({ url, alt });
@@ -360,6 +363,7 @@ export const SubmissionModal: React.FC<SubmissionModalProps> = ({
       isOpen={isOpen}
       onClose={onClose}
       maxWidth="680px"
+      leadingVisual={tileStamp ? <TileIdentityEmblem stamp={tileStamp} size={64} /> : undefined}
       accentColors={
         currentTeamColors
           ? {

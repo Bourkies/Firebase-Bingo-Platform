@@ -32,6 +32,7 @@ import { firestoreEventSessionGateway } from '../../services/firestore/eventSess
 import { TeamIcon } from '../../components/ui/TeamSwatch';
 import { TeamHoverTooltip } from '../../components/scoreboard/TeamHoverTooltip';
 import { TeamScorecardModal } from '../../components/scoreboard/TeamScorecardModal';
+import { TileIdentityEmblem } from '../../components/board/TileIdentityEmblem';
 import {
   ScoreboardProgressChart,
   computeScoreboardChartDimensions,
@@ -1112,48 +1113,100 @@ export const ScoreboardPage: React.FC = () => {
                       activityFeed.map((item, i) => (
                         <div
                           key={`${item.teamId}_${item.tileId}_${i}`}
+                          className="scoreboard-activity-r4c"
                           style={{
-                            padding: '10px 12px',
-                            borderRadius: '8px',
-                            backgroundColor: 'var(--bg-surface-elevated)',
                             borderLeft: `4px solid ${item.teamColor}`,
                             borderRight:
                               item.teamSecondaryColor && item.teamSecondaryColor !== item.teamColor
                                 ? `3px solid ${item.teamSecondaryColor}`
                                 : undefined,
-                            display: 'flex',
-                            justifyContent: 'space-between',
-                            alignItems: 'center',
-                            gap: '10px',
                           }}
                         >
-                          <div style={{ minWidth: 0 }}>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
-                              <TeamIcon
-                                team={{
-                                  name: item.teamName,
-                                  primaryColor: item.teamColor,
-                                  secondaryColor: item.teamSecondaryColor,
-                                  iconUrl: item.teamIconUrl,
-                                  iconCrop: item.teamIconCrop,
-                                }}
-                                size={18}
-                              />
-                              <strong style={{ color: 'var(--text-primary)', fontSize: '0.85rem' }}>{item.teamName}</strong>
-                              <span style={{ fontFamily: 'var(--font-mono)', fontSize: '0.78rem' }}>{item.tileId}</span>
-                              <span className={`badge badge-${item.status.replace('_', '-')}`} style={{ fontSize: '0.68rem' }}>
-                                {item.status}
-                              </span>
-                            </div>
-                            <div style={{ fontWeight: 600, fontSize: '0.9rem' }}>{item.tileName}</div>
-                            {policy.scoreboard.canSeeContributorNames && item.players.length > 0 && (
-                              <div style={{ fontSize: '0.76rem', color: 'var(--text-secondary)' }}>
-                                {item.players.join(', ')}
+                          {/* Left: Team bookend (44px) + Team Name + timestamp + clean inline contributors */}
+                          <div className="scoreboard-activity-r4c-team">
+                            <TeamIcon
+                              team={{
+                                name: item.teamName,
+                                primaryColor: item.teamColor,
+                                secondaryColor: item.teamSecondaryColor,
+                                iconUrl: item.teamIconUrl,
+                                iconCrop: item.teamIconCrop,
+                              }}
+                              size={44}
+                            />
+                            <div style={{ minWidth: 0 }}>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                                <strong style={{ color: 'var(--text-primary)', fontSize: '0.86rem' }}>
+                                  {item.teamName}
+                                </strong>
+                                {item.timestamp > 0 && (
+                                  <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>
+                                    • {new Date(item.timestamp).toLocaleString()}
+                                  </span>
+                                )}
                               </div>
-                            )}
-                            <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
-                              {item.timestamp ? new Date(item.timestamp).toLocaleString() : ''}
+                              {policy.scoreboard.canSeeContributorNames && item.playerDetails.length > 0 && (
+                                <div className="scoreboard-activity-inline-contrib">
+                                  {item.playerDetails.map((p, pIdx) => (
+                                    <React.Fragment key={`${p.name}_${pIdx}`}>
+                                      {pIdx > 0 && (
+                                        <span aria-hidden="true" style={{ color: 'var(--text-muted)' }}>
+                                          •
+                                        </span>
+                                      )}
+                                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                                        {p.avatarUrl ? (
+                                          <img
+                                            src={p.avatarUrl}
+                                            alt=""
+                                            style={{ width: '14px', height: '14px', borderRadius: '50%', flexShrink: 0 }}
+                                          />
+                                        ) : (
+                                          <span
+                                            aria-hidden="true"
+                                            className="scoreboard-activity-avatar-fallback"
+                                            style={{ backgroundColor: item.teamColor }}
+                                          >
+                                            {(p.name || '?').trim().charAt(0).toUpperCase()}
+                                          </span>
+                                        )}
+                                        <span>{p.name}</span>
+                                      </span>
+                                    </React.Fragment>
+                                  ))}
+                                </div>
+                              )}
                             </div>
+                          </div>
+
+                          {/* Right: Stacked tile metadata + optional 44px Tile Identity Emblem */}
+                          <div className="scoreboard-activity-r4c-tile">
+                            <div style={{ textAlign: 'right', minWidth: 0 }}>
+                              <div style={{ fontWeight: 700, fontSize: '0.88rem' }}>{item.tileName}</div>
+                              <div
+                                style={{
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'flex-end',
+                                  gap: '5px',
+                                  flexWrap: 'wrap',
+                                  marginTop: '2px',
+                                }}
+                              >
+                                <span style={{ fontFamily: 'var(--font-mono)', fontSize: '0.7rem', color: 'var(--text-muted)' }}>
+                                  {item.tileId}
+                                </span>
+                                {!hidePoints && item.tilePoints > 0 && (
+                                  <span className="badge badge-unlocked" style={{ fontSize: '0.64rem', padding: '1px 6px' }}>
+                                    {item.tilePoints} pts
+                                  </span>
+                                )}
+                                <span className={`badge badge-${item.status.replace('_', '-')}`} style={{ fontSize: '0.66rem', padding: '1px 6px' }}>
+                                  {item.status}
+                                </span>
+                              </div>
+                            </div>
+                            <TileIdentityEmblem stamp={item.tileIconStamp} size={44} />
                           </div>
                         </div>
                       ))

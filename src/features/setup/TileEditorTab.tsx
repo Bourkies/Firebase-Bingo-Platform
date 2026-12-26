@@ -23,6 +23,9 @@ import { BufferedNumberInput } from '../../components/ui/BufferedNumberInput';
 import { AutoGrowTextarea } from '../../components/ui/AutoGrowTextarea';
 import { ModalDialog } from '../../components/ui/ModalDialog';
 import { TileDescriptionMarkdown } from '../../components/board/TileDescriptionMarkdown';
+import { TileIdentityEmblem } from '../../components/board/TileIdentityEmblem';
+import { resolveTileIdentityStamp } from '../../utils/tileIconStamp';
+import { TileIconComposerModal } from './TileIconComposerModal';
 import { sanitizeMarkdownUrl } from '../../utils/tileMarkdown';
 import { inspectPostimgUrl, resolveBoardImageUrl } from '../../services/imageResolver';
 import {
@@ -101,6 +104,7 @@ export const TileEditorTab: React.FC<TileEditorTabProps> = ({
   const [isResolvingInsertImage, setIsResolvingInsertImage] = useState(false);
   const [previewLightbox, setPreviewLightbox] = useState<{ url: string; alt: string } | null>(null);
   const [previewLightboxZoom, setPreviewLightboxZoom] = useState(1);
+  const [isIconComposerOpen, setIsIconComposerOpen] = useState(false);
   const descSelectionRef = useRef<{ start: number; end: number } | null>(null);
 
   useEffect(() => {
@@ -749,6 +753,82 @@ export const TileEditorTab: React.FC<TileEditorTabProps> = ({
               </div>
             )}
           </ModalDialog>
+
+          {/* Tile Identity Icon (Optional — Modal, Activity Feed & Tooltips) */}
+          {(() => {
+            const tileStamp = resolveTileIdentityStamp(activeTile);
+            return (
+              <div
+                style={{
+                  padding: '0.7rem 0.85rem',
+                  borderRadius: 'var(--radius-sm)',
+                  backgroundColor: 'var(--bg-surface-elevated)',
+                  border: '1px solid var(--border-subtle)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: '0.75rem',
+                  flexWrap: 'wrap',
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0 }}>
+                  <TileIdentityEmblem stamp={tileStamp} size={44} />
+                  <div style={{ minWidth: 0 }}>
+                    <div style={{ fontSize: '0.78rem', fontWeight: 600 }}>
+                      Tile Identity Icon (Optional)
+                    </div>
+                    <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>
+                      {tileStamp
+                        ? `${tileStamp.layers.length} layer(s) • Shown in Modal, Feed & Tooltips`
+                        : 'Add Wiki items/bosses or a custom image/GIF'}
+                    </div>
+                  </div>
+                </div>
+                <div style={{ display: 'flex', gap: '6px' }}>
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    disabled={isReadOnly}
+                    style={{ padding: '4px 10px', fontSize: '0.74rem' }}
+                    onClick={() => setIsIconComposerOpen(true)}
+                  >
+                    {tileStamp ? 'Edit Icon' : 'Add Icon'}
+                  </button>
+                  {tileStamp && (
+                    <button
+                      type="button"
+                      className="btn btn-danger"
+                      disabled={isReadOnly}
+                      style={{ padding: '4px 8px', fontSize: '0.74rem' }}
+                      onClick={() =>
+                        onDispatch({
+                          type: 'update_tile',
+                          tileId: activeTile.id,
+                          updates: { iconStamp: null, iconUrl: null },
+                        })
+                      }
+                    >
+                      Clear
+                    </button>
+                  )}
+                </div>
+              </div>
+            );
+          })()}
+
+          <TileIconComposerModal
+            isOpen={isIconComposerOpen}
+            tileLabel={`${activeTile.id}: ${activeTile.name || 'Unnamed'}`}
+            initialStamp={resolveTileIdentityStamp(activeTile)}
+            onSave={(nextStamp) =>
+              onDispatch({
+                type: 'update_tile',
+                tileId: activeTile.id,
+                updates: { iconStamp: nextStamp },
+              })
+            }
+            onClose={() => setIsIconComposerOpen(false)}
+          />
 
           {/* Valid Shape Selector */}
           <div>

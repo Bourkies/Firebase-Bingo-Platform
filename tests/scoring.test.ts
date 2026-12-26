@@ -438,9 +438,27 @@ describe('Scoring & Progress Engine', () => {
     const snapshot = buildScoreboard({
       teams,
       teamProgress: { team_a: progress },
-      tiles,
+      tiles: {
+        ...tiles,
+        T1: makeTile({
+          id: 'T1',
+          points: 10,
+          iconStamp: {
+            frame: 'darkcircle',
+            shadow: true,
+            layers: [{ url: 'https://example.com/vorkath.png', x: 50, y: 50, scale: 0.8, rotation: 0 }],
+          },
+        }),
+      },
       rules: { scoreOnVerifiedOnly: true },
     });
+
+    const t1Activity = snapshot.activityFeed.find((a) => a.tileId === 'T1');
+    expect(t1Activity?.tilePoints).toBe(10);
+    expect(t1Activity?.tileIconStamp?.frame).toBe('darkcircle');
+    expect(t1Activity?.playerDetails.map((p) => p.name)).toEqual(['AliceNewRSN', 'OldBob']);
+    const t1Point = snapshot.chartSeries.find((p) => p.tileId === 'T1');
+    expect(t1Point?.tileIconStamp?.frame).toBe('darkcircle');
 
     expect(snapshot.teamMvps[0].pointsMvp).toEqual({
       uid: 'discord_1',

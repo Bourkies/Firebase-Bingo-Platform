@@ -14,9 +14,11 @@ import {
   type TeamImageCrop,
   type TeamProgress,
   type TileDefinition,
+  type TileIconStamp,
   type TileProgressState,
   type TileProgressStatus,
 } from '../types';
+import { resolveTileIdentityStamp } from '../utils/tileIconStamp';
 import {
   computeValidlyReachedTileIds,
   evaluateTileProgressionLadder,
@@ -73,6 +75,7 @@ export interface ScoreChartPoint {
   delta: number;
   tileId: string | null;
   tileName: string | null;
+  tileIconStamp: TileIconStamp | null;
   isBonusTile: boolean;
   players: string[];
   reason: string | null;
@@ -125,6 +128,11 @@ export interface TeamScorecard {
   members: TeamMemberScoreRow[];
 }
 
+export interface ActivityPlayerDetail {
+  name: string;
+  avatarUrl: string | null;
+}
+
 export interface ScoreActivityItem {
   teamId: string;
   teamName: string;
@@ -134,9 +142,12 @@ export interface ScoreActivityItem {
   teamIconCrop: TeamImageCrop | null;
   tileId: string;
   tileName: string;
+  tilePoints: number;
+  tileIconStamp: TileIconStamp | null;
   status: TileProgressStatus;
   timestamp: number;
   players: string[];
+  playerDetails: ActivityPlayerDetail[];
   playerIds: string[];
   evidenceUrl: string | null;
 }
@@ -615,6 +626,7 @@ export function buildScoreboard(params: BuildScoreboardParams): ScoreboardSnapsh
     kind: 'tile' | 'adjustment';
     tileId: string | null;
     tileName: string | null;
+    tileIconStamp: TileIconStamp | null;
     isBonusTile: boolean;
     players: string[];
     reason: string | null;
@@ -629,9 +641,13 @@ export function buildScoreboard(params: BuildScoreboardParams): ScoreboardSnapsh
     const includeInFiltered = !effectiveFilter || team.id === effectiveFilter;
 
     const rosterByUid = new Map<string, string>();
+    const rosterAvatarByUid = new Map<string, string | null>();
     for (const member of team.roster || []) {
       if (member.uid && member.displayName) {
         rosterByUid.set(member.uid, member.displayName);
+      }
+      if (member.uid) {
+        rosterAvatarByUid.set(member.uid, member.avatarUrl ?? null);
       }
     }
 
@@ -654,6 +670,8 @@ export function buildScoreboard(params: BuildScoreboardParams): ScoreboardSnapsh
             )
           : state.players || [];
 
+      const resolvedTileStamp = resolveTileIdentityStamp(tile);
+
       if (chartDelta > 0 && compTs > 0) {
         chartEvents.push({
           teamId: team.id,
@@ -662,6 +680,7 @@ export function buildScoreboard(params: BuildScoreboardParams): ScoreboardSnapsh
           kind: 'tile',
           tileId,
           tileName: tile?.name || tileId,
+          tileIconStamp: resolvedTileStamp,
           isBonusTile: Boolean(tile?.isBonusTile),
           players: resolvedPlayers,
           reason: null,
@@ -689,6 +708,14 @@ export function buildScoreboard(params: BuildScoreboardParams): ScoreboardSnapsh
       }
 
       if (includeInFiltered) {
+        const playerDetails: ActivityPlayerDetail[] =
+          uniqueContributors.length > 0
+            ? uniqueContributors.map((c) => ({
+                name: resolvePlayerDisplayName(c.uid, c.fallbackName, rosterByUid),
+                avatarUrl: rosterAvatarByUid.get(c.uid) ?? null,
+              }))
+            : (state.players || []).map((name) => ({ name, avatarUrl: null }));
+
         activityItems.push({
           teamId: team.id,
           teamName: team.name,
@@ -698,9 +725,12 @@ export function buildScoreboard(params: BuildScoreboardParams): ScoreboardSnapsh
           teamIconCrop: team.iconCrop ?? null,
           tileId,
           tileName: tile?.name || tileId,
+          tilePoints: pts,
+          tileIconStamp: resolvedTileStamp,
           status: state.status,
           timestamp: compTs,
           players: resolvedPlayers,
+          playerDetails,
           playerIds: state.playerIds || [],
           evidenceUrl: state.evidenceUrl || state.evidence?.[0]?.url || null,
         });
@@ -838,6 +868,7 @@ export function buildScoreboard(params: BuildScoreboardParams): ScoreboardSnapsh
             kind: 'adjustment',
             tileId: null,
             tileName: null,
+            tileIconStamp: null,
             isBonusTile: false,
             players: [],
             reason: adj.reason,
@@ -889,6 +920,7 @@ export function buildScoreboard(params: BuildScoreboardParams): ScoreboardSnapsh
       delta: ev.points,
       tileId: ev.tileId,
       tileName: ev.tileName,
+      tileIconStamp: ev.tileIconStamp,
       isBonusTile: ev.isBonusTile,
       players: ev.players,
       reason: ev.reason,

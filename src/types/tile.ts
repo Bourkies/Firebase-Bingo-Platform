@@ -52,6 +52,28 @@ export const TilePrerequisitesSchema = z
 
 export type TilePrerequisites = z.infer<typeof TilePrerequisitesSchema>;
 
+export const TileIconFrameSchema = z.enum(['badge', 'darkcircle', 'transparent']);
+export type TileIconFrame = z.infer<typeof TileIconFrameSchema>;
+
+export const TileIconLayerSchema = z.object({
+  url: z.string().min(1).max(600),
+  label: z.string().max(120).optional(),
+  x: z.number().min(0).max(100).default(50),
+  y: z.number().min(0).max(100).default(50),
+  scale: z.number().min(0.2).max(1.6).default(0.78),
+  rotation: z.number().min(-180).max(180).default(0),
+  flipX: z.boolean().optional(),
+  opacity: z.number().min(0.2).max(1).optional(),
+});
+export type TileIconLayer = z.infer<typeof TileIconLayerSchema>;
+
+export const TileIconStampSchema = z.object({
+  frame: TileIconFrameSchema.default('badge'),
+  shadow: z.boolean().default(true),
+  layers: z.array(TileIconLayerSchema).max(6).default([]),
+});
+export type TileIconStamp = z.infer<typeof TileIconStampSchema>;
+
 export const TileDefinitionSchema = z.object({
   id: z.string().min(1, 'Tile ID is required'),
   docId: z.string().default(''),
@@ -68,6 +90,7 @@ export const TileDefinitionSchema = z.object({
     z.record(z.record(z.unknown())).optional().nullable()
   ),
   iconUrl: z.string().optional().nullable(),
+  iconStamp: TileIconStampSchema.optional().nullable(),
   wikiUrl: z.string().optional().nullable(),
   tier: z.string().optional().nullable(),
   category: z.string().optional().nullable(),

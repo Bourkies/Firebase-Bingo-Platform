@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect } from 'react';
 import { computeTooltipCoords } from '../board/BoardTileTooltip';
+import { TileIdentityEmblem } from '../board/TileIdentityEmblem';
 import { TeamIcon } from '../ui/TeamSwatch';
 import type { ScoreChartPoint } from '../../domain/scoring';
 import type { TeamDefinition } from '../../types';
@@ -153,6 +154,13 @@ export const ChartPointTooltip: React.FC<ChartPointTooltipProps> = ({
                 <div className="chart-point-tooltip-title">Score Adjustment</div>
                 {pt.reason && <div className="chart-point-tooltip-reason">{pt.reason}</div>}
               </>
+            ) : pt.tileIconStamp ? (
+              <div style={{ display: 'flex', alignItems: 'center', gap: '9px' }}>
+                <TileIdentityEmblem stamp={pt.tileIconStamp} size={36} />
+                <div className="chart-point-tooltip-title">
+                  {pt.tileId ? `${pt.tileId}: ${pt.tileName || pt.tileId}` : pt.tileName || 'Scored Tile'}
+                </div>
+              </div>
             ) : (
               <div className="chart-point-tooltip-title">
                 {pt.tileId ? `${pt.tileId}: ${pt.tileName || pt.tileId}` : pt.tileName || 'Scored Tile'}

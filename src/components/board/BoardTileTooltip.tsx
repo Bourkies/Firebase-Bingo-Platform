@@ -1,7 +1,9 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { TILE_STATUS_META } from '../../domain/tileStyle';
 import { parseTileMarkdown } from '../../utils/tileMarkdown';
+import { resolveTileIdentityStamp } from '../../utils/tileIconStamp';
 import { TileDescriptionMarkdown } from './TileDescriptionMarkdown';
+import { TileIdentityEmblem } from './TileIdentityEmblem';
 import type {
   TileDefinition,
   TileProgressState,
@@ -172,6 +174,7 @@ export const BoardTileTooltip: React.FC<BoardTileTooltipProps> = ({
   const meta = TILE_STATUS_META[status];
   const players = completedByNames?.length ? completedByNames : tileState?.players || [];
   const hasInlineImages = !isCensored && parsed.hasImages && showImages;
+  const tileStamp = !isCensored ? resolveTileIdentityStamp(tile) : null;
 
   let footerHint: string | null = null;
   if (!isCensored) {
@@ -196,31 +199,63 @@ export const BoardTileTooltip: React.FC<BoardTileTooltipProps> = ({
       role="tooltip"
       className={`board-tile-tooltip${hasInlineImages ? ' board-tile-tooltip--has-image' : ''}`}
     >
-      <div className="board-tile-tooltip-header">
-        <span className={`badge ${meta.badgeClass}`} style={{ fontSize: '0.68rem', padding: '2px 7px' }}>
-          {meta.shortLabel}
-        </span>
-        {!isCensored && tile.isBonusTile && (
-          <span
-            className="badge"
-            style={{
-              fontSize: '0.66rem',
-              padding: '2px 6px',
-              backgroundColor: 'rgba(245, 158, 11, 0.2)',
-              color: '#fbbf24',
-            }}
-          >
-            Bonus
-          </span>
-        )}
-        {!isCensored && !hidePoints && (
-          <span className="board-tile-tooltip-points">{tile.points} pts</span>
-        )}
-      </div>
+      {tileStamp ? (
+        <div style={{ display: 'flex', alignItems: 'flex-start', gap: '10px', flexShrink: 0 }}>
+          <TileIdentityEmblem stamp={tileStamp} size={44} />
+          <div style={{ minWidth: 0, flex: 1, display: 'flex', flexDirection: 'column', gap: '4px' }}>
+            <div className="board-tile-tooltip-header">
+              <span className={`badge ${meta.badgeClass}`} style={{ fontSize: '0.68rem', padding: '2px 7px' }}>
+                {meta.shortLabel}
+              </span>
+              {tile.isBonusTile && (
+                <span
+                  className="badge"
+                  style={{
+                    fontSize: '0.66rem',
+                    padding: '2px 6px',
+                    backgroundColor: 'rgba(245, 158, 11, 0.2)',
+                    color: '#fbbf24',
+                  }}
+                >
+                  Bonus
+                </span>
+              )}
+              {!hidePoints && (
+                <span className="board-tile-tooltip-points">{tile.points} pts</span>
+              )}
+            </div>
+            <div className="board-tile-tooltip-title">{`${tile.id}: ${tile.name}`}</div>
+          </div>
+        </div>
+      ) : (
+        <>
+          <div className="board-tile-tooltip-header">
+            <span className={`badge ${meta.badgeClass}`} style={{ fontSize: '0.68rem', padding: '2px 7px' }}>
+              {meta.shortLabel}
+            </span>
+            {!isCensored && tile.isBonusTile && (
+              <span
+                className="badge"
+                style={{
+                  fontSize: '0.66rem',
+                  padding: '2px 6px',
+                  backgroundColor: 'rgba(245, 158, 11, 0.2)',
+                  color: '#fbbf24',
+                }}
+              >
+                Bonus
+              </span>
+            )}
+            {!isCensored && !hidePoints && (
+              <span className="board-tile-tooltip-points">{tile.points} pts</span>
+            )}
+          </div>
 
-      <div className="board-tile-tooltip-title">
-        {isCensored ? 'Censored Tile' : `${tile.id}: ${tile.name}`}
-      </div>
+          <div className="board-tile-tooltip-title">
+            {isCensored ? 'Censored Tile' : `${tile.id}: ${tile.name}`}
+          </div>
+        </>
+      )}
 
       <div ref={bodyRef} className="board-tile-tooltip-body">
         {!isCensored && parsed.blocks.length > 0 && (
