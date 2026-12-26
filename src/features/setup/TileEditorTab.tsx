@@ -19,6 +19,7 @@ import {
 import {
   getEffectiveTileConditions,
   resolveEventBoards,
+  resolveUseTilePoints,
 } from '../../domain/conditions';
 import {
   CANONICAL_TILE_STATUSES,
@@ -64,7 +65,7 @@ export const TileEditorTab: React.FC<TileEditorTabProps> = ({
   const effectiveAllOrder = allTileOrder || tileOrder;
   const activeTile = selectedTileId ? effectiveAllTiles[selectedTileId] || tiles[selectedTileId] || null : null;
   const scoringMode: ScoringMode = config.scoringMode ?? 'total_points';
-  const hidePoints = scoringMode === 'tile_count';
+  const hidePoints = !resolveUseTilePoints(config);
   const boards = useMemo(
     () => resolveEventBoards(config.boards, config.boardTitle || 'Main Board'),
     [config.boards, config.boardTitle]

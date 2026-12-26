@@ -7,6 +7,7 @@ import {
 } from '../domain/tileStyle';
 import {
   BoardIndexEntrySchema,
+  RankingConfigSchema,
   ScoreboardVisibilitySchema,
   ScoringModeSchema,
 } from './board';
@@ -14,8 +15,20 @@ import { ConditionExpressionSchema } from './condition';
 import type { DisplayNamePreference } from './user';
 
 export {
+  ProgressionTierSchema,
+  RankingConfigSchema,
+  RankingMetricSchema,
+  RankingPresetSchema,
+  RankingSlotSchema,
+  RankingTieBreakerSchema,
   ScoreboardVisibilitySchema,
   ScoringModeSchema,
+  type ProgressionTier,
+  type RankingConfig,
+  type RankingMetric,
+  type RankingPreset,
+  type RankingSlot,
+  type RankingTieBreaker,
   type ScoreboardVisibility,
   type ScoringMode,
 } from './board';
@@ -52,6 +65,8 @@ export const EventMetaSchema = z.object({
   createdAt: z.number().default(() => Date.now()),
   updatedAt: z.number().default(() => Date.now()),
   scoringMode: ScoringModeSchema.optional(),
+  useTilePoints: z.boolean().optional(),
+  rankingConfig: RankingConfigSchema.optional().nullable(),
   scoreboardVisibility: ScoreboardVisibilitySchema.optional(),
   boardUnlockOnVerifiedOnly: z.boolean().optional(),
   captainOnlySubmissions: z.boolean().optional(),
@@ -148,6 +163,8 @@ export const EventConfigSchema = z.object({
   createdAt: z.number().default(() => Date.now()),
   updatedAt: z.number().default(() => Date.now()),
   scoringMode: ScoringModeSchema.optional(),
+  useTilePoints: z.boolean().optional(),
+  rankingConfig: RankingConfigSchema.optional().nullable(),
   scoreboardVisibility: ScoreboardVisibilitySchema.optional(),
   boardUnlockOnVerifiedOnly: z.boolean().optional(),
   captainOnlySubmissions: z.boolean().optional(),

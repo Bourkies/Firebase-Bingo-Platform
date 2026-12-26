@@ -58,7 +58,7 @@ rules_version = '2';
 //   - updatedAt: number | timestamp (optional)
 //
 // Document ID: main (or {docId}, excluding 'private')
-// Fields: EventConfig (description, coverImageUrl, censoredBoardImageUrl, boardImageUrl, boardImageLowResUrl, boardVisibility, setupModeEnabled, discordGuildId, displayNamePreference, theme, styles, scoringMode, scoreboardVisibility, boardUnlockOnVerifiedOnly, captainOnlySubmissions, boards, raceFinishConditions, etc.)
+// Fields: EventConfig (description, coverImageUrl, censoredBoardImageUrl, boardImageUrl, boardImageLowResUrl, boardVisibility, setupModeEnabled, discordGuildId, displayNamePreference, theme, styles, scoringMode, useTilePoints, rankingConfig, scoreboardVisibility, boardUnlockOnVerifiedOnly, captainOnlySubmissions, boards, raceFinishConditions, etc.)
 //
 // Subcollection: events/{eventId}/board
 // Document ID: tiles (or {docId})
@@ -414,7 +414,7 @@ service cloud.firestore {
           'showTilePointsBadge', 'tileLabelFontSize', 'showScoreboard', 'maxPageWidth',
           'welcomeMessage', 'evidenceFieldLabel', 'loadFirstTeamByDefault',
           'discordGuildId', 'displayNamePreference', 'color', 'statusStyles', 'themeOverrides',
-          'scoringMode', 'scoreboardVisibility', 'boardUnlockOnVerifiedOnly',
+          'scoringMode', 'useTilePoints', 'rankingConfig', 'scoreboardVisibility', 'boardUnlockOnVerifiedOnly',
           'captainOnlySubmissions', 'boards', 'raceFinishConditions',
           'createdAt', 'updatedAt'
         ]) &&
@@ -430,6 +430,8 @@ service cloud.firestore {
         isOptionalBool(data, 'enableOverviewPage') &&
         data.get('adminPrivateViewPolicy', 'allow_toggle') in ['allow_toggle', 'force_own_team_if_player', 'all_teams'] &&
         (!('scoringMode' in data) || data.scoringMode == null || data.scoringMode in ['total_points', 'tile_count', 'board_race']) &&
+        isOptionalBool(data, 'useTilePoints') &&
+        isOptionalMap(data, 'rankingConfig', 10) &&
         isOptionalList(data, 'boards', 30) &&
         isOptionalList(data, 'raceFinishConditions', 20) &&
         isOptionalMap(data, 'statusStyles', 20) &&

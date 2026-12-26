@@ -214,6 +214,17 @@ export const SMOKE_TEST_ITEMS: QaCheckItem[] = [
     persona: 'event_admin',
     route: 'board',
   },
+  {
+    id: 'setup_scoring_mixed_ranks',
+    section: 'Board Designer & Setup',
+    title: 'Scoring tab, progression ladder & below-board filter card',
+    instructions:
+      'Open #setup -> Scoring, toggle Use Tile Points on/off, select the Tile Progression Race preset, add top milestone tiers (e.g. final tile -> tier 2), optionally expand Customize tie-breakers on a rank slot, confirm Scoreboard shows Ranked By badges & Progression column with no duplicate team ranks, and test the below-board Filters/Labels/Points card + Reset to Default button on #board.',
+    preset: 'any',
+    persona: 'event_admin',
+    route: 'setup',
+    rateUx: true,
+  },
 ];
 
 const DEFAULT_ITEM_RESULT: QaItemResult = {

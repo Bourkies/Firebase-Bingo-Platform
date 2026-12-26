@@ -64,6 +64,8 @@ function hasProgressionConfigChanged(before, after) {
         'scoreboardVisibility',
         'enableOverviewPage',
         'scoringMode',
+        'useTilePoints',
+        'rankingConfig',
         'scoreOnVerifiedOnly',
         'boardUnlockOnVerifiedOnly',
         'raceFinishConditions',
@@ -230,6 +232,9 @@ function isTileScored(status, scoreOnVerifiedOnly) {
         ? canonical === 'verified'
         : canonical === 'verified' || canonical === 'submitted';
 }
+function isHardTier(tier) {
+    return tier === 'hard' || tier === 'elite' || tier === 'master';
+}
 function resolveCompletionTime(state) {
     return state.completedAt ?? state.timestamp ?? state.verifiedAt ?? 0;
 }
@@ -262,7 +267,7 @@ function createProgressionSyncModule(store, options) {
         return mergedTiles;
     }
     function evaluateTeamProgressionEntry(params) {
-        const { teamId, boards, mergedTiles, teamSubs, teamAdjustments, currentAccess, scoreOnVerifiedOnly, boardUnlockOnVerifiedOnly, raceFinishConditions, now, } = params;
+        const { teamId, boards, mergedTiles, teamSubs, teamAdjustments, currentAccess, scoreOnVerifiedOnly, boardUnlockOnVerifiedOnly, raceFinishConditions, progressionTiers, now, } = params;
         const baseTileStates = {};
         for (const [tileId, sub] of Object.entries(teamSubs)) {
             const tile = mergedTiles[tileId];
@@ -318,7 +323,8 @@ function createProgressionSyncModule(store, options) {
             : null;
         let completedCount = 0;
         let lastCompletionTime = 0;
-        for (const state of Object.values(progression.tileStates)) {
+        let hardTilesCompleted = 0;
+        for (const [tileId, state] of Object.entries(progression.tileStates)) {
             if (!isTileScored(state.status, scoreOnVerifiedOnly))
                 continue;
             completedCount += 1;
@@ -326,8 +332,38 @@ function createProgressionSyncModule(store, options) {
             if (ts > lastCompletionTime) {
                 lastCompletionTime = ts;
             }
+            if (isHardTier(mergedTiles[tileId]?.tier)) {
+                hardTilesCompleted += 1;
+            }
+        }
+        let progressionTierIndex = null;
+        let progressionTierLabel = null;
+        let progressionReachedAt = null;
+        let progressionTierTileCount = 0;
+        if (progressionTiers.length > 0) {
+            const validIds = (0, progression_1.computeValidlyReachedTileIds)({
+                tileStates: progression.tileStates,
+                tiles: mergedTiles,
+                boards,
+                boardScores: progression.boardScores,
+                boardTileCounts: progression.boardTileCounts,
+                boardScoreEvents: progression.boardScoreEvents,
+                boardTileEvents: progression.boardTileEvents,
+                requireVerified: scoreOnVerifiedOnly,
+                defaultBoardId: boards[0]?.id,
+            });
+            const ladder = (0, progression_1.evaluateTileProgressionLadder)({
+                progressionTiers,
+                validTileIds: validIds,
+                tileStates: progression.tileStates,
+            });
+            progressionTierIndex = ladder.progressionTierIndex;
+            progressionTierLabel = ladder.progressionTierLabel;
+            progressionReachedAt = ladder.progressionReachedAt;
+            progressionTierTileCount = ladder.progressionTierTileCount;
         }
         const furthestBoardId = progression.furthestBoardId ?? boards[0]?.id ?? null;
+        // Spoiler-safe entry: intentionally omits `progressionReachedTileId`
         const entry = {
             teamId,
             rank: 1,
@@ -347,6 +383,11 @@ function createProgressionSyncModule(store, options) {
             boardTileCounts: progression.boardTileCounts,
             bonusTileScore: progression.bonusTileScore,
             adjustmentScore: progression.adjustmentScore,
+            progressionTierIndex,
+            progressionTierLabel,
+            progressionReachedAt,
+            progressionTierTileCount,
+            hardTilesCompleted,
         };
         return { entry, accessUpdate };
     }
@@ -374,6 +415,8 @@ function createProgressionSyncModule(store, options) {
         const boards = (0, progression_1.resolveEventBoards)(config.boards, config.boardTitle || 'Main Board');
         const defaultBoardId = boards[0]?.id;
         const scoringMode = config.scoringMode ?? 'total_points';
+        const useTilePoints = (0, progression_1.resolveUseTilePoints)(config);
+        const effectiveRanking = (0, progression_1.resolveEffectiveRankingConfig)(config);
         const scoreOnVerifiedOnly = config.scoreOnVerifiedOnly ?? true;
         const boardUnlockOnVerifiedOnly = config.boardUnlockOnVerifiedOnly ?? true;
         const raceFinishConditions = config.raceFinishConditions ?? [];
@@ -418,6 +461,7 @@ function createProgressionSyncModule(store, options) {
                 scoreOnVerifiedOnly,
                 boardUnlockOnVerifiedOnly,
                 raceFinishConditions,
+                progressionTiers: effectiveRanking.progressionTiers,
                 now,
             });
             if (accessUpdate) {
@@ -425,11 +469,7 @@ function createProgressionSyncModule(store, options) {
             }
             entries.push(entry);
         }
-        entries.sort((a, b) => (0, progression_1.compareStandingsSummaryEntries)(a, b, scoringMode));
-        const rankedEntries = entries.map((entry, idx) => ({
-            ...entry,
-            rank: idx + 1,
-        }));
+        const rankedEntries = (0, progression_1.rankStandingsWithConfig)(entries, effectiveRanking, useTilePoints);
         const standingsSummary = {
             eventId,
             scoringMode,
@@ -474,6 +514,8 @@ function createProgressionSyncModule(store, options) {
         const boards = (0, progression_1.resolveEventBoards)(config.boards, config.boardTitle || 'Main Board');
         const defaultBoardId = boards[0]?.id;
         const scoringMode = config.scoringMode ?? 'total_points';
+        const useTilePoints = (0, progression_1.resolveUseTilePoints)(config);
+        const effectiveRanking = (0, progression_1.resolveEffectiveRankingConfig)(config);
         const scoreOnVerifiedOnly = config.scoreOnVerifiedOnly ?? true;
         const boardUnlockOnVerifiedOnly = config.boardUnlockOnVerifiedOnly ?? true;
         const raceFinishConditions = config.raceFinishConditions ?? [];
@@ -499,14 +541,11 @@ function createProgressionSyncModule(store, options) {
             scoreOnVerifiedOnly,
             boardUnlockOnVerifiedOnly,
             raceFinishConditions,
+            progressionTiers: effectiveRanking.progressionTiers,
             now,
         });
         const mergedEntries = existingSummary.entries.map((existing) => existing.teamId === teamId ? entry : existing);
-        mergedEntries.sort((a, b) => (0, progression_1.compareStandingsSummaryEntries)(a, b, scoringMode));
-        const rankedEntries = mergedEntries.map((item, idx) => ({
-            ...item,
-            rank: idx + 1,
-        }));
+        const rankedEntries = (0, progression_1.rankStandingsWithConfig)(mergedEntries, effectiveRanking, useTilePoints);
         const teamAccessUpdates = accessUpdate ? [accessUpdate] : [];
         const standingsSummary = {
             eventId,

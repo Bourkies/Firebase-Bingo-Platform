@@ -15,6 +15,7 @@ import {
   Unlock,
   WifiOff,
   AlertCircle,
+  Trophy,
 } from 'lucide-react';
 import { useEventStore } from '../../stores/eventStore';
 import { useUIStore } from '../../stores/uiStore';
@@ -46,6 +47,7 @@ import type { EventStatus, TileProgressStatus, TileShape } from '../../types';
 const log = createLogger('Setup');
 import { useBoardEditor } from './useBoardEditor';
 import { EventRulesTab } from './EventRulesTab';
+import { ScoringTab } from './ScoringTab';
 import { TileEditorTab } from './TileEditorTab';
 import { StatusStylesTab } from './StatusStylesTab';
 import { ImportExportTab } from './ImportExportTab';
@@ -92,7 +94,7 @@ export const SetupPage: React.FC = () => {
     [config, privateBoardImageUrl, privateBoardImageLowResUrl]
   );
 
-  const [activeTab, setActiveTab] = useState<'rules' | 'tiles' | 'styles' | 'export'>('rules');
+  const [activeTab, setActiveTab] = useState<'rules' | 'scoring' | 'tiles' | 'styles' | 'export'>('rules');
   const [previewStatus, setPreviewStatus] = useState<TileProgressStatus | 'default'>('default');
   const [labelMode, setLabelMode] = useState<TileLabelMode>('both');
   const [isTileDragLocked, setIsTileDragLocked] = useState<boolean>(true);
@@ -300,6 +302,7 @@ export const SetupPage: React.FC = () => {
             {(
               [
                 { id: 'rules', label: 'Event Rules', icon: <Settings size={14} /> },
+                { id: 'scoring', label: 'Scoring', icon: <Trophy size={14} /> },
                 { id: 'tiles', label: 'Tile Editor', icon: <Layers size={14} /> },
                 { id: 'styles', label: 'Tile Status', icon: <Palette size={14} /> },
                 { id: 'export', label: 'Import / Export', icon: <Download size={14} /> },
@@ -398,14 +401,22 @@ export const SetupPage: React.FC = () => {
             <EventRulesTab
               eventMeta={eventMeta}
               config={draftConfig}
-              tiles={draftTiles}
-              tileOrder={draftOrder}
               canManageLifecycle={policy.designer.canManageLifecycle}
               isReadOnly={isReadOnly}
               imageStatus={imageStatus}
               onResolvingChange={setIsResolvingBoardArt}
               onDispatch={dispatch}
               onLifecycleChange={handleLifecycleChange}
+            />
+          )}
+
+          {activeTab === 'scoring' && (
+            <ScoringTab
+              config={draftConfig}
+              tiles={draftTiles}
+              tileOrder={draftOrder}
+              isReadOnly={isReadOnly}
+              onDispatch={dispatch}
             />
           )}
 

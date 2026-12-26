@@ -7,6 +7,57 @@ export const DEFAULT_BOARD_ID = 'board_1';
 export const ScoringModeSchema = z.enum(['total_points', 'tile_count', 'board_race']);
 export type ScoringMode = z.infer<typeof ScoringModeSchema>;
 
+export const RankingMetricSchema = z.enum([
+  'total_points',
+  'tile_count',
+  'tile_progression',
+  'board_progression',
+]);
+export type RankingMetric = z.infer<typeof RankingMetricSchema>;
+
+export const RankingTieBreakerSchema = z.enum([
+  'earliest_time',
+  'tier_tile_count',
+  'furthest_board_points',
+  'furthest_board_tiles',
+  'total_points',
+  'tile_count',
+  'hard_tiles',
+  'last_completion_time',
+]);
+export type RankingTieBreaker = z.infer<typeof RankingTieBreakerSchema>;
+
+export const RankingPresetSchema = z.enum([
+  'total_points',
+  'tile_count',
+  'tile_progression_race',
+  'board_race',
+  'custom',
+]);
+export type RankingPreset = z.infer<typeof RankingPresetSchema>;
+
+export const ProgressionTierSchema = z.object({
+  id: z.string().min(1),
+  label: z.string().nullable().optional(),
+  tileIds: z.array(z.string()).default([]),
+});
+export type ProgressionTier = z.infer<typeof ProgressionTierSchema>;
+
+export const RankingSlotSchema = z.object({
+  metric: RankingMetricSchema,
+  label: z.string().nullable().optional(),
+  tieBreakers: z.array(RankingTieBreakerSchema).optional(),
+});
+export type RankingSlot = z.infer<typeof RankingSlotSchema>;
+
+export const RankingConfigSchema = z.object({
+  preset: RankingPresetSchema.optional(),
+  slots: z.array(RankingSlotSchema).default([]),
+  remainingRule: RankingSlotSchema.default({ metric: 'total_points' }),
+  progressionTiers: z.array(ProgressionTierSchema).default([]),
+});
+export type RankingConfig = z.infer<typeof RankingConfigSchema>;
+
 export const ScoreboardVisibilitySchema = z.enum([
   'public',
   'members_only',
@@ -108,6 +159,13 @@ export const StandingsSummaryEntrySchema = z.object({
   boardTileCounts: z.record(z.number()).default({}),
   bonusTileScore: z.number().default(0),
   adjustmentScore: z.number().default(0),
+  rankedByMetric: RankingMetricSchema.optional().nullable(),
+  rankedByLabel: z.string().optional().nullable(),
+  progressionTierIndex: z.number().int().min(0).optional().nullable(),
+  progressionTierLabel: z.string().optional().nullable(),
+  progressionReachedAt: z.number().optional().nullable(),
+  progressionTierTileCount: z.number().int().min(0).optional(),
+  hardTilesCompleted: z.number().int().min(0).optional(),
 });
 export type StandingsSummaryEntry = z.infer<typeof StandingsSummaryEntrySchema>;
 
