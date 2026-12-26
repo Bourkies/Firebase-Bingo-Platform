@@ -58,6 +58,23 @@ const TIE_BREAKER_LABELS: Record<RankingTieBreaker, string> = {
   last_completion_time: 'Earliest Overall Last Completion',
 };
 
+const TIE_BREAKER_DESCRIPTIONS: Record<RankingTieBreaker, string> = {
+  furthest_board_points:
+    "Highest points earned strictly on that team's furthest unlocked board (closest to that board's threshold when tied on the same board).",
+  furthest_board_tiles:
+    "Most scored tiles completed strictly on that team's furthest unlocked board.",
+  earliest_time:
+    'Earliest timestamp reaching the winning milestone (Race Finish time for Board Progression, highest Ladder tier time for Tile Progression, or overall last completion otherwise).',
+  last_completion_time:
+    "Earliest timestamp of the team's most recent scored tile across all boards. Note: completing a leftover tile on an earlier board later updates this time.",
+  total_points:
+    'Highest cumulative points across all boards (tile points + bonus tiles + manual adjustments).',
+  tile_count: 'Most scored tiles completed across all boards.',
+  tier_tile_count:
+    "More validly completed tiles inside the team's highest reached Tile Progression Ladder tier.",
+  hard_tiles: 'Most completed tiles tagged as Hard, Elite, or Master tier.',
+};
+
 const ALL_TIE_BREAKERS: RankingTieBreaker[] = [
   'earliest_time',
   'tier_tile_count',
@@ -276,6 +293,66 @@ export const ScoringTab: React.FC<ScoringTabProps> = ({
     });
   };
 
+  const tieBreakerGuide = useMemo(
+    () => (
+      <div className="help-tip-guide">
+        <div className="help-tip-guide-title">How Tie-Breakers Work</div>
+        <div style={{ fontSize: '0.76rem', color: 'var(--text-secondary)', lineHeight: 1.45 }}>
+          Evaluated strictly in order (<strong>1 → 2 → 3…</strong>) only when teams are tied on the primary ranking criterion above.
+        </div>
+        <div className="help-tip-guide-section">Available Tie-Breakers</div>
+        <ul className="help-tip-guide-list">
+          {ALL_TIE_BREAKERS.map((tb) => (
+            <li key={tb}>
+              <strong>{TIE_BREAKER_LABELS[tb]}:</strong> {TIE_BREAKER_DESCRIPTIONS[tb]}
+            </li>
+          ))}
+        </ul>
+        <div className="help-tip-guide-note">
+          <strong>Final fallback:</strong> If teams remain tied after every listed tie-breaker, the engine checks{' '}
+          {showTotalPoints ? (
+            <>
+              <strong>Total Points</strong>, then{' '}
+            </>
+          ) : null}
+          <strong>earliest overall completion</strong>, then <strong>total tiles completed</strong>.
+        </div>
+      </div>
+    ),
+    [showTotalPoints]
+  );
+
+  const rankingStructureGuide = useMemo(
+    () => (
+      <div className="help-tip-guide">
+        <div className="help-tip-guide-title">How Ranking Structure Works</div>
+        <div className="help-tip-guide-section">Evaluation Order</div>
+        <div style={{ fontSize: '0.76rem', color: 'var(--text-secondary)', lineHeight: 1.45 }}>
+          Rank slots (<strong>#1, #2, …</strong>) are awarded top-to-bottom. Once a team wins a slot, they are excluded from every lower rank. <strong>Remaining Ranks</strong> sorts all leftover teams — leave Rank Slots empty if every team uses the same rule.
+        </div>
+        <div className="help-tip-guide-section">Ranking Criteria</div>
+        <ul className="help-tip-guide-list">
+          <li>
+            <strong>Board Progression (Multi-Board):</strong> Fastest team to satisfy the <strong>Race Finish Condition</strong> wins. If nobody has finished, ranks by furthest unlocked board first, then tie-breakers.
+          </li>
+          <li>
+            <strong>Tile Progression (Ladder):</strong> Ranks by highest milestone tier reached on the ordered <strong>Tile Progression Ladder</strong> (requires an unbroken chain of scored prerequisites back to starting tiles).
+          </li>
+          <li>
+            <strong>Total Points:</strong> Ranks by highest cumulative score across all boards (tile points + bonus tiles + manual adjustments). Falls back to Tile Count if <em>Use Tile Points</em> is off.
+          </li>
+          <li>
+            <strong>Tile Count:</strong> Ranks by total scored tiles completed across all boards.
+          </li>
+        </ul>
+        <div className="help-tip-guide-note">
+          <strong>Timing note:</strong> All timestamps compare submission <code>completedAt</code> (editable by moderators during review), never moderator approval latency.
+        </div>
+      </div>
+    ),
+    []
+  );
+
   const toggleTieBreakerKey = (key: string) =>
     setExpandedTieBreakers((prev) => ({ ...prev, [key]: !prev[key] }));
 
@@ -305,17 +382,24 @@ export const ScoringTab: React.FC<ScoringTabProps> = ({
 
     return (
       <div style={{ marginTop: '4px' }}>
-        <button
-          type="button"
-          className="btn btn-ghost"
-          style={{ padding: '2px 6px', fontSize: '0.72rem', color: 'var(--text-secondary)' }}
-          onClick={() => toggleTieBreakerKey(slotKey)}
-        >
-          {isExpanded ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
-          <span>
-            {hasCustom ? 'Custom tie-breakers' : 'Customize tie-breakers'}
-          </span>
-        </button>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+          <button
+            type="button"
+            className="btn btn-ghost"
+            style={{ padding: '2px 6px', fontSize: '0.72rem', color: 'var(--text-secondary)' }}
+            onClick={() => toggleTieBreakerKey(slotKey)}
+          >
+            {isExpanded ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+            <span>
+              {hasCustom ? 'Custom tie-breakers' : 'Customize tie-breakers'}
+            </span>
+          </button>
+          <HelpTip
+            label="How tie-breakers work"
+            size="wide"
+            content={tieBreakerGuide}
+          />
+        </div>
 
         {isExpanded && (
           <div
@@ -351,6 +435,7 @@ export const ScoringTab: React.FC<ScoringTabProps> = ({
             {activeList.map((tb, idx) => (
               <div
                 key={tb}
+                title={TIE_BREAKER_DESCRIPTIONS[tb]}
                 style={{
                   display: 'flex',
                   alignItems: 'center',
@@ -708,6 +793,11 @@ export const ScoringTab: React.FC<ScoringTabProps> = ({
         <h2 style={{ fontSize: '1.05rem', margin: 0, display: 'flex', alignItems: 'center', gap: '6px' }}>
           <ListOrdered size={16} color="var(--accent-primary)" />
           <span>Ranking Structure</span>
+          <HelpTip
+            label="How Ranking Structure works"
+            size="wide"
+            content={rankingStructureGuide}
+          />
         </h2>
 
         <div>
