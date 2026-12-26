@@ -1064,6 +1064,7 @@ function convertLegacySubmissionsBatch(
         bannerUrl: null,
         members: [],
         roster: [],
+        votedMvpIds: [],
         createdAt: now,
         updatedAt: now,
       };

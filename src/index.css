@@ -703,6 +703,74 @@ dialog.modal-dialog::backdrop {
   flex-shrink: 0;
 }
 
+/* Scoreboard Team Hover Preview & Clickable Scorecard Trigger */
+.team-scorecard-trigger {
+  background: transparent;
+  border: none;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  text-align: left;
+  border-radius: var(--radius-sm);
+  transition: color 0.15s ease, opacity 0.15s ease;
+}
+
+.team-scorecard-trigger:hover .team-scorecard-trigger-label,
+.team-scorecard-trigger:focus-visible .team-scorecard-trigger-label {
+  color: var(--accent-primary);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.team-scorecard-trigger:focus-visible {
+  outline: 2px solid var(--accent-primary);
+  outline-offset: 3px;
+}
+
+.team-hover-tooltip {
+  min-width: 220px;
+  max-width: min(360px, calc(100vw - 24px));
+}
+
+.team-hover-tooltip-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.team-hover-tooltip-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.team-hover-tooltip-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+  font-size: 0.78rem;
+}
+
+.team-hover-tooltip-label {
+  color: var(--text-muted);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.team-hover-tooltip-val {
+  color: var(--text-primary);
+  font-weight: 600;
+  text-align: right;
+  word-break: break-word;
+}
+
 /* Safe Markdown Tile Descriptions */
 .tile-md {
   display: flex;

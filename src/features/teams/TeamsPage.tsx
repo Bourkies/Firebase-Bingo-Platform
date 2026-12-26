@@ -14,6 +14,7 @@ import {
   Search,
   Loader2,
   X,
+  Star,
 } from 'lucide-react';
 import { useTeamStore } from '../../stores/teamStore';
 import { useAuthStore } from '../../stores/authStore';
@@ -94,6 +95,7 @@ export const TeamsPage: React.FC = () => {
   const [isAddingMember, setIsAddingMember] = useState(false);
   const [isPreRegistering, setIsPreRegistering] = useState(false);
   const [busyMemberUid, setBusyMemberUid] = useState<string | null>(null);
+  const [busyVotedMvpUid, setBusyVotedMvpUid] = useState<string | null>(null);
 
   // Admin Create Team state
   const [newTeamId, setNewTeamId] = useState('');
@@ -459,6 +461,38 @@ export const TeamsPage: React.FC = () => {
     }
   };
 
+  const handleToggleVotedMvp = async (uid: string, displayName: string) => {
+    if (!activeTeam || !policy.teamsHub.canSetVotedMvps || busyVotedMvpUid) return;
+    const currentVoted = activeTeam.votedMvpIds || [];
+    const isCurrentlyVoted = currentVoted.includes(uid);
+    const nextVoted = isCurrentlyVoted
+      ? currentVoted.filter((id) => id !== uid)
+      : [...currentVoted, uid];
+    setBusyVotedMvpUid(uid);
+    try {
+      await updateTeamBranding({
+        eventId,
+        teamId: activeTeam.id,
+        updates: { votedMvpIds: nextVoted },
+      });
+      addToast({
+        type: 'success',
+        title: 'Voted MVP Updated',
+        message: isCurrentlyVoted
+          ? `Removed ${displayName} as Team Voted MVP.`
+          : `Marked ${displayName} as Team Voted MVP.`,
+      });
+    } catch (err: unknown) {
+      addToast({
+        type: 'error',
+        title: 'Update Failed',
+        message: err instanceof Error ? err.message : 'Unable to update Team Voted MVP.',
+      });
+    } finally {
+      setBusyVotedMvpUid(null);
+    }
+  };
+
   const activeTeamRosterUids = new Set(activeTeam?.roster.map((r) => r.uid) ?? []);
   const assignableGroups = activeTeam
     ? buildTeamAssignableUserGroups({
@@ -819,7 +853,7 @@ export const TeamsPage: React.FC = () => {
               </h2>
               {!eventAdmin && (
                 <span style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>
-                  Managed by Event Admins
+                  Select Team Voted MVP(s) below · Roster managed by Event Admins
                 </span>
               )}
             </div>
@@ -1120,6 +1154,7 @@ export const TeamsPage: React.FC = () => {
               ) : (
                 activeTeam.roster.map((member) => {
                   const canRemove = policy.teamsHub.canRemoveMember();
+                  const isVotedMvp = (activeTeam.votedMvpIds || []).includes(member.uid);
                   return (
                     <div
                       key={member.uid}
@@ -1134,7 +1169,7 @@ export const TeamsPage: React.FC = () => {
                         border: '1px solid var(--border-subtle)',
                       }}
                     >
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0, flexWrap: 'wrap' }}>
                         {member.avatarUrl && (
                           <img
                             src={member.avatarUrl}
@@ -1144,6 +1179,18 @@ export const TeamsPage: React.FC = () => {
                         )}
                         <span style={{ fontWeight: 600, fontSize: '0.88rem' }}>{member.displayName}</span>
                         {member.isCaptain && <span className="badge badge-unlocked">Captain</span>}
+                        {isVotedMvp && (
+                          <span
+                            className="badge"
+                            style={{
+                              backgroundColor: 'rgba(245, 158, 11, 0.2)',
+                              borderColor: 'rgba(245, 158, 11, 0.45)',
+                              color: '#fbbf24',
+                            }}
+                          >
+                            <Star size={10} /> Voted MVP
+                          </span>
+                        )}
                         {!member.hasLoggedIn && !member.isLegacyAccount && (
                           <span className="badge badge-partially-complete">Pre-Join</span>
                         )}
@@ -1151,6 +1198,39 @@ export const TeamsPage: React.FC = () => {
                       </div>
 
                       <div style={{ display: 'flex', gap: '4px' }}>
+                        {policy.teamsHub.canSetVotedMvps && (
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-icon"
+                            disabled={busyVotedMvpUid === member.uid}
+                            aria-pressed={isVotedMvp}
+                            style={
+                              isVotedMvp
+                                ? {
+                                    borderColor: '#f59e0b',
+                                    backgroundColor: 'rgba(245, 158, 11, 0.18)',
+                                    color: '#fbbf24',
+                                  }
+                                : undefined
+                            }
+                            title={
+                              isVotedMvp
+                                ? 'Remove Team Voted MVP'
+                                : 'Mark as Team Voted MVP'
+                            }
+                            onClick={() => void handleToggleVotedMvp(member.uid, member.displayName)}
+                          >
+                            {busyVotedMvpUid === member.uid ? (
+                              <Loader2 size={14} className="spin-icon" />
+                            ) : (
+                              <Star
+                                size={14}
+                                color={isVotedMvp ? '#fbbf24' : 'var(--text-secondary)'}
+                                fill={isVotedMvp ? '#fbbf24' : 'none'}
+                              />
+                            )}
+                          </button>
+                        )}
                         {policy.teamsHub.canPromoteCaptain && !member.isCaptain && !member.isLegacyAccount && (
                           <button
                             type="button"

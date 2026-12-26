@@ -175,6 +175,7 @@ export function buildNewTeam(params: {
     bannerUrl: params.bannerUrl?.trim() || null,
     members: [],
     roster: [],
+    votedMvpIds: [],
     createdAt: now,
     updatedAt: now,
   };
@@ -259,6 +260,7 @@ export function planTeamAssignment(params: {
       ...oldTeam,
       roster: filteredRoster,
       members: filteredRoster.map((r) => r.displayName),
+      votedMvpIds: (oldTeam.votedMvpIds || []).filter((id) => id !== user.uid),
       captainId: wasCaptain ? null : oldTeam.captainId,
       captainName: wasCaptain ? null : oldTeam.captainName,
       updatedAt: now,
@@ -361,6 +363,7 @@ export function planRemoveMemberFromTeam(params: {
       ...team,
       roster: filteredRoster,
       members: filteredRoster.map((r) => r.displayName),
+      votedMvpIds: (team.votedMvpIds || []).filter((id) => id !== uid),
       captainId: wasCaptain ? null : team.captainId,
       captainName: wasCaptain ? null : team.captainName,
       updatedAt: now,
@@ -444,6 +447,7 @@ export interface TeamBrandingUpdateInput {
   secondaryColor?: string | null;
   iconUrl?: string | null;
   bannerUrl?: string | null;
+  votedMvpIds?: string[];
 }
 
 export function planTeamBrandingUpdate(params: {
@@ -474,6 +478,22 @@ export function planTeamBrandingUpdate(params: {
   const nextBannerUrl =
     updates.bannerUrl !== undefined ? updates.bannerUrl?.trim() || null : team.bannerUrl ?? null;
 
+  let nextVotedMvpIds = team.votedMvpIds ?? [];
+  if (updates.votedMvpIds !== undefined) {
+    const rosterUidSet = new Set(team.roster.map((r) => r.uid));
+    const deduped: string[] = [];
+    const seen = new Set<string>();
+    for (const rawId of updates.votedMvpIds) {
+      const cleanId = rawId.trim();
+      if (!cleanId || seen.has(cleanId)) continue;
+      if (rosterUidSet.size > 0 && !rosterUidSet.has(cleanId)) continue;
+      seen.add(cleanId);
+      deduped.push(cleanId);
+      if (deduped.length >= 20) break;
+    }
+    nextVotedMvpIds = deduped;
+  }
+
   return {
     ...team,
     name: nextName,
@@ -482,6 +502,7 @@ export function planTeamBrandingUpdate(params: {
     color: validatedColors.color,
     iconUrl: nextIconUrl,
     bannerUrl: nextBannerUrl,
+    votedMvpIds: nextVotedMvpIds,
     updatedAt: now,
   };
 }
