@@ -556,4 +556,63 @@ describe('Deep Roster & Team Branding Service (In-Memory Adapter)', () => {
     });
     expect(removed.nextTeam?.votedMvpIds).toEqual([]);
   });
+
+  it('persists custom iconCrop/bannerCrop, strips defaults, and clears crops when URLs are removed', () => {
+    const team = {
+      id: 't1',
+      name: 'Alpha',
+      primaryColor: '#3b82f6',
+      secondaryColor: '#eab308',
+      color: '#3b82f6',
+      captainId: null,
+      captainName: null,
+      iconUrl: 'https://img.example/icon.png',
+      bannerUrl: 'https://img.example/banner.png',
+      members: [],
+      roster: [],
+      votedMvpIds: [],
+      createdAt: 1,
+      updatedAt: 1,
+    };
+
+    const withCrops = planTeamBrandingUpdate({
+      team,
+      existingTeams: [team],
+      updates: {
+        iconCrop: { x: 25, y: 75, zoom: 1.5 },
+        bannerCrop: { x: 50, y: 15, zoom: 1.2 },
+      },
+      now: 100,
+    });
+    expect(withCrops.iconCrop).toEqual({ x: 25, y: 75, zoom: 1.5 });
+    expect(withCrops.bannerCrop).toEqual({ x: 50, y: 15, zoom: 1.2 });
+
+    // Resetting to default removes the keys cleanly
+    const resetDefault = planTeamBrandingUpdate({
+      team: withCrops,
+      existingTeams: [withCrops],
+      updates: {
+        iconCrop: { x: 50, y: 50, zoom: 1 },
+        bannerCrop: { x: 50, y: 50, zoom: 1 },
+      },
+      now: 200,
+    });
+    expect('iconCrop' in resetDefault).toBe(false);
+    expect('bannerCrop' in resetDefault).toBe(false);
+
+    // Clearing the URL automatically strips its crop
+    const clearedUrls = planTeamBrandingUpdate({
+      team: withCrops,
+      existingTeams: [withCrops],
+      updates: {
+        iconUrl: null,
+        bannerUrl: '',
+      },
+      now: 300,
+    });
+    expect(clearedUrls.iconUrl).toBeNull();
+    expect(clearedUrls.bannerUrl).toBeNull();
+    expect('iconCrop' in clearedUrls).toBe(false);
+    expect('bannerCrop' in clearedUrls).toBe(false);
+  });
 });

@@ -1,12 +1,17 @@
 import { describe, it, expect } from 'vitest';
 import {
+  DEFAULT_TEAM_IMAGE_CROP,
   TEAM_COLOR_PALETTE,
   UNASSIGNED_TEAM_COLOR,
+  buildTeamAccentGradient,
   colorPairKey,
   getLegacyAssignedColorPair,
   getStartingUnassignedTrim,
   getTakenColorPairs,
+  getTeamImageResolutionHint,
+  normalizeTeamImageCrop,
   resolveTeamColors,
+  resolveTeamImageStyle,
   TeamColorConflictError,
   validateTeamColorPair,
 } from '../src/domain/teamColors';
@@ -100,5 +105,46 @@ describe('10×10 Team Colorway Palette & Uniqueness Engine', () => {
         existingTeams: [],
       })
     ).toThrow();
+  });
+
+  it('normalizes team image crops, omits defaults, builds styles/gradients, and gives soft resolution hints', () => {
+    expect(normalizeTeamImageCrop(undefined)).toBeUndefined();
+    expect(normalizeTeamImageCrop(DEFAULT_TEAM_IMAGE_CROP)).toBeUndefined();
+    expect(normalizeTeamImageCrop({ x: 50, y: 50, zoom: 1 })).toBeUndefined();
+
+    expect(normalizeTeamImageCrop({ x: -5, y: 120, zoom: 4.5 })).toEqual({
+      x: 0,
+      y: 100,
+      zoom: 3,
+    });
+    expect(normalizeTeamImageCrop({ x: 33.36, y: 66.64, zoom: 1.456 })).toEqual({
+      x: 33.4,
+      y: 66.6,
+      zoom: 1.46,
+    });
+
+    expect(resolveTeamImageStyle(null)).toEqual({
+      objectFit: 'cover',
+      objectPosition: '50% 50%',
+      transformOrigin: '50% 50%',
+    });
+    expect(resolveTeamImageStyle({ x: 20, y: 80, zoom: 1.5 })).toEqual({
+      objectFit: 'cover',
+      objectPosition: '20% 80%',
+      transformOrigin: '20% 80%',
+      transform: 'scale(1.5)',
+    });
+
+    expect(
+      buildTeamAccentGradient({ primary: '#ef4444', secondary: '#ef4444', isSolid: true })
+    ).toBe('#ef4444');
+    expect(
+      buildTeamAccentGradient({ primary: '#ef4444', secondary: '#eab308', isSolid: false }, '90deg')
+    ).toBe('linear-gradient(90deg, #ef4444 0%, #ef4444 50%, #eab308 50%, #eab308 100%)');
+
+    expect(getTeamImageResolutionHint('banner', 400, 100)).toContain('1600×200');
+    expect(getTeamImageResolutionHint('banner', 1200, 200)).toBeNull();
+    expect(getTeamImageResolutionHint('icon', 32, 32)).toContain('256×256');
+    expect(getTeamImageResolutionHint('icon', 128, 128)).toBeNull();
   });
 });

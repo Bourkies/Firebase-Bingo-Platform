@@ -124,6 +124,108 @@ export function resolveTeamColors(
   };
 }
 
+export interface TeamImageCropValue {
+  x: number;
+  y: number;
+  zoom: number;
+}
+
+export const DEFAULT_TEAM_IMAGE_CROP: Readonly<TeamImageCropValue> = {
+  x: 50,
+  y: 50,
+  zoom: 1,
+};
+
+function clampNumber(val: unknown, min: number, max: number, fallback: number): number {
+  if (typeof val !== 'number' || !Number.isFinite(val)) return fallback;
+  return Math.max(min, Math.min(max, val));
+}
+
+function roundTo(val: number, decimals: number): number {
+  const factor = 10 ** decimals;
+  return Math.round(val * factor) / factor;
+}
+
+/**
+ * Clamps and rounds a team image crop object.
+ * Returns `undefined` when at the default centered 1x framing so Firestore docs stay minimal.
+ */
+export function normalizeTeamImageCrop(
+  crop?: Partial<TeamImageCropValue> | null
+): TeamImageCropValue | undefined {
+  if (!crop) return undefined;
+  const x = roundTo(clampNumber(crop.x, 0, 100, DEFAULT_TEAM_IMAGE_CROP.x), 1);
+  const y = roundTo(clampNumber(crop.y, 0, 100, DEFAULT_TEAM_IMAGE_CROP.y), 1);
+  const zoom = roundTo(clampNumber(crop.zoom, 1, 3, DEFAULT_TEAM_IMAGE_CROP.zoom), 2);
+  if (
+    x === DEFAULT_TEAM_IMAGE_CROP.x &&
+    y === DEFAULT_TEAM_IMAGE_CROP.y &&
+    zoom === DEFAULT_TEAM_IMAGE_CROP.zoom
+  ) {
+    return undefined;
+  }
+  return { x, y, zoom };
+}
+
+/**
+ * Resolves a stored crop object (or null/undefined) to concrete clamped `{ x, y, zoom }` values.
+ */
+export function resolveTeamImageCrop(
+  crop?: Partial<TeamImageCropValue> | null
+): TeamImageCropValue {
+  return normalizeTeamImageCrop(crop) ?? { ...DEFAULT_TEAM_IMAGE_CROP };
+}
+
+/**
+ * Converts a team image crop into CSS object-fit/object-position/transform properties.
+ */
+export function resolveTeamImageStyle(crop?: Partial<TeamImageCropValue> | null): {
+  objectFit: 'cover';
+  objectPosition: string;
+  transformOrigin: string;
+  transform?: string;
+} {
+  const resolved = resolveTeamImageCrop(crop);
+  const pos = `${resolved.x}% ${resolved.y}%`;
+  return {
+    objectFit: 'cover',
+    objectPosition: pos,
+    transformOrigin: pos,
+    ...(resolved.zoom > 1 ? { transform: `scale(${resolved.zoom})` } : {}),
+  };
+}
+
+/**
+ * Builds a CSS solid color or split dual-tone gradient from resolved team colors.
+ */
+export function buildTeamAccentGradient(
+  colors: Pick<ResolvedTeamColors, 'primary' | 'secondary' | 'isSolid'>,
+  angle: string = '135deg'
+): string {
+  if (colors.isSolid) return colors.primary;
+  return `linear-gradient(${angle}, ${colors.primary} 0%, ${colors.primary} 50%, ${colors.secondary} 50%, ${colors.secondary} 100%)`;
+}
+
+/**
+ * Returns a gentle non-blocking resolution hint when a team icon or banner is very low-res.
+ */
+export function getTeamImageResolutionHint(
+  kind: 'icon' | 'banner',
+  width: number,
+  height: number
+): string | null {
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) {
+    return null;
+  }
+  if (kind === 'banner' && width < 600) {
+    return 'Low resolution for a wide banner — recommended ~1600×200px (8:1) for crisp display.';
+  }
+  if (kind === 'icon' && width < 64) {
+    return 'Low resolution icon — recommended square 256×256px (1:1).';
+  }
+  return null;
+}
+
 export function colorPairKey(primary: string, secondary: string): string {
   return `${primary.trim().toLowerCase()}|${secondary.trim().toLowerCase()}`;
 }

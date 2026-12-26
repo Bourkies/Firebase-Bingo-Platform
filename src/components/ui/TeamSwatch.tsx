@@ -1,5 +1,10 @@
 import React, { useEffect, useState } from 'react';
-import { resolveTeamColors } from '@/domain/teamColors';
+import {
+  buildTeamAccentGradient,
+  resolveTeamColors,
+  resolveTeamImageStyle,
+} from '@/domain/teamColors';
+import type { TeamImageCrop } from '@/types/team';
 
 interface TeamColorSwatchProps {
   primary: string;
@@ -47,6 +52,7 @@ interface TeamIconProps {
     secondaryColor?: string | null;
     color?: string | null;
     iconUrl?: string | null;
+    iconCrop?: TeamImageCrop | null;
   } | null;
   size?: number;
 }
@@ -61,21 +67,47 @@ export const TeamIcon: React.FC<TeamIconProps> = ({ team, size = 22 }) => {
   }, [iconUrl]);
 
   if (iconUrl && !imgFailed) {
+    const outerRadius = size >= 28 ? '8px' : '6px';
+    const innerRadius = size >= 28 ? '6px' : '4px';
+    const imgStyle = resolveTeamImageStyle(team?.iconCrop);
     return (
-      <img
-        src={iconUrl}
-        alt={team?.name ? `${team.name} icon` : 'Team icon'}
-        onError={() => setImgFailed(true)}
+      <span
         style={{
+          display: 'inline-flex',
+          alignItems: 'center',
+          justifyContent: 'center',
           width: `${size}px`,
           height: `${size}px`,
-          borderRadius: '6px',
-          objectFit: 'cover',
+          padding: '2px',
+          borderRadius: outerRadius,
+          background: buildTeamAccentGradient(colors, '135deg'),
           flexShrink: 0,
-          border: `1.5px solid ${colors.primary}`,
-          backgroundColor: 'var(--bg-surface-elevated)',
+          boxShadow: '0 0 0 1px rgba(15, 23, 42, 0.35)',
         }}
-      />
+      >
+        <span
+          style={{
+            display: 'block',
+            width: '100%',
+            height: '100%',
+            borderRadius: innerRadius,
+            overflow: 'hidden',
+            backgroundColor: 'var(--bg-surface-elevated)',
+          }}
+        >
+          <img
+            src={iconUrl}
+            alt={team?.name ? `${team.name} icon` : 'Team icon'}
+            onError={() => setImgFailed(true)}
+            style={{
+              width: '100%',
+              height: '100%',
+              display: 'block',
+              ...imgStyle,
+            }}
+          />
+        </span>
+      </span>
     );
   }
 

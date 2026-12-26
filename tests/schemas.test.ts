@@ -217,6 +217,39 @@ describe('Zod Schema Validation & Multi-Event RBAC Tests', () => {
       expect(progress.tileStates['A3'].status).toBe('partially_complete');
       expect(progress.tileStates['A4'].status).toBe('needs_action');
     });
+
+    it('keeps live teams without iconCrop/bannerCrop valid and validates crop bounds (Rule 6)', () => {
+      const legacy = TeamDefinitionSchema.parse({
+        id: 'team_live',
+        name: 'Live Team',
+      });
+      expect(legacy.iconCrop).toBeUndefined();
+      expect(legacy.bannerCrop).toBeUndefined();
+
+      const framed = TeamDefinitionSchema.parse({
+        id: 'team_framed',
+        name: 'Framed Team',
+        iconCrop: { x: 30, y: 70, zoom: 1.5 },
+        bannerCrop: { x: 50, y: 20, zoom: 2 },
+      });
+      expect(framed.iconCrop).toEqual({ x: 30, y: 70, zoom: 1.5 });
+      expect(framed.bannerCrop).toEqual({ x: 50, y: 20, zoom: 2 });
+
+      expect(() =>
+        TeamDefinitionSchema.parse({
+          id: 'team_bad',
+          name: 'Bad Crop',
+          bannerCrop: { x: 150, y: 50, zoom: 1 },
+        })
+      ).toThrow();
+      expect(() =>
+        TeamDefinitionSchema.parse({
+          id: 'team_bad_zoom',
+          name: 'Bad Zoom',
+          iconCrop: { x: 50, y: 50, zoom: 5 },
+        })
+      ).toThrow();
+    });
   });
 
   describe('SubmissionSchema & Multi-Evidence Normalization', () => {

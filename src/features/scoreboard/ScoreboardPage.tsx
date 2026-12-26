@@ -652,12 +652,33 @@ export const ScoreboardPage: React.FC = () => {
                   <tbody>
                     {entries.map((entry) => {
                       const team = teams[entry.teamId];
+                      const tc = resolveTeamColors(team);
                       const stageLabel = entry.furthestBoardId
                         ? boardTitleById.get(entry.furthestBoardId) || entry.furthestBoardId
                         : '—';
                       return (
                         <tr key={entry.teamId}>
-                          <td style={{ fontWeight: 700 }}>
+                          <td
+                            style={{
+                              fontWeight: 700,
+                              position: 'relative',
+                              paddingLeft: '14px',
+                            }}
+                          >
+                            <span
+                              aria-hidden="true"
+                              style={{
+                                position: 'absolute',
+                                left: 0,
+                                top: '4px',
+                                bottom: '4px',
+                                width: '4px',
+                                borderRadius: '0 3px 3px 0',
+                                background: tc.isSolid
+                                  ? tc.primary
+                                  : `linear-gradient(180deg, ${tc.primary} 0%, ${tc.primary} 50%, ${tc.secondary} 50%, ${tc.secondary} 100%)`,
+                              }}
+                            />
                             <div style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', flexWrap: 'wrap' }}>
                               <span>#{entry.rank}</span>
                               {hasMixedCriteria && entry.rankedByLabel && (
@@ -987,12 +1008,33 @@ export const ScoreboardPage: React.FC = () => {
                     </thead>
                     <tbody>
                       {visibleRankedTeams.map((entry, idx) => {
+                        const tc = resolveTeamColors(entry.team);
                         const stageLabel = entry.furthestBoardId
                           ? boardTitleById.get(entry.furthestBoardId) || entry.furthestBoardId
                           : '—';
                         return (
                           <tr key={entry.team.id}>
-                            <td style={{ fontWeight: 700 }}>
+                            <td
+                              style={{
+                                fontWeight: 700,
+                                position: 'relative',
+                                paddingLeft: '14px',
+                              }}
+                            >
+                              <span
+                                aria-hidden="true"
+                                style={{
+                                  position: 'absolute',
+                                  left: 0,
+                                  top: '4px',
+                                  bottom: '4px',
+                                  width: '4px',
+                                  borderRadius: '0 3px 3px 0',
+                                  background: tc.isSolid
+                                    ? tc.primary
+                                    : `linear-gradient(180deg, ${tc.primary} 0%, ${tc.primary} 50%, ${tc.secondary} 50%, ${tc.secondary} 100%)`,
+                                }}
+                              />
                               <div style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', flexWrap: 'wrap' }}>
                                 <span>#{entry.rank ?? idx + 1}</span>
                                 {hasMixedCriteria && (
@@ -1094,10 +1136,11 @@ export const ScoreboardPage: React.FC = () => {
                                   primaryColor: item.teamColor,
                                   secondaryColor: item.teamSecondaryColor,
                                   iconUrl: item.teamIconUrl,
+                                  iconCrop: item.teamIconCrop,
                                 }}
                                 size={18}
                               />
-                              <strong style={{ color: item.teamColor, fontSize: '0.85rem' }}>{item.teamName}</strong>
+                              <strong style={{ color: 'var(--text-primary)', fontSize: '0.85rem' }}>{item.teamName}</strong>
                               <span style={{ fontFamily: 'var(--font-mono)', fontSize: '0.78rem' }}>{item.tileId}</span>
                               <span className={`badge badge-${item.status.replace('_', '-')}`} style={{ fontSize: '0.68rem' }}>
                                 {item.status}

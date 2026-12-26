@@ -42,6 +42,13 @@ export const TeamRosterMemberSchema = z.object({
 });
 export type TeamRosterMember = z.infer<typeof TeamRosterMemberSchema>;
 
+export const TeamImageCropSchema = z.object({
+  x: z.number().min(0).max(100).default(50),
+  y: z.number().min(0).max(100).default(50),
+  zoom: z.number().min(1).max(3).default(1),
+});
+export type TeamImageCrop = z.infer<typeof TeamImageCropSchema>;
+
 export const TeamDefinitionSchema = z
   .object({
     id: z.string().min(1, 'Team ID is required'),
@@ -53,6 +60,8 @@ export const TeamDefinitionSchema = z
     captainName: z.string().optional().nullable(),
     iconUrl: z.string().nullable().default(null),
     bannerUrl: z.string().nullable().default(null),
+    iconCrop: TeamImageCropSchema.optional().nullable(),
+    bannerCrop: TeamImageCropSchema.optional().nullable(),
     members: z.array(z.string()).default([]),
     roster: z.array(TeamRosterMemberSchema).default([]),
     votedMvpIds: z.array(z.string()).default([]),

@@ -160,9 +160,9 @@ export const SMOKE_TEST_ITEMS: QaCheckItem[] = [
   {
     id: 'std_teams_branding',
     section: 'Standard Board, Teams & Moderation',
-    title: 'Captain team colorway & branding editor works',
+    title: 'Captain team colorway, dual-tone accents & icon/banner framing work',
     instructions:
-      'Open #teams as Zamorak captain, tweak team colorway/name, confirm swatch updates, and verify non-captains cannot edit rosters.',
+      'Open #teams as Zamorak captain, tweak team colorway/name, add an Icon URL and Banner URL, test drag-to-reposition + zoom framing + Reset Framing + recommended size hints. Confirm the dual-tone TeamIcon ring, Board header & selector accent, Standings row color bars, Team Scorecard banner hero & top accent bar, and SubmissionModal accent bar reflect both colors cleanly across Dark/Light/Aussie themes.',
     preset: 'standard',
     targetEventId: STANDARD_SEED_EVENT_ID,
     persona: 'captain_zamorak',

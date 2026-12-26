@@ -11,6 +11,7 @@ import {
   type Submission,
   type TeamAccessDoc,
   type TeamDefinition,
+  type TeamImageCrop,
   type TeamProgress,
   type TileDefinition,
   type TileProgressState,
@@ -89,6 +90,7 @@ export interface TeamMvpSummary {
   teamColor: string;
   teamSecondaryColor: string;
   teamIconUrl: string | null;
+  teamIconCrop: TeamImageCrop | null;
   pointsMvp: MvpLeader;
   tilesMvp: MvpLeader;
 }
@@ -113,6 +115,9 @@ export interface TeamScorecard {
   teamColor: string;
   teamSecondaryColor: string;
   teamIconUrl: string | null;
+  teamIconCrop: TeamImageCrop | null;
+  teamBannerUrl: string | null;
+  teamBannerCrop: TeamImageCrop | null;
   captains: Array<{ uid: string; displayName: string }>;
   votedMvps: Array<{ uid: string; displayName: string }>;
   pointsMvpLeaders: MvpLeader[];
@@ -126,6 +131,7 @@ export interface ScoreActivityItem {
   teamColor: string;
   teamSecondaryColor: string;
   teamIconUrl: string | null;
+  teamIconCrop: TeamImageCrop | null;
   tileId: string;
   tileName: string;
   status: TileProgressStatus;
@@ -197,6 +203,9 @@ export function buildRosterOnlyTeamScorecard(team: TeamDefinition): TeamScorecar
     teamColor: teamColors.primary,
     teamSecondaryColor: teamColors.secondary,
     teamIconUrl: team.iconUrl ?? null,
+    teamIconCrop: team.iconCrop ?? null,
+    teamBannerUrl: team.bannerUrl ?? null,
+    teamBannerCrop: team.bannerCrop ?? null,
     captains,
     votedMvps,
     pointsMvpLeaders: [],
@@ -686,6 +695,7 @@ export function buildScoreboard(params: BuildScoreboardParams): ScoreboardSnapsh
           teamColor: teamColors.primary,
           teamSecondaryColor: teamColors.secondary,
           teamIconUrl: team.iconUrl ?? null,
+          teamIconCrop: team.iconCrop ?? null,
           tileId,
           tileName: tile?.name || tileId,
           status: state.status,
@@ -807,6 +817,9 @@ export function buildScoreboard(params: BuildScoreboardParams): ScoreboardSnapsh
       teamColor: teamColors.primary,
       teamSecondaryColor: teamColors.secondary,
       teamIconUrl: team.iconUrl ?? null,
+      teamIconCrop: team.iconCrop ?? null,
+      teamBannerUrl: team.bannerUrl ?? null,
+      teamBannerCrop: team.bannerCrop ?? null,
       captains,
       votedMvps,
       pointsMvpLeaders,
@@ -852,6 +865,7 @@ export function buildScoreboard(params: BuildScoreboardParams): ScoreboardSnapsh
         teamColor: teamColors.primary,
         teamSecondaryColor: teamColors.secondary,
         teamIconUrl: team.iconUrl ?? null,
+        teamIconCrop: team.iconCrop ?? null,
         pointsMvp,
         tilesMvp,
       });

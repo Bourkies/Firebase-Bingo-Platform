@@ -33,6 +33,8 @@ import {
   SubmissionConflictError,
   validateSubmissionEvidence,
 } from '../../domain/submission';
+import { resolveTeamColors } from '../../domain/teamColors';
+import { TeamColorSwatch } from '../../components/ui/TeamSwatch';
 import { ModalDialog } from '../../components/ui/ModalDialog';
 import { TileDescriptionMarkdown } from '../../components/board/TileDescriptionMarkdown';
 import { createLogger } from '../../utils/logger';
@@ -73,6 +75,7 @@ export const SubmissionModal: React.FC<SubmissionModalProps> = ({
   const hidePoints = !resolveUseTilePoints(config);
 
   const currentTeam = teamId ? teams[teamId] || null : null;
+  const currentTeamColors = currentTeam ? resolveTeamColors(currentTeam) : null;
   const currentProgress = teamId ? teamProgress[teamId] || null : null;
   const tileState = tile && currentProgress ? currentProgress.tileStates[tile.id] : null;
 
@@ -328,6 +331,15 @@ export const SubmissionModal: React.FC<SubmissionModalProps> = ({
       isOpen={isOpen}
       onClose={onClose}
       maxWidth="680px"
+      accentColors={
+        currentTeamColors
+          ? {
+              primary: currentTeamColors.primary,
+              secondary: currentTeamColors.secondary,
+              isSolid: currentTeamColors.isSolid,
+            }
+          : null
+      }
       title={
         <>
           <span className={`badge badge-${effectiveStatus.replace('_', '-')}`}>
@@ -344,9 +356,16 @@ export const SubmissionModal: React.FC<SubmissionModalProps> = ({
       subtitle={
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
           {hasTeam ? (
-            <span>
-              Team:{' '}
-              <strong style={{ color: currentTeam?.color || 'var(--text-primary)' }}>
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+              <span>Team:</span>
+              {currentTeamColors && (
+                <TeamColorSwatch
+                  primary={currentTeamColors.primary}
+                  secondary={currentTeamColors.secondary}
+                  size={12}
+                />
+              )}
+              <strong style={{ color: 'var(--text-primary)' }}>
                 {currentTeam?.name || teamId}
               </strong>
             </span>

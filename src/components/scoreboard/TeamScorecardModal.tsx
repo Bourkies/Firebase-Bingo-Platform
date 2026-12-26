@@ -1,7 +1,8 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { Award, Crown, Flame, Shield, Star, Users } from 'lucide-react';
 import { ModalDialog } from '../ui/ModalDialog';
 import { TeamIcon } from '../ui/TeamSwatch';
+import { resolveTeamImageStyle } from '../../domain/teamColors';
 import type { TeamScorecard } from '../../domain/scoring';
 
 export interface TeamScorecardModalProps {
@@ -25,7 +26,16 @@ export const TeamScorecardModal: React.FC<TeamScorecardModalProps> = ({
   hidePoints,
   isSpoilerRestricted,
 }) => {
+  const [bannerFailed, setBannerFailed] = useState(false);
+
+  useEffect(() => {
+    setBannerFailed(false);
+  }, [scorecard?.teamId, scorecard?.teamBannerUrl]);
+
   if (!scorecard) return null;
+
+  const isSolid =
+    scorecard.teamColor.toLowerCase() === scorecard.teamSecondaryColor.toLowerCase();
 
   const captainNames =
     scorecard.captains.length > 0
@@ -37,6 +47,11 @@ export const TeamScorecardModal: React.FC<TeamScorecardModalProps> = ({
       isOpen={isOpen}
       onClose={onClose}
       maxWidth="720px"
+      accentColors={{
+        primary: scorecard.teamColor,
+        secondary: scorecard.teamSecondaryColor,
+        isSolid,
+      }}
       title={
         <>
           <TeamIcon
@@ -45,10 +60,11 @@ export const TeamScorecardModal: React.FC<TeamScorecardModalProps> = ({
               primaryColor: scorecard.teamColor,
               secondaryColor: scorecard.teamSecondaryColor,
               iconUrl: scorecard.teamIconUrl,
+              iconCrop: scorecard.teamIconCrop,
             }}
-            size={26}
+            size={28}
           />
-          <span style={{ color: scorecard.teamColor }}>{scorecard.teamName}</span>
+          <span style={{ color: 'var(--text-primary)' }}>{scorecard.teamName}</span>
           {rank !== null && rank !== undefined && (
             <span className="badge badge-unlocked">#{rank}</span>
           )}
@@ -70,6 +86,42 @@ export const TeamScorecardModal: React.FC<TeamScorecardModalProps> = ({
       }
     >
       <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+        {scorecard.teamBannerUrl && !bannerFailed && (
+          <div
+            style={{
+              borderRadius: 'var(--radius-md)',
+              overflow: 'hidden',
+              border: `2px solid ${scorecard.teamColor}`,
+              boxShadow: isSolid ? undefined : `0 0 0 1px ${scorecard.teamSecondaryColor}`,
+              height: '108px',
+              position: 'relative',
+              backgroundColor: 'var(--bg-surface-elevated)',
+            }}
+          >
+            <img
+              src={scorecard.teamBannerUrl}
+              alt={`${scorecard.teamName} banner`}
+              onError={() => setBannerFailed(true)}
+              style={{
+                width: '100%',
+                height: '100%',
+                display: 'block',
+                ...resolveTeamImageStyle(scorecard.teamBannerCrop),
+              }}
+            />
+            <div
+              aria-hidden="true"
+              style={{
+                position: 'absolute',
+                inset: 0,
+                background:
+                  'linear-gradient(to top, rgba(15, 23, 42, 0.72) 0%, rgba(15, 23, 42, 0.05) 65%)',
+                pointerEvents: 'none',
+              }}
+            />
+          </div>
+        )}
+
         {/* Highlights Strip */}
         <div
           style={{
@@ -84,6 +136,7 @@ export const TeamScorecardModal: React.FC<TeamScorecardModalProps> = ({
               borderRadius: 'var(--radius-sm)',
               backgroundColor: 'var(--bg-surface-elevated)',
               border: '1px solid var(--border-subtle)',
+              borderLeft: `3px solid ${scorecard.teamColor}`,
               fontSize: '0.8rem',
             }}
           >

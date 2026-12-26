@@ -9,7 +9,6 @@ import {
   Plus,
   ShieldAlert,
   Crown,
-  Image as ImageIcon,
   RotateCcw,
   Search,
   Loader2,
@@ -27,19 +26,23 @@ import {
   type TeamAssignableUserOption,
 } from '../../domain/roster';
 import {
+  DEFAULT_TEAM_IMAGE_CROP,
   TEAM_COLOR_PALETTE,
   UNASSIGNED_TEAM_COLOR,
   colorPairKey,
   getPaletteLabel,
   getTakenColorPairs,
   resolveTeamColors,
+  resolveTeamImageCrop,
   TeamColorConflictError,
 } from '../../domain/teamColors';
 import { TeamColorSwatch, TeamIcon } from '../../components/ui/TeamSwatch';
+import { TeamImageCropEditor } from '../../components/teams/TeamImageCropEditor';
 import { TypedConfirmModal } from '../../components/ui/TypedConfirmModal';
 import { resetTeamProgress } from '../../services/firestore/progressReset';
 import type { ResetCleanupMode } from '../../domain/progressReset';
 import { isValidDiscordSnowflake, type EventMember, type UserProfile } from '../../types/user';
+import type { TeamDefinition, TeamImageCrop } from '../../types';
 import {
   subscribeUsers,
   subscribeEventMembers,
@@ -50,7 +53,6 @@ import {
   removeUserFromTeam,
   preRegisterAndAssignMember,
 } from '../../services/firestore/roster';
-import type { TeamDefinition } from '../../types';
 
 export const TeamsPage: React.FC = () => {
   const { userProfile, eventMember } = useAuthStore();
@@ -83,7 +85,8 @@ export const TeamsPage: React.FC = () => {
   const [editSecondary, setEditSecondary] = useState<string | null>(null);
   const [editIconUrl, setEditIconUrl] = useState('');
   const [editBannerUrl, setEditBannerUrl] = useState('');
-  const [bannerPreviewFailed, setBannerPreviewFailed] = useState(false);
+  const [editIconCrop, setEditIconCrop] = useState<TeamImageCrop>({ ...DEFAULT_TEAM_IMAGE_CROP });
+  const [editBannerCrop, setEditBannerCrop] = useState<TeamImageCrop>({ ...DEFAULT_TEAM_IMAGE_CROP });
 
   // Mutation busy states (prevents double-click race conditions)
   const [isSavingTeam, setIsSavingTeam] = useState(false);
@@ -142,7 +145,8 @@ export const TeamsPage: React.FC = () => {
     setEditSecondary(activeTeam.secondaryColor ?? null);
     setEditIconUrl(activeTeam.iconUrl || '');
     setEditBannerUrl(activeTeam.bannerUrl || '');
-    setBannerPreviewFailed(false);
+    setEditIconCrop(resolveTeamImageCrop(activeTeam.iconCrop));
+    setEditBannerCrop(resolveTeamImageCrop(activeTeam.bannerCrop));
   }, [
     activeTeam?.id,
     activeTeam?.name,
@@ -150,11 +154,9 @@ export const TeamsPage: React.FC = () => {
     activeTeam?.secondaryColor,
     activeTeam?.iconUrl,
     activeTeam?.bannerUrl,
+    activeTeam?.iconCrop,
+    activeTeam?.bannerCrop,
   ]);
-
-  useEffect(() => {
-    setBannerPreviewFailed(false);
-  }, [editBannerUrl]);
 
   const takenPairs = useMemo(
     () => getTakenColorPairs(allTeamsList, activeTeam?.id),
@@ -211,6 +213,8 @@ export const TeamsPage: React.FC = () => {
           secondaryColor: editPrimary ? editSecondary ?? editPrimary : editSecondary,
           iconUrl: editIconUrl.trim() || null,
           bannerUrl: editBannerUrl.trim() || null,
+          iconCrop: editIconUrl.trim() ? editIconCrop : null,
+          bannerCrop: editBannerUrl.trim() ? editBannerCrop : null,
         },
       });
       addToast({
@@ -580,6 +584,7 @@ export const TeamsPage: React.FC = () => {
                     primaryColor: editPrimary,
                     secondaryColor: editSecondary,
                     iconUrl: editIconUrl || null,
+                    iconCrop: editIconCrop,
                   }}
                   size={24}
                 />
@@ -736,14 +741,32 @@ export const TeamsPage: React.FC = () => {
                 disabled={!canEditBranding}
                 placeholder="https://..."
                 value={editIconUrl}
-                onChange={(e) => setEditIconUrl(e.target.value)}
+                onChange={(e) => {
+                  const nextUrl = e.target.value;
+                  setEditIconUrl(nextUrl);
+                  if (!nextUrl.trim()) {
+                    setEditIconCrop({ ...DEFAULT_TEAM_IMAGE_CROP });
+                  }
+                }}
+              />
+              <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: '4px' }}>
+                Recommended: square 1:1 image (e.g. 256×256px). Drag &amp; zoom below to frame.
+              </div>
+              <TeamImageCropEditor
+                kind="icon"
+                imageUrl={editIconUrl}
+                teamName={editName || activeTeam.name}
+                crop={editIconCrop}
+                colors={previewColors}
+                disabled={!canEditBranding}
+                onChange={setEditIconCrop}
               />
             </div>
 
             {/* Banner URL */}
             <div>
               <label style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-secondary)', marginBottom: '4px' }}>
-                Team Banner URL (Optional — wide banner above Board)
+                Team Banner URL (Optional — wide banner above Board &amp; Scorecard)
               </label>
               <input
                 type="url"
@@ -751,34 +774,26 @@ export const TeamsPage: React.FC = () => {
                 disabled={!canEditBranding}
                 placeholder="https://..."
                 value={editBannerUrl}
-                onChange={(e) => setEditBannerUrl(e.target.value)}
+                onChange={(e) => {
+                  const nextUrl = e.target.value;
+                  setEditBannerUrl(nextUrl);
+                  if (!nextUrl.trim()) {
+                    setEditBannerCrop({ ...DEFAULT_TEAM_IMAGE_CROP });
+                  }
+                }}
               />
-              {editBannerUrl.trim() && !bannerPreviewFailed && (
-                <div
-                  style={{
-                    marginTop: '8px',
-                    borderRadius: '8px',
-                    overflow: 'hidden',
-                    border: `2px solid ${previewColors.primary}`,
-                    boxShadow: `inset 0 0 0 2px ${previewColors.secondary}`,
-                    maxHeight: '110px',
-                    position: 'relative',
-                  }}
-                >
-                  <img
-                    src={editBannerUrl.trim()}
-                    alt="Team banner preview"
-                    onError={() => setBannerPreviewFailed(true)}
-                    style={{ width: '100%', height: '100px', objectFit: 'cover', display: 'block' }}
-                  />
-                </div>
-              )}
-              {editBannerUrl.trim() && bannerPreviewFailed && (
-                <div style={{ fontSize: '0.74rem', color: 'var(--warning)', marginTop: '4px', display: 'flex', alignItems: 'center', gap: '4px' }}>
-                  <ImageIcon size={12} />
-                  <span>Could not load banner preview from this URL.</span>
-                </div>
-              )}
+              <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: '4px' }}>
+                Recommended: wide ~8:1 banner (e.g. 1600×200px). Drag &amp; zoom below to frame.
+              </div>
+              <TeamImageCropEditor
+                kind="banner"
+                imageUrl={editBannerUrl}
+                teamName={editName || activeTeam.name}
+                crop={editBannerCrop}
+                colors={previewColors}
+                disabled={!canEditBranding}
+                onChange={setEditBannerCrop}
+              />
             </div>
 
             <div

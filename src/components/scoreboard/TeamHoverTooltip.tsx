@@ -102,8 +102,25 @@ export const TeamHoverTooltip: React.FC<TeamHoverTooltipProps> = ({
       ? `${scorecard.tilesMvpLeaders.map((l) => l.name).join(', ')} (${scorecard.tilesMvpLeaders[0].value})`
       : null;
 
+  const isSolid =
+    scorecard.teamColor.toLowerCase() === scorecard.teamSecondaryColor.toLowerCase();
+
   return (
-    <div ref={tooltipRef} role="tooltip" className="board-tile-tooltip team-hover-tooltip">
+    <div
+      ref={tooltipRef}
+      role="tooltip"
+      className="board-tile-tooltip team-hover-tooltip"
+      style={{
+        borderTop: `3px solid ${scorecard.teamColor}`,
+        backgroundImage: isSolid
+          ? undefined
+          : `linear-gradient(90deg, ${scorecard.teamColor} 0%, ${scorecard.teamColor} 50%, ${scorecard.teamSecondaryColor} 50%, ${scorecard.teamSecondaryColor} 100%)`,
+        backgroundSize: isSolid ? undefined : '100% 3px',
+        backgroundRepeat: isSolid ? undefined : 'no-repeat',
+        borderTopWidth: isSolid ? '3px' : '0px',
+        paddingTop: isSolid ? '10px' : '13px',
+      }}
+    >
       <div className="team-hover-tooltip-header">
         <TeamIcon
           team={{
@@ -111,10 +128,11 @@ export const TeamHoverTooltip: React.FC<TeamHoverTooltipProps> = ({
             primaryColor: scorecard.teamColor,
             secondaryColor: scorecard.teamSecondaryColor,
             iconUrl: scorecard.teamIconUrl,
+            iconCrop: scorecard.teamIconCrop,
           }}
-          size={20}
+          size={22}
         />
-        <strong style={{ color: scorecard.teamColor, fontSize: '0.9rem' }}>
+        <strong style={{ color: 'var(--text-primary)', fontSize: '0.9rem' }}>
           {scorecard.teamName}
         </strong>
       </div>

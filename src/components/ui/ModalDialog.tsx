@@ -1,6 +1,12 @@
 import React, { useEffect, useId, useRef } from 'react';
 import { X } from 'lucide-react';
 
+interface ModalAccentColors {
+  primary: string;
+  secondary: string;
+  isSolid?: boolean;
+}
+
 interface ModalDialogProps {
   isOpen: boolean;
   onClose: () => void;
@@ -9,6 +15,7 @@ interface ModalDialogProps {
   maxWidth?: string;
   dismissible?: boolean;
   showCloseButton?: boolean;
+  accentColors?: ModalAccentColors | null;
   children: React.ReactNode;
 }
 
@@ -25,6 +32,7 @@ export const ModalDialog: React.FC<ModalDialogProps> = ({
   maxWidth = '640px',
   dismissible = true,
   showCloseButton = true,
+  accentColors = null,
   children,
 }) => {
   const dialogRef = useRef<HTMLDialogElement>(null);
@@ -120,10 +128,26 @@ export const ModalDialog: React.FC<ModalDialogProps> = ({
         borderRadius: 'var(--radius-lg)',
         backgroundColor: 'var(--bg-surface)',
         color: 'var(--text-primary)',
-        border: '1px solid var(--border-subtle)',
+        border: accentColors
+          ? `1px solid color-mix(in srgb, ${accentColors.primary} 38%, var(--border-subtle))`
+          : '1px solid var(--border-subtle)',
         boxShadow: '0 24px 60px rgba(0, 0, 0, 0.7)',
       }}
     >
+      {accentColors && (
+        <div
+          aria-hidden="true"
+          style={{
+            height: '4px',
+            margin: '-1.5rem -1.5rem 1.15rem -1.5rem',
+            borderTopLeftRadius: 'var(--radius-lg)',
+            borderTopRightRadius: 'var(--radius-lg)',
+            background: accentColors.isSolid
+              ? accentColors.primary
+              : `linear-gradient(90deg, ${accentColors.primary} 0%, ${accentColors.primary} 50%, ${accentColors.secondary} 50%, ${accentColors.secondary} 100%)`,
+          }}
+        />
+      )}
       <div
         style={{
           display: 'flex',
