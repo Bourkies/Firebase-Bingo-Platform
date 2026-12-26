@@ -7,6 +7,7 @@ if (admin.apps.length === 0) {
 
 export { exchangeDiscordCode } from './auth';
 export { resolveBoardImageUrl } from './imageResolver';
+export { lookupOsrsWikiIcon } from './wikiLookup';
 export { onUserProfileUpdated, onEventConfigUpdated } from './sync';
 export {
   onSubmissionWritten,

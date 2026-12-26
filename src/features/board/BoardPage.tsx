@@ -33,7 +33,7 @@ import {
 } from '../../components/board/BoardTileTooltip';
 import { BoardStatusLegend } from '../../components/board/BoardStatusLegend';
 import { TeamIcon } from '../../components/ui/TeamSwatch';
-import { resolveTeamColors } from '../../domain/teamColors';
+import { resolveTeamColors, resolveTeamImageStyle } from '../../domain/teamColors';
 import {
   resolveBoardBackgroundImageUrl,
   resolveBoardLowResImageUrl,
@@ -839,7 +839,12 @@ export const BoardPage: React.FC = () => {
             src={activeTeam.bannerUrl}
             alt={`${activeTeam.name} banner`}
             onError={() => setBannerFailed(true)}
-            style={{ width: '100%', height: '160px', objectFit: 'cover', display: 'block' }}
+            style={{
+              width: '100%',
+              height: '160px',
+              display: 'block',
+              ...resolveTeamImageStyle(activeTeam.bannerCrop),
+            }}
           />
           <div
             style={{
@@ -944,6 +949,14 @@ export const BoardPage: React.FC = () => {
           marginBottom: '1rem',
           flexWrap: 'wrap',
           gap: '1rem',
+          ...(activeTeam
+            ? {
+                borderLeft: `5px solid ${activeTeamColors.primary}`,
+                borderTop: activeTeamColors.isSolid
+                  ? undefined
+                  : `2px solid ${activeTeamColors.secondary}`,
+              }
+            : {}),
         }}
       >
         <div>
@@ -958,7 +971,12 @@ export const BoardPage: React.FC = () => {
               <button
                 type="button"
                 className="btn btn-secondary"
-                style={{ padding: '2px 10px', fontSize: '0.76rem', borderRadius: 'var(--radius-full)' }}
+                style={{
+                  padding: '2px 10px',
+                  fontSize: '0.76rem',
+                  borderRadius: 'var(--radius-full)',
+                  borderColor: `color-mix(in srgb, ${activeTeamColors.primary} 45%, var(--border-subtle))`,
+                }}
                 onClick={() => setShowBreakdown((v) => !v)}
               >
                 {hidePoints ? (
@@ -1021,7 +1039,16 @@ export const BoardPage: React.FC = () => {
           <select
             id="team-selector"
             className="input"
-            style={{ minWidth: '200px', padding: '6px 12px', width: 'auto' }}
+            style={{
+              minWidth: '200px',
+              padding: '6px 12px',
+              width: 'auto',
+              ...(activeTeam
+                ? {
+                    borderColor: `color-mix(in srgb, ${activeTeamColors.primary} 42%, var(--border-subtle))`,
+                  }
+                : {}),
+            }}
             value={effectiveTeamId || ''}
             disabled={isTeamLockedToOwn}
             onChange={(e) => setSelectedTeamId(e.target.value)}
@@ -1281,6 +1308,7 @@ export const BoardPage: React.FC = () => {
         isCensored={isCensored}
         hidePoints={hidePoints}
         showImages={effectiveShowTooltipImages}
+        showAdminFeedback={policy.submission.canViewDetails(effectiveTeamId)}
         tooltipRef={tooltipRef}
         initialPointerRef={lastPointerRef}
         onDismiss={() => setHoveredTile(null)}

@@ -1,14 +1,22 @@
 import React, { useEffect, useId, useRef } from 'react';
 import { X } from 'lucide-react';
 
+interface ModalAccentColors {
+  primary: string;
+  secondary: string;
+  isSolid?: boolean;
+}
+
 interface ModalDialogProps {
   isOpen: boolean;
   onClose: () => void;
   title: React.ReactNode;
   subtitle?: React.ReactNode;
+  leadingVisual?: React.ReactNode;
   maxWidth?: string;
   dismissible?: boolean;
   showCloseButton?: boolean;
+  accentColors?: ModalAccentColors | null;
   children: React.ReactNode;
 }
 
@@ -22,9 +30,11 @@ export const ModalDialog: React.FC<ModalDialogProps> = ({
   onClose,
   title,
   subtitle,
+  leadingVisual,
   maxWidth = '640px',
   dismissible = true,
   showCloseButton = true,
+  accentColors = null,
   children,
 }) => {
   const dialogRef = useRef<HTMLDialogElement>(null);
@@ -120,10 +130,26 @@ export const ModalDialog: React.FC<ModalDialogProps> = ({
         borderRadius: 'var(--radius-lg)',
         backgroundColor: 'var(--bg-surface)',
         color: 'var(--text-primary)',
-        border: '1px solid var(--border-subtle)',
+        border: accentColors
+          ? `1px solid color-mix(in srgb, ${accentColors.primary} 38%, var(--border-subtle))`
+          : '1px solid var(--border-subtle)',
         boxShadow: '0 24px 60px rgba(0, 0, 0, 0.7)',
       }}
     >
+      {accentColors && (
+        <div
+          aria-hidden="true"
+          style={{
+            height: '4px',
+            margin: '-1.5rem -1.5rem 1.15rem -1.5rem',
+            borderTopLeftRadius: 'var(--radius-lg)',
+            borderTopRightRadius: 'var(--radius-lg)',
+            background: accentColors.isSolid
+              ? accentColors.primary
+              : `linear-gradient(90deg, ${accentColors.primary} 0%, ${accentColors.primary} 50%, ${accentColors.secondary} 50%, ${accentColors.secondary} 100%)`,
+          }}
+        />
+      )}
       <div
         style={{
           display: 'flex',
@@ -133,26 +159,36 @@ export const ModalDialog: React.FC<ModalDialogProps> = ({
           marginBottom: '1rem',
         }}
       >
-        <div style={{ minWidth: 0 }}>
-          <h1
-            id={titleId}
-            style={{
-              margin: 0,
-              fontSize: '1.25rem',
-              fontWeight: 700,
-              display: 'flex',
-              alignItems: 'center',
-              gap: '0.5rem',
-              flexWrap: 'wrap',
-            }}
-          >
-            {title}
-          </h1>
-          {subtitle && (
-            <div style={{ fontSize: '0.82rem', color: 'var(--text-muted)', marginTop: '0.25rem' }}>
-              {subtitle}
-            </div>
-          )}
+        <div
+          style={{
+            display: 'flex',
+            alignItems: leadingVisual ? 'center' : 'flex-start',
+            gap: leadingVisual ? '0.85rem' : 0,
+            minWidth: 0,
+          }}
+        >
+          {leadingVisual}
+          <div style={{ minWidth: 0 }}>
+            <h1
+              id={titleId}
+              style={{
+                margin: 0,
+                fontSize: '1.25rem',
+                fontWeight: 700,
+                display: 'flex',
+                alignItems: 'center',
+                gap: '0.5rem',
+                flexWrap: 'wrap',
+              }}
+            >
+              {title}
+            </h1>
+            {subtitle && (
+              <div style={{ fontSize: '0.82rem', color: 'var(--text-muted)', marginTop: '0.25rem' }}>
+                {subtitle}
+              </div>
+            )}
+          </div>
         </div>
         {showCloseButton && dismissible && (
           <button

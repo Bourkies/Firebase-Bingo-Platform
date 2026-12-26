@@ -160,9 +160,9 @@ export const SMOKE_TEST_ITEMS: QaCheckItem[] = [
   {
     id: 'std_teams_branding',
     section: 'Standard Board, Teams & Moderation',
-    title: 'Captain team colorway & branding editor works',
+    title: 'Captain team colorway, dual-tone accents & icon/banner framing work',
     instructions:
-      'Open #teams as Zamorak captain, tweak team colorway/name, confirm swatch updates, and verify non-captains cannot edit rosters.',
+      'Open #teams as Zamorak captain, tweak team colorway/name, add an Icon URL and Banner URL, test drag-to-reposition + zoom framing + Reset Framing + recommended size hints. Confirm the dual-tone TeamIcon ring, Board header & selector accent, Standings row color bars, Team Scorecard banner hero & top accent bar, and SubmissionModal accent bar reflect both colors cleanly across Dark/Light/Aussie themes.',
     preset: 'standard',
     targetEventId: STANDARD_SEED_EVENT_ID,
     persona: 'captain_zamorak',
@@ -275,6 +275,40 @@ export const SMOKE_TEST_ITEMS: QaCheckItem[] = [
     preset: 'any',
     persona: 'event_admin',
     route: 'overview',
+    rateUx: true,
+  },
+  {
+    id: 'scoreboard_chart_tooltip_zoom',
+    section: 'Lifecycle, Views & Responsive UX',
+    title: 'Scoreboard chart floating tooltip, zoom, pan & reset',
+    instructions:
+      'On #overview (Scoreboard), hover a dot on the Points/Tiles Over Time chart and confirm a floating tooltip shows team, tile/adjustment, new total (+delta), contributors, and timestamp without shifting the page below. Test +/−/Reset buttons, Ctrl+scroll zoom (confirm normal wheel still scrolls page), double-click zoom, drag-to-pan, and mobile 375px fit + touch pinch/tap.',
+    preset: 'any',
+    persona: 'spectator',
+    route: 'overview',
+    rateUx: true,
+  },
+  {
+    id: 'board_non_team_privacy_and_activity_feed',
+    section: 'Lifecycle, Views & Responsive UX',
+    title: 'Non-team tile modal privacy & no evidence links in activity feed',
+    instructions:
+      'Switch to a rival team (or spectator) on #board, hover a needs_action tile to confirm moderator feedback is hidden, and open any tile modal to confirm only status, tile name/description, and credited contributor pills show (no evidence inputs/thumbs, moderator feedback, notes, or full roster). Confirm Event Admin in God View still sees full details, and check #overview Recent Scored Activity has no evidence link button.',
+    preset: 'standard',
+    targetEventId: STANDARD_SEED_EVENT_ID,
+    persona: 'player_saradomin',
+    route: 'board',
+    rateUx: true,
+  },
+  {
+    id: 'setup_tile_identity_icons',
+    section: 'Board Designer & Setup',
+    title: 'Tile Identity Icon composer & player-facing placements (P2 / R4C / P5 / P6)',
+    instructions:
+      'In #setup -> Tile Editor, open Tile Identity Icon -> Add Icon. Test polite cached Wiki Search, Wiki File: URL thumbnail scaling (96/160/240px), and Direct/GIF/Postimg URL (prefers low-res). Add 2+ layers and confirm existing layers never reset on add; test drag, scale, rotate, flip, layer reorder, and explicit Arrange presets. Confirm the emblem appears in the Tile Modal (64px), Recent Scored Activity R4C (44px right, Team Icon 44px left, inline contributors), Board Tooltip (44px), and Chart Tooltip (36px) — and tiles without icons show zero blank boxes.',
+    preset: 'any',
+    persona: 'event_admin',
+    route: 'setup',
     rateUx: true,
   },
 ];

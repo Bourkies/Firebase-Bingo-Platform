@@ -2,8 +2,14 @@ import { describe, it, expect } from 'vitest';
 import { commitBufferedNumber } from '../src/components/ui/BufferedNumberInput';
 import {
   buildChartTimeTicks,
+  clampChartWindow,
   computeScoreboardChartDimensions,
-} from '../src/features/scoreboard/ScoreboardPage';
+  computeVisibleMaxScore,
+  MIN_CHART_WINDOW_MS,
+  panChartWindow,
+  zoomChartWindow,
+} from '../src/components/scoreboard/ScoreboardProgressChart';
+import type { ScoreChartPoint } from '../src/domain/scoring';
 import { hasTruncatedOverflow } from '../src/features/home/HomePage';
 
 describe('commitBufferedNumber (BufferedNumberInput)', () => {
@@ -71,9 +77,10 @@ describe('commitBufferedNumber (BufferedNumberInput)', () => {
 });
 
 describe('computeScoreboardChartDimensions (ScoreboardPage)', () => {
-  it('enforces minimum floor on narrow screens', () => {
-    expect(computeScoreboardChartDimensions(360)).toEqual({ width: 560, height: 260 });
-    expect(computeScoreboardChartDimensions(560)).toEqual({ width: 560, height: 260 });
+  it('fits narrow mobile screens cleanly without rigid overflow', () => {
+    expect(computeScoreboardChartDimensions(360)).toEqual({ width: 360, height: 240 });
+    expect(computeScoreboardChartDimensions(240)).toEqual({ width: 320, height: 240 });
+    expect(computeScoreboardChartDimensions(560)).toEqual({ width: 560, height: 240 });
   });
 
   it('scales proportionally on medium desktop widths', () => {
@@ -105,12 +112,12 @@ describe('buildChartTimeTicks (ScoreboardPage)', () => {
   it('adapts tick density across narrow, medium, and wide widths', () => {
     const end = start + 10 * day;
 
-    const narrow = buildChartTimeTicks(start, end, 600);
+    const narrow = buildChartTimeTicks(start, end, 480);
     expect(narrow.map((t) => t.frac)).toEqual([0, 1]);
     expect(narrow[0].anchor).toBe('start');
     expect(narrow[1].anchor).toBe('end');
 
-    const medium = buildChartTimeTicks(start, end, 800);
+    const medium = buildChartTimeTicks(start, end, 760);
     expect(medium.map((t) => t.frac)).toEqual([0, 0.5, 1]);
     expect(medium[1].anchor).toBe('middle');
 
@@ -123,6 +130,124 @@ describe('buildChartTimeTicks (ScoreboardPage)', () => {
     const ticks = buildChartTimeTicks(start, end, 1200);
     expect(ticks).toHaveLength(5);
     expect(new Set(ticks.map((t) => t.label)).size).toBe(5);
+  });
+
+  it('formats concise same-day time ticks when zoomed into a tight window', () => {
+    const localStart = new Date(2026, 0, 16, 10, 0, 0).getTime();
+    const localEnd = localStart + 2 * 3_600_000;
+    const ticks = buildChartTimeTicks(localStart, localEnd, 1200);
+    expect(ticks).toHaveLength(5);
+    expect(new Set(ticks.map((t) => t.label)).size).toBe(5);
+  });
+});
+
+describe('ScoreboardProgressChart window helpers', () => {
+  const minTs = Date.UTC(2026, 0, 1, 0, 0, 0);
+  const day = 86_400_000;
+  const maxTs = minTs + 10 * day;
+
+  it('zooms around anchorFrac and returns null when zooming back out to full span', () => {
+    const zoomed = zoomChartWindow({
+      currentWindow: null,
+      minTs,
+      maxTs,
+      factor: 2,
+      anchorFrac: 0.25,
+    });
+    expect(zoomed).not.toBeNull();
+    expect(zoomed!.endTs - zoomed!.startTs).toBeCloseTo(5 * day, 0);
+    // Anchor at 25% of full span stays at 25% of zoomed span
+    expect(zoomed!.startTs + (zoomed!.endTs - zoomed!.startTs) * 0.25).toBeCloseTo(
+      minTs + 2.5 * day,
+      0
+    );
+
+    const reset = zoomChartWindow({
+      currentWindow: zoomed,
+      minTs,
+      maxTs,
+      factor: 0.4,
+      anchorFrac: 0.5,
+    });
+    expect(reset).toBeNull();
+  });
+
+  it('clamps max zoom and pan strictly inside [minTs, maxTs]', () => {
+    const shortMax = minTs + 60 * 60 * 1000; // 1h
+    const overZoomed = zoomChartWindow({
+      currentWindow: null,
+      minTs,
+      maxTs: shortMax,
+      factor: 1000,
+      anchorFrac: 0.5,
+    });
+    expect(overZoomed).not.toBeNull();
+    expect(overZoomed!.endTs - overZoomed!.startTs).toBe(MIN_CHART_WINDOW_MS);
+
+    const clamped = clampChartWindow(
+      { startTs: minTs - day, endTs: minTs + day },
+      minTs,
+      maxTs
+    );
+    expect(clamped.startTs).toBe(minTs);
+    expect(clamped.endTs).toBe(minTs + 2 * day);
+
+    const pannedRight = panChartWindow({
+      currentWindow: { startTs: maxTs - 2 * day, endTs: maxTs },
+      minTs,
+      maxTs,
+      deltaFrac: 0.8,
+    });
+    expect(pannedRight.startTs).toBe(maxTs - 2 * day);
+    expect(pannedRight.endTs).toBe(maxTs);
+  });
+
+  it('auto-scales visible Y max including carried baseline score', () => {
+    const series: ScoreChartPoint[] = [
+      {
+        timestamp: minTs,
+        activeTeamId: 'team_a',
+        scores: { team_a: 10, team_b: 0 },
+        kind: 'tile',
+        delta: 10,
+        tileId: 'T1',
+        tileName: 'Tile 1',
+        tileIconStamp: null,
+        isBonusTile: false,
+        players: ['Alice'],
+        reason: null,
+      },
+      {
+        timestamp: minTs + 2 * day,
+        activeTeamId: 'team_b',
+        scores: { team_a: 10, team_b: 25 },
+        kind: 'tile',
+        delta: 25,
+        tileId: 'T2',
+        tileName: 'Tile 2',
+        tileIconStamp: null,
+        isBonusTile: false,
+        players: ['Bob'],
+        reason: null,
+      },
+      {
+        timestamp: maxTs,
+        activeTeamId: 'team_a',
+        scores: { team_a: 200, team_b: 25 },
+        kind: 'tile',
+        delta: 190,
+        tileId: 'T3',
+        tileName: 'Tile 3',
+        tileIconStamp: null,
+        isBonusTile: false,
+        players: ['Alice'],
+        reason: null,
+      },
+    ];
+
+    expect(computeVisibleMaxScore(series, ['team_a', 'team_b'], minTs + day, minTs + 3 * day)).toBe(25);
+    expect(computeVisibleMaxScore(series, ['team_a'], minTs + day, minTs + 3 * day)).toBe(10);
+    expect(computeVisibleMaxScore(series, ['team_a', 'team_b'], minTs, maxTs)).toBe(200);
   });
 });
 

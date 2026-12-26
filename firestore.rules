@@ -112,6 +112,8 @@ rules_version = '2';
 //   - captainName: string | null (optional, <= 100 chars)
 //   - iconUrl: string | null (optional, <= 500 chars)
 //   - bannerUrl: string | null (optional, <= 500 chars)
+//   - iconCrop: map | null (optional, {x: 0..100, y: 0..100, zoom: 1..3})
+//   - bannerCrop: map | null (optional, {x: 0..100, y: 0..100, zoom: 1..3})
 //   - members: list (optional, <= 100 items)
 //   - roster: list (optional, <= 100 items)
 //   - votedMvpIds: list (optional, <= 20 items) - captain/admin-voted MVP UIDs
@@ -549,10 +551,22 @@ service cloud.firestore {
         isOptionalTimestampOrNumber(data, 'updatedAt');
     }
 
+    function isOptionalTeamImageCrop(data, field) {
+      return !(field in data) || data[field] == null || (
+        data[field] is map &&
+        data[field].keys().hasAll(['x', 'y', 'zoom']) &&
+        data[field].keys().hasOnly(['x', 'y', 'zoom']) &&
+        data[field].x is number && data[field].x >= 0 && data[field].x <= 100 &&
+        data[field].y is number && data[field].y >= 0 && data[field].y <= 100 &&
+        data[field].zoom is number && data[field].zoom >= 1 && data[field].zoom <= 3
+      );
+    }
+
     function isValidTeam(data, teamId) {
       return data.keys().hasOnly([
           'id', 'name', 'color', 'primaryColor', 'secondaryColor',
           'captainId', 'captainName', 'iconUrl', 'bannerUrl',
+          'iconCrop', 'bannerCrop',
           'members', 'roster', 'votedMvpIds', 'createdAt', 'updatedAt'
         ]) &&
         data.get('id', teamId) == teamId &&
@@ -564,6 +578,8 @@ service cloud.firestore {
         isOptionalString(data, 'captainName', 100) &&
         isOptionalString(data, 'iconUrl', 500) &&
         isOptionalString(data, 'bannerUrl', 500) &&
+        isOptionalTeamImageCrop(data, 'iconCrop') &&
+        isOptionalTeamImageCrop(data, 'bannerCrop') &&
         data.get('members', []) is list && data.get('members', []).size() <= 100 &&
         data.get('roster', []) is list && data.get('roster', []).size() <= 100 &&
         data.get('votedMvpIds', []) is list && data.get('votedMvpIds', []).size() <= 20 &&
@@ -895,7 +911,7 @@ service cloud.firestore {
             (
               isEventCaptainOfTeam(eventId, teamId) &&
               request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-                'name', 'color', 'primaryColor', 'secondaryColor', 'iconUrl', 'bannerUrl', 'votedMvpIds', 'updatedAt'
+                'name', 'color', 'primaryColor', 'secondaryColor', 'iconUrl', 'bannerUrl', 'iconCrop', 'bannerCrop', 'votedMvpIds', 'updatedAt'
               ])
             )
           );

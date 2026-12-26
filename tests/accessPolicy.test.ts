@@ -140,7 +140,7 @@ describe('Event Access Policy', () => {
         users: false,
         designer: false,
       });
-      expect(p.scoreboard.canSeeContributorNames).toBe(false);
+      expect(p.scoreboard.canSeeContributorNames).toBe(true);
       expect(p.submission.canEdit('team_a', 'unlocked')).toBe(false);
       expect(p.nav.getVisibleEvents(sampleEvents, 'ev_active').map((e) => e.id)).toEqual([
         'ev_active',
@@ -769,6 +769,7 @@ describe('Event Access Policy', () => {
       );
       expect(spectator.scoreboard.visibility).toBe('public');
       expect(spectator.scoreboard.isStandingsOnly).toBe(true);
+      expect(spectator.scoreboard.canSeeContributorNames).toBe(false);
       expect(spectator.scoreboard.blockedReason).toBeNull();
       expect(spectator.nav.scoreboard).toBe(true);
 
@@ -797,6 +798,7 @@ describe('Event Access Policy', () => {
       );
       expect(memberMembersOnly.scoreboard.blockedReason).toBeNull();
       expect(memberMembersOnly.scoreboard.isStandingsOnly).toBe(true);
+      expect(memberMembersOnly.scoreboard.canSeeContributorNames).toBe(false);
       expect(memberMembersOnly.nav.scoreboard).toBe(true);
     });
 
@@ -837,6 +839,54 @@ describe('Event Access Policy', () => {
         })
       );
       expect(archivedMod.reviewQueue.canManageAdjustments).toBe(false);
+    });
+
+    it('restricts submission.canViewDetails to own team members and Event Admins in God View', () => {
+      const spectator = resolveEventAccessPolicy(baseInput());
+      expect(spectator.submission.canViewDetails('team_a')).toBe(false);
+      expect(spectator.submission.canViewDetails(null)).toBe(false);
+      expect(spectator.submission.canViewDetails(undefined)).toBe(false);
+
+      const player = resolveEventAccessPolicy(
+        baseInput({
+          userProfile: makeProfile(),
+          eventMember: makeMember({ role: 'player', teamId: 'team_a' }),
+        })
+      );
+      expect(player.submission.canViewDetails('team_a')).toBe(true);
+      expect(player.submission.canViewDetails('team_b')).toBe(false);
+      expect(player.submission.canViewDetails(null)).toBe(false);
+
+      const mod = resolveEventAccessPolicy(
+        baseInput({
+          userProfile: makeProfile(),
+          eventMember: makeMember({ role: 'event_mod', teamId: 'team_a' }),
+          privilegedViewMode: 'god_view',
+        })
+      );
+      expect(mod.submission.canViewDetails('team_a')).toBe(true);
+      expect(mod.submission.canViewDetails('team_b')).toBe(false);
+
+      const fairPlayAdmin = resolveEventAccessPolicy(
+        baseInput({
+          userProfile: makeProfile(),
+          eventMember: makeMember({ role: 'event_admin', teamId: 'team_a' }),
+          privilegedViewMode: 'competitor',
+        })
+      );
+      expect(fairPlayAdmin.submission.canViewDetails('team_a')).toBe(true);
+      expect(fairPlayAdmin.submission.canViewDetails('team_b')).toBe(false);
+
+      const godViewAdmin = resolveEventAccessPolicy(
+        baseInput({
+          userProfile: makeProfile(),
+          eventMember: makeMember({ role: 'event_admin', teamId: 'team_a' }),
+          privilegedViewMode: 'god_view',
+        })
+      );
+      expect(godViewAdmin.submission.canViewDetails('team_a')).toBe(true);
+      expect(godViewAdmin.submission.canViewDetails('team_b')).toBe(true);
+      expect(godViewAdmin.submission.canViewDetails(null)).toBe(false);
     });
   });
 });

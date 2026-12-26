@@ -10,9 +10,11 @@ import {
 } from './identity';
 import {
   getStartingUnassignedTrim,
+  normalizeTeamImageCrop,
   UNASSIGNED_TEAM_COLOR,
   validateTeamColorPair,
 } from './teamColors';
+import type { TeamImageCrop } from '../types/team';
 import type {
   EventConfig,
   EventMember,
@@ -447,6 +449,8 @@ export interface TeamBrandingUpdateInput {
   secondaryColor?: string | null;
   iconUrl?: string | null;
   bannerUrl?: string | null;
+  iconCrop?: TeamImageCrop | null;
+  bannerCrop?: TeamImageCrop | null;
   votedMvpIds?: string[];
 }
 
@@ -478,6 +482,20 @@ export function planTeamBrandingUpdate(params: {
   const nextBannerUrl =
     updates.bannerUrl !== undefined ? updates.bannerUrl?.trim() || null : team.bannerUrl ?? null;
 
+  const rawIconCrop = !nextIconUrl
+    ? undefined
+    : updates.iconCrop !== undefined
+      ? updates.iconCrop
+      : team.iconCrop;
+  const nextIconCrop = normalizeTeamImageCrop(rawIconCrop);
+
+  const rawBannerCrop = !nextBannerUrl
+    ? undefined
+    : updates.bannerCrop !== undefined
+      ? updates.bannerCrop
+      : team.bannerCrop;
+  const nextBannerCrop = normalizeTeamImageCrop(rawBannerCrop);
+
   let nextVotedMvpIds = team.votedMvpIds ?? [];
   if (updates.votedMvpIds !== undefined) {
     const rosterUidSet = new Set(team.roster.map((r) => r.uid));
@@ -494,7 +512,7 @@ export function planTeamBrandingUpdate(params: {
     nextVotedMvpIds = deduped;
   }
 
-  return {
+  const nextTeam: TeamDefinition = {
     ...team,
     name: nextName,
     primaryColor: validatedColors.primaryColor,
@@ -505,6 +523,20 @@ export function planTeamBrandingUpdate(params: {
     votedMvpIds: nextVotedMvpIds,
     updatedAt: now,
   };
+
+  if (nextIconCrop) {
+    nextTeam.iconCrop = nextIconCrop;
+  } else {
+    delete nextTeam.iconCrop;
+  }
+
+  if (nextBannerCrop) {
+    nextTeam.bannerCrop = nextBannerCrop;
+  } else {
+    delete nextTeam.bannerCrop;
+  }
+
+  return nextTeam;
 }
 
 // ============================================================================

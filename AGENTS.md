@@ -32,11 +32,12 @@ Firebase-Bingo-Platform/
 ├── functions/                  # Firebase Cloud Functions (Discord OAuth, progression sync, Postimg resolver & emulator dev auth)
 │   ├── src/
 │   │   ├── adapters/           # Admin SDK persistence adapters
-│   │   ├── core/               # Pure Firebase-free Cloud Functions cores (auth, progressionSync, imageUrlResolver)
+│   │   ├── core/               # Pure Firebase-free Cloud Functions cores (auth, progressionSync, imageUrlResolver, osrsWikiLookup)
 │   │   ├── shared/             # Zero-dependency progression & ranking engine shared with React client (`progression.ts`)
 │   │   ├── auth.ts             # Discord OAuth code exchange & custom token generator
 │   │   ├── devAuth.ts          # Emulator-only devSignInAsPersona custom token helper
 │   │   ├── imageResolver.ts    # SSRF-safe resolveBoardImageUrl callable (Postimg full-res + preview)
+│   │   ├── wikiLookup.ts       # SSRF-safe cached lookupOsrsWikiIcon callable (OSRS Wiki search & File: thumbnails)
 │   │   ├── progression.ts      # Firestore triggers for teamAccess & spoiler-free standings/summary
 │   │   └── index.ts
 │   └── package.json
@@ -44,8 +45,9 @@ Firebase-Bingo-Platform/
 │   ├── assets/                 # Icons, default board backgrounds, branding
 │   ├── components/             # Reusable UI components
 │   │   ├── ui/                 # Buttons, inputs, modals (`RulesDocModal`, `TypedConfirmModal`), toast, persona switcher, dev log dock
-│   │   ├── board/              # Virtual resolution canvas, SVG tile renderer, Markdown description renderer, tooltips & zoom controls
-│   │   ├── scoreboard/         # Team hover preview tooltip & clickable full Team Scorecard modal
+│   │   ├── board/              # Virtual resolution canvas, SVG tile renderer, Markdown description renderer, TileIdentityEmblem, tooltips & zoom controls
+│   │   ├── scoreboard/         # Zoomable progress chart, floating chart/team tooltips & clickable full Team Scorecard modal
+│   │   ├── teams/              # Interactive TeamImageCropEditor (drag + zoom framing for Team Icon & Banner)
 │   │   └── layout/             # Navbar, connection ribbon, footer, page shells
 │   ├── dev/                    # DEV-only emulator personas, Standard/Multi-Board seeders & QA checklist (isolated from prod bundle)
 │   ├── domain/                 # Pure in-process domain modules (scoring, submission, roster, board, lifecycle, navigation, progressReset)
@@ -64,10 +66,11 @@ Firebase-Bingo-Platform/
 │   │   ├── auth.ts             # Firebase Auth / Discord OAuth / Cloud Functions gateway
 │   │   ├── converters.ts       # Strict Zod-validated FirestoreDataConverters
 │   │   ├── imageResolver.ts    # Client wrapper & pure parser for Postimg URLs
+│   │   ├── wikiLookup.ts       # Cached OSRS Wiki icon lookup & Postimg low-res icon resolver
 │   │   └── firebase.ts         # Firebase app, Auth, Firestore (offline cache + auto-detect long-polling), Functions init
 │   ├── stores/                 # Zustand stores (authStore, connectionStore, eventStore, teamStore, uiStore)
 │   ├── types/                  # TypeScript interfaces & Zod validation schemas
-│   ├── utils/                  # Prerequisite graph math, SVG geometry, safe tile Markdown, Rules embed resolver, board image LRU cache, auto-versioning & dev log capture
+│   ├── utils/                  # Prerequisite graph math, SVG geometry, safe tile Markdown, tileIconStamp, Rules embed resolver, board image LRU cache, auto-versioning & dev log capture
 │   ├── App.tsx                 # Client-side router & provider shell
 │   ├── main.tsx                # App entrypoint
 │   └── index.css               # Design tokens, CSS custom properties, base reset

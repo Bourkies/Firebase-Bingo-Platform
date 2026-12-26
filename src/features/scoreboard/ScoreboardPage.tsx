@@ -5,7 +5,6 @@ import {
   Award,
   TrendingUp,
   Clock,
-  ExternalLink,
   Flame,
   Lock,
   Eye,
@@ -30,91 +29,20 @@ import { buildRosterOnlyTeamScorecard, buildScoreboard } from '../../domain/scor
 import { resolveTeamColors } from '../../domain/teamColors';
 import { subscribeAdjustments } from '../../services/firestore/adjustments';
 import { firestoreEventSessionGateway } from '../../services/firestore/eventSession';
-import { TeamColorSwatch, TeamIcon } from '../../components/ui/TeamSwatch';
+import { TeamIcon } from '../../components/ui/TeamSwatch';
 import { TeamHoverTooltip } from '../../components/scoreboard/TeamHoverTooltip';
 import { TeamScorecardModal } from '../../components/scoreboard/TeamScorecardModal';
+import { TileIdentityEmblem } from '../../components/board/TileIdentityEmblem';
+import {
+  ScoreboardProgressChart,
+  computeScoreboardChartDimensions,
+  buildChartTimeTicks,
+  type ScoreboardChartTick,
+} from '../../components/scoreboard/ScoreboardProgressChart';
 import { computeTooltipCoords } from '../../components/board/BoardTileTooltip';
 import type { ScoreAdjustment, ScoringMode, StandingsSummaryDoc } from '../../types';
 
-export interface ScoreboardChartTick {
-  ts: number;
-  frac: number;
-  anchor: 'start' | 'middle' | 'end';
-  label: string;
-}
-
-/**
- * Computes responsive SVG viewBox dimensions for the Points Over Time chart so it
- * stretches across wide desktop cards while keeping a readable floor on narrow screens.
- */
-export function computeScoreboardChartDimensions(containerWidth: number): {
-  width: number;
-  height: number;
-} {
-  const safeWidth =
-    Number.isFinite(containerWidth) && containerWidth > 0 ? Math.floor(containerWidth) : 1100;
-  const width = Math.max(560, safeWidth);
-  const height = Math.max(260, Math.min(400, Math.round(width * 0.29)));
-  return { width, height };
-}
-
-/**
- * Builds evenly spaced X-axis time ticks scaled to chart width, omitting intermediate ticks
- * whose formatted label duplicates the previous kept tick or the end tick.
- */
-export function buildChartTimeTicks(
-  minTs: number,
-  maxTs: number,
-  chartWidth: number
-): ScoreboardChartTick[] {
-  const showTime = maxTs - minTs < 48 * 3600 * 1000;
-  const formatLabel = (ts: number) =>
-    showTime
-      ? new Date(ts).toLocaleString(undefined, {
-          month: 'short',
-          day: 'numeric',
-          hour: '2-digit',
-          minute: '2-digit',
-        })
-      : new Date(ts).toLocaleDateString();
-
-  if (maxTs <= minTs) {
-    return [{ ts: minTs, frac: 0, anchor: 'start', label: formatLabel(minTs) }];
-  }
-
-  const fractions =
-    chartWidth >= 960
-      ? [0, 0.25, 0.5, 0.75, 1]
-      : chartWidth >= 680
-        ? [0, 0.5, 1]
-        : [0, 1];
-
-  const span = maxTs - minTs;
-  const endLabel = formatLabel(maxTs);
-  const ticks: ScoreboardChartTick[] = [];
-
-  for (let i = 0; i < fractions.length; i += 1) {
-    const frac = fractions[i];
-    const ts = minTs + span * frac;
-    const isStart = i === 0;
-    const isEnd = i === fractions.length - 1;
-    const label = isEnd ? endLabel : formatLabel(ts);
-
-    if (!isStart && !isEnd) {
-      const prevLabel = ticks[ticks.length - 1]?.label;
-      if (label === prevLabel || label === endLabel) continue;
-    }
-
-    ticks.push({
-      ts,
-      frac,
-      anchor: isStart ? 'start' : isEnd ? 'end' : 'middle',
-      label,
-    });
-  }
-
-  return ticks;
-}
+export { computeScoreboardChartDimensions, buildChartTimeTicks, type ScoreboardChartTick };
 
 export const ScoreboardPage: React.FC = () => {
   const { eventId, config, isLoaded: isEventLoaded, tiles } = useEventStore();
@@ -188,26 +116,8 @@ export const ScoreboardPage: React.FC = () => {
   );
 
   const [selectedFilterTeam, setSelectedFilterTeam] = useState<string>('all');
-  const [hoveredPointIdx, setHoveredPointIdx] = useState<number | null>(null);
   const [standingsSummary, setStandingsSummary] = useState<StandingsSummaryDoc | null>(null);
   const [adjustments, setAdjustments] = useState<ScoreAdjustment[]>([]);
-  const [chartContainerEl, setChartContainerEl] = useState<HTMLDivElement | null>(null);
-  const [chartContainerWidth, setChartContainerWidth] = useState<number>(1100);
-
-  useEffect(() => {
-    if (!chartContainerEl) return;
-    const measure = () => {
-      const nextWidth = Math.floor(chartContainerEl.getBoundingClientRect().width);
-      if (nextWidth > 0) {
-        setChartContainerWidth(nextWidth);
-      }
-    };
-    measure();
-    if (typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(measure);
-    observer.observe(chartContainerEl);
-    return () => observer.disconnect();
-  }, [chartContainerEl]);
 
   useEffect(() => {
     if (isTeamLockedToOwn && !isStandingsOnly) {
@@ -742,12 +652,33 @@ export const ScoreboardPage: React.FC = () => {
                   <tbody>
                     {entries.map((entry) => {
                       const team = teams[entry.teamId];
+                      const tc = resolveTeamColors(team);
                       const stageLabel = entry.furthestBoardId
                         ? boardTitleById.get(entry.furthestBoardId) || entry.furthestBoardId
                         : '—';
                       return (
                         <tr key={entry.teamId}>
-                          <td style={{ fontWeight: 700 }}>
+                          <td
+                            style={{
+                              fontWeight: 700,
+                              position: 'relative',
+                              paddingLeft: '14px',
+                            }}
+                          >
+                            <span
+                              aria-hidden="true"
+                              style={{
+                                position: 'absolute',
+                                left: 0,
+                                top: '4px',
+                                bottom: '4px',
+                                width: '4px',
+                                borderRadius: '0 3px 3px 0',
+                                background: tc.isSolid
+                                  ? tc.primary
+                                  : `linear-gradient(180deg, ${tc.primary} 0%, ${tc.primary} 50%, ${tc.secondary} 50%, ${tc.secondary} 100%)`,
+                              }}
+                            />
                             <div style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', flexWrap: 'wrap' }}>
                               <span>#{entry.rank}</span>
                               {hasMixedCriteria && entry.rankedByLabel && (
@@ -827,28 +758,6 @@ export const ScoreboardPage: React.FC = () => {
       </div>
     );
   }
-
-  // Stepped SVG Chart Bounds (scales responsively to container width)
-  const { width: chartW, height: chartH } = computeScoreboardChartDimensions(chartContainerWidth);
-  const padL = 44;
-  const padR = 20;
-  const padT = 18;
-  const padB = 34;
-  const plotW = chartW - padL - padR;
-  const plotH = chartH - padT - padB;
-
-  const minTs = chartSeries[0]?.timestamp ?? 0;
-  const maxTs = chartSeries[chartSeries.length - 1]?.timestamp ?? minTs + 86400000;
-  const spanTs = Math.max(1, maxTs - minTs);
-  const maxScore = Math.max(
-    1,
-    ...chartSeries.flatMap((pt) => chartTeamIds.map((tid) => pt.scores[tid] || 0))
-  );
-  const timeTicks = buildChartTimeTicks(minTs, maxTs, chartW);
-  const pointRadius = chartSeries.length > 100 ? 3.2 : 4.2;
-
-  const toX = (ts: number) => padL + ((ts - minTs) / spanTs) * plotW;
-  const toY = (val: number) => padT + plotH - (val / maxScore) * plotH;
 
   return (
     <div style={{ padding: '1.5rem', maxWidth: '1450px', margin: '0 auto', width: '100%' }}>
@@ -1064,143 +973,15 @@ export const ScoreboardPage: React.FC = () => {
           )}
 
           {/* Points / Tiles Over Time Stepped Chart */}
-          <div className="card" style={{ marginBottom: '1.5rem' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem', marginBottom: '0.75rem' }}>
-              <div>
-                <h2 style={{ fontSize: '1.15rem', margin: 0, display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <TrendingUp size={18} color="var(--accent-primary)" />
-                  <span>{hidePoints ? 'Tiles Over Time' : 'Points Over Time'}</span>
-                </h2>
-                {(hasTileProgression || hasBoardProgression) && (
-                  <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)', marginTop: '2px' }}>
-                    Chart tracks cumulative {hidePoints ? 'tiles' : 'points'}; podium ranks follow configured progression slots.
-                  </div>
-                )}
-              </div>
-                <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap' }}>
-                  {chartTeamIds.map((tid) => {
-                    const tc = resolveTeamColors(teams[tid]);
-                    return (
-                      <span key={tid} style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '0.78rem' }}>
-                        <TeamColorSwatch primary={tc.primary} secondary={tc.secondary} size={11} />
-                        <span>{teams[tid]?.name || tid}</span>
-                      </span>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {chartSeries.length === 0 ? (
-                <div style={{ padding: '2rem', textAlign: 'center', color: 'var(--text-muted)', fontSize: '0.88rem' }}>
-                  No scored completions recorded yet for the chart.
-                </div>
-              ) : (
-                <div ref={setChartContainerEl} style={{ width: '100%', overflowX: 'auto' }}>
-                  <svg
-                    viewBox={`0 0 ${chartW} ${chartH}`}
-                    style={{ width: '100%', minWidth: '560px', height: `${chartH}px`, display: 'block' }}
-                  >
-                    {[0, 0.25, 0.5, 0.75, 1].map((frac) => {
-                      const y = padT + plotH * (1 - frac);
-                      const val = Math.round(maxScore * frac);
-                      return (
-                        <g key={frac}>
-                          <line x1={padL} y1={y} x2={chartW - padR} y2={y} stroke="var(--border-subtle)" strokeDasharray="3 3" />
-                          <text x={padL - 8} y={y} textAnchor="end" dominantBaseline="central" fill="var(--text-muted)" fontSize={11}>
-                            {val}
-                          </text>
-                        </g>
-                      );
-                    })}
-
-                    {timeTicks.map((tick) => {
-                      const x = padL + tick.frac * plotW;
-                      const isIntermediate = tick.anchor === 'middle';
-                      return (
-                        <g key={`${tick.frac}_${tick.label}`}>
-                          {isIntermediate && (
-                            <line
-                              x1={x}
-                              y1={padT}
-                              x2={x}
-                              y2={padT + plotH}
-                              stroke="var(--border-subtle)"
-                              strokeDasharray="3 4"
-                              opacity={0.55}
-                            />
-                          )}
-                          <text
-                            x={x}
-                            y={chartH - 10}
-                            textAnchor={tick.anchor}
-                            fill="var(--text-muted)"
-                            fontSize={11}
-                          >
-                            {tick.label}
-                          </text>
-                        </g>
-                      );
-                    })}
-
-                    {chartTeamIds.map((tid) => {
-                      const tc = resolveTeamColors(teams[tid]);
-                      const pts = chartSeries;
-                      if (pts.length === 0) return null;
-
-                      let d = `M ${toX(pts[0].timestamp)} ${toY(0)}`;
-                      pts.forEach((p, i) => {
-                        const x = toX(p.timestamp);
-                        const prevScore = i > 0 ? pts[i - 1].scores[tid] || 0 : 0;
-                        const currScore = p.scores[tid] || 0;
-                        d += ` L ${x} ${toY(prevScore)} L ${x} ${toY(currScore)}`;
-                      });
-
-                      return (
-                        <g key={tid}>
-                          <path d={d} fill="none" stroke={tc.primary} strokeWidth={tc.isSolid ? 2.6 : 2.8} />
-                          {!tc.isSolid && (
-                            <path
-                              d={d}
-                              fill="none"
-                              stroke={tc.secondary}
-                              strokeWidth={2.8}
-                              strokeDasharray="10 10"
-                            />
-                          )}
-                          {pts.map((p, idx) =>
-                            p.activeTeamId === tid ? (
-                              <circle
-                                key={idx}
-                                cx={toX(p.timestamp)}
-                                cy={toY(p.scores[tid] || 0)}
-                                r={hoveredPointIdx === idx ? 6 : pointRadius}
-                                fill={tc.primary}
-                                stroke={tc.isSolid ? '#0f172a' : tc.secondary}
-                                strokeWidth={tc.isSolid ? 1.5 : 2}
-                                style={{ cursor: 'pointer' }}
-                                onMouseEnter={() => setHoveredPointIdx(idx)}
-                                onMouseLeave={() => setHoveredPointIdx(null)}
-                              />
-                            ) : null
-                          )}
-                        </g>
-                      );
-                    })}
-                  </svg>
-
-                  {hoveredPointIdx !== null && chartSeries[hoveredPointIdx] && (
-                    <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', textAlign: 'center', marginTop: '4px' }}>
-                      <strong>{teams[chartSeries[hoveredPointIdx].activeTeamId]?.name}</strong> reached{' '}
-                      <strong>
-                        {chartSeries[hoveredPointIdx].scores[chartSeries[hoveredPointIdx].activeTeamId]}{' '}
-                        {hidePoints ? 'tiles' : 'pts'}
-                      </strong>{' '}
-                      on {new Date(chartSeries[hoveredPointIdx].timestamp).toLocaleString()}
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
+          <ScoreboardProgressChart
+            chartSeries={chartSeries}
+            chartTeamIds={chartTeamIds}
+            teams={teams}
+            hidePoints={hidePoints}
+            canSeeContributors={policy.scoreboard.canSeeContributorNames}
+            showProgressionHint={hasTileProgression || hasBoardProgression}
+            resetKey={`${eventId}:${selectedFilterTeam}`}
+          />
 
           {/* Main Grid: Complete Standings + Activity Feed */}
           <div className="scoreboard-split-wrap">
@@ -1227,12 +1008,33 @@ export const ScoreboardPage: React.FC = () => {
                     </thead>
                     <tbody>
                       {visibleRankedTeams.map((entry, idx) => {
+                        const tc = resolveTeamColors(entry.team);
                         const stageLabel = entry.furthestBoardId
                           ? boardTitleById.get(entry.furthestBoardId) || entry.furthestBoardId
                           : '—';
                         return (
                           <tr key={entry.team.id}>
-                            <td style={{ fontWeight: 700 }}>
+                            <td
+                              style={{
+                                fontWeight: 700,
+                                position: 'relative',
+                                paddingLeft: '14px',
+                              }}
+                            >
+                              <span
+                                aria-hidden="true"
+                                style={{
+                                  position: 'absolute',
+                                  left: 0,
+                                  top: '4px',
+                                  bottom: '4px',
+                                  width: '4px',
+                                  borderRadius: '0 3px 3px 0',
+                                  background: tc.isSolid
+                                    ? tc.primary
+                                    : `linear-gradient(180deg, ${tc.primary} 0%, ${tc.primary} 50%, ${tc.secondary} 50%, ${tc.secondary} 100%)`,
+                                }}
+                              />
                               <div style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', flexWrap: 'wrap' }}>
                                 <span>#{entry.rank ?? idx + 1}</span>
                                 {hasMixedCriteria && (
@@ -1311,60 +1113,101 @@ export const ScoreboardPage: React.FC = () => {
                       activityFeed.map((item, i) => (
                         <div
                           key={`${item.teamId}_${item.tileId}_${i}`}
+                          className="scoreboard-activity-r4c"
                           style={{
-                            padding: '10px 12px',
-                            borderRadius: '8px',
-                            backgroundColor: 'var(--bg-surface-elevated)',
                             borderLeft: `4px solid ${item.teamColor}`,
                             borderRight:
                               item.teamSecondaryColor && item.teamSecondaryColor !== item.teamColor
                                 ? `3px solid ${item.teamSecondaryColor}`
                                 : undefined,
-                            display: 'flex',
-                            justifyContent: 'space-between',
-                            alignItems: 'center',
-                            gap: '10px',
                           }}
                         >
-                          <div style={{ minWidth: 0 }}>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
-                              <TeamIcon
-                                team={{
-                                  name: item.teamName,
-                                  primaryColor: item.teamColor,
-                                  secondaryColor: item.teamSecondaryColor,
-                                  iconUrl: item.teamIconUrl,
-                                }}
-                                size={18}
-                              />
-                              <strong style={{ color: item.teamColor, fontSize: '0.85rem' }}>{item.teamName}</strong>
-                              <span style={{ fontFamily: 'var(--font-mono)', fontSize: '0.78rem' }}>{item.tileId}</span>
-                              <span className={`badge badge-${item.status.replace('_', '-')}`} style={{ fontSize: '0.68rem' }}>
-                                {item.status}
-                              </span>
-                            </div>
-                            <div style={{ fontWeight: 600, fontSize: '0.9rem' }}>{item.tileName}</div>
-                            {policy.scoreboard.canSeeContributorNames && item.players.length > 0 && (
-                              <div style={{ fontSize: '0.76rem', color: 'var(--text-secondary)' }}>
-                                {item.players.join(', ')}
+                          {/* Left: Team bookend (44px) + Team Name + timestamp + clean inline contributors */}
+                          <div className="scoreboard-activity-r4c-team">
+                            <TeamIcon
+                              team={{
+                                name: item.teamName,
+                                primaryColor: item.teamColor,
+                                secondaryColor: item.teamSecondaryColor,
+                                iconUrl: item.teamIconUrl,
+                                iconCrop: item.teamIconCrop,
+                              }}
+                              size={44}
+                            />
+                            <div style={{ minWidth: 0 }}>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                                <strong style={{ color: 'var(--text-primary)', fontSize: '0.86rem' }}>
+                                  {item.teamName}
+                                </strong>
+                                {item.timestamp > 0 && (
+                                  <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>
+                                    • {new Date(item.timestamp).toLocaleString()}
+                                  </span>
+                                )}
                               </div>
-                            )}
-                            <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
-                              {item.timestamp ? new Date(item.timestamp).toLocaleString() : ''}
+                              {policy.scoreboard.canSeeContributorNames && item.playerDetails.length > 0 && (
+                                <div className="scoreboard-activity-inline-contrib">
+                                  {item.playerDetails.map((p, pIdx) => (
+                                    <React.Fragment key={`${p.name}_${pIdx}`}>
+                                      {pIdx > 0 && (
+                                        <span aria-hidden="true" style={{ color: 'var(--text-muted)' }}>
+                                          •
+                                        </span>
+                                      )}
+                                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                                        {p.avatarUrl ? (
+                                          <img
+                                            src={p.avatarUrl}
+                                            alt=""
+                                            style={{ width: '14px', height: '14px', borderRadius: '50%', flexShrink: 0 }}
+                                          />
+                                        ) : (
+                                          <span
+                                            aria-hidden="true"
+                                            className="scoreboard-activity-avatar-fallback"
+                                            style={{ backgroundColor: item.teamColor }}
+                                          >
+                                            {(p.name || '?').trim().charAt(0).toUpperCase()}
+                                          </span>
+                                        )}
+                                        <span>{p.name}</span>
+                                      </span>
+                                    </React.Fragment>
+                                  ))}
+                                </div>
+                              )}
                             </div>
                           </div>
 
-                          {item.evidenceUrl && (
-                            <a
-                              href={item.evidenceUrl}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="btn btn-secondary btn-icon"
-                              title="Open Evidence"
-                            >
-                              <ExternalLink size={14} />
-                            </a>
-                          )}
+                          {/* Right: Stacked tile metadata + optional 44px Tile Identity Emblem */}
+                          <div className="scoreboard-activity-r4c-tile">
+                            <div style={{ textAlign: 'right', minWidth: 0 }}>
+                              <div style={{ fontWeight: 700, fontSize: '0.88rem' }}>{item.tileName}</div>
+                              <div
+                                style={{
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'flex-end',
+                                  gap: '5px',
+                                  flexWrap: 'wrap',
+                                  marginTop: '2px',
+                                }}
+                              >
+                                <span style={{ fontFamily: 'var(--font-mono)', fontSize: '0.7rem', color: 'var(--text-muted)' }}>
+                                  {item.tileId}
+                                </span>
+                                {!hidePoints && item.tilePoints > 0 && (
+                                  <span className="badge badge-unlocked" style={{ fontSize: '0.64rem', padding: '1px 6px' }}>
+                                    {item.tilePoints} pts
+                                  </span>
+                                )}
+                                <span className={`badge badge-${item.status.replace('_', '-')}`} style={{ fontSize: '0.66rem', padding: '1px 6px' }}>
+                                  {item.status}
+                                </span>
+                              </div>
+                            </div>
+                            <TileIdentityEmblem stamp={item.tileIconStamp} size={44} />
+                          </div>
                         </div>
                       ))
                     )}

@@ -33,8 +33,12 @@ import {
   SubmissionConflictError,
   validateSubmissionEvidence,
 } from '../../domain/submission';
+import { resolveTeamColors } from '../../domain/teamColors';
+import { TeamColorSwatch } from '../../components/ui/TeamSwatch';
 import { ModalDialog } from '../../components/ui/ModalDialog';
 import { TileDescriptionMarkdown } from '../../components/board/TileDescriptionMarkdown';
+import { TileIdentityEmblem } from '../../components/board/TileIdentityEmblem';
+import { resolveTileIdentityStamp } from '../../utils/tileIconStamp';
 import { createLogger } from '../../utils/logger';
 
 const log = createLogger('Board');
@@ -73,6 +77,7 @@ export const SubmissionModal: React.FC<SubmissionModalProps> = ({
   const hidePoints = !resolveUseTilePoints(config);
 
   const currentTeam = teamId ? teams[teamId] || null : null;
+  const currentTeamColors = currentTeam ? resolveTeamColors(currentTeam) : null;
   const currentProgress = teamId ? teamProgress[teamId] || null : null;
   const tileState = tile && currentProgress ? currentProgress.tileStates[tile.id] : null;
 
@@ -139,13 +144,13 @@ export const SubmissionModal: React.FC<SubmissionModalProps> = ({
 
   const effectiveStatus: TileProgressStatus = existingSub?.status ?? status;
   const allowEdit = Boolean(teamId && policy.submission.canEdit(teamId, effectiveStatus));
-  // Only Event Mods/Admins and members of the viewed team have Firestore read permission on `submissions`
-  // (per firestore.rules & AGENTS.md Rule 1.2). Public spectators / rival teams read cached `tileState` only.
-  const canReadTeamSubmission = Boolean(teamId && (policy.isEventMod || isMyTeam));
+  // Only members of the viewed team and Event Admins in God View see full evidence, feedback, and notes
+  // on the Board modal (Mods/Admins always have full access in Review Queue).
+  const canViewDetails = policy.submission.canViewDetails(teamId);
 
   const entityKey = isOpen && tile ? `${eventId}:${teamId ?? 'no-team'}:${tile.id}` : null;
 
-  // Live 1-doc subscription while modal is open (only when authorized to read team submissions)
+  // Live 1-doc subscription while modal is open (only when authorized to view full details)
   useEffect(() => {
     if (!entityKey || !tile) {
       resetGuard();
@@ -157,7 +162,7 @@ export const SubmissionModal: React.FC<SubmissionModalProps> = ({
     setError(null);
     setLightbox(null);
 
-    if (!canReadTeamSubmission || !teamId) {
+    if (!canViewDetails || !teamId) {
       receiveFallbackSnapshot(entityKey, null);
       return;
     }
@@ -186,7 +191,7 @@ export const SubmissionModal: React.FC<SubmissionModalProps> = ({
     eventId,
     teamId,
     tile?.id,
-    canReadTeamSubmission,
+    canViewDetails,
     resetGuard,
     receiveSnapshot,
     receiveFallbackSnapshot,
@@ -305,17 +310,47 @@ export const SubmissionModal: React.FC<SubmissionModalProps> = ({
   const isAlreadyVerified = effectiveStatus === 'verified';
   const isNeedsAction = effectiveStatus === 'needs_action';
   const activeFeedback = existingSub?.adminFeedback || tileState?.adminFeedback || null;
-  const showFeedbackBanner = hasTeam && (isNeedsAction || Boolean(activeFeedback));
+  const showFeedbackBanner = hasTeam && canViewDetails && (isNeedsAction || Boolean(activeFeedback));
   const preservedCompletedAt = existingSub?.completedAt ?? tileState?.completedAt ?? null;
   const recordedPlayers =
     existingSub?.contributingPlayers && existingSub.contributingPlayers.length > 0
       ? existingSub.contributingPlayers
       : tileState?.players ?? [];
+  const rosterByUid = new Map(roster.map((m) => [m.uid, m]));
+  const creditedContributors: Array<{ key: string; name: string; avatarUrl: string | null }> =
+    (() => {
+      const ids = tileState?.playerIds || [];
+      const names = tileState?.players || [];
+      if (ids.length > 0) {
+        const seen = new Set<string>();
+        const list: Array<{ key: string; name: string; avatarUrl: string | null }> = [];
+        for (let i = 0; i < ids.length; i += 1) {
+          const id = ids[i];
+          if (!id || seen.has(id)) continue;
+          seen.add(id);
+          const m = rosterByUid.get(id);
+          list.push({
+            key: id,
+            name: m?.displayName || names[i] || id,
+            avatarUrl: m?.avatarUrl ?? null,
+          });
+        }
+        return list;
+      }
+      return names.map((name, idx) => ({
+        key: `${name}_${idx}`,
+        name,
+        avatarUrl: null,
+      }));
+    })();
   const hasRecordedEvidence = Boolean(
     existingSub || tileState?.evidence?.length || tileState?.evidenceUrl
   );
   const hideSubmissionSection =
-    !hasTeam || (!allowEdit && effectiveStatus === 'locked' && !hasRecordedEvidence);
+    !hasTeam ||
+    !canViewDetails ||
+    (!allowEdit && effectiveStatus === 'locked' && !hasRecordedEvidence);
+  const tileStamp = resolveTileIdentityStamp(tile);
 
   const openLightbox = (url: string, alt: string) => {
     setLightbox({ url, alt });
@@ -328,6 +363,16 @@ export const SubmissionModal: React.FC<SubmissionModalProps> = ({
       isOpen={isOpen}
       onClose={onClose}
       maxWidth="680px"
+      leadingVisual={tileStamp ? <TileIdentityEmblem stamp={tileStamp} size={64} /> : undefined}
+      accentColors={
+        currentTeamColors
+          ? {
+              primary: currentTeamColors.primary,
+              secondary: currentTeamColors.secondary,
+              isSolid: currentTeamColors.isSolid,
+            }
+          : null
+      }
       title={
         <>
           <span className={`badge badge-${effectiveStatus.replace('_', '-')}`}>
@@ -344,9 +389,16 @@ export const SubmissionModal: React.FC<SubmissionModalProps> = ({
       subtitle={
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
           {hasTeam ? (
-            <span>
-              Team:{' '}
-              <strong style={{ color: currentTeam?.color || 'var(--text-primary)' }}>
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+              <span>Team:</span>
+              {currentTeamColors && (
+                <TeamColorSwatch
+                  primary={currentTeamColors.primary}
+                  secondary={currentTeamColors.secondary}
+                  size={12}
+                />
+              )}
+              <strong style={{ color: 'var(--text-primary)' }}>
                 {currentTeam?.name || teamId}
               </strong>
             </span>
@@ -377,7 +429,7 @@ export const SubmissionModal: React.FC<SubmissionModalProps> = ({
           />
         )}
 
-        {hasTeam && remoteConflict && (
+        {hasTeam && canViewDetails && remoteConflict && (
           <div
             style={{
               display: 'flex',
@@ -417,7 +469,7 @@ export const SubmissionModal: React.FC<SubmissionModalProps> = ({
           </div>
         )}
 
-        {hasTeam && isOffline && (
+        {hasTeam && canViewDetails && isOffline && (
           <div
             style={{
               display: 'flex',
@@ -479,6 +531,7 @@ export const SubmissionModal: React.FC<SubmissionModalProps> = ({
         )}
 
         {hasTeam &&
+          canViewDetails &&
           !allowEdit &&
           policy.isAuthenticated &&
           !isArchived &&
@@ -567,8 +620,8 @@ export const SubmissionModal: React.FC<SubmissionModalProps> = ({
             <div>
               <strong>Tile Verified & Locked</strong>
               <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
-                {tile.points} points awarded
-                {tileState?.verifiedBy ? ` • Verified by ${tileState.verifiedBy}` : ''}
+                {hidePoints ? 'Completed' : `${tile.points} points awarded`}
+                {canViewDetails && tileState?.verifiedBy ? ` • Verified by ${tileState.verifiedBy}` : ''}
               </div>
             </div>
           </div>
@@ -590,6 +643,53 @@ export const SubmissionModal: React.FC<SubmissionModalProps> = ({
           >
             <AlertCircle size={16} />
             <span>{error}</span>
+          </div>
+        )}
+
+        {hasTeam && !canViewDetails && creditedContributors.length > 0 && (
+          <div>
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: '6px',
+                fontSize: '0.85rem',
+                fontWeight: 600,
+                color: 'var(--text-secondary)',
+                marginBottom: '8px',
+              }}
+            >
+              <Users size={15} />
+              <span>Contributors</span>
+            </div>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
+              {creditedContributors.map((c) => (
+                <span
+                  key={c.key}
+                  className="badge"
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '6px',
+                    padding: '4px 10px',
+                    fontSize: '0.8rem',
+                    borderRadius: 'var(--radius-full)',
+                    backgroundColor: 'var(--bg-surface-elevated)',
+                    border: '1px solid var(--border-subtle)',
+                    color: 'var(--text-primary)',
+                  }}
+                >
+                  {c.avatarUrl && (
+                    <img
+                      src={c.avatarUrl}
+                      alt=""
+                      style={{ width: '18px', height: '18px', borderRadius: '50%' }}
+                    />
+                  )}
+                  <span>{c.name}</span>
+                </span>
+              ))}
+            </div>
           </div>
         )}
 
