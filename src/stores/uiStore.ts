@@ -2,13 +2,18 @@ import { create } from 'zustand';
 import type { ViewAsSelection, ViewAsSession } from '@/domain/accessPolicy';
 import type { EventAppRoute } from '@/domain/navigation';
 import type { ThemeMode, AppRoute, ToastMessage } from '@/types/ui';
-import { createLogger } from '@/utils/logger';
+import {
+  createLogger,
+  isDebugLoggingEnabled,
+  setDebugLoggingEnabled,
+} from '@/utils/logger';
 
 const log = createLogger('UI');
 
 interface UIState {
   theme: ThemeMode;
   preferLowResBoardImages: boolean;
+  debugConsoleLogs: boolean;
   currentRoute: AppRoute;
   pendingBareRoute: EventAppRoute | null;
   viewAs: ViewAsSession | null;
@@ -18,6 +23,7 @@ interface UIState {
   // Actions
   setTheme: (theme: ThemeMode) => void;
   setPreferLowResBoardImages: (prefer: boolean) => void;
+  setDebugConsoleLogs: (enabled: boolean) => void;
   setCurrentRoute: (route: AppRoute) => void;
   setPendingBareRoute: (route: EventAppRoute | null) => void;
   startViewAs: (session: ViewAsSession) => void;
@@ -68,6 +74,7 @@ export const useUIStore = create<UIState>((set, get) => {
   return {
     theme: initialTheme,
     preferLowResBoardImages: getInitialPreferLowRes(),
+    debugConsoleLogs: isDebugLoggingEnabled(),
     currentRoute: 'home',
     pendingBareRoute: null,
     viewAs: null,
@@ -87,6 +94,14 @@ export const useUIStore = create<UIState>((set, get) => {
         // Ignore storage quota or private browsing errors
       }
       set({ preferLowResBoardImages });
+    },
+
+    setDebugConsoleLogs: (enabled) => {
+      setDebugLoggingEnabled(enabled);
+      set({ debugConsoleLogs: enabled });
+      if (enabled) {
+        log.debug('Debug console logging enabled via profile menu.');
+      }
     },
 
     setCurrentRoute: (currentRoute) => set({ currentRoute }),

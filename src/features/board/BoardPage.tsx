@@ -554,6 +554,31 @@ export const BoardPage: React.FC = () => {
     return new Set(getDirectPrerequisiteIds(hoveredTile));
   }, [hoveredTile]);
 
+  const boardTargetsById = useMemo(() => {
+    const map = new Map<string, ReturnType<typeof resolveBoardProgressTarget>>();
+    for (const b of boards) {
+      map.set(
+        b.id,
+        resolveBoardProgressTarget({
+          boardId: b.id,
+          boards,
+          raceFinishConditions: config.raceFinishConditions,
+          tiles: mergedTiles,
+          useTilePoints,
+        })
+      );
+    }
+    return map;
+  }, [boards, config.raceFinishConditions, mergedTiles, useTilePoints]);
+
+  const activeBoardAdjustmentScore = useMemo(
+    () =>
+      teamAdjustments
+        .filter((adj) => adj.scope === 'board' && adj.boardId === activeBoard.id)
+        .reduce((sum, adj) => sum + adj.delta, 0),
+    [teamAdjustments, activeBoard.id]
+  );
+
   // Direct-access gate for Draft or Hidden Archived events (non-staff)
   if (policy.eventAccess.isBlocked) {
     const isDraft = policy.eventAccess.blockedReason === 'draft';
@@ -718,30 +743,7 @@ export const BoardPage: React.FC = () => {
 
   const activeBoardScore = progression.boardScores[activeBoard.id] ?? 0;
   const activeBoardTilesDone = progression.boardTileCounts[activeBoard.id] ?? 0;
-  const boardTargetsById = useMemo(() => {
-    const map = new Map<string, ReturnType<typeof resolveBoardProgressTarget>>();
-    for (const b of boards) {
-      map.set(
-        b.id,
-        resolveBoardProgressTarget({
-          boardId: b.id,
-          boards,
-          raceFinishConditions: config.raceFinishConditions,
-          tiles: mergedTiles,
-          useTilePoints,
-        })
-      );
-    }
-    return map;
-  }, [boards, config.raceFinishConditions, mergedTiles, useTilePoints]);
   const activeBoardTarget = boardTargetsById.get(activeBoard.id) ?? null;
-  const activeBoardAdjustmentScore = useMemo(
-    () =>
-      teamAdjustments
-        .filter((adj) => adj.scope === 'board' && adj.boardId === activeBoard.id)
-        .reduce((sum, adj) => sum + adj.delta, 0),
-    [teamAdjustments, activeBoard.id]
-  );
   const breakdownAdjustments =
     isMultiBoard && !showTotalPoints
       ? teamAdjustments.filter(

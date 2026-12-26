@@ -410,6 +410,35 @@ export const ScoreboardPage: React.FC = () => {
     return visibleRankedTeams.map((r) => r.team.id);
   }, [selectedFilterTeam, visibleTeamsRecord, visibleRankedTeams]);
 
+  const modeSubtitle = useMemo(() => {
+    if (effectiveRanking.slots.length > 0) {
+      const slotParts = effectiveRanking.slots.map((s, idx) => {
+        const effMetric =
+          s.metric === 'total_points' && !useTilePoints ? 'tile_count' : s.metric;
+        const label = s.label?.trim() || getDefaultSlotLabel(effMetric, useTilePoints);
+        return `#${idx + 1}: ${label}`;
+      });
+      const remMetric =
+        effectiveRanking.remainingRule.metric === 'total_points' && !useTilePoints
+          ? 'tile_count'
+          : effectiveRanking.remainingRule.metric;
+      const remLabel =
+        effectiveRanking.remainingRule.label?.trim() ||
+        getDefaultSlotLabel(remMetric, useTilePoints);
+      return `${slotParts.join(' • ')} • #${effectiveRanking.slots.length + 1}+: ${remLabel}`;
+    }
+    if (hasTileProgression) {
+      return 'Ranked by Tile Progression ladder, then earliest completion tie-breaker.';
+    }
+    if (isRaceMode) {
+      return 'Board Progression Race — ranked by fastest Race Finish, furthest board, board points, then total points.';
+    }
+    if (hidePoints) {
+      return 'Ranked by total completed tiles, then earliest completion tie-breaker.';
+    }
+    return 'Standings ranked by total points, then earliest completion tie-breaker.';
+  }, [effectiveRanking, hasTileProgression, hidePoints, isRaceMode, useTilePoints]);
+
   // Direct-access gate for Draft or Hidden Archived events (non-staff)
   if (policy.eventAccess.isBlocked) {
     const isDraft = policy.eventAccess.blockedReason === 'draft';
@@ -491,35 +520,6 @@ export const ScoreboardPage: React.FC = () => {
       </div>
     );
   }
-
-  const modeSubtitle = useMemo(() => {
-    if (effectiveRanking.slots.length > 0) {
-      const slotParts = effectiveRanking.slots.map((s, idx) => {
-        const effMetric =
-          s.metric === 'total_points' && !useTilePoints ? 'tile_count' : s.metric;
-        const label = s.label?.trim() || getDefaultSlotLabel(effMetric, useTilePoints);
-        return `#${idx + 1}: ${label}`;
-      });
-      const remMetric =
-        effectiveRanking.remainingRule.metric === 'total_points' && !useTilePoints
-          ? 'tile_count'
-          : effectiveRanking.remainingRule.metric;
-      const remLabel =
-        effectiveRanking.remainingRule.label?.trim() ||
-        getDefaultSlotLabel(remMetric, useTilePoints);
-      return `${slotParts.join(' • ')} • #${effectiveRanking.slots.length + 1}+: ${remLabel}`;
-    }
-    if (hasTileProgression) {
-      return 'Ranked by Tile Progression ladder, then earliest completion tie-breaker.';
-    }
-    if (isRaceMode) {
-      return 'Board Progression Race — ranked by fastest Race Finish, furthest board, board points, then total points.';
-    }
-    if (hidePoints) {
-      return 'Ranked by total completed tiles, then earliest completion tie-breaker.';
-    }
-    return 'Standings ranked by total points, then earliest completion tie-breaker.';
-  }, [effectiveRanking, hasTileProgression, hidePoints, isRaceMode, useTilePoints]);
 
   const formatMetricHeroBadge = (entry: {
     rankedByMetric?: string | null;

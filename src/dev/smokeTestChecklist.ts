@@ -215,6 +215,16 @@ export const SMOKE_TEST_ITEMS: QaCheckItem[] = [
     route: 'board',
   },
   {
+    id: 'site_admin_debug_logs_toggle',
+    section: 'Lifecycle, Views & Responsive UX',
+    title: 'Site Admin Debug Logs toggle in profile menu works immediately',
+    instructions:
+      'Sign in as a Site Admin, open the top-right profile menu, and confirm Debug Logs appears below Low-Res Boards (hidden for non-Site-Admins and logged-out spectators). Toggle Debug Logs ON/OFF and verify DEBUG console messages start/stop immediately without reload and the state persists across page reloads via BINGO_LOG_LEVEL.',
+    preset: 'any',
+    persona: 'site_admin',
+    route: 'home',
+  },
+  {
     id: 'setup_scoring_mixed_ranks',
     section: 'Board Designer & Setup',
     title: 'Scoring tab, progression ladder & below-board filter card',

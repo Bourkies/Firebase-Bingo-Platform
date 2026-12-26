@@ -1,5 +1,12 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { createLogger, setLogLevel, getLogLevel, LOG_LEVEL_PRIORITIES, type LogLevel } from '../src/utils/logger';
+import {
+  createLogger,
+  setLogLevel,
+  getLogLevel,
+  isDebugLoggingEnabled,
+  setDebugLoggingEnabled,
+  LOG_LEVEL_PRIORITIES,
+} from '../src/utils/logger';
 
 describe('Leveled Logger Engine (src/utils/logger.ts)', () => {
   beforeEach(() => {
@@ -88,5 +95,33 @@ describe('Leveled Logger Engine (src/utils/logger.ts)', () => {
     expect(consoleInfoSpy).not.toHaveBeenCalled();
     expect(consoleWarnSpy).not.toHaveBeenCalled();
     expect(consoleErrorSpy).not.toHaveBeenCalled();
+  });
+
+  it('reports and toggles debug logging state cleanly', () => {
+    setLogLevel('TRACE');
+    expect(isDebugLoggingEnabled()).toBe(true);
+
+    setLogLevel('DEBUG');
+    expect(isDebugLoggingEnabled()).toBe(true);
+
+    setLogLevel('INFO');
+    expect(isDebugLoggingEnabled()).toBe(false);
+
+    setLogLevel('WARN');
+    expect(isDebugLoggingEnabled()).toBe(false);
+
+    setLogLevel('ERROR');
+    expect(isDebugLoggingEnabled()).toBe(false);
+
+    setLogLevel('SILENT');
+    expect(isDebugLoggingEnabled()).toBe(false);
+
+    expect(setDebugLoggingEnabled(true)).toBe('DEBUG');
+    expect(getLogLevel()).toBe('DEBUG');
+    expect(isDebugLoggingEnabled()).toBe(true);
+
+    expect(setDebugLoggingEnabled(false)).toBe('WARN');
+    expect(getLogLevel()).toBe('WARN');
+    expect(isDebugLoggingEnabled()).toBe(false);
   });
 });

@@ -41,6 +41,7 @@ import {
   Shield,
   Gauge,
   BookOpen,
+  Terminal,
 } from 'lucide-react';
 
 export const Navbar: React.FC = () => {
@@ -49,6 +50,8 @@ export const Navbar: React.FC = () => {
   const setTheme = useUIStore((state) => state.setTheme);
   const preferLowResBoardImages = useUIStore((state) => state.preferLowResBoardImages);
   const setPreferLowResBoardImages = useUIStore((state) => state.setPreferLowResBoardImages);
+  const debugConsoleLogs = useUIStore((state) => state.debugConsoleLogs);
+  const setDebugConsoleLogs = useUIStore((state) => state.setDebugConsoleLogs);
   const addToast = useUIStore((state) => state.addToast);
 
   const userProfile = useAuthStore((state) => state.userProfile);
@@ -170,6 +173,19 @@ export const Navbar: React.FC = () => {
       message: next
         ? 'Faster loads & lower memory usage (Data Saver).'
         : 'Loading crisp full-resolution board artwork.',
+      duration: 2800,
+    });
+  };
+
+  const toggleDebugConsoleLogs = () => {
+    const next = !debugConsoleLogs;
+    setDebugConsoleLogs(next);
+    addToast({
+      type: 'info',
+      title: next ? 'Debug Console Logs Enabled' : 'Debug Console Logs Disabled',
+      message: next
+        ? 'Browser DevTools console will now output DEBUG logs (persisted locally).'
+        : 'Console logging returned to warnings & errors only.',
       duration: 2800,
     });
   };
@@ -623,6 +639,45 @@ export const Navbar: React.FC = () => {
                       {preferLowResBoardImages ? 'ON' : 'OFF'}
                     </span>
                   </button>
+
+                  {Boolean(userProfile?.isSiteAdmin) && (
+                    <button
+                      type="button"
+                      onClick={toggleDebugConsoleLogs}
+                      aria-pressed={debugConsoleLogs}
+                      className="btn btn-ghost"
+                      style={{
+                        width: '100%',
+                        justifyContent: 'space-between',
+                        fontSize: '0.8rem',
+                        padding: '0.45rem 0.65rem',
+                      }}
+                    >
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.5rem' }}>
+                        <Terminal
+                          size={14}
+                          color={debugConsoleLogs ? 'var(--accent-primary)' : undefined}
+                        />
+                        <span>Debug Logs</span>
+                      </span>
+                      <span
+                        style={{
+                          fontSize: '0.68rem',
+                          fontWeight: 700,
+                          padding: '1px 6px',
+                          borderRadius: '9999px',
+                          backgroundColor: debugConsoleLogs
+                            ? 'rgba(99, 102, 241, 0.2)'
+                            : 'rgba(148, 163, 184, 0.16)',
+                          color: debugConsoleLogs
+                            ? 'var(--accent-primary)'
+                            : 'var(--text-muted)',
+                        }}
+                      >
+                        {debugConsoleLogs ? 'ON' : 'OFF'}
+                      </span>
+                    </button>
+                  )}
 
                   <button
                     type="button"
