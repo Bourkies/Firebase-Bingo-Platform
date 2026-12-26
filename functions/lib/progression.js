@@ -44,9 +44,15 @@ exports.onAdjustmentWritten = (0, firestore_1.onDocumentWritten)('events/{eventI
     await syncForTeamChange(event.params.eventId, before, after);
 });
 /**
- * Recomputes `teamAccess/{teamId}` and `standings/summary` whenever a board document changes.
+ * Recomputes `teamAccess/{teamId}` and `standings/summary` whenever progression-relevant
+ * fields on a board document change (ignores cosmetic layout/description/artwork edits).
  */
 exports.onBoardWritten = (0, firestore_1.onDocumentWritten)('events/{eventId}/boards/{boardId}', async (event) => {
+    const before = event.data?.before.data();
+    const after = event.data?.after.data();
+    if (!(0, progressionSync_1.hasProgressionBoardDocChanged)(before, after)) {
+        return;
+    }
     await (0, progressionAdmin_1.createProductionProgressionSync)().syncEventProgression(event.params.eventId);
 });
 /**

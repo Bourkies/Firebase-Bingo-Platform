@@ -19,6 +19,7 @@ import {
   projectBoardStorage,
 } from '../../domain/eventLifecycle';
 import {
+  computeBoardSavePlan,
   filterBoardTiles,
   getBoardCanvasMeta,
   type BoardPersistenceAdapter,
@@ -33,7 +34,7 @@ import { recalculateAllEventProgress } from './submission';
 import { commitInChunks, log, observeDoc } from './shared';
 
 async function saveBoardAtomically(params: SaveBoardParams): Promise<void> {
-  const { eventId, document, ensureEventMeta } = params;
+  const { eventId, document, previousDocument, ensureEventMeta } = params;
   const now = params.updatedAt ?? Date.now();
   const { config, tiles, tileOrder } = document;
 
@@ -56,29 +57,48 @@ async function saveBoardAtomically(params: SaveBoardParams): Promise<void> {
     now,
   });
 
-  const batch = writeBatch(db);
-  batch.set(eventPrivateConfigDocRef(eventId), projection.privateConfig);
-  batch.set(
-    eventConfigDocRef(eventId),
-    {
-      ...projection.publicConfig,
-      id: eventId,
-    },
-    { merge: true }
-  );
-  batch.set(boardTilesDocRef(eventId), {
-    eventId,
-    tiles,
-    tileOrder,
-    version: 2,
-    updatedAt: now,
+  const plan = computeBoardSavePlan(previousDocument, document, {
+    existingMetaExists: Boolean(existingMeta),
   });
 
-  // Write per-board documents so Firestore rules can spoiler-gate locked boards.
+  const batch = writeBatch(db);
+  let opCount = 0;
+
+  if (plan.writePrivateConfig) {
+    batch.set(eventPrivateConfigDocRef(eventId), projection.privateConfig);
+    opCount += 1;
+  }
+  if (plan.writePublicConfig) {
+    batch.set(
+      eventConfigDocRef(eventId),
+      {
+        ...projection.publicConfig,
+        id: eventId,
+      },
+      { merge: true }
+    );
+    opCount += 1;
+  }
+  if (plan.writeLegacyTiles) {
+    batch.set(boardTilesDocRef(eventId), {
+      eventId,
+      tiles,
+      tileOrder,
+      version: 2,
+      updatedAt: now,
+    });
+    opCount += 1;
+  }
+
+  const changedBoardSet = new Set(plan.changedBoardIds);
+
+  // Write only changed per-board documents so Firestore rules can spoiler-gate locked boards
+  // without amplifying every Designer auto-save across all boards.
   if (config.boards && config.boards.length > 1) {
     const orderedBoards = resolveEventBoards(config.boards, config.boardTitle || 'Main Board');
     const keepIds = new Set(orderedBoards.map((b) => b.id));
     for (const board of orderedBoards) {
+      if (!changedBoardSet.has(board.id)) continue;
       const slice = filterBoardTiles(document, board.id);
       const meta = getBoardCanvasMeta(document, board.id);
       batch.set(boardDocRef(eventId, board.id), {
@@ -96,51 +116,74 @@ async function saveBoardAtomically(params: SaveBoardParams): Promise<void> {
         version: 3,
         updatedAt: now,
       });
+      opCount += 1;
     }
-    try {
-      const existingBoardsSnap = await getDocs(boardsCollectionRef(eventId));
-      for (const docSnap of existingBoardsSnap.docs) {
-        if (!keepIds.has(docSnap.id)) {
-          batch.delete(docSnap.ref);
+    if (plan.pruneRemovedBoards) {
+      try {
+        const existingBoardsSnap = await getDocs(boardsCollectionRef(eventId));
+        for (const docSnap of existingBoardsSnap.docs) {
+          if (!keepIds.has(docSnap.id)) {
+            batch.delete(docSnap.ref);
+            opCount += 1;
+          }
         }
+      } catch (err) {
+        log.debug(`Could not prune removed board docs for [${eventId}]:`, err);
       }
-    } catch (err) {
-      log.debug(`Could not prune removed board docs for [${eventId}]:`, err);
     }
   } else {
     const primaryBoardId = config.boards?.[0]?.id || DEFAULT_BOARD_ID;
     const primaryBoardTitle = config.boards?.[0]?.title || config.boardTitle || 'Main Board';
-    batch.set(boardDocRef(eventId, primaryBoardId), {
-      id: primaryBoardId,
-      eventId,
-      order: 0,
-      title: primaryBoardTitle,
-      boardImageUrl: projection.publicConfig.boardImageUrl ?? null,
-      boardImageLowResUrl: projection.publicConfig.boardImageLowResUrl ?? null,
-      canvasBackgroundColor: null,
-      virtualWidth: config.virtualWidth || 3000,
-      virtualHeight: config.virtualHeight || 2000,
-      tiles,
-      tileOrder,
-      version: 3,
-      updatedAt: now,
-    });
+    if (changedBoardSet.has(primaryBoardId)) {
+      batch.set(boardDocRef(eventId, primaryBoardId), {
+        id: primaryBoardId,
+        eventId,
+        order: 0,
+        title: primaryBoardTitle,
+        boardImageUrl: projection.publicConfig.boardImageUrl ?? null,
+        boardImageLowResUrl: projection.publicConfig.boardImageLowResUrl ?? null,
+        canvasBackgroundColor: null,
+        virtualWidth: config.virtualWidth || 3000,
+        virtualHeight: config.virtualHeight || 2000,
+        tiles,
+        tileOrder,
+        version: 3,
+        updatedAt: now,
+      });
+      opCount += 1;
+    }
+    if (plan.pruneRemovedBoards) {
+      try {
+        const existingBoardsSnap = await getDocs(boardsCollectionRef(eventId));
+        for (const docSnap of existingBoardsSnap.docs) {
+          if (docSnap.id !== primaryBoardId) {
+            batch.delete(docSnap.ref);
+            opCount += 1;
+          }
+        }
+      } catch (err) {
+        log.debug(`Could not prune removed board docs for [${eventId}]:`, err);
+      }
+    }
   }
 
   if (existingMeta) {
-    batch.update(eventMetaDocRef(eventId), {
-      title: config.pageTitle,
-      organizationName: config.organizationName,
-      description: config.description ?? null,
-      coverImageUrl: config.coverImageUrl ?? null,
-      previewImageUrl: projection.previewImageUrl,
-      setupModeEnabled: Boolean(config.setupModeEnabled),
-      censorTilesBeforeEvent: Boolean(config.censorTilesBeforeEvent),
-      enableOverviewPage: config.enableOverviewPage !== false,
-      startTime: config.startTime ?? null,
-      endTime: config.endTime ?? null,
-      updatedAt: now,
-    });
+    if (plan.writeEventMeta) {
+      batch.update(eventMetaDocRef(eventId), {
+        title: config.pageTitle,
+        organizationName: config.organizationName,
+        description: config.description ?? null,
+        coverImageUrl: config.coverImageUrl ?? null,
+        previewImageUrl: projection.previewImageUrl,
+        setupModeEnabled: Boolean(config.setupModeEnabled),
+        censorTilesBeforeEvent: Boolean(config.censorTilesBeforeEvent),
+        enableOverviewPage: config.enableOverviewPage !== false,
+        startTime: config.startTime ?? null,
+        endTime: config.endTime ?? null,
+        updatedAt: now,
+      });
+      opCount += 1;
+    }
   } else if (ensureEventMeta) {
     const createdMeta = buildEventMetaFromConfig({
       eventId,
@@ -149,9 +192,12 @@ async function saveBoardAtomically(params: SaveBoardParams): Promise<void> {
       now,
     });
     batch.set(eventMetaDocRef(eventId), createdMeta, { merge: true });
+    opCount += 1;
   }
 
-  await batch.commit();
+  if (opCount > 0) {
+    await batch.commit();
+  }
 
   if (!existingMeta && ensureEventMeta?.setAsDefaultIfEmpty) {
     await updateSiteSettings({

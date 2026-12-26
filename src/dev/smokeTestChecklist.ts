@@ -239,9 +239,9 @@ export const SMOKE_TEST_ITEMS: QaCheckItem[] = [
   {
     id: 'event_rules_doc_modal',
     section: 'Lifecycle, Views & Responsive UX',
-    title: 'Event Rules document embeds in modal & respects censor spoiler toggle',
+    title: 'Event Rules document embeds in modal, persists on Draft/Censor & shows save errors',
     instructions:
-      'In #setup -> Event Rules, add a Google Doc URL, optional custom Navbar Button Label, click Preview Rules Modal, and confirm the read-only /preview embed + Open in New Tab work. Check that toggling Show Rules link during Censor Mode hides/shows the button for non-God-View users.',
+      'In #setup -> Event Rules, add a Google Doc URL on a Draft or Censored event, wait for auto-save (3.5s) and verify the URL stays populated instead of clearing itself. Confirm clicking Preview Rules Modal opens the read-only /preview embed + Open in New Tab, toggling Show Rules link during Censor Mode hides/shows the button for non-God-View users, and any Firestore quota/permission error shows a persistent red banner with Retry/Dismiss (plus global Quota banner when resource-exhausted occurs).',
     preset: 'any',
     persona: 'event_admin',
     route: 'setup',

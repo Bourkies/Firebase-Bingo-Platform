@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import {
+  cloneBoardDocument,
   createBoardEditorState,
   hydrateBoardCanvasMeta,
   reconcileRemoteBoard,
@@ -25,11 +26,22 @@ import {
 import { useConnectionStore } from '../../stores/connectionStore';
 import { useUIStore } from '../../stores/uiStore';
 import type { EventConfig, EventMeta, TileBounds, TileDefinition } from '../../types';
+import {
+  classifyFirestoreError,
+  type ClassifiedFirestoreError,
+} from '../../utils/firestoreErrors';
 import { createLogger } from '../../utils/logger';
 
 const log = createLogger('Setup');
+const AUTO_SAVE_DEBOUNCE_MS = 3500;
 
-export type EditorSyncStatus = 'saved' | 'saving' | 'unsaved' | 'offline';
+export type EditorSyncStatus = 'saved' | 'saving' | 'unsaved' | 'offline' | 'error';
+
+export interface SavedPrivateConfigPayload {
+  boardImageUrl: string | null;
+  boardImageLowResUrl: string | null;
+  rulesUrl: string | null;
+}
 
 export interface UseBoardEditorOptions {
   eventId: string;
@@ -41,6 +53,7 @@ export interface UseBoardEditorOptions {
   isReadOnly: boolean;
   siteAdmin: boolean;
   persistence?: BoardPersistenceAdapter;
+  onSavedPrivateConfig?: (eventId: string, privateConfig: SavedPrivateConfigPayload) => void;
 }
 
 interface DragGestureState {
@@ -66,6 +79,7 @@ export function useBoardEditor(options: UseBoardEditorOptions) {
     isReadOnly,
     siteAdmin,
     persistence = firestoreBoardPersistence,
+    onSavedPrivateConfig,
   } = options;
 
   const isDbConnected = useConnectionStore((s) => s.isDbConnected);
@@ -77,9 +91,12 @@ export function useBoardEditor(options: UseBoardEditorOptions) {
   const [syncStatus, setSyncStatus] = useState<EditorSyncStatus>(
     isDbConnected ? 'saved' : 'offline'
   );
+  const [saveError, setSaveError] = useState<ClassifiedFirestoreError | null>(null);
   const [isImporting, setIsImporting] = useState(false);
 
   const stateRef = useRef<BoardEditorState>(state);
+  const lastSavedDocRef = useRef<BoardDocument | null>(null);
+  const onSavedPrivateConfigRef = useRef(onSavedPrivateConfig);
   const autoSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const saveInFlightRef = useRef(false);
   const lastAutoSaveErrorToastAtRef = useRef(0);
@@ -93,6 +110,10 @@ export function useBoardEditor(options: UseBoardEditorOptions) {
     siteAdmin,
     isDbConnected,
   });
+
+  useEffect(() => {
+    onSavedPrivateConfigRef.current = onSavedPrivateConfig;
+  }, [onSavedPrivateConfig]);
 
   useEffect(() => {
     metaRef.current = {
@@ -132,21 +153,36 @@ export function useBoardEditor(options: UseBoardEditorOptions) {
     async (
       targetEventId: string,
       docToSave: BoardDocument,
-      opts: { showToast?: boolean; isBackgroundFlush?: boolean } = {}
+      opts: {
+        showToast?: boolean;
+        isBackgroundFlush?: boolean;
+        forceFullSave?: boolean;
+      } = {}
     ): Promise<boolean> => {
       clearAutoSaveTimer();
       if (!opts.isBackgroundFlush) {
         setSyncStatus('saving');
+        setSaveError(null);
       }
       saveInFlightRef.current = true;
       try {
         await persistence.saveBoard({
           eventId: targetEventId,
           document: docToSave,
+          previousDocument: opts.forceFullSave ? undefined : lastSavedDocRef.current,
           ensureEventMeta: getEnsureMetaOption(targetEventId),
         });
         // Update editor state only if still viewing the same event
         if (stateRef.current.eventId === targetEventId) {
+          lastSavedDocRef.current = cloneBoardDocument(docToSave);
+          // Sync private config fields synchronously BEFORE clearing isDirty so an
+          // intermediate config/main snapshot (rulesUrl: null) cannot wipe the draft.
+          onSavedPrivateConfigRef.current?.(targetEventId, {
+            boardImageUrl: docToSave.config.boardImageUrl ?? null,
+            boardImageLowResUrl: docToSave.config.boardImageLowResUrl ?? null,
+            rulesUrl: docToSave.config.rulesUrl ?? null,
+          });
+          setSaveError(null);
           const next = markBoardSaved(stateRef.current, docToSave);
           commitState(next);
           if (!next.isDirty) {
@@ -165,8 +201,11 @@ export function useBoardEditor(options: UseBoardEditorOptions) {
         return true;
       } catch (err) {
         log.error('Board save failed:', err);
+        const classified = classifyFirestoreError(err);
+        useConnectionStore.getState().reportFirestoreError(err);
         if (stateRef.current.eventId === targetEventId) {
-          setSyncStatus(metaRef.current.isDbConnected ? 'unsaved' : 'offline');
+          setSaveError(classified);
+          setSyncStatus(metaRef.current.isDbConnected ? 'error' : 'offline');
         }
         if (!opts.isBackgroundFlush) {
           const now = Date.now();
@@ -178,8 +217,8 @@ export function useBoardEditor(options: UseBoardEditorOptions) {
             }
             addToast({
               type: 'error',
-              title: opts.showToast ? 'Save Failed' : 'Auto-Save Failed',
-              message: err instanceof Error ? err.message : 'Error saving board.',
+              title: opts.showToast ? `Save Failed — ${classified.title}` : classified.title,
+              message: classified.message,
             });
           }
         }
@@ -211,7 +250,7 @@ export function useBoardEditor(options: UseBoardEditorOptions) {
         return;
       }
       void performSave(current.eventId, current.document);
-    }, 1500);
+    }, AUTO_SAVE_DEBOUNCE_MS);
   }, [clearAutoSaveTimer, performSave]);
 
   // Reconcile incoming remote snapshots & flush dirty draft on event switch
@@ -226,11 +265,14 @@ export function useBoardEditor(options: UseBoardEditorOptions) {
         void persistence.saveBoard({
           eventId: prevState.eventId,
           document: prevState.document,
+          previousDocument: lastSavedDocRef.current,
           ensureEventMeta: getEnsureMetaOption(prevState.eventId),
         });
       }
       prevEventIdRef.current = eventId;
       hydratedMultiBoardEventRef.current = null;
+      lastSavedDocRef.current = null;
+      setSaveError(null);
       const resetState = createBoardEditorState(eventId, remoteDoc);
       commitState(resetState);
       setSyncStatus(isDbConnected ? 'saved' : 'offline');
@@ -277,6 +319,7 @@ export function useBoardEditor(options: UseBoardEditorOptions) {
             virtualHeight: d.virtualHeight || 2000,
           };
         }
+        lastSavedDocRef.current = null;
         commitState(hydrateBoardCanvasMeta(stateRef.current, metaById));
       })
       .catch((err) => {
@@ -311,6 +354,7 @@ export function useBoardEditor(options: UseBoardEditorOptions) {
         void persistence.saveBoard({
           eventId: current.eventId,
           document: current.document,
+          previousDocument: lastSavedDocRef.current,
           ensureEventMeta: getEnsureMetaOption(current.eventId),
         });
       }
@@ -397,11 +441,18 @@ export function useBoardEditor(options: UseBoardEditorOptions) {
     }
     await performSave(stateRef.current.eventId, stateRef.current.document, {
       showToast: true,
+      forceFullSave: true,
     });
   }, [addToast, isDbConnected, isReadOnly, performSave]);
 
+  const clearSaveError = useCallback(() => {
+    setSaveError(null);
+  }, []);
+
   const acceptRemote = useCallback(() => {
     clearAutoSaveTimer();
+    lastSavedDocRef.current = null;
+    setSaveError(null);
     const next = acceptRemoteBoard(stateRef.current);
     commitState(next);
     setSyncStatus(metaRef.current.isDbConnected ? 'saved' : 'offline');
@@ -455,6 +506,7 @@ export function useBoardEditor(options: UseBoardEditorOptions) {
         }
 
         if (res.boardChanged && stateRef.current.eventId === current.eventId) {
+          lastSavedDocRef.current = null;
           dispatch(
             {
               type: 'apply_imported_board',
@@ -607,6 +659,8 @@ export function useBoardEditor(options: UseBoardEditorOptions) {
   return {
     state,
     syncStatus,
+    saveError,
+    clearSaveError,
     isImporting,
     dispatch,
     saveNow,

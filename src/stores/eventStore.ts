@@ -12,6 +12,7 @@ const log = createLogger('Board');
 
 export interface EventStoreHooks {
   onConnectionChange?: (connected: boolean) => void;
+  onFirestoreError?: (err: unknown) => void;
   shouldSuppressAutoSelect?: () => boolean;
 }
 
@@ -41,6 +42,14 @@ export interface EventState {
 
   switchEvent: (id: string) => void;
   setSelectedTileId: (id: string | null) => void;
+  applySavedPrivateConfig: (
+    eventId: string,
+    privateConfig: {
+      boardImageUrl: string | null;
+      boardImageLowResUrl: string | null;
+      rulesUrl: string | null;
+    }
+  ) => void;
   subscribeEventRegistry: () => () => void;
   subscribeToEvent: (eventId?: string, options?: SubscribeToEventOptions) => () => void;
   subscribePrivateConfig: (eventId: string) => () => void;
@@ -107,6 +116,15 @@ export function createEventStore(
     },
 
     setSelectedTileId: (selectedTileId) => set({ selectedTileId }),
+
+    applySavedPrivateConfig: (eventId, privateConfig) => {
+      if (get().eventId !== eventId) return;
+      set({
+        privateBoardImageUrl: privateConfig.boardImageUrl?.trim() || null,
+        privateBoardImageLowResUrl: privateConfig.boardImageLowResUrl?.trim() || null,
+        privateRulesUrl: privateConfig.rulesUrl?.trim() || null,
+      });
+    },
 
     subscribeEventRegistry: () => {
       const gen = ++registryGeneration;
@@ -293,7 +311,8 @@ export function createEventStore(
         },
         (err) => {
           if (gen !== privateConfigGeneration || get().eventId !== targetId) return;
-          log.debug(`Private config unavailable for [${targetId}]:`, err);
+          log.warn(`Private config unavailable for [${targetId}]:`, err);
+          hooks?.onFirestoreError?.(err);
           set({
             privateBoardImageUrl: null,
             privateBoardImageLowResUrl: null,
@@ -320,5 +339,7 @@ export function createEventStore(
 export const useEventStore = createEventStore(firestoreEventSessionGateway, {
   onConnectionChange: (connected) =>
     useConnectionStore.getState().setIsDbConnected(connected),
+  onFirestoreError: (err) =>
+    useConnectionStore.getState().reportFirestoreError(err),
   shouldSuppressAutoSelect: () => useUIStore.getState().pendingBareRoute !== null,
 });

@@ -1,9 +1,19 @@
 import { create } from 'zustand';
 import { isUsingEmulators as defaultIsUsingEmulators } from '../services/firebase';
-import { registerFirestoreSyncListener as defaultRegisterSyncListener } from '../services/firestore/shared';
+import {
+  registerFirestoreErrorListener as defaultRegisterErrorListener,
+  registerFirestoreSyncListener as defaultRegisterSyncListener,
+} from '../services/firestore/shared';
+import { classifyFirestoreError } from '../utils/firestoreErrors';
 import { createLogger } from '../utils/logger';
 
 const log = createLogger('Connection');
+
+export interface QuotaErrorBannerState {
+  title: string;
+  message: string;
+  occurredAt: number;
+}
 
 export interface ConnectionEventTarget {
   addEventListener(type: string, listener: EventListener): void;
@@ -16,7 +26,8 @@ export interface ConnectionStoreDeps {
   getHostname?: () => string | null;
   fetchFn?: typeof fetch;
   eventTarget?: ConnectionEventTarget | null;
-  registerSyncListener?: (listener: () => void) => () => void;
+  registerSyncListener?: (listener: (meta?: { fromCache?: boolean }) => void) => () => void;
+  registerErrorListener?: (listener: (err: unknown) => void) => () => void;
   initialProbeDelayMs?: number;
   pollIntervalMs?: number;
   probeTimeoutMs?: number;
@@ -27,11 +38,14 @@ export interface ConnectionState {
   isDbConnected: boolean;
   isReconnecting: boolean;
   lastSyncTime: number | null;
+  quotaError: QuotaErrorBannerState | null;
 
   setIsOnline: (status: boolean) => void;
   setIsDbConnected: (status: boolean) => void;
   setIsReconnecting: (status: boolean) => void;
-  recordSync: () => void;
+  recordSync: (meta?: { fromCache?: boolean }) => void;
+  reportFirestoreError: (err: unknown) => void;
+  clearQuotaError: () => void;
   checkHealth: () => Promise<boolean>;
   startConnectionMonitor: () => () => void;
 }
@@ -53,6 +67,7 @@ export function createConnectionStore(deps: ConnectionStoreDeps = {}) {
   const getEventTarget = () =>
     'eventTarget' in deps ? (deps.eventTarget ?? null) : defaultEventTarget();
   const registerSyncListener = deps.registerSyncListener ?? defaultRegisterSyncListener;
+  const registerErrorListener = deps.registerErrorListener ?? defaultRegisterErrorListener;
   const initialProbeDelayMs = deps.initialProbeDelayMs ?? 100;
   const pollIntervalMs = deps.pollIntervalMs ?? 8000;
   const probeTimeoutMs = deps.probeTimeoutMs ?? 1200;
@@ -66,6 +81,7 @@ export function createConnectionStore(deps: ConnectionStoreDeps = {}) {
   let handleOnline: EventListener | null = null;
   let handleOffline: EventListener | null = null;
   let unregisterSyncListener: (() => void) | null = null;
+  let unregisterErrorListener: (() => void) | null = null;
 
   const cancelInFlightProbe = () => {
     probeGeneration += 1;
@@ -89,6 +105,11 @@ export function createConnectionStore(deps: ConnectionStoreDeps = {}) {
       unregisterSyncListener = null;
     }
 
+    if (unregisterErrorListener) {
+      unregisterErrorListener();
+      unregisterErrorListener = null;
+    }
+
     if (initialTimerId !== null) {
       clearTimeout(initialTimerId);
       initialTimerId = null;
@@ -107,6 +128,7 @@ export function createConnectionStore(deps: ConnectionStoreDeps = {}) {
     isDbConnected: isUsingEmulators ? false : initialOnline,
     isReconnecting: false,
     lastSyncTime: null,
+    quotaError: null,
 
     setIsOnline: (isOnline) => {
       log.info(`Browser online status: ${isOnline ? 'ONLINE' : 'OFFLINE'}`);
@@ -122,12 +144,35 @@ export function createConnectionStore(deps: ConnectionStoreDeps = {}) {
 
     setIsReconnecting: (isReconnecting) => set({ isReconnecting }),
 
-    recordSync: () => {
+    recordSync: (meta) => {
       const prev = get();
       if (!prev.isDbConnected || prev.isReconnecting) {
         log.info('Firestore DB connection state: CONNECTED (via sync)');
       }
-      set({ lastSyncTime: Date.now(), isDbConnected: true, isReconnecting: false });
+      set({
+        lastSyncTime: Date.now(),
+        isDbConnected: true,
+        isReconnecting: false,
+        ...(meta?.fromCache === false && prev.quotaError !== null ? { quotaError: null } : {}),
+      });
+    },
+
+    reportFirestoreError: (err) => {
+      const classified = classifyFirestoreError(err);
+      if (classified.isQuotaExceeded) {
+        log.error(`${classified.title}: ${classified.message}`, err);
+        set({
+          quotaError: {
+            title: classified.title,
+            message: classified.message,
+            occurredAt: Date.now(),
+          },
+        });
+      }
+    },
+
+    clearQuotaError: () => {
+      set({ quotaError: null });
     },
 
     checkHealth: async () => {
@@ -218,7 +263,8 @@ export function createConnectionStore(deps: ConnectionStoreDeps = {}) {
           boundTarget = target;
         }
 
-        unregisterSyncListener = registerSyncListener(() => get().recordSync());
+        unregisterSyncListener = registerSyncListener((meta) => get().recordSync(meta));
+        unregisterErrorListener = registerErrorListener((err) => get().reportFirestoreError(err));
 
         initialTimerId = setTimeout(() => {
           initialTimerId = null;

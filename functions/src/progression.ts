@@ -2,6 +2,7 @@ import { onDocumentWritten } from 'firebase-functions/v2/firestore';
 import { createProductionProgressionSync } from './adapters/progressionAdmin';
 import {
   hasManualAccessOverridesChanged,
+  hasProgressionBoardDocChanged,
   shouldRunAdjustmentProgressionSync,
   shouldRunSubmissionProgressionSync,
 } from './core/progressionSync';
@@ -62,11 +63,17 @@ export const onAdjustmentWritten = onDocumentWritten(
 );
 
 /**
- * Recomputes `teamAccess/{teamId}` and `standings/summary` whenever a board document changes.
+ * Recomputes `teamAccess/{teamId}` and `standings/summary` whenever progression-relevant
+ * fields on a board document change (ignores cosmetic layout/description/artwork edits).
  */
 export const onBoardWritten = onDocumentWritten(
   'events/{eventId}/boards/{boardId}',
   async (event) => {
+    const before = event.data?.before.data();
+    const after = event.data?.after.data();
+    if (!hasProgressionBoardDocChanged(before, after)) {
+      return;
+    }
     await createProductionProgressionSync().syncEventProgression(event.params.eventId);
   }
 );

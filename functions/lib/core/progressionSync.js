@@ -2,6 +2,7 @@
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.hasManualAccessOverridesChanged = hasManualAccessOverridesChanged;
 exports.hasProgressionConfigChanged = hasProgressionConfigChanged;
+exports.hasProgressionBoardDocChanged = hasProgressionBoardDocChanged;
 exports.needsServerProgressionSync = needsServerProgressionSync;
 exports.isLegacyImportedSubmission = isLegacyImportedSubmission;
 exports.shouldRunSubmissionProgressionSync = shouldRunSubmissionProgressionSync;
@@ -72,6 +73,75 @@ function hasProgressionConfigChanged(before, after) {
     ];
     for (const key of keys) {
         if (JSON.stringify(before[key] ?? null) !== JSON.stringify(after[key] ?? null)) {
+            return true;
+        }
+    }
+    return false;
+}
+function normalizePrereqsForDiff(raw) {
+    if (!Array.isArray(raw))
+        return [];
+    return raw.map((item) => {
+        if (typeof item === 'object' &&
+            item !== null &&
+            'reqs' in item &&
+            Array.isArray(item.reqs)) {
+            return item.reqs.map(String);
+        }
+        if (Array.isArray(item)) {
+            return item.map(String);
+        }
+        return [String(item)];
+    });
+}
+function normalizeBoardTileForProgression(id, rawTile) {
+    if (typeof rawTile !== 'object' || rawTile === null || Array.isArray(rawTile)) {
+        return { id };
+    }
+    const t = rawTile;
+    return {
+        id: typeof t.id === 'string' && t.id ? t.id : id,
+        points: typeof t.points === 'number' ? t.points : null,
+        boardId: typeof t.boardId === 'string' ? t.boardId : null,
+        tier: typeof t.tier === 'string' ? t.tier : null,
+        prerequisites: normalizePrereqsForDiff(t.prerequisites),
+        unlockConditions: Array.isArray(t.unlockConditions) ? t.unlockConditions : null,
+        isBonusTile: t.isBonusTile === true,
+        autoCompleteOnUnlock: t.autoCompleteOnUnlock === true,
+    };
+}
+/**
+ * Zero-read guard for `onBoardWritten`. Returns `true` ONLY when board creation/deletion,
+ * board `order`, tile membership, or progression-relevant tile fields change.
+ * Ignores cosmetic Designer edits (name, description, bounds, shape, artwork, updatedAt, etc.).
+ */
+function hasProgressionBoardDocChanged(before, after) {
+    if (!before && !after)
+        return false;
+    if (!before || !after)
+        return true;
+    const beforeOrder = typeof before.order === 'number' ? before.order : 0;
+    const afterOrder = typeof after.order === 'number' ? after.order : 0;
+    if (beforeOrder !== afterOrder)
+        return true;
+    const beforeTiles = typeof before.tiles === 'object' && before.tiles !== null && !Array.isArray(before.tiles)
+        ? before.tiles
+        : {};
+    const afterTiles = typeof after.tiles === 'object' && after.tiles !== null && !Array.isArray(after.tiles)
+        ? after.tiles
+        : {};
+    const beforeIds = Object.keys(beforeTiles).sort();
+    const afterIds = Object.keys(afterTiles).sort();
+    if (beforeIds.length !== afterIds.length)
+        return true;
+    for (let i = 0; i < beforeIds.length; i++) {
+        if (beforeIds[i] !== afterIds[i])
+            return true;
+    }
+    for (const tileId of afterIds) {
+        const bNorm = normalizeBoardTileForProgression(tileId, beforeTiles[tileId]);
+        const aNorm = normalizeBoardTileForProgression(tileId, afterTiles[tileId]);
+        if (JSON.stringify(bNorm) !== JSON.stringify(aNorm)) {
             return true;
         }
     }
