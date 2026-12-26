@@ -217,11 +217,11 @@ export const UsersPage: React.FC = () => {
         title: 'User Pre-Registered',
         message: `${preAdminName.trim() || createdUser.displayName} (${cleanId}) ready for event.`,
       });
-    } catch (err: any) {
+    } catch (err: unknown) {
       addToast({
         type: 'error',
         title: 'Pre-Registration Failed',
-        message: err?.message || 'Could not register user.',
+        message: err instanceof Error ? err.message : 'Could not register user.',
       });
     } finally {
       setIsPreRegistering(false);
@@ -258,8 +258,12 @@ export const UsersPage: React.FC = () => {
           ? `Set event Admin Name for ${u.discordId} to "${draft}".`
           : `Cleared event Admin Name for ${u.discordId}.`,
       });
-    } catch (err: any) {
-      addToast({ type: 'error', title: 'Error', message: err?.message });
+    } catch (err: unknown) {
+      addToast({
+        type: 'error',
+        title: 'Error',
+        message: err instanceof Error ? err.message : 'Unable to save Admin Name.',
+      });
     }
   };
 
@@ -303,8 +307,12 @@ export const UsersPage: React.FC = () => {
           ? `Event will always display "${currentAdminName}" for this player.`
           : 'Event now follows the global Display Name Priority setting.',
       });
-    } catch (err: any) {
-      addToast({ type: 'error', title: 'Error', message: err?.message });
+    } catch (err: unknown) {
+      addToast({
+        type: 'error',
+        title: 'Error',
+        message: err instanceof Error ? err.message : 'Unable to update Force Admin Name.',
+      });
     }
   };
 

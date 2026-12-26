@@ -174,11 +174,15 @@ export const TeamsPage: React.FC = () => {
         title: 'Team Branding Saved',
         message: `Updated "${editName.trim() || activeTeam.name}".`,
       });
-    } catch (err: any) {
+    } catch (err: unknown) {
       if (err instanceof TeamColorConflictError) {
         addToast({ type: 'warning', title: 'Colorway Already Taken', message: err.message });
       } else {
-        addToast({ type: 'error', title: 'Save Failed', message: err?.message });
+        addToast({
+          type: 'error',
+          title: 'Save Failed',
+          message: err instanceof Error ? err.message : 'Unable to save team branding.',
+        });
       }
     } finally {
       setIsSavingTeam(false);
@@ -208,8 +212,12 @@ export const TeamsPage: React.FC = () => {
         title: 'Team Created',
         message: `Created "${created.name}" with unassigned gray + ${getPaletteLabel(created.secondaryColor)} trim.`,
       });
-    } catch (err: any) {
-      addToast({ type: 'error', title: 'Create Failed', message: err?.message });
+    } catch (err: unknown) {
+      addToast({
+        type: 'error',
+        title: 'Create Failed',
+        message: err instanceof Error ? err.message : 'Unable to create team.',
+      });
     }
   };
 
@@ -219,8 +227,12 @@ export const TeamsPage: React.FC = () => {
     try {
       await deleteTeam(eventId, activeTeam.id);
       addToast({ type: 'info', title: 'Team Deleted', message: `Removed "${activeTeam.name}".` });
-    } catch (err: any) {
-      addToast({ type: 'error', title: 'Delete Failed', message: err?.message });
+    } catch (err: unknown) {
+      addToast({
+        type: 'error',
+        title: 'Delete Failed',
+        message: err instanceof Error ? err.message : 'Unable to delete team.',
+      });
     }
   };
 
@@ -242,8 +254,12 @@ export const TeamsPage: React.FC = () => {
         title: 'Member Added',
         message: `${u.displayName} added to ${activeTeam.name}.`,
       });
-    } catch (err: any) {
-      addToast({ type: 'error', title: 'Assign Failed', message: err?.message });
+    } catch (err: unknown) {
+      addToast({
+        type: 'error',
+        title: 'Assign Failed',
+        message: err instanceof Error ? err.message : 'Unable to assign member.',
+      });
     }
   };
 
@@ -275,8 +291,12 @@ export const TeamsPage: React.FC = () => {
         title: 'Pre-Registered to Team',
         message: `${preAdminName.trim() || user.displayName} added to ${activeTeam.name}.`,
       });
-    } catch (err: any) {
-      addToast({ type: 'error', title: 'Pre-Join Failed', message: err?.message });
+    } catch (err: unknown) {
+      addToast({
+        type: 'error',
+        title: 'Pre-Join Failed',
+        message: err instanceof Error ? err.message : 'Unable to pre-register member.',
+      });
     }
   };
 
@@ -289,8 +309,12 @@ export const TeamsPage: React.FC = () => {
         title: 'Member Removed',
         message: `${displayName} removed from roster.`,
       });
-    } catch (err: any) {
-      addToast({ type: 'error', title: 'Remove Failed', message: err?.message });
+    } catch (err: unknown) {
+      addToast({
+        type: 'error',
+        title: 'Remove Failed',
+        message: err instanceof Error ? err.message : 'Unable to remove member.',
+      });
     }
   };
 
@@ -311,8 +335,12 @@ export const TeamsPage: React.FC = () => {
         title: 'Captain Updated',
         message: `${displayName} is now Captain of ${activeTeam.name}.`,
       });
-    } catch (err: any) {
-      addToast({ type: 'error', title: 'Captain Update Failed', message: err?.message });
+    } catch (err: unknown) {
+      addToast({
+        type: 'error',
+        title: 'Captain Update Failed',
+        message: err instanceof Error ? err.message : 'Unable to update captain.',
+      });
     }
   };
 
@@ -412,7 +440,7 @@ export const TeamsPage: React.FC = () => {
           </p>
         </div>
       ) : (
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(360px, 1fr))', gap: '1.25rem' }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(360px, 100%), 1fr))', gap: '1.25rem' }}>
           {/* Team Branding & 10×10 Colorway Editor */}
           <form onSubmit={handleSaveTeamBranding} className="card" style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
@@ -471,7 +499,7 @@ export const TeamsPage: React.FC = () => {
                   </button>
                 )}
               </div>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: '6px' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(92px, 1fr))', gap: '6px' }}>
                 {TEAM_COLOR_PALETTE.map((c) => {
                   const selected = editPrimary?.toLowerCase() === c.hex.toLowerCase();
                   return (
@@ -520,7 +548,7 @@ export const TeamsPage: React.FC = () => {
                   Pick same as primary for solid color
                 </span>
               </label>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: '6px' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(92px, 1fr))', gap: '6px' }}>
                 {TEAM_COLOR_PALETTE.map((c) => {
                   const effectiveSecondary = editSecondary ?? editPrimary;
                   const selected = effectiveSecondary?.toLowerCase() === c.hex.toLowerCase();

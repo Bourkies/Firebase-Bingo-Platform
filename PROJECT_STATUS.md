@@ -1,7 +1,7 @@
 # Project Progress & Sprint Status Matrix
 
-> **Active Sprint:** Modern SPA Refactor, Multi-Event Support & Emulator Auth Verification  
-> **Last Updated:** 2026-12-25  
+> **Active Sprint:** Pre-Release Hardening, Automated QA & Phase 8 CI/CD Pipeline  
+> **Last Updated:** 2026-12-26  
 > **Operating Guide:** Refer to [`AGENTS.md`](./AGENTS.md) for architectural conventions.
 
 ---
@@ -21,7 +21,7 @@
 | **Phase 6** | **Feature Completeness, Polish & Expansion** | 🟢 **Complete** | Multi-event architecture, pre-join Discord snowflake registration, site-wide display name hierarchy, Scoreboard SVG chart/tie-breakers/MVPs, Captain & Users hubs, Board Designer drag/resize & Level 1/3 style overrides, Dev Sandbox seeder, Dev Console Log Capture Dock |
 | **Phase 7** | **Dev Quality Assurance & Full Smoke Test** | 🟢 **Complete** | Automated Vitest suite (9 files, 52/52 tests passing), legacy dataset migration verification, live Auth/Firestore/Functions Emulator RBAC & persona smoke test passing |
 | **Pass 2** | **Architecture Deepening (Pass 2)** | 🟢 **Complete** | 6/6 complete (`#1` Event Lifecycle, `#2` Board Import, `#3` Functions Auth, `#4` Navigation/Session, `#5` Submission Seam, `#6` Firestore Adapters) |
-| **Phase 8** | **GitHub Actions CI/CD Pipeline** | ⚪ Not Started | Automated test + build + deploy workflow on merge to `main` |
+| **Phase 8** | **GitHub Actions CI/CD Pipeline** | 🟢 **Complete** | `.github/workflows/ci.yml`, `firebase-hosting-pull-request.yml` (PR previews), `firebase-hosting-merge.yml` (full-stack Rules/Indexes + Storage + Functions + Hosting deploy to `fir-bingo-test` on `main` / manual dispatch) |
 | **Phase 9** | **Multi-Board Progression, Unified Conditions, Bonuses & Race Mode (ADR-0010)** | 🟢 **Complete** | Ordered boards, spoiler-protected unlocks, unified AND/OR conditions, bonus tiles, score adjustments, race mode, `<HelpTip>` UX |
 
 ---
@@ -224,8 +224,9 @@
   * **Deepening Direction:** Replace the `firestore.ts` monolith with focused domain adapter modules under `src/services/firestore/` (1:1 with the domain persistence seams) sharing one cycle-free `shared.ts` primitives module (`commitInChunks`, generic doc/query observer with injected/registered `onSync` callback). Deduplicate roster assignment transactions, isolate dev seeding primitives in `src/dev/seedFirestore.ts` (strictly behind `import.meta.env.DEV`), and delete dead pass-throughs that fail the deletion test.
   * **Verification:** Zero `services → stores` imports, zero dev-seed leakage in `dist/` production bundle, clean `npm run test`, `tsc -b`, and `vite build`.
 
-### Phase 8: Deployment Automation
-- [ ] Configure GitHub Actions workflow (`.github/workflows/deploy.yml`) for automated build and deploy on merge.
+### Phase 8: Deployment Automation (Complete)
+- [x] Configure GitHub Actions CI workflow ([`.github/workflows/ci.yml`](./.github/workflows/ci.yml)) on Node 22 (root `typecheck`, `test`, `build`, `dist/` dev-leakage guard, and `functions` `ci` + `build`, no secrets required) and un-ignore `.github/workflows/*.yml` in `.gitignore`.
+- [x] Finalize automated deployment workflows for `fir-bingo-test`: [`.github/workflows/firebase-hosting-pull-request.yml`](./.github/workflows/firebase-hosting-pull-request.yml) (PR Hosting preview channels) and [`.github/workflows/firebase-hosting-merge.yml`](./.github/workflows/firebase-hosting-merge.yml) (full-stack push-to-`main` & `workflow_dispatch` deploy of Firestore rules/indexes, optional Storage rules, Cloud Functions with secret-injected `functions/.env`, and Firebase Hosting live channel).
 
 ### Phase 9: Multi-Board Progression, Unified Conditions, Bonuses & Race Mode ([ADR-0010](./docs/adr/0010-multi-board-progression-conditions-and-adjustments.md))
 - [x] **Milestone 1:** Schemas, Unified Condition Engine, Multi-Board & Bonus/Adjustment Scoring Core (`src/types/condition.ts`, `src/types/board.ts`, `src/domain/conditions.ts`, `src/domain/scoring.ts`, `src/domain/accessPolicy.ts`, unit tests — 245/245 passing)
@@ -240,7 +241,7 @@
 ## 📌 Handoff Notes for Future Agent Sessions
 
 ### Current System State:
-1. **Build & Tests:** All **228 / 228 Vitest unit tests** (24 test files) pass, `functions` (`firebase-functions@^6.6.0` + `tsc`) builds cleanly, `tsc -b` reports 0 errors, `vite build` bundles cleanly into `dist/` with zero dev-persona, dev-seeder, sandbox, or dev-log-dock leakage, and live Firebase Emulator smoke testing (`auth,firestore,functions`) passes end-to-end.
+1. **Build & Tests:** All **283 / 283 Vitest unit tests** (30 test files) pass, `functions` (`firebase-functions@^6.6.0` + `tsc`, Node 22) builds cleanly, `tsc -b` reports 0 errors with **0 `any` types** across `src/` and `functions/src/`, `vite build` bundles cleanly into `dist/` with **0 `src/dev/*` leaks**, and automated headless-browser + live Firebase Emulator (`auth,firestore,functions`) smoke testing passes with **0 console errors, 0 React warnings, 0 `permission-denied` errors, and 0px mobile overflow at 375px** across Home, Board, Scoreboard, Admin, Teams, and Users.
 2. **Local Development Workflow:**
    * Terminal 1: `firebase emulators:start` (Auth `:9099`, Functions `:5001`, Firestore `:8080`, UI `:4000`).
    * Terminal 2: `npm run dev` (automatically connects to local emulators and enables the Dev Persona Switcher + Dev Sandbox Seeder).
@@ -304,4 +305,13 @@
     * Lazy-loaded all 5 staff/management hubs (`SiteAdminPage`, `AdminPage`, `TeamsPage`, `UsersPage`, `SetupPage`) in [`src/App.tsx`](./src/App.tsx) via `React.lazy`, keeping `HomePage`, `BoardPage`, and `ScoreboardPage` eager for instant player/spectator navigation.
     * Added shared `RoutePlaceholder` (for both `pendingBareRoute` and `<React.Suspense>`) and keyed `RouteErrorBoundary` in `src/App.tsx` so chunk-load failures keep Navbar/Footer intact with a Reload Page action.
     * Added cross-platform `manualChunks` in [`vite.config.ts`](./vite.config.ts) (`vendor-firebase`, `vendor-react`, `vendor-zod`).
-    * Main entry chunk dropped from **1,160.32 kB (297.88 kB gzip)** to **194.43 kB (55.81 kB gzip)** alongside async route chunks (`SetupPage` 99.54 kB, `SiteAdminPage` 26.60 kB, `AdminPage` 20.26 kB, `TeamsPage` 17.13 kB, `UsersPage` 14.67 kB) and cacheable vendor chunks (`vendor-firebase` 583.46 kB, `vendor-react` 142.98 kB, `vendor-zod` 54.29 kB), with 0 circular warnings and 0 dev/seeder leaks across all 15 emitted JS chunks. Next up: **Phase 8 (GitHub Actions CI/CD Pipeline)**.
+    * Main entry chunk dropped from **1,160.32 kB (297.88 kB gzip)** to **194.43 kB (55.81 kB gzip)** alongside async route chunks (`SetupPage` 99.54 kB, `SiteAdminPage` 26.60 kB, `AdminPage` 20.26 kB, `TeamsPage` 17.13 kB, `UsersPage` 14.67 kB) and cacheable vendor chunks (`vendor-firebase` 583.46 kB, `vendor-react` 142.98 kB, `vendor-zod` 54.29 kB), with 0 circular warnings and 0 dev/seeder leaks across all 15 emitted JS chunks.
+14. **Pre-Release Hardening, Live Emulator Browser QA & CI Workflow (2026-12-26):**
+    * **Stage 1 Hygiene & Safety Gates:** Eliminated all remaining `any` types across `src/utils/logger.ts`, `src/components/layout/Navbar.tsx`, `src/features/teams/TeamsPage.tsx`, and `src/features/users/UsersPage.tsx` (now **0 `any` types** in `src/` and `functions/src/`). Fixed a critical `firestore.indexes.json` deploy blocker by moving the single-field `members.uid` `COLLECTION_GROUP` index out of composite `indexes` into `fieldOverrides` (with `COLLECTION` + `COLLECTION_GROUP` scopes). Verified `storage.rules` lockdown, double-gated `devSignInAsPersona` emulator isolation, and 0 `src/dev/*` leaks in `dist/`.
+    * **Stage 2 Live Emulator + Browser Smoke Sweep:** Ran automated headless Chrome walkthroughs against live `auth,firestore,functions` emulators + Vite dev server covering both Standard and Multi-Board Race presets (including idempotent re-seeding), restricted/draft event gating, floating tile hover tooltip, live Level 1 SVG legend, Event Accent Themes, Users & Roles Discord column under forced Admin Name, Dark/Light/Aussie themes, and 375px narrow mobile viewport. Caught & fixed real bugs:
+      1. `SubmissionModal.tsx` now gates `subscribeTeamTileSubmission` behind `policy.isEventMod || isMyTeam` so spectators and other-team players read cached `tileState` only (falling back to `tileState?.completedAt` and `tileState?.players` as well), preventing `permission-denied` errors on `events/{eventId}/submissions`.
+      2. `eventStore.ts`, `App.tsx`, `BoardPage.tsx`, and `ScoreboardPage.tsx` now gate `board/tiles`, `progress`, `boards/*`, `teamAccess/*`, `adjustments`, and `standings/summary` subscriptions on `isEventsSettled` / `isLoaded` and non-restricted caller access (fixing a `permission-denied` → Firestore 11.10.0 `ID: ca9 / b815` fatal crash when spectators opened a Draft event, a cold-load `permission-denied` race on private-board `adjustments`, and false Offline connection status flips on `permission-denied`).
+      3. `App.tsx` & `BoardPage.tsx` now scope `effectiveOwnTeamId` to `progressScope === 'own_team'` (preventing public-board listener teardown/reset on login) and reset `lastAutoTeamKeyRef` on logout/persona switch, so logged-in players reliably default to their own team while preserving manual team switching.
+      4. `src/dev/seedFirestore.ts` (`seedTeam`) now preserves existing `createdAt` so both 1-click emulator seeders are safely idempotent when re-run without resetting the emulator.
+      5. Eliminated horizontal overflow at 375px mobile width (`0px` overflow across Home, Board, Scoreboard, Admin, Teams, and Users) in `Navbar.tsx`, `HomePage.tsx`, `ScoreboardPage.tsx`, `TeamsPage.tsx`, and `SandboxPage.tsx`.
+    * **Stage 3 Phase 8 CI/CD (Complete):** Un-ignored `.github/workflows/*.yml` in `.gitignore`, kept Node 22 [`.github/workflows/ci.yml`](./.github/workflows/ci.yml), activated [`.github/workflows/firebase-hosting-pull-request.yml`](./.github/workflows/firebase-hosting-pull-request.yml) (PR preview channels on `fir-bingo-test` with fail-fast secret & dev-leakage checks), and activated [`.github/workflows/firebase-hosting-merge.yml`](./.github/workflows/firebase-hosting-merge.yml) (automated full-stack deploy on merge to `main` + `workflow_dispatch`: validates secrets, runs `typecheck`/`test`/`build`/dev-leakage guard, builds Cloud Functions, writes `functions/.env` from GitHub Secrets including `ADMIN_DISCORD_IDS`, authenticates via `google-github-actions/auth@v2` using `FIREBASE_SERVICE_ACCOUNT_FIR_BINGO_TEST`, and deploys Firestore rules/indexes → Storage rules if initialized → Cloud Functions → Firebase Hosting live channel, then cleans up `functions/.env`). Kept `vite.config.ts` `sourcemap: true` unchanged pending user preference.

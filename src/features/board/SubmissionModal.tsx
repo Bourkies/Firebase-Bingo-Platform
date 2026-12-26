@@ -130,10 +130,13 @@ export const SubmissionModal: React.FC<SubmissionModalProps> = ({
 
   const effectiveStatus: TileProgressStatus = existingSub?.status ?? status;
   const allowEdit = policy.submission.canEdit(teamId, effectiveStatus);
+  // Only Event Mods/Admins and members of the viewed team have Firestore read permission on `submissions`
+  // (per firestore.rules & AGENTS.md Rule 1.2). Public spectators / rival teams read cached `tileState` only.
+  const canReadTeamSubmission = policy.isEventMod || isMyTeam;
 
   const entityKey = isOpen && tile && teamId ? `${eventId}:${teamId}:${tile.id}` : null;
 
-  // Live 1-doc subscription while modal is open
+  // Live 1-doc subscription while modal is open (only when authorized to read team submissions)
   useEffect(() => {
     if (!entityKey || !tile) {
       resetGuard();
@@ -142,6 +145,11 @@ export const SubmissionModal: React.FC<SubmissionModalProps> = ({
     let active = true;
     resetGuard(entityKey);
     setError(null);
+
+    if (!canReadTeamSubmission) {
+      receiveFallbackSnapshot(entityKey, null);
+      return;
+    }
 
     const unsubscribe = subscribeTeamTileSubmission(
       eventId,
@@ -162,7 +170,16 @@ export const SubmissionModal: React.FC<SubmissionModalProps> = ({
       active = false;
       unsubscribe();
     };
-  }, [entityKey, eventId, teamId, tile?.id, resetGuard, receiveSnapshot, receiveFallbackSnapshot]);
+  }, [
+    entityKey,
+    eventId,
+    teamId,
+    tile?.id,
+    canReadTeamSubmission,
+    resetGuard,
+    receiveSnapshot,
+    receiveFallbackSnapshot,
+  ]);
 
   if (!isOpen || !tile) return null;
 
@@ -274,7 +291,11 @@ export const SubmissionModal: React.FC<SubmissionModalProps> = ({
   const isNeedsAction = effectiveStatus === 'needs_action';
   const activeFeedback = existingSub?.adminFeedback || tileState?.adminFeedback || null;
   const showFeedbackBanner = isNeedsAction || Boolean(activeFeedback);
-  const preservedCompletedAt = existingSub?.completedAt ?? null;
+  const preservedCompletedAt = existingSub?.completedAt ?? tileState?.completedAt ?? null;
+  const recordedPlayers =
+    existingSub?.contributingPlayers && existingSub.contributingPlayers.length > 0
+      ? existingSub.contributingPlayers
+      : tileState?.players ?? [];
 
   return (
     <ModalDialog
@@ -638,9 +659,9 @@ export const SubmissionModal: React.FC<SubmissionModalProps> = ({
                 <div style={{ fontSize: '0.82rem', color: 'var(--text-muted)' }}>
                   No roster members assigned to this team yet. Admins can assign players
                   in Teams / Users & Roles.
-                  {existingSub?.contributingPlayers?.length ? (
+                  {recordedPlayers.length > 0 ? (
                     <div style={{ marginTop: '4px', color: 'var(--text-secondary)' }}>
-                      Recorded players: {existingSub.contributingPlayers.join(', ')}
+                      Recorded players: {recordedPlayers.join(', ')}
                     </div>
                   ) : null}
                 </div>

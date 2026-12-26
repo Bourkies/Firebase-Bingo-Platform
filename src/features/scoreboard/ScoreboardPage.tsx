@@ -28,7 +28,7 @@ import { TeamColorSwatch, TeamIcon } from '../../components/ui/TeamSwatch';
 import type { ScoreAdjustment, ScoringMode, StandingsSummaryDoc } from '../../types';
 
 export const ScoreboardPage: React.FC = () => {
-  const { eventId, config, tiles } = useEventStore();
+  const { eventId, config, isLoaded: isEventLoaded, tiles } = useEventStore();
   const { teams, teamProgress } = useTeamStore();
   const togglePrivilegedViewMode = useAuthStore((s) => s.togglePrivilegedViewMode);
   const policy = useEventAccessPolicy();
@@ -63,9 +63,18 @@ export const ScoreboardPage: React.FC = () => {
     }
   }, [isTeamLockedToOwn, isStandingsOnly, userTeamId]);
 
+  const canSubscribeScoreboardData =
+    isEventLoaded &&
+    !policy.eventAccess.isBlocked &&
+    policy.scoreboard.blockedReason === null;
+
   // Subscribe to 1-read spoiler-free standings summary in Standings Only mode
   useEffect(() => {
-    if (!isStandingsOnly || !firestoreEventSessionGateway.subscribeStandingsSummary) {
+    if (
+      !canSubscribeScoreboardData ||
+      !isStandingsOnly ||
+      !firestoreEventSessionGateway.subscribeStandingsSummary
+    ) {
       setStandingsSummary(null);
       return;
     }
@@ -75,11 +84,11 @@ export const ScoreboardPage: React.FC = () => {
       () => setStandingsSummary(null)
     );
     return () => unsub();
-  }, [isStandingsOnly, eventId]);
+  }, [canSubscribeScoreboardData, isStandingsOnly, eventId]);
 
   // Subscribe to active score adjustments when not in Standings Only mode
   useEffect(() => {
-    if (isStandingsOnly) {
+    if (!canSubscribeScoreboardData || isStandingsOnly) {
       setAdjustments([]);
       return;
     }
@@ -95,7 +104,14 @@ export const ScoreboardPage: React.FC = () => {
       () => setAdjustments([])
     );
     return () => unsub();
-  }, [isStandingsOnly, eventId, policy.isPrivateBoard, policy.isEventMod, userTeamId]);
+  }, [
+    canSubscribeScoreboardData,
+    isStandingsOnly,
+    eventId,
+    policy.isPrivateBoard,
+    policy.isEventMod,
+    userTeamId,
+  ]);
 
   const totalTilesCount = Object.keys(tiles).length || 1;
   const scoreOnVerifiedOnly = config.scoreOnVerifiedOnly !== false;
@@ -335,7 +351,7 @@ export const ScoreboardPage: React.FC = () => {
             <div
               style={{
                 display: 'grid',
-                gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))',
+                gridTemplateColumns: 'repeat(auto-fit, minmax(min(260px, 100%), 1fr))',
                 gap: '1.25rem',
                 marginBottom: '1.5rem',
               }}
@@ -574,7 +590,7 @@ export const ScoreboardPage: React.FC = () => {
           <div
             style={{
               display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(min(260px, 100%), 1fr))',
               gap: '1.25rem',
               marginBottom: '1.5rem',
             }}
@@ -797,7 +813,7 @@ export const ScoreboardPage: React.FC = () => {
           <div
             style={{
               display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fit, minmax(360px, 1fr))',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(min(360px, 100%), 1fr))',
               gap: '1.5rem',
             }}
           >
@@ -998,7 +1014,7 @@ export const ScoreboardPage: React.FC = () => {
                 <Flame size={20} color="#f59e0b" />
                 <span>{hidePoints ? 'Team MVPs (Most Tiles)' : 'Team MVPs (Split Points & Tiles)'}</span>
               </h2>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '1rem' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(260px, 100%), 1fr))', gap: '1rem' }}>
                 {teamMvps.map((m) => (
                   <div
                     key={m.teamId}

@@ -153,11 +153,11 @@ export const Navbar: React.FC = () => {
         message: 'Synced latest Discord profile & server nicknames.',
       });
       setIsProfileMenuOpen(false);
-    } catch (err: any) {
+    } catch (err: unknown) {
       addToast({
         type: 'error',
         title: 'Refresh Failed',
-        message: err?.message || 'Unable to refresh Discord profile.',
+        message: err instanceof Error ? err.message : 'Unable to refresh Discord profile.',
       });
     } finally {
       setIsRefreshingProfile(false);
@@ -287,7 +287,7 @@ export const Navbar: React.FC = () => {
         </nav>
 
         {/* Right Controls */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.55rem' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.55rem', flexWrap: 'wrap', maxWidth: '100%' }}>
           {inEventView && policy.godView.showToggle && (
             <button
               onClick={togglePrivilegedViewMode}

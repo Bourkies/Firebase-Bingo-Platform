@@ -10,10 +10,11 @@ An interactive, real-time community Bingo platform designed for gaming clans and
 * **Events Home, Site Admin & Multi-Event Support:** Browse live and archived bingos from the Events Directory (`#`), create/manage events and global Site Admins in `#site-admin` (decoupled from per-event `event_admin` / `event_mod` roles), share direct `#event/<eventId>/<route>` links, and archive or hide completed events as read-only snapshots.
 * **Spoiler-Safe Previews & Censor Mode:** Optional `coverImageUrl` and `censoredBoardImageUrl` keep Home cards and pre-start boards spoiler-free while storing the real `boardImageUrl` in staff-only `events/{eventId}/config/private` during `draft`, `setupModeEnabled`, or `censorTilesBeforeEvent`.
 * **Discord-First Identity & Per-Event Names:** Sign in directly with Discord (with OAuth CSRF `state` verification, post-login route preservation, and per-event guild nickname/avatar lookup), pre-register players by Discord snowflake before first login, and manage per-event `displayNamePreference` (`discord` / `admin`), `adminName`, and `forceAdminName`.
-* **SVG Polygon Tile Engine & 3-Tier Styling:** Crisp 360° borders and glowing overlays for **rectangles, triangles, hexagons, diamonds, circles, and custom polygons** with Level 1 global status defaults/shapes/stamps and Level 3 per-tile visual overrides.
+* **Multi-Board Progression, Unified Conditions & Race Mode (ADR-0010):** Chain ordered boards with spoiler-protected unlocks (hidden titles & locked previews), composable AND/OR unlock conditions (`tile`, `board_points`, `board_tiles_count`, `board_all_standard_tiles`), optional auto-completing bonus tiles, audited manual Score Adjustments, and 3 ranking modes (Total Points, Tile Count Only, Board Progression Race) plus 4-level Scoreboard visibility (including spoiler-free Standings Only).
+* **SVG Polygon Tile Engine, 3-Tier Styling & Live Visual Polish:** Crisp 360° borders and glowing overlays for **rectangles, triangles, hexagons, diamonds, circles, and custom polygons** with Level 1 global status defaults/shapes/stamps, Level 3 per-tile visual overrides, curated Event Accent Themes, viewport-clamped floating hover tooltips, and live Level 1 SVG swatches in the board legend.
 * **Virtual Resolution Canvas:** High-precision pan/zoom board (3000px internal width) with prerequisite hover glow, zoom controls, and designer drag-to-move/resize.
-* **Cost-Optimized Firestore Architecture:** Single-document board bundling (`board/tiles`), per-team progress read models (`progress/{teamId}`), and offline IndexedDB persistence.
-* **Full Submission & Moderation Workflow:** Multi-evidence links, drafts (`partially_complete`), team roster contributor picker, structured moderator feedback (`needs_action` / `verified`), append-only audit diff history, and live Scoreboard with stepped SVG Points-Over-Time chart, tie-breakers, and split-point MVPs.
+* **Cost-Optimized Firestore Architecture:** Single-document board bundling (`board/tiles` / `boards/{boardId}`), per-team progress read models (`progress/{teamId}`), trusted server-maintained `teamAccess/{teamId}` & `standings/summary` docs, and offline IndexedDB persistence.
+* **Full Submission & Moderation Workflow:** Multi-evidence links, drafts (`partially_complete`), team roster contributor picker, structured moderator feedback (`needs_action` / `verified`), audited `completedAt` overrides, Score Adjustments ledger, append-only audit diff history, and live Scoreboard with stepped SVG Points-Over-Time chart, tie-breakers, and split-point MVPs.
 * **Legacy 1.0 Migration:** Standalone RFC-4180 CSV & JSON converter generating unclaimable `legacy_<slug>` accounts for historical event archives.
 
 ---
@@ -61,23 +62,47 @@ An interactive, real-time community Bingo platform designed for gaming clans and
 
 ### Local Dev Tools (`import.meta.env.DEV` only)
 * **Dev Persona Switcher:** Signs into the real Firebase Auth Emulator via the emulator-only `devSignInAsPersona` Cloud Function so local testing enforces real `firestore.rules`.
-* **Dev Sandbox (`#sandbox`):** 1-click event seeder (16 varied polygon tiles, 4 teams, 8 users, realistic submissions), progress recalculation, and custom dev account creation.
+* **Dev Sandbox (`#sandbox`):** 1-click **Standard** (`event_2026_test`, `event_2025_archive`, `event_2027_draft`) and **Multi-Board Race** (`event_expedition_race_test`) seeders, interactive Local QA Smoke Checklist, progress recalculation, and custom dev account creation.
 * **Dev Console Log Capture Dock:** Floating bottom-left pill that captures console output and uncaught errors from boot for 1-click Markdown session report copying (`window.__copyBingoLogs()`).
 
-All dev-only tools are gated behind `import.meta.env.DEV` / `FUNCTIONS_EMULATOR === 'true'` and excluded from production `dist/` bundles.
+All dev-only tools are gated behind `import.meta.env.DEV` / `FUNCTIONS_EMULATOR === 'true'` and excluded from production `dist/` bundles (verified in CI).
 
-### Production Configuration
+### Cloud Functions (`functions/`)
+* **Auth & Identity Sync:** `exchangeDiscordCode` (callable OAuth2 code exchange + custom token minting), `onUserProfileUpdated`, and `onEventConfigUpdated` (batched display-name/avatar fan-out across non-archived events).
+* **Progression & Standings Triggers:** `onSubmissionWritten`, `onAdjustmentWritten`, `onBoardWritten`, and `onTeamAccessOverrideUpdated` (server-side `teamAccess/{teamId}` unlocks, auto-bonus evaluation, and spoiler-free `standings/summary` updates).
+* **Emulator-Only Helper:** `devSignInAsPersona` (only exported and permitted when `FUNCTIONS_EMULATOR === 'true'`).
+
+### Production Configuration & Deploy Order
 * **Client (`.env.production`):** Copy `.env.example` and set `VITE_USE_EMULATORS=false`, real `VITE_FIREBASE_*` keys, `VITE_DISCORD_CLIENT_ID`, and optional `VITE_DISCORD_REDIRECT_URI`.
 * **Cloud Functions (`functions/.env` or Firebase Secrets):** Configure `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET`, `DISCORD_REDIRECT_URI`, optional `DISCORD_GUILD_ID`, and initial `ADMIN_DISCORD_IDS` (comma-separated Discord snowflakes promoted to global **Site Admin** on first Discord login).
-* **Discord Developer Portal & IAM:** Add the exact live Redirect URI (including trailing `/`, e.g. `https://<project>.web.app/`) under **OAuth2 → Redirects**. Ensure the Cloud Functions service account has **Service Account Token Creator** (`roles/iam.serviceAccountTokenCreator`) so `createCustomToken` succeeds.
+* **Discord Developer Portal & IAM:** Add the exact live Redirect URI (including trailing `/`, e.g. `https://<project>.web.app/`) under **OAuth2 → Redirects**. Ensure the Cloud Functions runtime service account (`<PROJECT_NUMBER>-compute@developer.gserviceaccount.com`) has **Service Account Token Creator** (`roles/iam.serviceAccountTokenCreator`), **Eventarc Event Receiver** (`roles/eventarc.eventReceiver`), and **Cloud Run Invoker** (`roles/run.invoker`), and that the GitHub Actions deploy service account has the required Firebase/Functions v2 + **Project IAM Admin** (`roles/resourcemanager.projectIamAdmin`) roles for first-time Eventarc service-agent binding.
 * **Storage Rules:** Firebase Storage uploads are disabled (`storage.rules` denies all reads/writes) because submissions and board artwork use external URLs only.
-* **GitHub Actions CI/CD:** Rename `.github/workflows/firebase-hosting-merge.example.txt` / `firebase-hosting-pull-request.example.txt` to `.yml`, replace `YOUR_PROJECT_ID`, and add the listed `VITE_*` and `FIREBASE_SERVICE_ACCOUNT_*` repository secrets. Note: those workflows deploy **Hosting only**; deploy Functions, `firestore.rules`, `firestore.indexes.json`, and `storage.rules` via `firebase deploy` (or extend the workflow).
+* **Recommended Production Deploy Order:**
+  1. Deploy Firestore rules, indexes (including `members.uid` collection-group `fieldOverrides`), and Storage rules first:
+     ```bash
+     firebase deploy --only firestore:rules,firestore:indexes,storage
+     ```
+  2. Build and deploy Cloud Functions (`functions/` runs on Node 22):
+     ```bash
+     npm --prefix functions run build
+     firebase deploy --only functions
+     ```
+  3. Build and deploy Firebase Hosting (`dist/`):
+     ```bash
+     npm run build
+     firebase deploy --only hosting
+     ```
+* **GitHub Actions CI/CD (Automated Full-Stack Workflow — No Dev-PC CLI Needed):**
+  * **Push to `dev` / any branch / PR (`.github/workflows/ci.yml`):** Runs Node 22 root `typecheck`, `test`, `build`, `dist/` dev-leakage verification, and `functions` `ci` + `build` (no secrets required).
+  * **Pull Requests (`.github/workflows/firebase-hosting-pull-request.yml`):** Builds `dist/` with `VITE_*` secrets and deploys a temporary Firebase Hosting preview channel on `fir-bingo-test`.
+  * **Merge to `main` or Manual Re-Run (`.github/workflows/firebase-hosting-merge.yml`):** Runs full verification, injects Cloud Functions secrets (`DISCORD_*`, `ADMIN_DISCORD_IDS`) into ephemeral `functions/.env`, authenticates with `FIREBASE_SERVICE_ACCOUNT_FIR_BINGO_TEST`, and automatically deploys **Firestore rules & indexes → Storage rules (if enabled) → Cloud Functions → Firebase Hosting (live)** in order. Also supports `workflow_dispatch` so secret changes can be re-deployed from the GitHub Actions UI without a commit.
 
 ### Verification Commands
 ```bash
 npm run typecheck
 npm run test
 npm run build
+npm --prefix functions run build
 ```
 
 ---

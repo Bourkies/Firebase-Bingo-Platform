@@ -1,48 +1,120 @@
-# This is an example workflow file for Firebase Bingo Platform 2.0 (Vite + React).
+# This is an example workflow file for Firebase Bingo Platform 2.0 (Vite + React + Cloud Functions v2).
 #
-# To activate:
+# NOTE: For this repository's live project (`fir-bingo-test`), the active workflow is already
+# configured at `.github/workflows/firebase-hosting-merge.yml`.
+#
+# To adapt for a different Firebase project (e.g. a fork):
 # 1. Copy/rename this file to `firebase-hosting-merge.yml`.
-# 2. Replace `YOUR_PROJECT_ID` with your actual Firebase Project ID.
+# 2. Replace `YOUR_PROJECT_ID` and `FIREBASE_SERVICE_ACCOUNT_YOUR_PROJECT_ID` with your project values.
 # 3. Configure repository secrets in GitHub -> Settings -> Secrets and variables -> Actions:
-#    - FIREBASE_SERVICE_ACCOUNT_YOUR_PROJECT_ID (created by `firebase init hosting:github`)
+#    - FIREBASE_SERVICE_ACCOUNT_YOUR_PROJECT_ID (GCP Service Account JSON with Firebase + Functions v2 deploy roles)
 #    - VITE_FIREBASE_API_KEY
 #    - VITE_FIREBASE_AUTH_DOMAIN
 #    - VITE_FIREBASE_PROJECT_ID
 #    - VITE_FIREBASE_STORAGE_BUCKET
 #    - VITE_FIREBASE_MESSAGING_SENDER_ID
 #    - VITE_FIREBASE_APP_ID
-#    - VITE_DISCORD_CLIENT_ID
-#    - VITE_DISCORD_REDIRECT_URI (optional if using origin + pathname)
+#    - DISCORD_CLIENT_ID
+#    - DISCORD_CLIENT_SECRET
+#    - ADMIN_DISCORD_IDS (comma-separated Discord Snowflake IDs promoted to Site Admin on first login)
+#    - DISCORD_REDIRECT_URI (optional; defaults to https://YOUR_PROJECT_ID.web.app/)
+#    - DISCORD_GUILD_ID (optional default Discord Server ID)
 #
-# This workflow runs typecheck, unit tests, builds `dist/`, and deploys to Firebase Hosting on push to `main`.
+# This workflow runs typecheck, unit tests, builds `dist/` & `functions/`, checks for zero dev-code
+# leakage, and deploys Firestore rules/indexes, Storage rules (if enabled), Cloud Functions, and
+# Firebase Hosting on push to `main` (or manual `workflow_dispatch`).
 
-name: Deploy to Firebase Hosting on merge
+name: Deploy Production to Firebase (Rules, Functions & Hosting)
+
 on:
   push:
     branches:
       - main
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-production-YOUR_PROJECT_ID
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  FIREBASE_PROJECT_ID: YOUR_PROJECT_ID
 
 jobs:
-  build_and_deploy:
+  deploy_production:
+    name: Verify & Deploy Full Stack (Node 22)
     runs-on: ubuntu-latest
     steps:
+      - name: Guard production deploys to main branch
+        shell: bash
+        run: |
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "::error::Production deploys are restricted to the 'main' branch (received '$GITHUB_REF')."
+            exit 1
+          fi
+
       - uses: actions/checkout@v4
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            functions/package-lock.json
 
-      - name: Install dependencies
+      - name: Validate required GitHub Actions secrets
+        shell: bash
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_YOUR_PROJECT_ID }}
+          VITE_FIREBASE_API_KEY: ${{ secrets.VITE_FIREBASE_API_KEY }}
+          VITE_FIREBASE_AUTH_DOMAIN: ${{ secrets.VITE_FIREBASE_AUTH_DOMAIN }}
+          VITE_FIREBASE_PROJECT_ID: ${{ secrets.VITE_FIREBASE_PROJECT_ID }}
+          VITE_FIREBASE_STORAGE_BUCKET: ${{ secrets.VITE_FIREBASE_STORAGE_BUCKET }}
+          VITE_FIREBASE_MESSAGING_SENDER_ID: ${{ secrets.VITE_FIREBASE_MESSAGING_SENDER_ID }}
+          VITE_FIREBASE_APP_ID: ${{ secrets.VITE_FIREBASE_APP_ID }}
+          DISCORD_CLIENT_ID: ${{ secrets.DISCORD_CLIENT_ID || secrets.VITE_DISCORD_CLIENT_ID }}
+          DISCORD_CLIENT_SECRET: ${{ secrets.DISCORD_CLIENT_SECRET }}
+          DISCORD_REDIRECT_URI: ${{ secrets.DISCORD_REDIRECT_URI || secrets.VITE_DISCORD_REDIRECT_URI }}
+          DISCORD_GUILD_ID: ${{ secrets.DISCORD_GUILD_ID }}
+          ADMIN_DISCORD_IDS: ${{ secrets.ADMIN_DISCORD_IDS }}
+        run: |
+          node -e '
+            const projectId = process.env.FIREBASE_PROJECT_ID;
+            const required = [
+              ["FIREBASE_SERVICE_ACCOUNT_YOUR_PROJECT_ID", process.env.FIREBASE_SERVICE_ACCOUNT],
+              ["VITE_FIREBASE_API_KEY", process.env.VITE_FIREBASE_API_KEY],
+              ["VITE_FIREBASE_AUTH_DOMAIN", process.env.VITE_FIREBASE_AUTH_DOMAIN],
+              ["VITE_FIREBASE_PROJECT_ID", process.env.VITE_FIREBASE_PROJECT_ID],
+              ["VITE_FIREBASE_STORAGE_BUCKET", process.env.VITE_FIREBASE_STORAGE_BUCKET],
+              ["VITE_FIREBASE_MESSAGING_SENDER_ID", process.env.VITE_FIREBASE_MESSAGING_SENDER_ID],
+              ["VITE_FIREBASE_APP_ID", process.env.VITE_FIREBASE_APP_ID],
+              ["DISCORD_CLIENT_ID", process.env.DISCORD_CLIENT_ID],
+              ["DISCORD_CLIENT_SECRET", process.env.DISCORD_CLIENT_SECRET],
+            ];
+            const missing = required.filter(([, v]) => !(v || "").trim()).map(([k]) => k);
+            if (missing.length > 0) {
+              console.log(`::error::Missing required GitHub Actions repository secret(s): ${missing.join(", ")}`);
+              process.exit(1);
+            }
+            if (process.env.VITE_FIREBASE_PROJECT_ID !== projectId) {
+              console.log(`::error::VITE_FIREBASE_PROJECT_ID secret does not match deploy target "${projectId}".`);
+              process.exit(1);
+            }
+          '
+
+      - name: Install root dependencies
         run: npm ci
 
-      - name: Type check
+      - name: Type check SPA
         run: npm run typecheck
 
-      - name: Run unit tests
+      - name: Run Vitest unit test suite
         run: npm run test
 
-      - name: Build production bundle
+      - name: Build production SPA bundle
         run: npm run build
         env:
           VITE_USE_EMULATORS: "false"
@@ -52,12 +124,81 @@ jobs:
           VITE_FIREBASE_STORAGE_BUCKET: ${{ secrets.VITE_FIREBASE_STORAGE_BUCKET }}
           VITE_FIREBASE_MESSAGING_SENDER_ID: ${{ secrets.VITE_FIREBASE_MESSAGING_SENDER_ID }}
           VITE_FIREBASE_APP_ID: ${{ secrets.VITE_FIREBASE_APP_ID }}
-          VITE_DISCORD_CLIENT_ID: ${{ secrets.VITE_DISCORD_CLIENT_ID }}
-          VITE_DISCORD_REDIRECT_URI: ${{ secrets.VITE_DISCORD_REDIRECT_URI }}
+          VITE_DISCORD_CLIENT_ID: ${{ secrets.DISCORD_CLIENT_ID || secrets.VITE_DISCORD_CLIENT_ID }}
+          VITE_DISCORD_REDIRECT_URI: ${{ secrets.DISCORD_REDIRECT_URI || secrets.VITE_DISCORD_REDIRECT_URI }}
 
-      - uses: FirebaseExtended/action-hosting-deploy@v0
+      - name: Verify zero dev-only leakage in production bundle
+        run: |
+          if grep -rnE "devSignInAsPersona|DEV_PERSONAS|seedFullTestDatabase|seedMultiBoardRaceEvent|SMOKE_TEST_ITEMS|DevLogDock|DevQaChecklist|SandboxPage" dist/assets/*.js; then
+            echo "ERROR: Dev-only code leaked into production dist/ bundle!"
+            exit 1
+          fi
+
+      - name: Install & build Cloud Functions
+        run: |
+          npm --prefix functions ci
+          npm --prefix functions run build
+
+      - name: Write Cloud Functions runtime environment (functions/.env)
+        env:
+          DISCORD_CLIENT_ID: ${{ secrets.DISCORD_CLIENT_ID || secrets.VITE_DISCORD_CLIENT_ID }}
+          DISCORD_CLIENT_SECRET: ${{ secrets.DISCORD_CLIENT_SECRET }}
+          DISCORD_REDIRECT_URI: ${{ secrets.DISCORD_REDIRECT_URI || secrets.VITE_DISCORD_REDIRECT_URI }}
+          DISCORD_GUILD_ID: ${{ secrets.DISCORD_GUILD_ID }}
+          ADMIN_DISCORD_IDS: ${{ secrets.ADMIN_DISCORD_IDS }}
+        run: |
+          node -e '
+            const fs = require("fs");
+            const projectId = process.env.FIREBASE_PROJECT_ID;
+            const entries = [
+              ["DISCORD_CLIENT_ID", process.env.DISCORD_CLIENT_ID],
+              ["DISCORD_CLIENT_SECRET", process.env.DISCORD_CLIENT_SECRET],
+              ["DISCORD_REDIRECT_URI", (process.env.DISCORD_REDIRECT_URI || "").trim() || `https://${projectId}.web.app/`],
+              ["DISCORD_GUILD_ID", process.env.DISCORD_GUILD_ID],
+              ["ADMIN_DISCORD_IDS", process.env.ADMIN_DISCORD_IDS],
+            ];
+            const lines = entries
+              .map(([k, v]) => [k, (v || "").trim()])
+              .filter(([, v]) => v.length > 0)
+              .map(([k, v]) => `${k}=${JSON.stringify(v)}`);
+            fs.writeFileSync("functions/.env", lines.join("\n") + "\n", { mode: 0o600 });
+          '
+
+      - name: Authenticate to Google Cloud / Firebase
+        uses: google-github-actions/auth@v2
         with:
-          repoToken: ${{ secrets.GITHUB_TOKEN }}
-          firebaseServiceAccount: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_YOUR_PROJECT_ID }}
-          channelId: live
-          projectId: YOUR_PROJECT_ID
+          credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_YOUR_PROJECT_ID }}
+          create_credentials_file: true
+          export_environment_variables: true
+
+      - name: Install Firebase CLI
+        run: npm install -g firebase-tools@latest
+
+      - name: Deploy Firestore rules & indexes
+        run: firebase deploy --project "$FIREBASE_PROJECT_ID" --only firestore:rules,firestore:indexes --non-interactive --force
+
+      - name: Deploy Storage rules (if Firebase Storage is enabled)
+        shell: bash
+        run: |
+          set +e
+          OUT=$(firebase deploy --project "$FIREBASE_PROJECT_ID" --only storage --non-interactive 2>&1)
+          CODE=$?
+          set -e
+          echo "$OUT"
+          if [ "$CODE" -ne 0 ]; then
+            if echo "$OUT" | grep -qiE "Firebase Storage has not been set up|has not been initialized|not been enabled"; then
+              echo "::notice::Firebase Storage is not initialized on $FIREBASE_PROJECT_ID — skipping storage.rules deploy (app uses external URLs only)."
+            else
+              exit "$CODE"
+            fi
+          fi
+
+      - name: Deploy Cloud Functions
+        run: firebase deploy --project "$FIREBASE_PROJECT_ID" --only functions --non-interactive --force
+
+      - name: Deploy Firebase Hosting (live)
+        run: firebase deploy --project "$FIREBASE_PROJECT_ID" --only hosting --non-interactive
+
+      - name: Clean up generated Cloud Functions environment file
+        if: always()
+        run: rm -f functions/.env

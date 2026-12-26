@@ -67,6 +67,7 @@ export const BoardPage: React.FC = () => {
   const {
     eventId,
     config,
+    isLoaded: isEventLoaded,
     privateBoardImageUrl,
     tiles,
     tileOrder,
@@ -138,6 +139,8 @@ export const BoardPage: React.FC = () => {
   const userTeamId = policy.userTeamId;
   const isTeamLockedToOwn = policy.board.isTeamLockedToOwn;
 
+  const lastAutoTeamKeyRef = useRef<string | null>(null);
+
   // Enforce default/private team selection
   useEffect(() => {
     if (isTeamLockedToOwn) {
@@ -146,10 +149,18 @@ export const BoardPage: React.FC = () => {
       }
       return;
     }
-    if (userTeamId && !selectedTeamId && teams[userTeamId]) {
-      setSelectedTeamId(userTeamId);
+    if (!userTeamId || !teams[userTeamId]) {
+      lastAutoTeamKeyRef.current = null;
+      return;
     }
-  }, [isTeamLockedToOwn, userTeamId, selectedTeamId, teams, setSelectedTeamId]);
+    const autoKey = `${eventId}:${userTeamId}`;
+    if (!selectedTeamId || lastAutoTeamKeyRef.current !== autoKey) {
+      lastAutoTeamKeyRef.current = autoKey;
+      if (selectedTeamId !== userTeamId) {
+        setSelectedTeamId(userTeamId);
+      }
+    }
+  }, [eventId, isTeamLockedToOwn, userTeamId, selectedTeamId, teams, setSelectedTeamId]);
 
   const effectiveTeamId = policy.board.resolveEffectiveTeamId(selectedTeamId);
   const activeTeam = effectiveTeamId ? teams[effectiveTeamId] ?? null : null;
@@ -164,9 +175,19 @@ export const BoardPage: React.FC = () => {
     setShowBreakdown(false);
   }, [activeTeam?.id, activeTeam?.bannerUrl]);
 
+  // Only subscribe to rules-protected collections once event config is loaded and caller is allowed.
+  const canSubscribeProtectedBoardData =
+    isEventLoaded &&
+    !policy.eventAccess.isBlocked &&
+    (!policy.board.isBlockedBySetupMode || policy.isEventMod);
+
   // Subscribe to trusted `teamAccess/{teamId}` for multi-board unlock state
   useEffect(() => {
-    if (!isMultiBoard || !effectiveTeamId) {
+    if (!canSubscribeProtectedBoardData || !isMultiBoard || !effectiveTeamId) {
+      setTeamAccess(null);
+      return;
+    }
+    if (policy.isPrivateBoard && !policy.isEventMod && effectiveTeamId !== userTeamId) {
       setTeamAccess(null);
       return;
     }
@@ -177,10 +198,22 @@ export const BoardPage: React.FC = () => {
       () => setTeamAccess(null)
     );
     return () => unsub();
-  }, [isMultiBoard, eventId, effectiveTeamId]);
+  }, [
+    canSubscribeProtectedBoardData,
+    isMultiBoard,
+    eventId,
+    effectiveTeamId,
+    policy.isPrivateBoard,
+    policy.isEventMod,
+    userTeamId,
+  ]);
 
   // Subscribe to active team/event adjustments (team-scoped on private boards for non-staff)
   useEffect(() => {
+    if (!canSubscribeProtectedBoardData) {
+      setAdjustments([]);
+      return;
+    }
     const isPrivateNonStaff = policy.isPrivateBoard && !policy.isEventMod;
     if (isPrivateNonStaff && !userTeamId) {
       setAdjustments([]);
@@ -193,7 +226,13 @@ export const BoardPage: React.FC = () => {
       () => setAdjustments([])
     );
     return () => unsub();
-  }, [eventId, policy.isPrivateBoard, policy.isEventMod, userTeamId]);
+  }, [
+    canSubscribeProtectedBoardData,
+    eventId,
+    policy.isPrivateBoard,
+    policy.isEventMod,
+    userTeamId,
+  ]);
 
   const currentProgress = effectiveTeamId ? teamProgress[effectiveTeamId] : null;
   const teamTileStates = currentProgress?.tileStates || {};
@@ -265,7 +304,12 @@ export const BoardPage: React.FC = () => {
 
   // Rules-safe per-board subscription: ONLY subscribe when the caller can actually read it
   useEffect(() => {
-    if (!isMultiBoard || !isActiveBoardUnlocked || !firestoreEventSessionGateway.subscribeBoardDoc) {
+    if (
+      !canSubscribeProtectedBoardData ||
+      !isMultiBoard ||
+      !isActiveBoardUnlocked ||
+      !firestoreEventSessionGateway.subscribeBoardDoc
+    ) {
       setActiveBoardDoc(null);
       return;
     }
@@ -276,7 +320,13 @@ export const BoardPage: React.FC = () => {
       () => setActiveBoardDoc(null)
     );
     return () => unsub();
-  }, [isMultiBoard, isActiveBoardUnlocked, eventId, activeBoard.id]);
+  }, [
+    canSubscribeProtectedBoardData,
+    isMultiBoard,
+    isActiveBoardUnlocked,
+    eventId,
+    activeBoard.id,
+  ]);
 
   const isCensored = policy.board.isCensored;
 

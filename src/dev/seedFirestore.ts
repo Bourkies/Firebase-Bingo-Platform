@@ -45,10 +45,13 @@ export async function seedTeam(
   eventId: string = 'default'
 ): Promise<void> {
   assertDevMode();
+  const ref = teamDocRef(eventId, team.id);
+  const existing = await getDoc(ref);
   await setDoc(
-    teamDocRef(eventId, team.id),
+    ref,
     {
       ...team,
+      createdAt: existing.exists() ? existing.data().createdAt : team.createdAt,
       updatedAt: Date.now(),
     },
     { merge: true }

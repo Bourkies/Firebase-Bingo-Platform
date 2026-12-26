@@ -242,7 +242,7 @@ const EventCard: React.FC<EventCardProps> = ({
       style={{
         cursor: 'pointer',
         display: featured ? 'grid' : 'flex',
-        gridTemplateColumns: featured ? 'minmax(260px, 1.15fr) 1fr' : undefined,
+        gridTemplateColumns: featured ? 'repeat(auto-fit, minmax(min(260px, 100%), 1fr))' : undefined,
         flexDirection: featured ? undefined : 'column',
         gap: featured ? '1.5rem' : '0.85rem',
         padding: featured ? '1.35rem' : '1rem',
@@ -508,7 +508,7 @@ export const HomePage: React.FC = () => {
               <div
                 style={{
                   display: 'grid',
-                  gridTemplateColumns: 'repeat(auto-fill, minmax(310px, 1fr))',
+                  gridTemplateColumns: 'repeat(auto-fill, minmax(min(310px, 100%), 1fr))',
                   gap: '1rem',
                 }}
               >
@@ -537,7 +537,7 @@ export const HomePage: React.FC = () => {
               <div
                 style={{
                   display: 'grid',
-                  gridTemplateColumns: 'repeat(auto-fill, minmax(310px, 1fr))',
+                  gridTemplateColumns: 'repeat(auto-fill, minmax(min(310px, 100%), 1fr))',
                   gap: '1rem',
                 }}
               >
@@ -563,7 +563,7 @@ export const HomePage: React.FC = () => {
               <div
                 style={{
                   display: 'grid',
-                  gridTemplateColumns: 'repeat(auto-fill, minmax(310px, 1fr))',
+                  gridTemplateColumns: 'repeat(auto-fill, minmax(min(310px, 100%), 1fr))',
                   gap: '1rem',
                 }}
               >

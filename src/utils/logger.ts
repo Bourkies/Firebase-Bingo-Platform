@@ -41,11 +41,11 @@ export function getLogLevel(): LogLevel {
 }
 
 export interface Logger {
-  trace: (...args: any[]) => void;
-  debug: (...args: any[]) => void;
-  info: (...args: any[]) => void;
-  warn: (...args: any[]) => void;
-  error: (...args: any[]) => void;
+  trace: (...args: unknown[]) => void;
+  debug: (...args: unknown[]) => void;
+  info: (...args: unknown[]) => void;
+  warn: (...args: unknown[]) => void;
+  error: (...args: unknown[]) => void;
 }
 
 export const MODULE_COLORS: Record<string, string> = {
@@ -82,27 +82,27 @@ export function createLogger(moduleName: string): Logger {
   };
 
   return {
-    trace: (...args: any[]) => {
+    trace: (...args: unknown[]) => {
       if (shouldLog('TRACE')) {
         console.log(...formatPrefix('TRACE'), ...args);
       }
     },
-    debug: (...args: any[]) => {
+    debug: (...args: unknown[]) => {
       if (shouldLog('DEBUG')) {
         console.log(...formatPrefix('DEBUG'), ...args);
       }
     },
-    info: (...args: any[]) => {
+    info: (...args: unknown[]) => {
       if (shouldLog('INFO')) {
         console.info(...formatPrefix('INFO'), ...args);
       }
     },
-    warn: (...args: any[]) => {
+    warn: (...args: unknown[]) => {
       if (shouldLog('WARN')) {
         console.warn(...formatPrefix('WARN'), ...args);
       }
     },
-    error: (...args: any[]) => {
+    error: (...args: unknown[]) => {
       if (shouldLog('ERROR')) {
         console.error(...formatPrefix('ERROR'), ...args);
       }

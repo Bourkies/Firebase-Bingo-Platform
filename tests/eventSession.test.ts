@@ -261,4 +261,36 @@ describe('EventStore & TeamStore via EventSessionGateway Seam', () => {
     expect(gateway.getListenerCounts().teamProgress).toBe(0);
     unsubNone();
   });
+
+  it('skips board/tiles subscription when skipTiles is true and ignores permission-denied for offline status', () => {
+    const onConnectionChange = vi.fn();
+    const gateway = createInMemoryEventSessionGateway();
+    const eventStore = createEventStore(gateway, { onConnectionChange });
+
+    eventStore.getState().switchEvent('ev_draft');
+    const unsubDraft = eventStore.getState().subscribeToEvent('ev_draft', { skipTiles: true });
+
+    expect(gateway.getListenerCounts().eventConfig).toBe(1);
+    expect(gateway.getListenerCounts().boardTiles).toBe(0);
+
+    gateway.emitEventConfig('ev_draft', buildDefaultEventConfig({ id: 'ev_draft', setupModeEnabled: true }));
+    expect(eventStore.getState().isLoaded).toBe(true);
+    expect(eventStore.getState().tiles).toEqual({});
+    expect(onConnectionChange).toHaveBeenCalledWith(true);
+    unsubDraft();
+
+    onConnectionChange.mockClear();
+    eventStore.getState().switchEvent('ev_live');
+    const unsubLive = eventStore.getState().subscribeToEvent('ev_live');
+
+    const permErr = Object.assign(new Error('Missing or insufficient permissions'), {
+      code: 'permission-denied',
+    });
+    gateway.emitBoardTilesError('ev_live', permErr);
+    expect(onConnectionChange).not.toHaveBeenCalled();
+
+    gateway.emitBoardTilesError('ev_live', new Error('network-down'));
+    expect(onConnectionChange).toHaveBeenCalledWith(false);
+    unsubLive();
+  });
 });

@@ -1,0 +1,133 @@
+name: Deploy Preview to Firebase Hosting on PR
+
+on:
+  pull_request:
+
+concurrency:
+  group: hosting-pr-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  checks: write
+  contents: read
+  pull-requests: write
+
+env:
+  FIREBASE_PROJECT_ID: fir-bingo-test
+
+jobs:
+  build_and_preview:
+    name: Build & Deploy Hosting Preview (Node 22)
+    if: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            functions/package-lock.json
+
+      - name: Validate required Hosting preview secrets
+        shell: bash
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_FIR_BINGO_TEST }}
+          VITE_FIREBASE_API_KEY: ${{ secrets.VITE_FIREBASE_API_KEY }}
+          VITE_FIREBASE_AUTH_DOMAIN: ${{ secrets.VITE_FIREBASE_AUTH_DOMAIN }}
+          VITE_FIREBASE_PROJECT_ID: ${{ secrets.VITE_FIREBASE_PROJECT_ID }}
+          VITE_FIREBASE_STORAGE_BUCKET: ${{ secrets.VITE_FIREBASE_STORAGE_BUCKET }}
+          VITE_FIREBASE_MESSAGING_SENDER_ID: ${{ secrets.VITE_FIREBASE_MESSAGING_SENDER_ID }}
+          VITE_FIREBASE_APP_ID: ${{ secrets.VITE_FIREBASE_APP_ID }}
+          DISCORD_CLIENT_ID: ${{ secrets.DISCORD_CLIENT_ID || secrets.VITE_DISCORD_CLIENT_ID }}
+          DISCORD_REDIRECT_URI: ${{ secrets.DISCORD_REDIRECT_URI || secrets.VITE_DISCORD_REDIRECT_URI }}
+        run: |
+          node -e '
+            const projectId = process.env.FIREBASE_PROJECT_ID;
+            const required = [
+              ["FIREBASE_SERVICE_ACCOUNT_FIR_BINGO_TEST", process.env.FIREBASE_SERVICE_ACCOUNT],
+              ["VITE_FIREBASE_API_KEY", process.env.VITE_FIREBASE_API_KEY],
+              ["VITE_FIREBASE_AUTH_DOMAIN", process.env.VITE_FIREBASE_AUTH_DOMAIN],
+              ["VITE_FIREBASE_PROJECT_ID", process.env.VITE_FIREBASE_PROJECT_ID],
+              ["VITE_FIREBASE_STORAGE_BUCKET", process.env.VITE_FIREBASE_STORAGE_BUCKET],
+              ["VITE_FIREBASE_MESSAGING_SENDER_ID", process.env.VITE_FIREBASE_MESSAGING_SENDER_ID],
+              ["VITE_FIREBASE_APP_ID", process.env.VITE_FIREBASE_APP_ID],
+              ["DISCORD_CLIENT_ID", process.env.DISCORD_CLIENT_ID],
+            ];
+
+            const missing = required
+              .filter(([, val]) => !(val || "").trim())
+              .map(([name]) => name);
+
+            if (missing.length > 0) {
+              console.log(`::error::Missing required GitHub Actions repository secret(s): ${missing.join(", ")}`);
+              console.log("Add them under GitHub -> Settings -> Secrets and variables -> Actions, then re-run this PR workflow.");
+              process.exit(1);
+            }
+
+            const singleLineSecrets = [
+              ["VITE_FIREBASE_API_KEY", process.env.VITE_FIREBASE_API_KEY],
+              ["VITE_FIREBASE_AUTH_DOMAIN", process.env.VITE_FIREBASE_AUTH_DOMAIN],
+              ["VITE_FIREBASE_PROJECT_ID", process.env.VITE_FIREBASE_PROJECT_ID],
+              ["VITE_FIREBASE_STORAGE_BUCKET", process.env.VITE_FIREBASE_STORAGE_BUCKET],
+              ["VITE_FIREBASE_MESSAGING_SENDER_ID", process.env.VITE_FIREBASE_MESSAGING_SENDER_ID],
+              ["VITE_FIREBASE_APP_ID", process.env.VITE_FIREBASE_APP_ID],
+              ["DISCORD_CLIENT_ID", process.env.DISCORD_CLIENT_ID],
+              ["DISCORD_REDIRECT_URI", process.env.DISCORD_REDIRECT_URI],
+            ];
+
+            const badWhitespace = singleLineSecrets
+              .filter(([, val]) => typeof val === "string" && val.length > 0 && (val !== val.trim() || /[\r\n]/.test(val)))
+              .map(([name]) => name);
+
+            if (badWhitespace.length > 0) {
+              console.log(`::error::Secret(s) contain leading/trailing whitespace or line breaks: ${badWhitespace.join(", ")}. Re-save them cleanly in GitHub Secrets.`);
+              process.exit(1);
+            }
+
+            if (process.env.VITE_FIREBASE_PROJECT_ID !== projectId) {
+              console.log(`::error::VITE_FIREBASE_PROJECT_ID secret does not match preview target "${projectId}".`);
+              process.exit(1);
+            }
+          '
+
+      - name: Install root dependencies
+        run: npm ci
+
+      - name: Type check SPA
+        run: npm run typecheck
+
+      - name: Run Vitest unit test suite
+        run: npm run test
+
+      - name: Build production SPA bundle
+        run: npm run build
+        env:
+          VITE_USE_EMULATORS: "false"
+          VITE_FIREBASE_API_KEY: ${{ secrets.VITE_FIREBASE_API_KEY }}
+          VITE_FIREBASE_AUTH_DOMAIN: ${{ secrets.VITE_FIREBASE_AUTH_DOMAIN }}
+          VITE_FIREBASE_PROJECT_ID: ${{ secrets.VITE_FIREBASE_PROJECT_ID }}
+          VITE_FIREBASE_STORAGE_BUCKET: ${{ secrets.VITE_FIREBASE_STORAGE_BUCKET }}
+          VITE_FIREBASE_MESSAGING_SENDER_ID: ${{ secrets.VITE_FIREBASE_MESSAGING_SENDER_ID }}
+          VITE_FIREBASE_APP_ID: ${{ secrets.VITE_FIREBASE_APP_ID }}
+          VITE_DISCORD_CLIENT_ID: ${{ secrets.DISCORD_CLIENT_ID || secrets.VITE_DISCORD_CLIENT_ID }}
+          VITE_DISCORD_REDIRECT_URI: ${{ secrets.DISCORD_REDIRECT_URI || secrets.VITE_DISCORD_REDIRECT_URI }}
+
+      - name: Verify zero dev-only leakage in production bundle
+        run: |
+          if grep -rnE "devSignInAsPersona|DEV_PERSONAS|seedFullTestDatabase|seedMultiBoardRaceEvent|SMOKE_TEST_ITEMS|DevLogDock|DevQaChecklist|SandboxPage" dist/assets/*.js; then
+            echo "ERROR: Dev-only code leaked into production dist/ bundle!"
+            exit 1
+          fi
+          echo "Verified 0 dev-only references in dist/assets/*.js"
+
+      - name: Deploy Firebase Hosting preview channel
+        uses: FirebaseExtended/action-hosting-deploy@v0
+        with:
+          repoToken: ${{ secrets.GITHUB_TOKEN }}
+          firebaseServiceAccount: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_FIR_BINGO_TEST }}
+          projectId: ${{ env.FIREBASE_PROJECT_ID }}

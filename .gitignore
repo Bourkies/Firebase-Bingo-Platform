@@ -27,8 +27,8 @@ firestore-debug.log
 **/firestore-debug.log
 ui-debug.log
 
-# Workflows
-.github/workflows/*.yml
+# Workflows (track active GitHub Actions .yml workflows and .example.txt templates)
+!.github/workflows/*.yml
 !.github/workflows/*.txt
 
 # Custom user files & caches
