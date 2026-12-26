@@ -2,18 +2,30 @@ import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { ZoomIn, ZoomOut, Maximize2, RotateCcw } from 'lucide-react';
 import { clamp } from '../../utils/geometry';
 import { createLogger } from '../../utils/logger';
+import { inspectPostimgUrl } from '../../services/imageResolver';
 
 const log = createLogger('Canvas');
+
+export type BoardImageStatus =
+  | { state: 'idle' }
+  | { state: 'loading'; url: string }
+  | { state: 'loaded'; url: string; width: number; height: number }
+  | { state: 'error'; url: string; reason: string };
 
 interface VirtualCanvasProps {
   virtualWidth?: number;
   virtualHeight?: number;
   backgroundImageUrl?: string | null;
   onImageDimensions?: (dims: { width: number; height: number }) => void;
+  onImageStatusChange?: (status: BoardImageStatus) => void;
   onCanvasPointerMove?: (coords: { x: number; y: number }, e: React.PointerEvent) => void;
   onCanvasPointerUp?: (e: React.PointerEvent) => void;
   disablePan?: boolean;
   children: React.ReactNode;
+}
+
+function isSupportedImageScheme(url: string): boolean {
+  return /^(?:https?:\/\/|data:image\/|\/)/i.test(url);
 }
 
 export const VirtualCanvas: React.FC<VirtualCanvasProps> = ({
@@ -21,6 +33,7 @@ export const VirtualCanvas: React.FC<VirtualCanvasProps> = ({
   virtualHeight = 2000,
   backgroundImageUrl,
   onImageDimensions,
+  onImageStatusChange,
   onCanvasPointerMove,
   onCanvasPointerUp,
   disablePan = false,
@@ -29,10 +42,23 @@ export const VirtualCanvas: React.FC<VirtualCanvasProps> = ({
   const containerRef = useRef<HTMLDivElement>(null);
   const scaleRef = useRef(1);
   const panRef = useRef({ x: 0, y: 0 });
+  const onImageDimensionsRef = useRef(onImageDimensions);
+  const onImageStatusChangeRef = useRef(onImageStatusChange);
+
+  useEffect(() => {
+    onImageDimensionsRef.current = onImageDimensions;
+  }, [onImageDimensions]);
+
+  useEffect(() => {
+    onImageStatusChangeRef.current = onImageStatusChange;
+  }, [onImageStatusChange]);
 
   const [scale, setScale] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [isDragging, setIsDragging] = useState(false);
+  const [imageLoadState, setImageLoadState] = useState<'idle' | 'loading' | 'loaded' | 'error'>(
+    'idle'
+  );
 
   const dragStartRef = useRef({ x: 0, y: 0 });
   const panStartRef = useRef({ x: 0, y: 0 });
@@ -45,21 +71,70 @@ export const VirtualCanvas: React.FC<VirtualCanvasProps> = ({
     setPan(nextPan);
   }, []);
 
-  // Probe natural image dimensions when backgroundImageUrl changes
+  // Probe background image validity & natural dimensions when backgroundImageUrl changes
   useEffect(() => {
-    if (!backgroundImageUrl || !onImageDimensions) return;
+    const trimmed = backgroundImageUrl?.trim() || '';
+    if (!trimmed) {
+      setImageLoadState('idle');
+      onImageStatusChangeRef.current?.({ state: 'idle' });
+      return;
+    }
+
+    if (!isSupportedImageScheme(trimmed)) {
+      setImageLoadState('error');
+      onImageStatusChangeRef.current?.({
+        state: 'error',
+        url: trimmed,
+        reason: 'Invalid image URL — must start with https:// or http://.',
+      });
+      return;
+    }
+
     let active = true;
+    setImageLoadState('loading');
+    onImageStatusChangeRef.current?.({ state: 'loading', url: trimmed });
+
     const img = new Image();
     img.onload = () => {
-      if (active && img.naturalWidth > 0 && img.naturalHeight > 0) {
-        onImageDimensions({ width: img.naturalWidth, height: img.naturalHeight });
+      if (!active) return;
+      if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+        setImageLoadState('loaded');
+        onImageStatusChangeRef.current?.({
+          state: 'loaded',
+          url: trimmed,
+          width: img.naturalWidth,
+          height: img.naturalHeight,
+        });
+        onImageDimensionsRef.current?.({
+          width: img.naturalWidth,
+          height: img.naturalHeight,
+        });
+      } else {
+        setImageLoadState('error');
+        onImageStatusChangeRef.current?.({
+          state: 'error',
+          url: trimmed,
+          reason: 'Image loaded with empty dimensions — check that this is a valid direct image URL.',
+        });
       }
     };
-    img.src = backgroundImageUrl;
+    img.onerror = () => {
+      if (!active) return;
+      const info = inspectPostimgUrl(trimmed);
+      setImageLoadState('error');
+      onImageStatusChangeRef.current?.({
+        state: 'error',
+        url: trimmed,
+        reason: info.isViewerPage
+          ? 'This is a Postimg webpage link, not a direct image URL.'
+          : 'Image failed to load — check that this is a valid direct image URL.',
+      });
+    };
+    img.src = trimmed;
     return () => {
       active = false;
     };
-  }, [backgroundImageUrl, onImageDimensions]);
+  }, [backgroundImageUrl]);
 
   const fitToScreen = useCallback(() => {
     if (!containerRef.current) return;
@@ -273,9 +348,10 @@ export const VirtualCanvas: React.FC<VirtualCanvasProps> = ({
           </filter>
         </defs>
 
-        {/* Optional Custom Board Background Image */}
-        {backgroundImageUrl && (
+        {/* Optional Custom Board Background Image (keyed to prevent stale bitmap bleed across boards) */}
+        {backgroundImageUrl && imageLoadState !== 'error' && (
           <image
+            key={backgroundImageUrl}
             href={backgroundImageUrl}
             x={0}
             y={0}

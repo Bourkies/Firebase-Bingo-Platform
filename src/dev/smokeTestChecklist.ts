@@ -112,7 +112,7 @@ export const SMOKE_TEST_ITEMS: QaCheckItem[] = [
     section: 'Board Designer & Setup',
     title: 'Event Rules controls & HelpTip (?) popovers feel clear',
     instructions:
-      'Open #setup -> Event Rules as Event Admin. Test scoring mode, scoreboard visibility, and click several (?) HelpTip buttons for clarity.',
+      'Open #setup -> Event Rules as Event Admin. Test scoring mode, scoreboard visibility, Virtual Width/Height editing (backspacing and typing new values, confirming on Enter/blur), and click several (?) HelpTip buttons for clarity.',
     preset: 'multiboard',
     targetEventId: MULTI_BOARD_SEED_EVENT_ID,
     persona: 'event_admin',
@@ -124,7 +124,7 @@ export const SMOKE_TEST_ITEMS: QaCheckItem[] = [
     section: 'Board Designer & Setup',
     title: 'Multi-Board strip & Condition Builder are intuitive',
     instructions:
-      'Switch between Lumbridge Foothills, Morytania Depths, and Wilderness Summit in #setup; inspect unlock conditions and F_BONUS auto-bonus settings.',
+      'Switch between Lumbridge Foothills, Morytania Depths, and Wilderness Summit in #setup; inspect unlock conditions, F_BONUS auto-bonus settings, and confirm invalid/Postimg artwork URLs show an inline warning or auto-upgrade cleanly without bleeding across boards.',
     preset: 'multiboard',
     targetEventId: MULTI_BOARD_SEED_EVENT_ID,
     persona: 'event_admin',
@@ -172,9 +172,9 @@ export const SMOKE_TEST_ITEMS: QaCheckItem[] = [
   {
     id: 'std_users_admin_name',
     section: 'Standard Board, Teams & Moderation',
-    title: 'Event Admin can view Users hub & edit Admin Name',
+    title: 'Users hub is event-scoped with search-or-ID add & removal',
     instructions:
-      'Open #users as Event Admin, verify member list loads cleanly, test toggling Admin Name / Force Admin Name, and confirm the Discord column still shows the user\'s Discord name, @username, and ID.',
+      'Open #users as Event Admin, verify only members of this event appear (no unrelated legacy accounts), verify role labels show None / Event Mod / Event Admin and unassigned team shows Spectator (No Team), test adding by Discord-linked search or snowflake ID, editing Admin Name / Force Admin Name, and removing a member via confirmation modal.',
     preset: 'standard',
     targetEventId: STANDARD_SEED_EVENT_ID,
     persona: 'event_admin',
@@ -198,7 +198,7 @@ export const SMOKE_TEST_ITEMS: QaCheckItem[] = [
     section: 'Lifecycle, Views & Responsive UX',
     title: 'Home cards, themes & narrow viewport look crisp',
     instructions:
-      'Check Home, Board, and Scoreboard across Dark/Light/Aussie themes and shrink browser width to mobile size. Note any overflow or spacing issues.',
+      'Check Home, Board, and Scoreboard across Dark/Light/Aussie themes and both wide desktop (verify Points Over Time chart stretches full width and Recent Scored Activity fills its card height) and narrow mobile width. Note any overflow or spacing issues.',
     preset: 'any',
     persona: 'spectator',
     route: 'home',

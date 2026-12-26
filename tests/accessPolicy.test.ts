@@ -529,6 +529,9 @@ describe('Event Access Policy', () => {
       expect(
         p.usersHub.canToggleCaptain({ isLegacyAccount: false }, { teamId: 'team_a' })
       ).toBe(false);
+      expect(
+        p.usersHub.canRemoveEventMember({ uid: 'discord_other', role: 'player' }, 2)
+      ).toBe(false);
       expect(p.designer.isReadOnly).toBe(true);
 
       // Preserved Site Admin & Event Admin lifecycle controls
@@ -567,10 +570,50 @@ describe('Event Access Policy', () => {
       expect(p.usersHub.canPreRegister).toBe(false);
       expect(p.usersHub.canEditMemberAdminName({ isLegacyAccount: false })).toBe(false);
       expect(
+        p.usersHub.canRemoveEventMember({ uid: 'discord_other', role: 'player' }, 2)
+      ).toBe(false);
+      expect(
         p.siteAdmin.canToggleSiteAdmin({ uid: 'discord_other', isLegacyAccount: false })
       ).toBe(false);
       expect(p.designer.canManageLifecycle).toBe(false);
       expect(p.designer.isReadOnly).toBe(false);
+    });
+
+    it('guards Event Admin member removal against self-removal, last admin, and non-admins', () => {
+      const adminPolicy = resolveEventAccessPolicy(
+        baseInput({
+          userProfile: makeProfile({ uid: 'discord_admin1' }),
+          eventMember: makeMember({ uid: 'discord_admin1', role: 'event_admin' }),
+          eventStatus: 'active',
+          isOnline: true,
+          isDbConnected: true,
+        })
+      );
+      expect(
+        adminPolicy.usersHub.canRemoveEventMember({ uid: 'discord_other', role: 'player' }, 1)
+      ).toBe(true);
+      expect(
+        adminPolicy.usersHub.canRemoveEventMember({ uid: 'discord_admin1', role: 'event_admin' }, 2)
+      ).toBe(false);
+      expect(
+        adminPolicy.usersHub.canRemoveEventMember({ uid: 'discord_admin2', role: 'event_admin' }, 1)
+      ).toBe(false);
+      expect(
+        adminPolicy.usersHub.canRemoveEventMember({ uid: 'discord_admin2', role: 'event_admin' }, 2)
+      ).toBe(true);
+
+      const modPolicy = resolveEventAccessPolicy(
+        baseInput({
+          userProfile: makeProfile({ uid: 'discord_mod1' }),
+          eventMember: makeMember({ uid: 'discord_mod1', role: 'event_mod' }),
+          eventStatus: 'active',
+          isOnline: true,
+          isDbConnected: true,
+        })
+      );
+      expect(
+        modPolicy.usersHub.canRemoveEventMember({ uid: 'discord_other', role: 'player' }, 2)
+      ).toBe(false);
     });
   });
 

@@ -19,7 +19,7 @@ import {
 import { useEventStore } from '../../stores/eventStore';
 import { useUIStore } from '../../stores/uiStore';
 import { useEventAccessPolicy } from '../../hooks/useEventAccessPolicy';
-import { VirtualCanvas } from '../../components/board/VirtualCanvas';
+import { VirtualCanvas, type BoardImageStatus } from '../../components/board/VirtualCanvas';
 import { SvgTile, type TileLabelMode } from '../../components/board/SvgTile';
 import { updateEventLifecycle } from '../../services/firestore/eventLifecycle';
 import {
@@ -83,7 +83,7 @@ export const SetupPage: React.FC = () => {
   const [labelMode, setLabelMode] = useState<TileLabelMode>('both');
   const [isTileDragLocked, setIsTileDragLocked] = useState<boolean>(true);
   const [prereqVisMode, setPrereqVisMode] = useState<'hide' | 'selected' | 'all'>('hide');
-  const [imageDims, setImageDims] = useState<{ width: number; height: number } | null>(null);
+  const [imageStatus, setImageStatus] = useState<BoardImageStatus>({ state: 'idle' });
 
   const editor = useBoardEditor({
     eventId,
@@ -144,7 +144,11 @@ export const SetupPage: React.FC = () => {
   }, [boards, draftOrder, draftTiles]);
 
   useEffect(() => {
-    setImageDims(null);
+    setImageStatus(
+      activeBoardMeta.boardImageUrl?.trim()
+        ? { state: 'loading', url: activeBoardMeta.boardImageUrl.trim() }
+        : { state: 'idle' }
+    );
   }, [activeBoardMeta.boardImageUrl]);
 
   // Live preview of draft event accent theme while editing in Setup; restore saved theme on leave
@@ -340,7 +344,7 @@ export const SetupPage: React.FC = () => {
           allTiles={draftTiles}
           allTileOrder={draftOrder}
           scoringMode={draftConfig.scoringMode ?? 'total_points'}
-          imageDims={imageDims}
+          imageStatus={imageStatus}
           isReadOnly={isReadOnly}
           onDispatch={dispatch}
         />
@@ -365,7 +369,7 @@ export const SetupPage: React.FC = () => {
               tileOrder={draftOrder}
               canManageLifecycle={policy.designer.canManageLifecycle}
               isReadOnly={isReadOnly}
-              imageDims={imageDims}
+              imageStatus={imageStatus}
               onDispatch={dispatch}
               onLifecycleChange={handleLifecycleChange}
             />
@@ -487,7 +491,7 @@ export const SetupPage: React.FC = () => {
             virtualWidth={activeBoardMeta.virtualWidth || 3000}
             virtualHeight={activeBoardMeta.virtualHeight || 2000}
             backgroundImageUrl={activeBoardMeta.boardImageUrl}
-            onImageDimensions={setImageDims}
+            onImageStatusChange={setImageStatus}
             onCanvasPointerMove={handleCanvasPointerMove}
             onCanvasPointerUp={handleCanvasPointerUp}
           >

@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { Plus, X } from 'lucide-react';
+import { BufferedNumberInput } from '../../components/ui/BufferedNumberInput';
 import { getTileBoardId } from '../../domain/conditions';
 import type {
   BoardIndexEntry,
@@ -307,29 +308,23 @@ export const ConditionBuilder: React.FC<ConditionBuilderProps> = ({
               >
                 <span style={{ flex: 1 }}>{renderClauseLabel(clause)}</span>
                 {(clause.type === 'board_points' || clause.type === 'board_tiles') && (
-                  <input
-                    type="number"
+                  <BufferedNumberInput
                     className="input"
                     style={{ width: '64px', padding: '1px 4px', fontSize: '0.72rem' }}
                     min={clause.type === 'board_tiles' ? 1 : 0}
+                    integer={clause.type === 'board_tiles'}
                     disabled={isReadOnly}
                     aria-label="Update threshold"
                     value={clause.type === 'board_points' ? clause.minPoints : clause.minTiles}
-                    onChange={(e) => {
-                      const num = Math.max(
-                        clause.type === 'board_tiles' ? 1 : 0,
-                        clause.type === 'board_tiles'
-                          ? Math.round(Number(e.target.value) || 1)
-                          : Number(e.target.value) || 0
-                      );
+                    onCommit={(num) =>
                       handleUpdateClause(
                         gIdx,
                         cIdx,
                         clause.type === 'board_points'
                           ? { ...clause, minPoints: num }
                           : { ...clause, minTiles: num }
-                      );
-                    }}
+                      )
+                    }
                   />
                 )}
                 <button

@@ -10,7 +10,9 @@ import {
   Trash2,
 } from 'lucide-react';
 import { HelpTip } from '../../components/ui/HelpTip';
+import { BufferedNumberInput } from '../../components/ui/BufferedNumberInput';
 import {
+  MIN_TILE_SIZE,
   type BoardCommandResult,
   type BoardEditorCommand,
 } from '../../domain/boardEditor';
@@ -452,80 +454,94 @@ export const TileEditorTab: React.FC<TileEditorTabProps> = ({
               </div>
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
-              <div>
-                <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>
-                  X ({((activeTile.bounds.x / (config.virtualWidth || 3000)) * 100).toFixed(1)}%)
-                </span>
-                <input
-                  type="number"
-                  className="input"
-                  disabled={isReadOnly}
-                  value={activeTile.bounds.x}
-                  onChange={(e) =>
-                    onDispatch({
-                      type: 'update_tile',
-                      tileId: activeTile.id,
-                      updates: { bounds: { ...activeTile.bounds, x: Number(e.target.value) } },
-                    })
-                  }
-                />
-              </div>
-              <div>
-                <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>
-                  Y ({((activeTile.bounds.y / (config.virtualHeight || 2000)) * 100).toFixed(1)}%)
-                </span>
-                <input
-                  type="number"
-                  className="input"
-                  disabled={isReadOnly}
-                  value={activeTile.bounds.y}
-                  onChange={(e) =>
-                    onDispatch({
-                      type: 'update_tile',
-                      tileId: activeTile.id,
-                      updates: { bounds: { ...activeTile.bounds, y: Number(e.target.value) } },
-                    })
-                  }
-                />
-              </div>
-              <div>
-                <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>Width</span>
-                <input
-                  type="number"
-                  className="input"
-                  disabled={isReadOnly}
-                  value={activeTile.bounds.width}
-                  onChange={(e) =>
-                    onDispatch({
-                      type: 'update_tile',
-                      tileId: activeTile.id,
-                      updates: {
-                        bounds: { ...activeTile.bounds, width: Number(e.target.value) },
-                      },
-                    })
-                  }
-                />
-              </div>
-              <div>
-                <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>Height</span>
-                <input
-                  type="number"
-                  className="input"
-                  disabled={isReadOnly}
-                  value={activeTile.bounds.height}
-                  onChange={(e) =>
-                    onDispatch({
-                      type: 'update_tile',
-                      tileId: activeTile.id,
-                      updates: {
-                        bounds: { ...activeTile.bounds, height: Number(e.target.value) },
-                      },
-                    })
-                  }
-                />
-              </div>
-            </div>
+            {(() => {
+              const vw = config.virtualWidth || 3000;
+              const vh = config.virtualHeight || 2000;
+              return (
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
+                  <div>
+                    <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>
+                      X ({((activeTile.bounds.x / vw) * 100).toFixed(1)}%)
+                    </span>
+                    <BufferedNumberInput
+                      className="input"
+                      aria-label="Tile X position"
+                      min={0}
+                      max={Math.max(0, vw - activeTile.bounds.width)}
+                      disabled={isReadOnly}
+                      value={activeTile.bounds.x}
+                      onCommit={(nextX) =>
+                        onDispatch({
+                          type: 'update_tile',
+                          tileId: activeTile.id,
+                          updates: { bounds: { ...activeTile.bounds, x: nextX } },
+                        })
+                      }
+                    />
+                  </div>
+                  <div>
+                    <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>
+                      Y ({((activeTile.bounds.y / vh) * 100).toFixed(1)}%)
+                    </span>
+                    <BufferedNumberInput
+                      className="input"
+                      aria-label="Tile Y position"
+                      min={0}
+                      max={Math.max(0, vh - activeTile.bounds.height)}
+                      disabled={isReadOnly}
+                      value={activeTile.bounds.y}
+                      onCommit={(nextY) =>
+                        onDispatch({
+                          type: 'update_tile',
+                          tileId: activeTile.id,
+                          updates: { bounds: { ...activeTile.bounds, y: nextY } },
+                        })
+                      }
+                    />
+                  </div>
+                  <div>
+                    <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>Width</span>
+                    <BufferedNumberInput
+                      className="input"
+                      aria-label="Tile width"
+                      min={MIN_TILE_SIZE}
+                      max={vw}
+                      disabled={isReadOnly}
+                      value={activeTile.bounds.width}
+                      onCommit={(nextWidth) =>
+                        onDispatch({
+                          type: 'update_tile',
+                          tileId: activeTile.id,
+                          updates: {
+                            bounds: { ...activeTile.bounds, width: nextWidth },
+                          },
+                        })
+                      }
+                    />
+                  </div>
+                  <div>
+                    <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>Height</span>
+                    <BufferedNumberInput
+                      className="input"
+                      aria-label="Tile height"
+                      min={MIN_TILE_SIZE}
+                      max={vh}
+                      disabled={isReadOnly}
+                      value={activeTile.bounds.height}
+                      onCommit={(nextHeight) =>
+                        onDispatch({
+                          type: 'update_tile',
+                          tileId: activeTile.id,
+                          updates: {
+                            bounds: { ...activeTile.bounds, height: nextHeight },
+                          },
+                        })
+                      }
+                    />
+                  </div>
+                </div>
+              );
+            })()}
 
             <div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap' }}>
               <button type="button" className="btn btn-secondary" disabled={isReadOnly} style={{ padding: '3px 8px', fontSize: '0.74rem' }} onClick={() => onDispatch({ type: 'nudge_tile', tileId: activeTile.id, axis: 'x', delta: -10 })}>← 10</button>

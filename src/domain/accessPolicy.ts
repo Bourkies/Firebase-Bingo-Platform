@@ -189,6 +189,10 @@ export interface EventAccessPolicy {
       targetMember?: Pick<EventMember, 'teamId'> | null
     ) => boolean;
     canEditMemberAdminName: (targetUser: Pick<UserProfile, 'isLegacyAccount'>) => boolean;
+    canRemoveEventMember: (
+      targetMember: Pick<EventMember, 'uid' | 'role'>,
+      eventAdminCount?: number
+    ) => boolean;
   };
 
   // Site Admin Hub (SiteAdminPage) — strictly Site Admin only
@@ -450,6 +454,18 @@ export function resolveEventAccessPolicy(input: EventAccessPolicyInput): EventAc
       canToggleCaptain: (targetUser, targetMember) =>
         canAdminMutateEvent && !targetUser.isLegacyAccount && Boolean(targetMember?.teamId),
       canEditMemberAdminName: (targetUser) => canAdminMutateEvent && !targetUser.isLegacyAccount,
+      canRemoveEventMember: (targetMember, eventAdminCount) => {
+        if (!canAdminMutateEvent) return false;
+        if (targetMember.uid === uid) return false;
+        if (
+          targetMember.role === 'event_admin' &&
+          eventAdminCount !== undefined &&
+          eventAdminCount <= 1
+        ) {
+          return false;
+        }
+        return true;
+      },
     },
 
     siteAdmin: {

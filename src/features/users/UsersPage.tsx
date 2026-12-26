@@ -8,12 +8,21 @@ import {
   Unlock,
   ArrowUpDown,
   Save,
+  Trash2,
+  AlertTriangle,
+  CheckCircle2,
+  Info,
 } from 'lucide-react';
 import { useEventStore } from '../../stores/eventStore';
 import { useTeamStore } from '../../stores/teamStore';
 import { useUIStore } from '../../stores/uiStore';
 import { useEventAccessPolicy } from '../../hooks/useEventAccessPolicy';
-import { extractEventIdentityConfig } from '../../domain/roster';
+import { ModalDialog } from '../../components/ui/ModalDialog';
+import {
+  classifyDiscordMemberAddInput,
+  extractEventIdentityConfig,
+  filterAddableDiscordUsers,
+} from '../../domain/roster';
 import {
   isValidDiscordSnowflake,
   resolveEventDisplayNameWithSource,
@@ -25,6 +34,7 @@ import {
   subscribeUsers,
   subscribeEventMembers,
   preRegisterAndAssignMember,
+  removeMemberFromEvent,
   updateEventMemberRole,
   updateEventMemberIdentity,
   assignUserToTeam,
@@ -39,6 +49,11 @@ interface DiscordIdentityDisplay {
   primaryName: string | null;
   showHandle: string | null;
   isGuildNick: boolean;
+}
+
+interface JoinedMemberRow {
+  member: EventMember;
+  user: UserProfile;
 }
 
 function getDiscordIdentityDisplay(
@@ -71,6 +86,32 @@ function getDiscordIdentityDisplay(
   };
 }
 
+function formatEventRoleLabel(role: EventRole): string {
+  if (role === 'event_admin') return 'Event Admin';
+  if (role === 'event_mod') return 'Event Mod';
+  return 'None';
+}
+
+function buildFallbackUserFromMember(member: EventMember): UserProfile {
+  return {
+    uid: member.uid,
+    discordId: member.discordId,
+    isLegacyAccount: member.uid.startsWith('legacy_'),
+    hasLoggedIn: false,
+    isSiteAdmin: false,
+    discordUsername: null,
+    discordDisplayName: null,
+    discordGuildProfiles: {},
+    username: '',
+    displayName: member.displayName || member.discordId,
+    avatarUrl: member.avatarUrl ?? null,
+    privilegedViewMode: 'competitor',
+    createdForEventId: member.eventId,
+    createdAt: member.updatedAt || 0,
+    updatedAt: member.updatedAt || 0,
+  };
+}
+
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
 
 export const UsersPage: React.FC = () => {
@@ -91,8 +132,9 @@ export const UsersPage: React.FC = () => {
   const [sortCol, setSortCol] = useState<SortCol>('displayName');
   const [sortDir, setSortDir] = useState<'ascending' | 'descending'>('ascending');
 
-  // Pre-registration form
-  const [preDiscordId, setPreDiscordId] = useState('');
+  // Unified Add Member form (search Discord-linked users OR enter Discord ID)
+  const [addInput, setAddInput] = useState('');
+  const [isAddDropdownOpen, setIsAddDropdownOpen] = useState(false);
   const [preAdminName, setPreAdminName] = useState('');
   const [preForceAdminName, setPreForceAdminName] = useState(false);
   const [preRole, setPreRole] = useState<EventRole>('player');
@@ -102,6 +144,10 @@ export const UsersPage: React.FC = () => {
 
   // Per-event Admin Name Inline Edit State
   const [adminNameDrafts, setAdminNameDrafts] = useState<Record<string, string>>({});
+
+  // Remove member confirmation modal state
+  const [memberToRemove, setMemberToRemove] = useState<JoinedMemberRow | null>(null);
+  const [isRemoving, setIsRemoving] = useState(false);
 
   useEffect(() => {
     if (!hasAccess) return;
@@ -113,25 +159,75 @@ export const UsersPage: React.FC = () => {
     };
   }, [hasAccess, eventId]);
 
-  const memberByUid = useMemo(() => {
-    const map: Record<string, EventMember> = {};
-    members.forEach((m) => {
-      map[m.uid] = m;
+  const userByUid = useMemo(() => {
+    const map: Record<string, UserProfile> = {};
+    users.forEach((u) => {
+      map[u.uid] = u;
     });
     return map;
-  }, [members]);
+  }, [users]);
+
+  const usersByDiscordId = useMemo(() => {
+    const map = new Map<string, UserProfile>();
+    users.forEach((u) => {
+      if (!u.isLegacyAccount) {
+        map.set(u.discordId, u);
+      }
+    });
+    return map;
+  }, [users]);
+
+  const existingMemberUids = useMemo(
+    () => new Set(members.map((m) => m.uid)),
+    [members]
+  );
+
+  const eventAdminCount = useMemo(
+    () => members.filter((m) => m.role === 'event_admin').length,
+    [members]
+  );
+
+  const addInputClassification = useMemo(
+    () =>
+      classifyDiscordMemberAddInput({
+        rawInput: addInput,
+        usersByDiscordId,
+        existingMemberUids,
+      }),
+    [addInput, usersByDiscordId, existingMemberUids]
+  );
+
+  const addSuggestions = useMemo(
+    () =>
+      filterAddableDiscordUsers({
+        users,
+        existingMemberUids,
+        query: addInput,
+        eventGuildId: config.discordGuildId,
+        limit: 8,
+      }),
+    [users, existingMemberUids, addInput, config.discordGuildId]
+  );
+
+  const joinedMembers = useMemo<JoinedMemberRow[]>(
+    () =>
+      members.map((m) => ({
+        member: m,
+        user: userByUid[m.uid] ?? buildFallbackUserFromMember(m),
+      })),
+    [members, userByUid]
+  );
 
   const rows = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
-    const filtered = users.filter((u) => {
-      const m = memberByUid[u.uid];
-      if (teamFilter === 'unassigned' && m?.teamId) return false;
-      if (teamFilter !== 'all' && teamFilter !== 'unassigned' && m?.teamId !== teamFilter) {
+    const filtered = joinedMembers.filter(({ member: m, user: u }) => {
+      if (teamFilter === 'unassigned' && m.teamId) return false;
+      if (teamFilter !== 'all' && teamFilter !== 'unassigned' && m.teamId !== teamFilter) {
         return false;
       }
       if (q) {
         const discordInfo = getDiscordIdentityDisplay(u, config.discordGuildId);
-        const hay = `${m?.displayName || u.displayName} ${u.discordId} ${m?.adminName || ''} ${discordInfo.guildNick || ''} ${discordInfo.globalDisplay || ''} ${discordInfo.username || ''}`.toLowerCase();
+        const hay = `${m.displayName || u.displayName} ${u.discordId} ${m.adminName || ''} ${discordInfo.guildNick || ''} ${discordInfo.globalDisplay || ''} ${discordInfo.username || ''}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -139,26 +235,24 @@ export const UsersPage: React.FC = () => {
 
     const factor = sortDir === 'ascending' ? 1 : -1;
     return filtered.sort((a, b) => {
-      const ma = memberByUid[a.uid];
-      const mb = memberByUid[b.uid];
-      let va = ma?.displayName || a.displayName;
-      let vb = mb?.displayName || b.displayName;
+      let va = a.member.displayName || a.user.displayName;
+      let vb = b.member.displayName || b.user.displayName;
       if (sortCol === 'discord') {
-        va = getDiscordIdentityDisplay(a, config.discordGuildId).primaryName || a.discordId;
-        vb = getDiscordIdentityDisplay(b, config.discordGuildId).primaryName || b.discordId;
+        va = getDiscordIdentityDisplay(a.user, config.discordGuildId).primaryName || a.user.discordId;
+        vb = getDiscordIdentityDisplay(b.user, config.discordGuildId).primaryName || b.user.discordId;
       } else if (sortCol === 'team') {
-        va = ma?.teamId ? teams[ma.teamId]?.name || ma.teamId : 'Unassigned';
-        vb = mb?.teamId ? teams[mb.teamId]?.name || mb.teamId : 'Unassigned';
+        va = a.member.teamId ? teams[a.member.teamId]?.name || a.member.teamId : 'Spectator';
+        vb = b.member.teamId ? teams[b.member.teamId]?.name || b.member.teamId : 'Spectator';
       } else if (sortCol === 'role') {
-        va = ma?.role || 'player';
-        vb = mb?.role || 'player';
+        va = formatEventRoleLabel(a.member.role);
+        vb = formatEventRoleLabel(b.member.role);
       } else if (sortCol === 'status') {
-        va = a.isLegacyAccount ? 'legacy' : a.hasLoggedIn ? 'linked' : 'prejoin';
-        vb = b.isLegacyAccount ? 'legacy' : b.hasLoggedIn ? 'linked' : 'prejoin';
+        va = a.user.isLegacyAccount ? 'legacy' : a.user.hasLoggedIn ? 'linked' : 'prejoin';
+        vb = b.user.isLegacyAccount ? 'legacy' : b.user.hasLoggedIn ? 'linked' : 'prejoin';
       }
       return factor * collator.compare(va, vb);
     });
-  }, [users, memberByUid, teamFilter, searchTerm, sortCol, sortDir, teams, config.discordGuildId]);
+  }, [joinedMembers, teamFilter, searchTerm, sortCol, sortDir, teams, config.discordGuildId]);
 
   if (!hasAccess) {
     return (
@@ -185,12 +279,20 @@ export const UsersPage: React.FC = () => {
   const handlePreRegister = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!policy.usersHub.canPreRegister) return;
-    const cleanId = preDiscordId.trim();
+    const cleanId = addInput.trim();
     if (!isValidDiscordSnowflake(cleanId)) {
       addToast({
         type: 'error',
         title: 'Invalid Discord ID',
-        message: 'Discord snowflake must be 17–20 digits.',
+        message: 'Select a matching Discord-linked user or enter a 17–20 digit Discord snowflake.',
+      });
+      return;
+    }
+    if (addInputClassification.kind === 'already_member') {
+      addToast({
+        type: 'warning',
+        title: 'Already Registered',
+        message: 'This user is already registered in this event.',
       });
       return;
     }
@@ -208,49 +310,37 @@ export const UsersPage: React.FC = () => {
         eventConfig: identityConfig,
       });
 
-      setPreDiscordId('');
+      setAddInput('');
+      setIsAddDropdownOpen(false);
       setPreAdminName('');
       setPreForceAdminName(false);
       setPreCaptain(false);
       addToast({
         type: 'success',
-        title: 'User Pre-Registered',
-        message: `${preAdminName.trim() || createdUser.displayName} (${cleanId}) ready for event.`,
+        title: 'Member Added to Event',
+        message: `${preAdminName.trim() || createdUser.displayName} (${cleanId}) added to event.`,
       });
     } catch (err: unknown) {
       addToast({
         type: 'error',
-        title: 'Pre-Registration Failed',
-        message: err instanceof Error ? err.message : 'Could not register user.',
+        title: 'Add Member Failed',
+        message: err instanceof Error ? err.message : 'Could not add user to event.',
       });
     } finally {
       setIsPreRegistering(false);
     }
   };
 
-  const handleSaveAdminName = async (u: UserProfile, m?: EventMember) => {
+  const handleSaveAdminName = async (u: UserProfile, m: EventMember) => {
     if (!policy.usersHub.canEditMemberAdminName(u)) return;
-    const draft = (adminNameDrafts[u.uid] ?? m?.adminName ?? '').trim() || null;
+    const draft = (adminNameDrafts[u.uid] ?? m.adminName ?? '').trim() || null;
     try {
-      if (!m) {
-        await preRegisterAndAssignMember({
-          eventId,
-          discordId: u.discordId,
-          adminName: draft,
-          forceAdminName: false,
-          role: 'player',
-          teamId: null,
-          isCaptain: false,
-          eventConfig: identityConfig,
-        });
-      } else {
-        await updateEventMemberIdentity({
-          eventId,
-          uid: u.uid,
-          adminName: draft,
-          eventConfig: identityConfig,
-        });
-      }
+      await updateEventMemberIdentity({
+        eventId,
+        uid: u.uid,
+        adminName: draft,
+        eventConfig: identityConfig,
+      });
       addToast({
         type: 'success',
         title: 'Admin Name Saved',
@@ -267,10 +357,10 @@ export const UsersPage: React.FC = () => {
     }
   };
 
-  const handleToggleForceAdminName = async (u: UserProfile, m?: EventMember) => {
+  const handleToggleForceAdminName = async (u: UserProfile, m: EventMember) => {
     if (!policy.usersHub.canEditMemberAdminName(u)) return;
-    const nextForce = !Boolean(m?.forceAdminName);
-    const currentAdminName = (adminNameDrafts[u.uid] ?? m?.adminName ?? '').trim() || null;
+    const nextForce = !Boolean(m.forceAdminName);
+    const currentAdminName = (adminNameDrafts[u.uid] ?? m.adminName ?? '').trim() || null;
     if (nextForce && !currentAdminName) {
       addToast({
         type: 'warning',
@@ -280,26 +370,13 @@ export const UsersPage: React.FC = () => {
       return;
     }
     try {
-      if (!m) {
-        await preRegisterAndAssignMember({
-          eventId,
-          discordId: u.discordId,
-          adminName: currentAdminName,
-          forceAdminName: nextForce,
-          role: 'player',
-          teamId: null,
-          isCaptain: false,
-          eventConfig: identityConfig,
-        });
-      } else {
-        await updateEventMemberIdentity({
-          eventId,
-          uid: u.uid,
-          adminName: currentAdminName,
-          forceAdminName: nextForce,
-          eventConfig: identityConfig,
-        });
-      }
+      await updateEventMemberIdentity({
+        eventId,
+        uid: u.uid,
+        adminName: currentAdminName,
+        forceAdminName: nextForce,
+        eventConfig: identityConfig,
+      });
       addToast({
         type: 'info',
         title: nextForce ? 'Admin Name Forced' : 'Admin Name Unforced',
@@ -316,19 +393,69 @@ export const UsersPage: React.FC = () => {
     }
   };
 
+  const handleConfirmRemove = async () => {
+    if (!memberToRemove) return;
+    setIsRemoving(true);
+    try {
+      const targetName = memberToRemove.member.displayName || memberToRemove.user.displayName;
+      await removeMemberFromEvent(eventId, memberToRemove.member.uid);
+      addToast({
+        type: 'success',
+        title: 'Member Removed',
+        message: `${targetName} was removed from this event.`,
+      });
+      setMemberToRemove(null);
+    } catch (err: unknown) {
+      addToast({
+        type: 'error',
+        title: 'Remove Failed',
+        message: err instanceof Error ? err.message : 'Could not remove member from event.',
+      });
+    } finally {
+      setIsRemoving(false);
+    }
+  };
+
+  const getRemoveDisabledReason = (m: EventMember): string | undefined => {
+    if (isArchived) return 'Event is archived';
+    if (isOffline) return 'Offline';
+    if (m.uid === policy.uid) return 'You cannot remove yourself';
+    if (m.role === 'event_admin' && eventAdminCount <= 1) {
+      return 'Cannot remove the last Event Admin';
+    }
+    if (!policy.usersHub.canRemoveEventMember(m, eventAdminCount)) {
+      return 'Removal not permitted';
+    }
+    return undefined;
+  };
+
+  const matchedInputDiscordInfo = addInputClassification.matchedUser
+    ? getDiscordIdentityDisplay(addInputClassification.matchedUser, config.discordGuildId)
+    : null;
+
+  const showSuggestionsDropdown =
+    isAddDropdownOpen &&
+    addInputClassification.kind !== 'already_member' &&
+    addInputClassification.kind !== 'existing_linked' &&
+    addInputClassification.kind !== 'existing_prejoin' &&
+    addSuggestions.length > 0;
+
   return (
     <div style={{ padding: '1.5rem', maxWidth: '1450px', margin: '0 auto', width: '100%' }}>
       {/* Header */}
       <div className="card" style={{ marginBottom: '1.25rem' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', marginBottom: '0.25rem' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap', marginBottom: '0.25rem' }}>
           <UserCog size={24} color="var(--accent-primary)" />
           <h1 style={{ fontSize: '1.45rem', margin: 0 }}>Users, Discord IDs &amp; Event Roles</h1>
+          <span className="badge badge-unlocked">
+            {members.length} {members.length === 1 ? 'Member' : 'Members'}
+          </span>
           {isArchived && <span className="badge badge-locked">Event Archived</span>}
           {isOffline && <span className="badge badge-needs-action">Offline (Read-Only)</span>}
         </div>
         <p style={{ color: 'var(--text-secondary)', margin: 0, fontSize: '0.88rem' }}>
-          Pre-register Discord members before first login, set per-event Admin Names &amp; Force Overrides, and assign roles, teams, and captains.
-          Current event priority:{' '}
+          Manage players, spectators, and staff registered in this event. Unassigned members act as spectators until placed on a team.
+          Current name priority:{' '}
           <strong>
             {config.displayNamePreference === 'admin' ? 'Admin Name first' : 'Discord Name first'}
           </strong>
@@ -336,74 +463,172 @@ export const UsersPage: React.FC = () => {
         </p>
       </div>
 
-      {/* Pre-Register Discord User Card */}
+      {/* Add Member to Event Card */}
       {policy.usersHub.canPreRegister && (
         <div className="card" style={{ marginBottom: '1.25rem' }}>
           <h2 style={{ fontSize: '1.1rem', marginBottom: '0.75rem', display: 'flex', alignItems: 'center', gap: '8px' }}>
             <UserPlus size={18} color="var(--accent-primary)" />
-            <span>Pre-Register User by Discord Snowflake</span>
+            <span>Add Member to Event</span>
           </h2>
           <form
             onSubmit={handlePreRegister}
             style={{
               display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(175px, 1fr))',
               gap: '0.75rem',
               alignItems: 'end',
             }}
           >
-            <div>
-              <label style={{ display: 'block', fontSize: '0.76rem', color: 'var(--text-secondary)', marginBottom: '4px' }}>
-                Discord User ID (17–20 digits)
+            <div style={{ position: 'relative', gridColumn: 'span 1' }}>
+              <label
+                htmlFor="add-member-discord-input"
+                style={{ display: 'block', fontSize: '0.76rem', color: 'var(--text-secondary)', marginBottom: '4px' }}
+              >
+                Find Discord User or Enter Discord ID
               </label>
               <input
+                id="add-member-discord-input"
                 type="text"
                 className="input"
-                placeholder="e.g. 214567890123456789"
-                value={preDiscordId}
-                onChange={(e) => setPreDiscordId(e.target.value)}
+                autoComplete="off"
+                placeholder="Search name/@handle or paste 17–20 digit ID..."
+                value={addInput}
+                onFocus={() => setIsAddDropdownOpen(true)}
+                onBlur={() => setIsAddDropdownOpen(false)}
+                onChange={(e) => {
+                  setAddInput(e.target.value);
+                  setIsAddDropdownOpen(true);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') {
+                    setIsAddDropdownOpen(false);
+                  }
+                }}
                 required
               />
+
+              {showSuggestionsDropdown && (
+                <div
+                  role="listbox"
+                  aria-label="Matching Discord-linked users"
+                  style={{
+                    position: 'absolute',
+                    top: '100%',
+                    left: 0,
+                    right: 0,
+                    zIndex: 40,
+                    marginTop: '4px',
+                    maxHeight: '260px',
+                    overflowY: 'auto',
+                    backgroundColor: 'var(--bg-surface-elevated)',
+                    border: '1px solid var(--border-strong)',
+                    borderRadius: 'var(--radius-sm)',
+                    boxShadow: 'var(--shadow-lg)',
+                  }}
+                >
+                  {addSuggestions.map((candidate) => {
+                    const info = getDiscordIdentityDisplay(candidate, config.discordGuildId);
+                    return (
+                      <button
+                        key={candidate.uid}
+                        type="button"
+                        role="option"
+                        aria-selected={false}
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => {
+                          setAddInput(candidate.discordId);
+                          setIsAddDropdownOpen(false);
+                        }}
+                        style={{
+                          width: '100%',
+                          padding: '8px 10px',
+                          background: 'transparent',
+                          border: 'none',
+                          borderBottom: '1px solid var(--border-subtle)',
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '8px',
+                          textAlign: 'left',
+                          cursor: 'pointer',
+                        }}
+                      >
+                        {candidate.avatarUrl ? (
+                          <img
+                            src={candidate.avatarUrl}
+                            alt=""
+                            style={{ width: '24px', height: '24px', borderRadius: '50%', flexShrink: 0 }}
+                          />
+                        ) : null}
+                        <div style={{ minWidth: 0, flex: 1 }}>
+                          <div style={{ fontSize: '0.84rem', fontWeight: 600, display: 'flex', gap: '5px', alignItems: 'baseline', flexWrap: 'wrap' }}>
+                            <span>{info.primaryName || candidate.discordId}</span>
+                            {info.showHandle && (
+                              <span style={{ fontSize: '0.73rem', color: 'var(--text-muted)', fontWeight: 400 }}>
+                                @{info.showHandle}
+                              </span>
+                            )}
+                          </div>
+                          <div style={{ fontFamily: 'var(--font-mono)', fontSize: '0.71rem', color: 'var(--text-muted)' }}>
+                            {candidate.discordId}
+                          </div>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </div>
 
             <div>
-              <label style={{ display: 'block', fontSize: '0.76rem', color: 'var(--text-secondary)', marginBottom: '4px' }}>
+              <label
+                htmlFor="add-member-admin-name"
+                style={{ display: 'block', fontSize: '0.76rem', color: 'var(--text-secondary)', marginBottom: '4px' }}
+              >
                 Admin Name (Optional)
               </label>
               <input
+                id="add-member-admin-name"
                 type="text"
                 className="input"
-                placeholder="Pre-join / roster name"
+                placeholder="Event-only roster name"
                 value={preAdminName}
                 onChange={(e) => setPreAdminName(e.target.value)}
               />
             </div>
 
             <div>
-              <label style={{ display: 'block', fontSize: '0.76rem', color: 'var(--text-secondary)', marginBottom: '4px' }}>
+              <label
+                htmlFor="add-member-role"
+                style={{ display: 'block', fontSize: '0.76rem', color: 'var(--text-secondary)', marginBottom: '4px' }}
+              >
                 Event Role
               </label>
               <select
+                id="add-member-role"
                 className="input"
                 value={preRole}
                 onChange={(e) => setPreRole(e.target.value as EventRole)}
               >
-                <option value="player">Player</option>
+                <option value="player">None</option>
                 <option value="event_mod">Event Mod</option>
                 <option value="event_admin">Event Admin</option>
               </select>
             </div>
 
             <div>
-              <label style={{ display: 'block', fontSize: '0.76rem', color: 'var(--text-secondary)', marginBottom: '4px' }}>
+              <label
+                htmlFor="add-member-team"
+                style={{ display: 'block', fontSize: '0.76rem', color: 'var(--text-secondary)', marginBottom: '4px' }}
+              >
                 Assign Team
               </label>
               <select
+                id="add-member-team"
                 className="input"
                 value={preTeamId}
                 onChange={(e) => setPreTeamId(e.target.value)}
               >
-                <option value="">Unassigned</option>
+                <option value="">Spectator (No Team)</option>
                 {Object.values(teams).map((t) => (
                   <option key={t.id} value={t.id}>
                     {t.name}
@@ -432,11 +657,71 @@ export const UsersPage: React.FC = () => {
               </label>
             </div>
 
-            <button type="submit" className="btn btn-primary" disabled={isPreRegistering}>
+            <button
+              type="submit"
+              className="btn btn-primary"
+              disabled={isPreRegistering || addInputClassification.kind === 'already_member'}
+            >
               <UserPlus size={15} />
-              <span>{isPreRegistering ? 'Adding...' : 'Pre-Register User'}</span>
+              <span>{isPreRegistering ? 'Adding...' : 'Add Member'}</span>
             </button>
           </form>
+
+          {addInputClassification.kind !== 'empty' && (
+            <div
+              style={{
+                marginTop: '0.6rem',
+                fontSize: '0.78rem',
+                display: 'flex',
+                alignItems: 'center',
+                gap: '6px',
+                color:
+                  addInputClassification.kind === 'already_member'
+                    ? '#fbbf24'
+                    : addInputClassification.kind === 'existing_linked'
+                      ? '#34d399'
+                      : 'var(--text-muted)',
+              }}
+            >
+              {addInputClassification.kind === 'already_member' && (
+                <>
+                  <AlertTriangle size={13} />
+                  <span>Already registered in this event — edit their row in the table below.</span>
+                </>
+              )}
+              {addInputClassification.kind === 'existing_linked' && (
+                <>
+                  <CheckCircle2 size={13} />
+                  <span>
+                    Discord Linked —{' '}
+                    <strong>{matchedInputDiscordInfo?.primaryName || addInputClassification.discordId}</strong>
+                    {matchedInputDiscordInfo?.showHandle ? ` (@${matchedInputDiscordInfo.showHandle})` : ''}
+                    {' '}ready to add.
+                  </span>
+                </>
+              )}
+              {addInputClassification.kind === 'existing_prejoin' && (
+                <>
+                  <Info size={13} />
+                  <span>Existing pre-join Discord ID — ready to add to this event.</span>
+                </>
+              )}
+              {addInputClassification.kind === 'new_prejoin' && (
+                <>
+                  <Info size={13} />
+                  <span>New pre-join Discord ID — will be created when added.</span>
+                </>
+              )}
+              {addInputClassification.kind === 'search_only' && (
+                <>
+                  <Info size={13} />
+                  <span>
+                    Select a matching Discord-linked user from the list or enter a 17–20 digit Discord ID.
+                  </span>
+                </>
+              )}
+            </div>
+          )}
         </div>
       )}
 
@@ -459,12 +744,12 @@ export const UsersPage: React.FC = () => {
 
         <select
           className="input"
-          style={{ width: 'auto', minWidth: '180px' }}
+          style={{ width: 'auto', minWidth: '200px' }}
           value={teamFilter}
           onChange={(e) => setTeamFilter(e.target.value)}
         >
-          <option value="all">All Teams</option>
-          <option value="unassigned">Unassigned</option>
+          <option value="all">All Members</option>
+          <option value="unassigned">Spectators (No Team)</option>
           {Object.values(teams).map((t) => (
             <option key={t.id} value={t.id}>
               {t.name}
@@ -473,12 +758,12 @@ export const UsersPage: React.FC = () => {
         </select>
       </div>
 
-      {/* Users Table */}
+      {/* Event Members Table */}
       <div className="card">
         <div className="table-scroll-region" role="region" aria-labelledby="users-table-caption" tabIndex={0}>
           <table className="sortable-table">
             <caption id="users-table-caption" className="sr-only-live">
-              Registered and pre-registered platform users
+              Members registered in this event
             </caption>
             <thead>
               <tr>
@@ -514,20 +799,26 @@ export const UsersPage: React.FC = () => {
                 </th>
                 <th scope="col">Captain</th>
                 <th scope="col">Event Admin Name &amp; Force</th>
+                <th scope="col">Actions</th>
               </tr>
             </thead>
             <tbody>
-              {rows.length === 0 ? (
+              {members.length === 0 ? (
                 <tr>
-                  <td colSpan={7} style={{ textAlign: 'center', padding: '2rem', color: 'var(--text-muted)' }}>
-                    No users match your filters.
+                  <td colSpan={8} style={{ textAlign: 'center', padding: '2rem', color: 'var(--text-muted)' }}>
+                    No members are registered in this event yet. Use &ldquo;Add Member to Event&rdquo; above to add players, spectators, or staff.
+                  </td>
+                </tr>
+              ) : rows.length === 0 ? (
+                <tr>
+                  <td colSpan={8} style={{ textAlign: 'center', padding: '2rem', color: 'var(--text-muted)' }}>
+                    No event members match your filters.
                   </td>
                 </tr>
               ) : (
-                rows.map((u) => {
-                  const m = memberByUid[u.uid];
+                rows.map(({ member: m, user: u }) => {
                   const nameMeta = u.isLegacyAccount
-                    ? { name: m?.displayName || u.displayName, source: 'admin_name' as const }
+                    ? { name: m.displayName || u.displayName, source: 'admin_name' as const }
                     : resolveEventDisplayNameWithSource({
                         discordId: u.discordId,
                         discordDisplayName: u.discordDisplayName,
@@ -536,17 +827,19 @@ export const UsersPage: React.FC = () => {
                         avatarUrl: u.avatarUrl,
                         discordGuildProfiles: u.discordGuildProfiles,
                         eventGuildId: config.discordGuildId,
-                        adminName: m?.adminName ?? null,
-                        forceAdminName: Boolean(m?.forceAdminName),
+                        adminName: m.adminName ?? null,
+                        forceAdminName: Boolean(m.forceAdminName),
                         preference: config.displayNamePreference ?? 'discord',
                       });
 
                   const discordInfo = getDiscordIdentityDisplay(u, config.discordGuildId);
                   const canEditName = policy.usersHub.canEditMemberAdminName(u);
-                  const displayAvatar = m?.avatarUrl || u.avatarUrl;
+                  const canRemove = policy.usersHub.canRemoveEventMember(m, eventAdminCount);
+                  const removeDisabledReason = getRemoveDisabledReason(m);
+                  const displayAvatar = m.avatarUrl || u.avatarUrl;
 
                   return (
-                    <tr key={u.uid}>
+                    <tr key={m.uid}>
                       <td>
                         <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                           {displayAvatar ? (
@@ -557,7 +850,7 @@ export const UsersPage: React.FC = () => {
                             />
                           ) : null}
                           <div>
-                            <div style={{ fontWeight: 600 }}>{m?.displayName || nameMeta.name}</div>
+                            <div style={{ fontWeight: 600 }}>{m.displayName || nameMeta.name}</div>
                             <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
                               Source: {nameMeta.source.replace(/_/g, ' ')}
                             </div>
@@ -620,22 +913,23 @@ export const UsersPage: React.FC = () => {
                           className="input"
                           style={{ width: 'auto', padding: '4px 8px', fontSize: '0.8rem' }}
                           disabled={!policy.usersHub.canEditEventRole(u)}
-                          value={m?.role || 'player'}
+                          value={m.role}
                           onChange={async (e) => {
+                            const nextRole = e.target.value as EventRole;
                             await updateEventMemberRole({
                               eventId,
                               user: u,
-                              role: e.target.value as EventRole,
+                              role: nextRole,
                               eventConfig: identityConfig,
                             });
                             addToast({
                               type: 'success',
                               title: 'Role Updated',
-                              message: `${m?.displayName || u.displayName} → ${e.target.value}`,
+                              message: `${m.displayName || u.displayName} → ${formatEventRoleLabel(nextRole)}`,
                             });
                           }}
                         >
-                          <option value="player">Player</option>
+                          <option value="player">None</option>
                           <option value="event_mod">Event Mod</option>
                           <option value="event_admin">Event Admin</option>
                         </select>
@@ -645,7 +939,7 @@ export const UsersPage: React.FC = () => {
                           className="input"
                           style={{ width: 'auto', padding: '4px 8px', fontSize: '0.8rem' }}
                           disabled={!policy.usersHub.canEditTeamAssignment(u)}
-                          value={m?.teamId || ''}
+                          value={m.teamId || ''}
                           onChange={async (e) => {
                             const targetTeam = e.target.value || null;
                             await assignUserToTeam({
@@ -659,12 +953,12 @@ export const UsersPage: React.FC = () => {
                               type: 'success',
                               title: 'Team Updated',
                               message: targetTeam
-                                ? `${m?.displayName || u.displayName} assigned to ${teams[targetTeam]?.name || targetTeam}.`
-                                : `${m?.displayName || u.displayName} unassigned.`,
+                                ? `${m.displayName || u.displayName} assigned to ${teams[targetTeam]?.name || targetTeam}.`
+                                : `${m.displayName || u.displayName} set to Spectator (No Team).`,
                             });
                           }}
                         >
-                          <option value="">Unassigned</option>
+                          <option value="">Spectator (No Team)</option>
                           {Object.values(teams).map((t) => (
                             <option key={t.id} value={t.id}>
                               {t.name}
@@ -675,10 +969,10 @@ export const UsersPage: React.FC = () => {
                       <td>
                         <input
                           type="checkbox"
-                          checked={Boolean(m?.isCaptain)}
+                          checked={Boolean(m.isCaptain)}
                           disabled={!policy.usersHub.canToggleCaptain(u, m)}
                           onChange={async (e) => {
-                            if (!m?.teamId) return;
+                            if (!m.teamId) return;
                             await assignUserToTeam({
                               eventId,
                               user: u,
@@ -697,7 +991,7 @@ export const UsersPage: React.FC = () => {
                             disabled={!canEditName}
                             style={{ width: '140px', padding: '4px 8px', fontSize: '0.78rem' }}
                             placeholder="Event Admin Name"
-                            value={adminNameDrafts[u.uid] ?? m?.adminName ?? ''}
+                            value={adminNameDrafts[u.uid] ?? m.adminName ?? ''}
                             onChange={(e) =>
                               setAdminNameDrafts((prev) => ({ ...prev, [u.uid]: e.target.value }))
                             }
@@ -718,18 +1012,31 @@ export const UsersPage: React.FC = () => {
                             disabled={!canEditName}
                             style={{
                               padding: '4px',
-                              color: m?.forceAdminName ? '#f59e0b' : 'var(--text-muted)',
+                              color: m.forceAdminName ? '#f59e0b' : 'var(--text-muted)',
                             }}
                             title={
-                              m?.forceAdminName
+                              m.forceAdminName
                                 ? 'Admin Name Forced (Click to unforce)'
                                 : 'Force Admin Name over Discord'
                             }
                             onClick={() => void handleToggleForceAdminName(u, m)}
                           >
-                            {m?.forceAdminName ? <Lock size={14} /> : <Unlock size={14} />}
+                            {m.forceAdminName ? <Lock size={14} /> : <Unlock size={14} />}
                           </button>
                         </div>
+                      </td>
+                      <td>
+                        <button
+                          type="button"
+                          className="btn btn-danger btn-icon"
+                          style={{ padding: '5px' }}
+                          disabled={!canRemove}
+                          title={removeDisabledReason || 'Remove from event'}
+                          aria-label={`Remove ${m.displayName || u.displayName} from event`}
+                          onClick={() => setMemberToRemove({ member: m, user: u })}
+                        >
+                          <Trash2 size={14} />
+                        </button>
                       </td>
                     </tr>
                   );
@@ -739,6 +1046,75 @@ export const UsersPage: React.FC = () => {
           </table>
         </div>
       </div>
+
+      {/* Confirm Remove Member Modal */}
+      <ModalDialog
+        isOpen={memberToRemove !== null}
+        onClose={() => {
+          if (!isRemoving) setMemberToRemove(null);
+        }}
+        title="Remove Member from Event?"
+        maxWidth="460px"
+        dismissible={!isRemoving}
+      >
+        {memberToRemove && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+            <p style={{ margin: 0, fontSize: '0.9rem', lineHeight: 1.5 }}>
+              Remove{' '}
+              <strong>
+                {memberToRemove.member.displayName || memberToRemove.user.displayName}
+              </strong>{' '}
+              (<span style={{ fontFamily: 'var(--font-mono)', fontSize: '0.82rem' }}>
+                {memberToRemove.user.discordId}
+              </span>
+              ) from this event?
+            </p>
+
+            {memberToRemove.member.teamId && (
+              <div
+                style={{
+                  padding: '0.65rem 0.85rem',
+                  borderRadius: 'var(--radius-sm)',
+                  backgroundColor: 'rgba(245, 158, 11, 0.12)',
+                  border: '1px solid rgba(245, 158, 11, 0.35)',
+                  fontSize: '0.82rem',
+                  color: '#fbbf24',
+                }}
+              >
+                They will also be removed from{' '}
+                <strong>
+                  {teams[memberToRemove.member.teamId]?.name || memberToRemove.member.teamId}
+                </strong>
+                {memberToRemove.member.isCaptain ? ' and lose team captaincy.' : '.'}
+              </div>
+            )}
+
+            <p style={{ margin: 0, fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
+              Their platform account, memberships in other events, and any past submissions will not be deleted.
+            </p>
+
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '0.25rem' }}>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                disabled={isRemoving}
+                onClick={() => setMemberToRemove(null)}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="btn btn-danger"
+                disabled={isRemoving}
+                onClick={() => void handleConfirmRemove()}
+              >
+                <Trash2 size={14} />
+                <span>{isRemoving ? 'Removing...' : 'Remove from Event'}</span>
+              </button>
+            </div>
+          </div>
+        )}
+      </ModalDialog>
     </div>
   );
 };

@@ -33,7 +33,7 @@ var __importStar = (this && this.__importStar) || (function () {
     };
 })();
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.onTeamAccessOverrideUpdated = exports.onBoardWritten = exports.onAdjustmentWritten = exports.onSubmissionWritten = exports.onEventConfigUpdated = exports.onUserProfileUpdated = exports.exchangeDiscordCode = void 0;
+exports.onTeamAccessOverrideUpdated = exports.onBoardWritten = exports.onAdjustmentWritten = exports.onSubmissionWritten = exports.onEventConfigUpdated = exports.onUserProfileUpdated = exports.resolveBoardImageUrl = exports.exchangeDiscordCode = void 0;
 const admin = __importStar(require("firebase-admin"));
 // Initialize Firebase Admin SDK
 if (admin.apps.length === 0) {
@@ -41,6 +41,8 @@ if (admin.apps.length === 0) {
 }
 var auth_1 = require("./auth");
 Object.defineProperty(exports, "exchangeDiscordCode", { enumerable: true, get: function () { return auth_1.exchangeDiscordCode; } });
+var imageResolver_1 = require("./imageResolver");
+Object.defineProperty(exports, "resolveBoardImageUrl", { enumerable: true, get: function () { return imageResolver_1.resolveBoardImageUrl; } });
 var sync_1 = require("./sync");
 Object.defineProperty(exports, "onUserProfileUpdated", { enumerable: true, get: function () { return sync_1.onUserProfileUpdated; } });
 Object.defineProperty(exports, "onEventConfigUpdated", { enumerable: true, get: function () { return sync_1.onEventConfigUpdated; } });
