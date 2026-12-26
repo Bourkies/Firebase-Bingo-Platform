@@ -6,6 +6,7 @@ import type {
   TileProgressStatus,
 } from '../../types';
 import { generatePolygonPoints } from '../../utils/geometry';
+import { resolveUseTilePoints } from '../../domain/conditions';
 import { resolveTileStyle } from '../../domain/tileStyle';
 import { createLogger } from '../../utils/logger';
 
@@ -28,10 +29,10 @@ export function resolveDefaultTileLabelMode(
 }
 
 export function resolveShowTilePointsBadge(
-  config?: Pick<EventConfig, 'scoringMode' | 'showTilePointsBadge'> | null,
+  config?: Pick<EventConfig, 'scoringMode' | 'useTilePoints' | 'showTilePointsBadge'> | null,
   override?: boolean | null
 ): boolean {
-  if (config?.scoringMode === 'tile_count') return false;
+  if (!resolveUseTilePoints(config)) return false;
   if (override !== undefined && override !== null) return Boolean(override);
   return config?.showTilePointsBadge !== false;
 }

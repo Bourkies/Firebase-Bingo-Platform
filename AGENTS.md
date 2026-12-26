@@ -29,10 +29,15 @@ This repository is an interactive RuneScape / Discord Community Bingo Platform. 
 Firebase-Bingo-Platform/
 ├── .github/workflows/          # CI/CD deployment pipelines
 ├── _legacy_archive/            # Read-only reference of previous multi-page implementation
-├── functions/                  # Firebase Cloud Functions (Discord OAuth & emulator dev auth)
+├── functions/                  # Firebase Cloud Functions (Discord OAuth, progression sync, Postimg resolver & emulator dev auth)
 │   ├── src/
+│   │   ├── adapters/           # Admin SDK persistence adapters
+│   │   ├── core/               # Pure Firebase-free Cloud Functions cores (auth, progressionSync, imageUrlResolver)
+│   │   ├── shared/             # Zero-dependency progression & ranking engine shared with React client (`progression.ts`)
 │   │   ├── auth.ts             # Discord OAuth code exchange & custom token generator
 │   │   ├── devAuth.ts          # Emulator-only devSignInAsPersona custom token helper
+│   │   ├── imageResolver.ts    # SSRF-safe resolveBoardImageUrl callable (Postimg full-res + preview)
+│   │   ├── progression.ts      # Firestore triggers for teamAccess & spoiler-free standings/summary
 │   │   └── index.ts
 │   └── package.json
 ├── src/
@@ -49,16 +54,17 @@ Firebase-Bingo-Platform/
 │   │   ├── admin/              # Moderation review queue, approval modal, audit diffs
 │   │   ├── captain/            # Team roster editor, member assignment
 │   │   ├── users/              # Pre-join registration, event roles, site-wide name overrides
-│   │   ├── setup/              # Visual board designer, tile placer, multi-event & import/export
+│   │   ├── setup/              # Visual board designer, Scoring tab, multi-board strip, backdrop picker & import/export
 │   │   └── dev/                # Dev sandbox, seeder tools, custom dev account creator
 │   ├── services/               # Firebase SDK init, Zod converters, auth gateway & Firestore adapters
 │   │   ├── firestore/          # Cycle-free shared primitives + domain adapters (board, eventLifecycle, eventSession, roster, submission)
 │   │   ├── auth.ts             # Firebase Auth / Discord OAuth / Cloud Functions gateway
 │   │   ├── converters.ts       # Strict Zod-validated FirestoreDataConverters
+│   │   ├── imageResolver.ts    # Client wrapper & pure parser for Postimg URLs
 │   │   └── firebase.ts         # Firebase app, Auth, Firestore (offline cache), Functions init
 │   ├── stores/                 # Zustand stores (authStore, connectionStore, eventStore, teamStore, uiStore)
 │   ├── types/                  # TypeScript interfaces & Zod validation schemas
-│   ├── utils/                  # Prerequisite graph math, SVG geometry, styles, migration, dev log capture
+│   ├── utils/                  # Prerequisite graph math, SVG geometry, board image LRU cache, auto-versioning & dev log capture
 │   ├── App.tsx                 # Client-side router & provider shell
 │   ├── main.tsx                # App entrypoint
 │   └── index.css               # Design tokens, CSS custom properties, base reset

@@ -1507,6 +1507,19 @@ export function applyBoardCommand(
         ...(doc.config.raceFinishConditions
           ? { raceFinishConditions: nextRaceFinish }
           : {}),
+        ...(doc.config.rankingConfig
+          ? {
+              rankingConfig: {
+                ...doc.config.rankingConfig,
+                progressionTiers: (doc.config.rankingConfig.progressionTiers || []).map(
+                  (tier) => ({
+                    ...tier,
+                    tileIds: tier.tileIds.filter((id) => id !== command.tileId),
+                  })
+                ),
+              },
+            }
+          : {}),
       };
       const nextOrder = doc.tileOrder.filter((id) => id !== command.tileId);
       const nextSelected =
@@ -1570,6 +1583,19 @@ export function applyBoardCommand(
         ...(nextBoards ? { boards: nextBoards } : {}),
         ...(doc.config.raceFinishConditions
           ? { raceFinishConditions: nextRaceFinish }
+          : {}),
+        ...(doc.config.rankingConfig
+          ? {
+              rankingConfig: {
+                ...doc.config.rankingConfig,
+                progressionTiers: (doc.config.rankingConfig.progressionTiers || []).map(
+                  (tier) => ({
+                    ...tier,
+                    tileIds: tier.tileIds.map((id) => (id === oldId ? nextId : id)),
+                  })
+                ),
+              },
+            }
           : {}),
       };
       const nextOrder = doc.tileOrder.map((id) => (id === oldId ? nextId : id));

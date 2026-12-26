@@ -20,7 +20,7 @@ import {
   MIN_VIRTUAL_DIM,
   type BoardEditorCommand,
 } from '../../domain/boardEditor';
-import { resolveEventBoards } from '../../domain/conditions';
+import { resolveEventBoards, resolveUseTilePoints } from '../../domain/conditions';
 import type {
   AdminPrivateViewPolicy,
   DisplayNamePreference,
@@ -28,11 +28,8 @@ import type {
   EventMeta,
   EventStatus,
   ScoreboardVisibility,
-  ScoringMode,
-  TileDefinition,
   TileLabelMode,
 } from '../../types';
-import { ConditionBuilder } from './ConditionBuilder';
 import { BoardImageStatusBar } from './BoardImageStatusBar';
 import { BackdropColorField } from './BackdropColorField';
 import { usePostimgResolver } from './usePostimgResolver';
@@ -49,8 +46,6 @@ function toDateTimeLocalString(ts: number | null | undefined): string {
 interface EventRulesTabProps {
   eventMeta?: EventMeta;
   config: EventConfig;
-  tiles: Record<string, TileDefinition>;
-  tileOrder: string[];
   canManageLifecycle: boolean;
   isReadOnly: boolean;
   imageStatus: BoardImageStatus;
@@ -62,8 +57,6 @@ interface EventRulesTabProps {
 export const EventRulesTab: React.FC<EventRulesTabProps> = ({
   eventMeta,
   config,
-  tiles,
-  tileOrder,
   canManageLifecycle,
   isReadOnly,
   imageStatus,
@@ -117,7 +110,7 @@ export const EventRulesTab: React.FC<EventRulesTabProps> = ({
     [config.boards, config.boardTitle]
   );
   const isMultiBoard = boards.length > 1;
-  const scoringMode: ScoringMode = config.scoringMode ?? 'total_points';
+  const useTilePoints = resolveUseTilePoints(config);
   const scoreboardVisibility: ScoreboardVisibility = resolveScoreboardVisibility(config);
 
   return (
@@ -746,72 +739,6 @@ export const EventRulesTab: React.FC<EventRulesTabProps> = ({
           </select>
         </div>
 
-        <div>
-          <label
-            htmlFor="scoring-mode-select"
-            style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-secondary)', marginBottom: '4px' }}
-          >
-            Scoring &amp; Ranking Mode
-            <HelpTip
-              label="About Scoring Modes"
-              text="Total Points ranks by score. Tile Count hides points completely. Board Progression Race ranks by fastest Race Finish, furthest board, uncapped board points, then total points."
-            />
-          </label>
-          <select
-            id="scoring-mode-select"
-            className="input"
-            disabled={isReadOnly}
-            value={scoringMode}
-            onChange={(e) =>
-              onDispatch({
-                type: 'update_config',
-                partial: { scoringMode: e.target.value as ScoringMode },
-              })
-            }
-          >
-            <option value="total_points">Total Points (Default)</option>
-            <option value="tile_count">Tile Count Only (No Points)</option>
-            <option value="board_race">Board Progression Race</option>
-          </select>
-        </div>
-
-        {scoringMode === 'board_race' && (
-          <div
-            style={{
-              padding: '10px 12px',
-              borderRadius: '8px',
-              backgroundColor: 'var(--bg-surface-elevated)',
-              border: '1px solid var(--border-subtle)',
-              display: 'flex',
-              flexDirection: 'column',
-              gap: '8px',
-            }}
-          >
-            <div style={{ fontSize: '0.84rem', fontWeight: 700, display: 'flex', alignItems: 'center' }}>
-              <span>Race Finish Condition</span>
-              <HelpTip
-                label="About Race Finish Condition"
-                text="When a team satisfies this condition, their Race Finish timestamp is recorded to lock in 1st/2nd place."
-              />
-            </div>
-            <ConditionBuilder
-              value={config.raceFinishConditions || []}
-              boards={boards}
-              tiles={tiles}
-              tileOrder={tileOrder}
-              scoringMode={scoringMode}
-              isReadOnly={isReadOnly}
-              emptyLabel="No finish condition set (teams rank by furthest board & points)."
-              onChange={(next) =>
-                onDispatch({
-                  type: 'update_config',
-                  partial: { raceFinishConditions: next },
-                })
-              }
-            />
-          </div>
-        )}
-
         {config.boardVisibility === 'private' && (
           <div>
             <label
@@ -1051,7 +978,7 @@ export const EventRulesTab: React.FC<EventRulesTabProps> = ({
             </div>
           </div>
 
-          {scoringMode !== 'tile_count' && (
+          {useTilePoints && (
             <label
               style={{
                 display: 'flex',
@@ -1111,22 +1038,10 @@ export const EventRulesTab: React.FC<EventRulesTabProps> = ({
                 show: true,
               },
               {
-                key: 'scoreOnVerifiedOnly' as const,
-                label: 'Score On Verified Only',
-                tip: 'Only count points and race completion after moderator verification.',
-                show: true,
-              },
-              {
                 key: 'unlockOnVerifiedOnly' as const,
                 label: 'Unlock Tile Prerequisites On Verified Only',
                 tip: 'Require moderator verification before unlocking downstream tiles on the same board.',
                 show: true,
-              },
-              {
-                key: 'boardUnlockOnVerifiedOnly' as const,
-                label: 'Board Unlocks Require Verified',
-                tip: 'Prevents unverified submissions from unlocking hidden next boards. Recommended ON.',
-                show: isMultiBoard,
               },
               {
                 key: 'captainOnlySubmissions' as const,
@@ -1155,11 +1070,7 @@ export const EventRulesTab: React.FC<EventRulesTabProps> = ({
                 <input
                   type="checkbox"
                   disabled={isReadOnly}
-                  checked={
-                    item.key === 'boardUnlockOnVerifiedOnly'
-                      ? config.boardUnlockOnVerifiedOnly !== false
-                      : Boolean(config[item.key])
-                  }
+                  checked={Boolean(config[item.key])}
                   onChange={(e) =>
                     onDispatch({
                       type: 'update_config',

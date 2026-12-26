@@ -19,7 +19,13 @@ import { useTeamStore } from '../../stores/teamStore';
 import { useAuthStore } from '../../stores/authStore';
 import { navigate } from '../../stores/navigation';
 import { useEventAccessPolicy } from '../../hooks/useEventAccessPolicy';
-import { resolveEventBoards } from '../../domain/conditions';
+import {
+  getDefaultSlotLabel,
+  rankingConfigUsesMetric,
+  resolveEffectiveRankingConfig,
+  resolveEventBoards,
+  resolveUseTilePoints,
+} from '../../domain/conditions';
 import { buildScoreboard } from '../../domain/scoring';
 import { resolveTeamColors } from '../../domain/teamColors';
 import { subscribeAdjustments } from '../../services/firestore/adjustments';
@@ -117,8 +123,30 @@ export const ScoreboardPage: React.FC = () => {
   const isStandingsOnly = policy.scoreboard.isStandingsOnly;
   const userTeamId = policy.userTeamId;
   const scoringMode: ScoringMode = config.scoringMode ?? 'total_points';
-  const hidePoints = scoringMode === 'tile_count';
-  const isRaceMode = scoringMode === 'board_race';
+  const useTilePoints = resolveUseTilePoints(config);
+  const hidePoints = !useTilePoints;
+  const effectiveRanking = useMemo(
+    () => resolveEffectiveRankingConfig(config),
+    [config]
+  );
+  const hasCustomRanking = Boolean(config.rankingConfig);
+  const hasTileProgression = rankingConfigUsesMetric(
+    effectiveRanking,
+    'tile_progression'
+  );
+  const hasBoardProgression = rankingConfigUsesMetric(
+    effectiveRanking,
+    'board_progression'
+  );
+  const isRaceMode = scoringMode === 'board_race' || hasBoardProgression;
+  const hasMixedCriteria = useMemo(() => {
+    const metrics = new Set(
+      [...effectiveRanking.slots, effectiveRanking.remainingRule].map((s) =>
+        s.metric === 'total_points' && !useTilePoints ? 'tile_count' : s.metric
+      )
+    );
+    return metrics.size > 1;
+  }, [effectiveRanking, useTilePoints]);
 
   const boards = useMemo(
     () => resolveEventBoards(config.boards, config.boardTitle || 'Main Board'),
@@ -227,6 +255,8 @@ export const ScoreboardPage: React.FC = () => {
         rules: {
           scoreOnVerifiedOnly,
           scoringMode,
+          useTilePoints,
+          rankingConfig: config.rankingConfig,
           boards,
           boardUnlockOnVerifiedOnly: config.boardUnlockOnVerifiedOnly,
           raceFinishConditions: config.raceFinishConditions,
@@ -241,6 +271,8 @@ export const ScoreboardPage: React.FC = () => {
       tiles,
       scoreOnVerifiedOnly,
       scoringMode,
+      useTilePoints,
+      config.rankingConfig,
       boards,
       config.boardUnlockOnVerifiedOnly,
       config.raceFinishConditions,
@@ -354,11 +386,58 @@ export const ScoreboardPage: React.FC = () => {
     );
   }
 
-  const modeSubtitle = isRaceMode
-    ? 'Board Progression Race — ranked by fastest Race Finish, furthest board, board points, then total points.'
-    : hidePoints
-      ? 'Ranked by total completed tiles, then earliest completion tie-breaker.'
-      : 'Standings ranked by total points, then earliest completion tie-breaker.';
+  const modeSubtitle = useMemo(() => {
+    if (effectiveRanking.slots.length > 0) {
+      const slotParts = effectiveRanking.slots.map((s, idx) => {
+        const effMetric =
+          s.metric === 'total_points' && !useTilePoints ? 'tile_count' : s.metric;
+        const label = s.label?.trim() || getDefaultSlotLabel(effMetric, useTilePoints);
+        return `#${idx + 1}: ${label}`;
+      });
+      const remMetric =
+        effectiveRanking.remainingRule.metric === 'total_points' && !useTilePoints
+          ? 'tile_count'
+          : effectiveRanking.remainingRule.metric;
+      const remLabel =
+        effectiveRanking.remainingRule.label?.trim() ||
+        getDefaultSlotLabel(remMetric, useTilePoints);
+      return `${slotParts.join(' • ')} • #${effectiveRanking.slots.length + 1}+: ${remLabel}`;
+    }
+    if (hasTileProgression) {
+      return 'Ranked by Tile Progression ladder, then earliest completion tie-breaker.';
+    }
+    if (isRaceMode) {
+      return 'Board Progression Race — ranked by fastest Race Finish, furthest board, board points, then total points.';
+    }
+    if (hidePoints) {
+      return 'Ranked by total completed tiles, then earliest completion tie-breaker.';
+    }
+    return 'Standings ranked by total points, then earliest completion tie-breaker.';
+  }, [effectiveRanking, hasTileProgression, hidePoints, isRaceMode, useTilePoints]);
+
+  const formatMetricHeroBadge = (entry: {
+    rankedByMetric?: string | null;
+    progressionTierLabel?: string | null;
+    finishedAt: number | null;
+    furthestBoardId: string | null;
+    score: number;
+    completedCount: number;
+  }): string => {
+    const metric = entry.rankedByMetric;
+    if (metric === 'tile_progression') {
+      return entry.progressionTierLabel || 'Pre-ladder';
+    }
+    if (metric === 'board_progression') {
+      if (entry.finishedAt) return 'FINISHED';
+      return entry.furthestBoardId
+        ? boardTitleById.get(entry.furthestBoardId) || entry.furthestBoardId
+        : 'Stage 1';
+    }
+    if (metric === 'tile_count' || hidePoints) {
+      return `${entry.completedCount} TILES`;
+    }
+    return `${entry.score} PTS`;
+  };
 
   const renderPointsBreakdownSub = (bonusPts: number, adjPts: number) => {
     if (hidePoints || (bonusPts === 0 && adjPts === 0)) return null;
@@ -375,12 +454,11 @@ export const ScoreboardPage: React.FC = () => {
   // Spoiler-Free Standings-Only View (backed by 1-read `standings/summary`)
   if (isStandingsOnly) {
     const entries = standingsSummary?.entries || [];
-    const effectiveMode = standingsSummary?.scoringMode ?? scoringMode;
-    const summaryHidePoints = effectiveMode === 'tile_count';
-    const summaryRace = effectiveMode === 'board_race';
+    const summaryHidePoints = hidePoints;
+    const summaryRace = isRaceMode;
 
     let exclTop2LeaderId: string | null = null;
-    if (summaryRace && entries.length > 2) {
+    if (!hasCustomRanking && summaryRace && entries.length > 2) {
       const candidates = entries
         .slice(2)
         .filter((e) => e.score > 0)
@@ -470,16 +548,37 @@ export const ScoreboardPage: React.FC = () => {
                       borderTop: tc.isSolid ? undefined : `2px solid ${tc.secondary}`,
                     }}
                   >
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem' }}>
-                      <span style={{ fontWeight: 700 }}>{titles[idx]}</span>
-                      <span className="badge badge-unlocked" style={{ fontSize: '1rem', padding: '4px 10px' }}>
-                        {summaryHidePoints ? `${entry.completedCount} TILES` : `${entry.score} PTS`}
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem', gap: '8px', flexWrap: 'wrap' }}>
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontWeight: 700 }}>
+                        <span>{titles[idx]}</span>
+                        {(hasMixedCriteria || hasTileProgression) && entry.rankedByLabel && (
+                          <span className="badge badge-unlocked" style={{ fontSize: '0.64rem', padding: '1px 6px' }}>
+                            {entry.rankedByLabel}
+                          </span>
+                        )}
+                      </span>
+                      <span className="badge badge-unlocked" style={{ fontSize: '0.92rem', padding: '4px 10px' }}>
+                        {formatMetricHeroBadge(entry)}
                       </span>
                     </div>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '0.35rem' }}>
                       <TeamIcon team={team} size={26} />
                       <h3 style={{ margin: 0, fontSize: '1.2rem' }}>{team?.name || entry.teamId}</h3>
                     </div>
+                    {hasTileProgression && (
+                      <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', marginBottom: '0.25rem' }}>
+                        {entry.progressionTierLabel ? (
+                          <span>
+                            Reached <strong>{entry.progressionTierLabel}</strong>
+                            {entry.progressionReachedAt
+                              ? ` • ${new Date(entry.progressionReachedAt).toLocaleString()}`
+                              : ''}
+                          </span>
+                        ) : (
+                          <span>Not on progression ladder yet</span>
+                        )}
+                      </div>
+                    )}
                     {summaryRace && (
                       <div style={{ fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
                         {entry.finishedAt ? (
@@ -535,6 +634,7 @@ export const ScoreboardPage: React.FC = () => {
                     <tr>
                       <th scope="col">Rank</th>
                       <th scope="col">Team</th>
+                      {hasTileProgression && <th scope="col">Progression</th>}
                       {summaryRace && <th scope="col">Stage / Finish</th>}
                       {summaryRace && isMultiBoard && !summaryHidePoints && <th scope="col">Board Pts</th>}
                       <th scope="col">Tiles</th>
@@ -549,13 +649,38 @@ export const ScoreboardPage: React.FC = () => {
                         : '—';
                       return (
                         <tr key={entry.teamId}>
-                          <td style={{ fontWeight: 700 }}>#{entry.rank}</td>
+                          <td style={{ fontWeight: 700 }}>
+                            <div style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', flexWrap: 'wrap' }}>
+                              <span>#{entry.rank}</span>
+                              {hasMixedCriteria && entry.rankedByLabel && (
+                                <span className="badge badge-unlocked" style={{ fontSize: '0.62rem', padding: '1px 5px' }}>
+                                  {entry.rankedByLabel}
+                                </span>
+                              )}
+                            </div>
+                          </td>
                           <td>
                             <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                               <TeamIcon team={team} size={22} />
                               <strong>{team?.name || entry.teamId}</strong>
                             </div>
                           </td>
+                          {hasTileProgression && (
+                            <td style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
+                              {entry.progressionTierLabel ? (
+                                <div>
+                                  <strong>{entry.progressionTierLabel}</strong>
+                                  {entry.progressionReachedAt && (
+                                    <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>
+                                      {new Date(entry.progressionReachedAt).toLocaleString()}
+                                    </div>
+                                  )}
+                                </div>
+                              ) : (
+                                '—'
+                              )}
+                            </td>
+                          )}
                           {summaryRace && (
                             <td style={{ fontSize: '0.82rem', color: entry.finishedAt ? '#34d399' : 'var(--text-secondary)' }}>
                               {entry.finishedAt
@@ -714,19 +839,39 @@ export const ScoreboardPage: React.FC = () => {
                     borderTop: tc.isSolid ? undefined : `2px solid ${tc.secondary}`,
                   }}
                 >
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem', gap: '8px', flexWrap: 'wrap' }}>
                     <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontWeight: 700 }}>
                       {icons[idx]}
-                      {titles[idx]}
+                      <span>{titles[idx]}</span>
+                      {(hasMixedCriteria || hasTileProgression) && (
+                        <span className="badge badge-unlocked" style={{ fontSize: '0.64rem', padding: '1px 6px' }}>
+                          {entry.rankedByLabel}
+                        </span>
+                      )}
                     </span>
-                    <span className="badge badge-unlocked" style={{ fontSize: '1rem', padding: '4px 10px' }}>
-                      {hidePoints ? `${entry.completedCount} TILES` : `${entry.score} PTS`}
+                    <span className="badge badge-unlocked" style={{ fontSize: '0.92rem', padding: '4px 10px' }}>
+                      {formatMetricHeroBadge(entry)}
                     </span>
                   </div>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '0.35rem' }}>
                     <TeamIcon team={entry.team} size={26} />
                     <h3 style={{ margin: 0, fontSize: '1.2rem' }}>{entry.team.name}</h3>
                   </div>
+                  {hasTileProgression && (
+                    <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', marginBottom: '0.25rem' }}>
+                      {entry.progressionTierLabel ? (
+                        <span>
+                          Reached <strong>{entry.progressionTierLabel}</strong>
+                          {entry.progressionReachedTileId ? ` (${entry.progressionReachedTileId})` : ''}
+                          {entry.progressionReachedAt
+                            ? ` • ${new Date(entry.progressionReachedAt).toLocaleString()}`
+                            : ''}
+                        </span>
+                      ) : (
+                        <span>Not on progression ladder yet</span>
+                      )}
+                    </div>
+                  )}
                   {isRaceMode && (
                     <div style={{ fontSize: '0.82rem', color: entry.finishedAt ? '#34d399' : 'var(--text-secondary)', marginBottom: '0.35rem' }}>
                       {entry.finishedAt ? (
@@ -767,8 +912,8 @@ export const ScoreboardPage: React.FC = () => {
             })}
           </div>
 
-          {/* Race Mode: Most Total Points (Excl. 1st & 2nd) */}
-          {isRaceMode && scoreboard.overallPointsLeaderExclTop2TeamId && (
+          {/* Race Mode: Most Total Points (Excl. 1st & 2nd) — legacy events without custom rankingConfig */}
+          {!hasCustomRanking && isRaceMode && scoreboard.overallPointsLeaderExclTop2TeamId && (
             <div
               className="card"
               style={{
@@ -802,14 +947,20 @@ export const ScoreboardPage: React.FC = () => {
             </div>
           )}
 
-          {/* Points Over Time Stepped Chart (hidden in tile_count mode) */}
-          {!hidePoints && (
-            <div className="card" style={{ marginBottom: '1.5rem' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem', marginBottom: '0.75rem' }}>
+          {/* Points / Tiles Over Time Stepped Chart */}
+          <div className="card" style={{ marginBottom: '1.5rem' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem', marginBottom: '0.75rem' }}>
+              <div>
                 <h2 style={{ fontSize: '1.15rem', margin: 0, display: 'flex', alignItems: 'center', gap: '8px' }}>
                   <TrendingUp size={18} color="var(--accent-primary)" />
-                  <span>Points Over Time</span>
+                  <span>{hidePoints ? 'Tiles Over Time' : 'Points Over Time'}</span>
                 </h2>
+                {(hasTileProgression || hasBoardProgression) && (
+                  <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)', marginTop: '2px' }}>
+                    Chart tracks cumulative {hidePoints ? 'tiles' : 'points'}; podium ranks follow configured progression slots.
+                  </div>
+                )}
+              </div>
                 <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap' }}>
                   {chartTeamIds.map((tid) => {
                     const tc = resolveTeamColors(teams[tid]);
@@ -924,14 +1075,16 @@ export const ScoreboardPage: React.FC = () => {
                   {hoveredPointIdx !== null && chartSeries[hoveredPointIdx] && (
                     <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', textAlign: 'center', marginTop: '4px' }}>
                       <strong>{teams[chartSeries[hoveredPointIdx].activeTeamId]?.name}</strong> reached{' '}
-                      <strong>{chartSeries[hoveredPointIdx].scores[chartSeries[hoveredPointIdx].activeTeamId]} pts</strong> on{' '}
-                      {new Date(chartSeries[hoveredPointIdx].timestamp).toLocaleString()}
+                      <strong>
+                        {chartSeries[hoveredPointIdx].scores[chartSeries[hoveredPointIdx].activeTeamId]}{' '}
+                        {hidePoints ? 'tiles' : 'pts'}
+                      </strong>{' '}
+                      on {new Date(chartSeries[hoveredPointIdx].timestamp).toLocaleString()}
                     </div>
                   )}
                 </div>
               )}
             </div>
-          )}
 
           {/* Main Grid: Complete Standings + Activity Feed */}
           <div className="scoreboard-split-wrap">
@@ -948,6 +1101,7 @@ export const ScoreboardPage: React.FC = () => {
                       <tr>
                         <th scope="col">Rank</th>
                         <th scope="col">Team</th>
+                        {hasTileProgression && <th scope="col">Progression</th>}
                         {isRaceMode && <th scope="col">Stage / Finish</th>}
                         {isRaceMode && isMultiBoard && !hidePoints && <th scope="col">Board Pts</th>}
                         <th scope="col">Tiles</th>
@@ -962,13 +1116,39 @@ export const ScoreboardPage: React.FC = () => {
                           : '—';
                         return (
                           <tr key={entry.team.id}>
-                            <td style={{ fontWeight: 700 }}>#{idx + 1}</td>
+                            <td style={{ fontWeight: 700 }}>
+                              <div style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', flexWrap: 'wrap' }}>
+                                <span>#{entry.rank ?? idx + 1}</span>
+                                {hasMixedCriteria && (
+                                  <span className="badge badge-unlocked" style={{ fontSize: '0.62rem', padding: '1px 5px' }}>
+                                    {entry.rankedByLabel}
+                                  </span>
+                                )}
+                              </div>
+                            </td>
                             <td>
                               <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                                 <TeamIcon team={entry.team} size={22} />
                                 <strong>{entry.team.name}</strong>
                               </div>
                             </td>
+                            {hasTileProgression && (
+                              <td style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
+                                {entry.progressionTierLabel ? (
+                                  <div>
+                                    <strong>{entry.progressionTierLabel}</strong>
+                                    {entry.progressionReachedTileId ? ` (${entry.progressionReachedTileId})` : ''}
+                                    {entry.progressionReachedAt && (
+                                      <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>
+                                        {new Date(entry.progressionReachedAt).toLocaleString()}
+                                      </div>
+                                    )}
+                                  </div>
+                                ) : (
+                                  '—'
+                                )}
+                              </td>
+                            )}
                             {isRaceMode && (
                               <td style={{ fontSize: '0.8rem', color: entry.finishedAt ? '#34d399' : 'var(--text-secondary)' }}>
                                 {entry.finishedAt

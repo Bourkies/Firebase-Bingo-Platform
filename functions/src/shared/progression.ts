@@ -9,6 +9,56 @@ export const DEFAULT_BOARD_ID = 'board_1';
 
 export type ScoringModeLike = 'total_points' | 'tile_count' | 'board_race';
 
+export type RankingMetricLike =
+  | 'total_points'
+  | 'tile_count'
+  | 'tile_progression'
+  | 'board_progression';
+
+export type RankingTieBreakerLike =
+  | 'earliest_time'
+  | 'tier_tile_count'
+  | 'furthest_board_points'
+  | 'furthest_board_tiles'
+  | 'total_points'
+  | 'tile_count'
+  | 'hard_tiles'
+  | 'last_completion_time';
+
+export type RankingPresetLike =
+  | 'total_points'
+  | 'tile_count'
+  | 'tile_progression_race'
+  | 'board_race'
+  | 'custom';
+
+export interface ProgressionTierLike {
+  id: string;
+  label?: string | null;
+  tileIds: string[];
+}
+
+export interface RankingSlotLike {
+  metric: RankingMetricLike;
+  label?: string | null;
+  tieBreakers?: RankingTieBreakerLike[];
+}
+
+export interface RankingConfigLike {
+  preset?: RankingPresetLike;
+  slots: RankingSlotLike[];
+  remainingRule: RankingSlotLike;
+  progressionTiers: ProgressionTierLike[];
+}
+
+export interface TileProgressionResult {
+  progressionTierIndex: number | null;
+  progressionTierLabel: string | null;
+  progressionReachedAt: number | null;
+  progressionReachedTileId: string | null;
+  progressionTierTileCount: number;
+}
+
 export interface TileCompleteClauseLike {
   type: 'tile';
   tileId: string;
@@ -58,6 +108,7 @@ export interface TileDefinitionLike {
   name?: string;
   points?: number;
   boardId?: string;
+  tier?: string | null;
   prerequisites?: string[][];
   unlockConditions?: ConditionExpressionLike;
   isBonusTile?: boolean;
@@ -109,6 +160,13 @@ export interface StandingsSummaryEntryLike {
   boardTileCounts: Record<string, number>;
   bonusTileScore: number;
   adjustmentScore: number;
+  rankedByMetric?: RankingMetricLike | null;
+  rankedByLabel?: string | null;
+  progressionTierIndex?: number | null;
+  progressionTierLabel?: string | null;
+  progressionReachedAt?: number | null;
+  progressionTierTileCount?: number;
+  hardTilesCompleted?: number;
 }
 
 export interface StandingsSummaryDocLike {
@@ -876,6 +934,413 @@ export interface RankableStanding {
   furthestBoardScore: number;
   furthestBoardTileCount: number;
   finishedAt: number | null;
+  progressionTierIndex?: number | null;
+  progressionReachedAt?: number | null;
+  progressionTierTileCount?: number;
+  hardTilesCompleted?: number;
+}
+
+export function resolveUseTilePoints(
+  config?: {
+    useTilePoints?: boolean | null;
+    scoringMode?: ScoringModeLike | null;
+  } | null
+): boolean {
+  if (typeof config?.useTilePoints === 'boolean') {
+    return config.useTilePoints;
+  }
+  return config?.scoringMode !== 'tile_count';
+}
+
+export function getDefaultTieBreakers(
+  metric: RankingMetricLike,
+  useTilePoints: boolean
+): RankingTieBreakerLike[] {
+  if (metric === 'tile_progression') {
+    return [
+      'earliest_time',
+      useTilePoints ? 'total_points' : 'tile_count',
+      'last_completion_time',
+    ];
+  }
+  if (metric === 'board_progression') {
+    return [
+      useTilePoints ? 'furthest_board_points' : 'furthest_board_tiles',
+      'furthest_board_tiles',
+      useTilePoints ? 'total_points' : 'tile_count',
+      'last_completion_time',
+    ];
+  }
+  if (metric === 'total_points') {
+    return ['last_completion_time', 'tile_count'];
+  }
+  return ['last_completion_time'];
+}
+
+export function getDefaultSlotLabel(
+  metric: RankingMetricLike,
+  useTilePoints: boolean
+): string {
+  if (metric === 'tile_progression') return 'Progression';
+  if (metric === 'board_progression') return 'Board Race';
+  if (metric === 'total_points') return useTilePoints ? 'Most Points' : 'Most Tiles';
+  return 'Most Tiles';
+}
+
+export function buildRankingConfigFromPreset(
+  preset: Exclude<RankingPresetLike, 'custom'>,
+  useTilePoints: boolean,
+  existingTiers: ProgressionTierLike[] = []
+): RankingConfigLike {
+  if (preset === 'tile_count') {
+    return {
+      preset: 'tile_count',
+      slots: [],
+      remainingRule: { metric: 'tile_count' },
+      progressionTiers: existingTiers,
+    };
+  }
+  if (preset === 'tile_progression_race') {
+    return {
+      preset: 'tile_progression_race',
+      slots: [{ metric: 'tile_progression' }, { metric: 'tile_progression' }],
+      remainingRule: { metric: useTilePoints ? 'total_points' : 'tile_count' },
+      progressionTiers: existingTiers,
+    };
+  }
+  if (preset === 'board_race') {
+    return {
+      preset: 'board_race',
+      slots: [{ metric: 'board_progression' }, { metric: 'board_progression' }],
+      remainingRule: { metric: useTilePoints ? 'total_points' : 'tile_count' },
+      progressionTiers: existingTiers,
+    };
+  }
+  return {
+    preset: 'total_points',
+    slots: [],
+    remainingRule: { metric: 'total_points' },
+    progressionTiers: existingTiers,
+  };
+}
+
+/**
+ * Resolves the active RankingConfig, preserving exact legacy `scoringMode` behavior
+ * for existing live events that have not saved a custom `rankingConfig`.
+ */
+export function resolveEffectiveRankingConfig(
+  config?: {
+    rankingConfig?: RankingConfigLike | null;
+    scoringMode?: ScoringModeLike | null;
+    useTilePoints?: boolean | null;
+  } | null
+): RankingConfigLike {
+  if (config?.rankingConfig) {
+    return config.rankingConfig;
+  }
+  const mode: ScoringModeLike = config?.scoringMode ?? 'total_points';
+  if (mode === 'tile_count') {
+    return {
+      preset: 'tile_count',
+      slots: [],
+      remainingRule: { metric: 'tile_count' },
+      progressionTiers: [],
+    };
+  }
+  if (mode === 'board_race') {
+    return {
+      preset: 'board_race',
+      slots: [],
+      remainingRule: { metric: 'board_progression' },
+      progressionTiers: [],
+    };
+  }
+  return {
+    preset: 'total_points',
+    slots: [],
+    remainingRule: {
+      metric: resolveUseTilePoints(config) ? 'total_points' : 'tile_count',
+    },
+    progressionTiers: [],
+  };
+}
+
+export function rankingConfigUsesMetric(
+  rankingConfig: RankingConfigLike,
+  metric: RankingMetricLike
+): boolean {
+  return (
+    rankingConfig.remainingRule.metric === metric ||
+    rankingConfig.slots.some((s) => s.metric === metric)
+  );
+}
+
+/**
+ * Computes the set of scored tiles whose prerequisite / unlock condition chains are
+ * recursively satisfied back to starting tiles (cycle-safe bottom-up fixed point).
+ * Prevents out-of-order completions (or tiles whose prerequisite was reverted) from
+ * falsely counting toward Tile Progression.
+ */
+export function computeValidlyReachedTileIds<
+  TState extends TileProgressStateLike = TileProgressStateLike,
+  TTile extends TileDefinitionLike = TileDefinitionLike,
+  TBoard extends BoardIndexEntryLike = BoardIndexEntryLike,
+>(ctx: ConditionEvalContext<TState, TTile, TBoard>): Set<string> {
+  const validIds = new Set<string>();
+  const scoredTileIds: string[] = [];
+
+  for (const [tileId, state] of Object.entries(ctx.tileStates)) {
+    if (isStateQualifying(state, ctx.requireVerified)) {
+      scoredTileIds.push(tileId);
+    }
+  }
+
+  if (scoredTileIds.length === 0) {
+    return validIds;
+  }
+
+  const maxPasses = scoredTileIds.length + 1;
+  for (let pass = 0; pass < maxPasses; pass += 1) {
+    let promoted = false;
+    const validOnlyStates: Record<string, TState> = {};
+    for (const vid of validIds) {
+      const st = ctx.tileStates[vid];
+      if (st) validOnlyStates[vid] = st;
+    }
+
+    for (const tileId of scoredTileIds) {
+      if (validIds.has(tileId)) continue;
+      const tile = ctx.tiles[tileId];
+      const cond = tile ? getEffectiveTileConditions(tile) : [];
+      if (cond.length === 0) {
+        validIds.add(tileId);
+        promoted = true;
+        continue;
+      }
+
+      const evalRes = evaluateCondition(cond, {
+        ...ctx,
+        tileStates: validOnlyStates,
+      });
+      if (evalRes.satisfied) {
+        validIds.add(tileId);
+        promoted = true;
+      }
+    }
+
+    if (!promoted) {
+      break;
+    }
+  }
+
+  return validIds;
+}
+
+/**
+ * Evaluates a team's highest validly reached milestone in the ordered Tile Progression Ladder.
+ * Index 0 is the highest tier (e.g. Final Tile). Ties within a tier use earliest completion time.
+ */
+export function evaluateTileProgressionLadder(params: {
+  progressionTiers: ProgressionTierLike[];
+  validTileIds: Set<string>;
+  tileStates: Record<string, TileProgressStateLike>;
+}): TileProgressionResult {
+  const { progressionTiers, validTileIds, tileStates } = params;
+
+  for (let idx = 0; idx < progressionTiers.length; idx += 1) {
+    const tier = progressionTiers[idx];
+    const reachedIds = (tier.tileIds || []).filter((id) => validTileIds.has(id));
+    if (reachedIds.length === 0) continue;
+
+    let earliestTime: number | null = null;
+    let earliestTileId: string = reachedIds[0];
+
+    for (const tid of reachedIds) {
+      const st = tileStates[tid];
+      const ts = st ? resolveStateCompletionTime(st) : null;
+      if (ts !== null && (earliestTime === null || ts < earliestTime)) {
+        earliestTime = ts;
+        earliestTileId = tid;
+      }
+    }
+
+    const tierLabel = tier.label?.trim() || `Tier ${idx + 1}`;
+    return {
+      progressionTierIndex: idx,
+      progressionTierLabel: tierLabel,
+      progressionReachedAt: earliestTime,
+      progressionReachedTileId: earliestTileId,
+      progressionTierTileCount: reachedIds.length,
+    };
+  }
+
+  return {
+    progressionTierIndex: null,
+    progressionTierLabel: null,
+    progressionReachedAt: null,
+    progressionReachedTileId: null,
+    progressionTierTileCount: 0,
+  };
+}
+
+function compareAscNullableTime(
+  a: number | null | undefined,
+  b: number | null | undefined
+): number {
+  const aValid = typeof a === 'number' && a > 0;
+  const bValid = typeof b === 'number' && b > 0;
+  if (!aValid && !bValid) return 0;
+  if (!aValid) return 1;
+  if (!bValid) return -1;
+  return a - b;
+}
+
+function compareByTieBreaker(
+  a: RankableStanding,
+  b: RankableStanding,
+  tb: RankingTieBreakerLike,
+  metric: RankingMetricLike,
+  useTilePoints: boolean
+): number {
+  switch (tb) {
+    case 'earliest_time':
+      if (metric === 'tile_progression') {
+        return compareAscNullableTime(a.progressionReachedAt, b.progressionReachedAt);
+      }
+      if (metric === 'board_progression') {
+        if (a.finishedAt !== null && b.finishedAt !== null) {
+          return compareAscNullableTime(a.finishedAt, b.finishedAt);
+        }
+        return compareAscNullableTime(a.lastCompletionTime, b.lastCompletionTime);
+      }
+      return compareAscNullableTime(a.lastCompletionTime, b.lastCompletionTime);
+
+    case 'tier_tile_count':
+      return (b.progressionTierTileCount ?? 0) - (a.progressionTierTileCount ?? 0);
+
+    case 'furthest_board_points':
+      return useTilePoints
+        ? b.furthestBoardScore - a.furthestBoardScore
+        : b.furthestBoardTileCount - a.furthestBoardTileCount;
+
+    case 'furthest_board_tiles':
+      return b.furthestBoardTileCount - a.furthestBoardTileCount;
+
+    case 'total_points':
+      return useTilePoints ? b.score - a.score : b.completedCount - a.completedCount;
+
+    case 'tile_count':
+      return b.completedCount - a.completedCount;
+
+    case 'hard_tiles':
+      return (b.hardTilesCompleted ?? 0) - (a.hardTilesCompleted ?? 0);
+
+    case 'last_completion_time':
+      return compareAscNullableTime(a.lastCompletionTime, b.lastCompletionTime);
+  }
+}
+
+export function compareStandingsBySlot(
+  a: RankableStanding,
+  b: RankableStanding,
+  slot: RankingSlotLike,
+  useTilePoints: boolean
+): number {
+  const effectiveMetric: RankingMetricLike =
+    slot.metric === 'total_points' && !useTilePoints ? 'tile_count' : slot.metric;
+
+  // 1. Primary metric comparison
+  if (effectiveMetric === 'tile_progression') {
+    const aIdx =
+      a.progressionTierIndex !== undefined && a.progressionTierIndex !== null
+        ? a.progressionTierIndex
+        : Number.POSITIVE_INFINITY;
+    const bIdx =
+      b.progressionTierIndex !== undefined && b.progressionTierIndex !== null
+        ? b.progressionTierIndex
+        : Number.POSITIVE_INFINITY;
+    if (aIdx !== bIdx) {
+      return aIdx - bIdx;
+    }
+  } else if (effectiveMetric === 'board_progression') {
+    const aFinished = a.finishedAt !== null;
+    const bFinished = b.finishedAt !== null;
+    if (aFinished !== bFinished) return aFinished ? -1 : 1;
+    if (aFinished && bFinished && a.finishedAt !== b.finishedAt) {
+      return (a.finishedAt ?? 0) - (b.finishedAt ?? 0);
+    }
+    if (b.furthestBoardOrder !== a.furthestBoardOrder) {
+      return b.furthestBoardOrder - a.furthestBoardOrder;
+    }
+  } else if (effectiveMetric === 'total_points') {
+    if (b.score !== a.score) return b.score - a.score;
+  } else if (effectiveMetric === 'tile_count') {
+    if (b.completedCount !== a.completedCount) return b.completedCount - a.completedCount;
+  }
+
+  // 2. Ordered tie-breakers (custom if provided, otherwise clean defaults)
+  const tieBreakers =
+    slot.tieBreakers && slot.tieBreakers.length > 0
+      ? slot.tieBreakers
+      : getDefaultTieBreakers(effectiveMetric, useTilePoints);
+
+  for (const tb of tieBreakers) {
+    const diff = compareByTieBreaker(a, b, tb, effectiveMetric, useTilePoints);
+    if (diff !== 0) return diff;
+  }
+
+  // 3. Deterministic fallback when all configured tie-breakers match
+  if (effectiveMetric === 'tile_progression' || effectiveMetric === 'board_progression') {
+    const secDiff = useTilePoints ? b.score - a.score : b.completedCount - a.completedCount;
+    if (secDiff !== 0) return secDiff;
+  }
+  const timeDiff = compareAscNullableTime(a.lastCompletionTime, b.lastCompletionTime);
+  if (timeDiff !== 0) return timeDiff;
+  return b.completedCount - a.completedCount;
+}
+
+export function rankStandingsWithConfig<T extends RankableStanding>(
+  items: T[],
+  rankingConfig: RankingConfigLike,
+  useTilePoints: boolean
+): Array<T & { rank: number; rankedByMetric: RankingMetricLike; rankedByLabel: string }> {
+  const remaining = [...items];
+  const ranked: Array<
+    T & { rank: number; rankedByMetric: RankingMetricLike; rankedByLabel: string }
+  > = [];
+
+  for (const slot of rankingConfig.slots || []) {
+    if (remaining.length === 0) break;
+    remaining.sort((a, b) => compareStandingsBySlot(a, b, slot, useTilePoints));
+    const winner = remaining.shift()!;
+    const effectiveMetric: RankingMetricLike =
+      slot.metric === 'total_points' && !useTilePoints ? 'tile_count' : slot.metric;
+    ranked.push({
+      ...winner,
+      rank: ranked.length + 1,
+      rankedByMetric: effectiveMetric,
+      rankedByLabel: slot.label?.trim() || getDefaultSlotLabel(effectiveMetric, useTilePoints),
+    });
+  }
+
+  if (remaining.length > 0) {
+    const remSlot = rankingConfig.remainingRule;
+    remaining.sort((a, b) => compareStandingsBySlot(a, b, remSlot, useTilePoints));
+    const effectiveMetric: RankingMetricLike =
+      remSlot.metric === 'total_points' && !useTilePoints ? 'tile_count' : remSlot.metric;
+    const remLabel =
+      remSlot.label?.trim() || getDefaultSlotLabel(effectiveMetric, useTilePoints);
+    for (const item of remaining) {
+      ranked.push({
+        ...item,
+        rank: ranked.length + 1,
+        rankedByMetric: effectiveMetric,
+        rankedByLabel: remLabel,
+      });
+    }
+  }
+
+  return ranked;
 }
 
 function compareByEarliestTimeThenCount(

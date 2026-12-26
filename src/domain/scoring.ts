@@ -2,6 +2,8 @@ import {
   DEFAULT_BOARD_ID,
   type BoardIndexEntry,
   type ConditionExpression,
+  type RankingConfig,
+  type RankingMetric,
   type ScoreAdjustment,
   type ScoringMode,
   type StandingsSummaryDoc,
@@ -14,18 +16,31 @@ import {
   type TileProgressState,
   type TileProgressStatus,
 } from '../types';
-import { resolveEventBoards, resolveTeamProgression } from './conditions';
+import {
+  computeValidlyReachedTileIds,
+  evaluateTileProgressionLadder,
+  rankStandingsWithConfig,
+  resolveEffectiveRankingConfig,
+  resolveEventBoards,
+  resolveTeamProgression,
+  resolveUseTilePoints,
+} from './conditions';
 import { resolveTeamColors } from './teamColors';
 
 export interface ScoringRules {
   scoreOnVerifiedOnly: boolean;
   scoringMode?: ScoringMode;
+  useTilePoints?: boolean;
+  rankingConfig?: RankingConfig | null;
   boardUnlockOnVerifiedOnly?: boolean;
   boards?: BoardIndexEntry[];
   raceFinishConditions?: ConditionExpression;
 }
 
 export interface TeamStanding {
+  rank: number;
+  rankedByMetric: RankingMetric;
+  rankedByLabel: string;
   team: TeamDefinition;
   progress: TeamProgress;
   score: number;
@@ -42,6 +57,11 @@ export interface TeamStanding {
   boardTileCounts: Record<string, number>;
   bonusTileScore: number;
   adjustmentScore: number;
+  progressionTierIndex: number | null;
+  progressionTierLabel: string | null;
+  progressionReachedAt: number | null;
+  progressionReachedTileId: string | null;
+  progressionTierTileCount: number;
 }
 
 export interface ScoreChartPoint {
@@ -136,41 +156,6 @@ function compareByEarliestTimeThenCount(a: TeamStanding, b: TeamStanding): numbe
     return a.lastCompletionTime - b.lastCompletionTime;
   }
   return b.completedCount - a.completedCount;
-}
-
-function makeStandingComparator(scoringMode: ScoringMode) {
-  return (a: TeamStanding, b: TeamStanding): number => {
-    if (scoringMode === 'tile_count') {
-      if (b.completedCount !== a.completedCount) {
-        return b.completedCount - a.completedCount;
-      }
-      return compareByEarliestTimeThenCount(a, b);
-    }
-
-    if (scoringMode === 'board_race') {
-      const aFinished = a.finishedAt !== null;
-      const bFinished = b.finishedAt !== null;
-      if (aFinished !== bFinished) return aFinished ? -1 : 1;
-      if (aFinished && bFinished && a.finishedAt !== b.finishedAt) {
-        return (a.finishedAt ?? 0) - (b.finishedAt ?? 0);
-      }
-      if (b.furthestBoardOrder !== a.furthestBoardOrder) {
-        return b.furthestBoardOrder - a.furthestBoardOrder;
-      }
-      if (b.furthestBoardScore !== a.furthestBoardScore) {
-        return b.furthestBoardScore - a.furthestBoardScore;
-      }
-      if (b.furthestBoardTileCount !== a.furthestBoardTileCount) {
-        return b.furthestBoardTileCount - a.furthestBoardTileCount;
-      }
-      if (b.score !== a.score) return b.score - a.score;
-      return compareByEarliestTimeThenCount(a, b);
-    }
-
-    // Default: 'total_points'
-    if (b.score !== a.score) return b.score - a.score;
-    return compareByEarliestTimeThenCount(a, b);
-  };
 }
 
 function dedupePlayerIds(
@@ -395,86 +380,128 @@ export function buildScoreboard(params: BuildScoreboardParams): ScoreboardSnapsh
     activityLimit = 25,
   } = params;
   const { scoreOnVerifiedOnly } = rules;
-  const scoringMode: ScoringMode = rules.scoringMode ?? 'total_points';
+  const useTilePoints = resolveUseTilePoints(rules);
+  const effectiveRanking = resolveEffectiveRankingConfig(rules);
   const boards = resolveEventBoards(rules.boards);
+  const defaultBoardId = boards[0]?.id ?? DEFAULT_BOARD_ID;
   const totalTilesCount = Math.max(1, Object.keys(tiles).length);
   const effectiveFilter = filterTeamId && filterTeamId !== 'all' ? filterTeamId : null;
+  const hasProgressionTiers = effectiveRanking.progressionTiers.length > 0;
 
-  const standings: TeamStanding[] = Object.values(teams)
-    .map((team) => {
-      const progress = teamProgress[team.id] || createEmptyProgress(team.id, 0);
-      const teamAdjustments = adjustments.filter(
-        (adj) => adj.teamId === team.id && !adj.isRevoked
-      );
+  const rawStandings = Object.values(teams).map((team) => {
+    const progress = teamProgress[team.id] || createEmptyProgress(team.id, 0);
+    const teamAdjustments = adjustments.filter(
+      (adj) => adj.teamId === team.id && !adj.isRevoked
+    );
 
-      const progression = resolveTeamProgression({
-        boards,
+    const progression = resolveTeamProgression({
+      boards,
+      tiles,
+      baseTileStates: progress.tileStates || {},
+      adjustments: teamAdjustments,
+      scoreOnVerifiedOnly,
+      boardUnlockOnVerifiedOnly: rules.boardUnlockOnVerifiedOnly,
+      raceFinishConditions: rules.raceFinishConditions,
+    });
+
+    let completedCount = 0;
+    let lastCompletionTime = 0;
+    let hardTilesCompleted = 0;
+
+    for (const [tileId, state] of Object.entries(progression.tileStates)) {
+      if (!isTileScored(state.status, scoreOnVerifiedOnly)) continue;
+      const tile = tiles[tileId];
+      completedCount += 1;
+
+      const compTs = resolveCompletionTime(state);
+      if (compTs > lastCompletionTime) {
+        lastCompletionTime = compTs;
+      }
+      if (isHardTier(tile?.tier)) {
+        hardTilesCompleted += 1;
+      }
+    }
+
+    if (lastCompletionTime === 0) {
+      lastCompletionTime = progress.lastCompletionTime || 0;
+    }
+
+    const furthestBoardId =
+      progression.furthestBoardId ??
+      progress.furthestBoardId ??
+      boards[0]?.id ??
+      DEFAULT_BOARD_ID;
+    const furthestBoardOrder = progression.furthestBoardOrder;
+    const furthestBoardScore = furthestBoardId
+      ? progression.boardScores[furthestBoardId] ?? 0
+      : 0;
+    const furthestBoardTileCount = furthestBoardId
+      ? progression.boardTileCounts[furthestBoardId] ?? 0
+      : 0;
+
+    let progressionTierIndex: number | null = null;
+    let progressionTierLabel: string | null = null;
+    let progressionReachedAt: number | null = null;
+    let progressionReachedTileId: string | null = null;
+    let progressionTierTileCount = 0;
+
+    if (hasProgressionTiers) {
+      const validIds = computeValidlyReachedTileIds({
+        tileStates: progression.tileStates,
         tiles,
-        baseTileStates: progress.tileStates || {},
-        adjustments: teamAdjustments,
-        scoreOnVerifiedOnly,
-        boardUnlockOnVerifiedOnly: rules.boardUnlockOnVerifiedOnly,
-        raceFinishConditions: rules.raceFinishConditions,
-      });
-
-      let completedCount = 0;
-      let lastCompletionTime = 0;
-      let hardTilesCompleted = 0;
-
-      for (const [tileId, state] of Object.entries(progression.tileStates)) {
-        if (!isTileScored(state.status, scoreOnVerifiedOnly)) continue;
-        const tile = tiles[tileId];
-        completedCount += 1;
-
-        const compTs = resolveCompletionTime(state);
-        if (compTs > lastCompletionTime) {
-          lastCompletionTime = compTs;
-        }
-        if (isHardTier(tile?.tier)) {
-          hardTilesCompleted += 1;
-        }
-      }
-
-      if (lastCompletionTime === 0) {
-        lastCompletionTime = progress.lastCompletionTime || 0;
-      }
-
-      const furthestBoardId =
-        progression.furthestBoardId ??
-        progress.furthestBoardId ??
-        boards[0]?.id ??
-        DEFAULT_BOARD_ID;
-      const furthestBoardOrder = progression.furthestBoardOrder;
-      const furthestBoardScore = furthestBoardId
-        ? progression.boardScores[furthestBoardId] ?? 0
-        : 0;
-      const furthestBoardTileCount = furthestBoardId
-        ? progression.boardTileCounts[furthestBoardId] ?? 0
-        : 0;
-
-      return {
-        team,
-        progress: {
-          ...progress,
-          tileStates: progression.tileStates,
-        },
-        score: progression.totalScore,
-        completedCount,
-        completionPercentage: Math.round((completedCount / totalTilesCount) * 100),
-        lastCompletionTime,
-        hardTilesCompleted,
-        furthestBoardId,
-        furthestBoardOrder,
-        furthestBoardScore,
-        furthestBoardTileCount,
-        finishedAt: progression.finishedAt,
+        boards,
         boardScores: progression.boardScores,
         boardTileCounts: progression.boardTileCounts,
-        bonusTileScore: progression.bonusTileScore,
-        adjustmentScore: progression.adjustmentScore,
-      };
-    })
-    .sort(makeStandingComparator(scoringMode));
+        boardScoreEvents: progression.boardScoreEvents,
+        boardTileEvents: progression.boardTileEvents,
+        requireVerified: scoreOnVerifiedOnly,
+        defaultBoardId,
+      });
+      const ladder = evaluateTileProgressionLadder({
+        progressionTiers: effectiveRanking.progressionTiers,
+        validTileIds: validIds,
+        tileStates: progression.tileStates,
+      });
+      progressionTierIndex = ladder.progressionTierIndex;
+      progressionTierLabel = ladder.progressionTierLabel;
+      progressionReachedAt = ladder.progressionReachedAt;
+      progressionReachedTileId = ladder.progressionReachedTileId;
+      progressionTierTileCount = ladder.progressionTierTileCount;
+    }
+
+    return {
+      team,
+      progress: {
+        ...progress,
+        tileStates: progression.tileStates,
+      },
+      score: progression.totalScore,
+      completedCount,
+      completionPercentage: Math.round((completedCount / totalTilesCount) * 100),
+      lastCompletionTime,
+      hardTilesCompleted,
+      furthestBoardId,
+      furthestBoardOrder,
+      furthestBoardScore,
+      furthestBoardTileCount,
+      finishedAt: progression.finishedAt,
+      boardScores: progression.boardScores,
+      boardTileCounts: progression.boardTileCounts,
+      bonusTileScore: progression.bonusTileScore,
+      adjustmentScore: progression.adjustmentScore,
+      progressionTierIndex,
+      progressionTierLabel,
+      progressionReachedAt,
+      progressionReachedTileId,
+      progressionTierTileCount,
+    };
+  });
+
+  const standings: TeamStanding[] = rankStandingsWithConfig(
+    rawStandings,
+    effectiveRanking,
+    useTilePoints
+  );
 
   const chartEvents: Array<{ teamId: string; points: number; timestamp: number }> = [];
   const activityItems: ScoreActivityItem[] = [];
@@ -498,10 +525,11 @@ export function buildScoreboard(params: BuildScoreboardParams): ScoreboardSnapsh
       if (!isTileScored(state.status, scoreOnVerifiedOnly)) continue;
       const tile = tiles[tileId];
       const pts = tile?.points ?? state.pointsAwarded ?? 0;
+      const chartDelta = useTilePoints ? pts : 1;
       const compTs = resolveCompletionTime(state);
 
-      if (pts > 0 && compTs > 0) {
-        chartEvents.push({ teamId: team.id, points: pts, timestamp: compTs });
+      if (chartDelta > 0 && compTs > 0) {
+        chartEvents.push({ teamId: team.id, points: chartDelta, timestamp: compTs });
       }
 
       if (includeInFiltered) {
@@ -553,10 +581,12 @@ export function buildScoreboard(params: BuildScoreboardParams): ScoreboardSnapsh
       }
     }
 
-    for (const adj of adjustments) {
-      if (adj.teamId !== team.id || adj.isRevoked) continue;
-      if (adj.delta !== 0 && adj.createdAt > 0) {
-        chartEvents.push({ teamId: team.id, points: adj.delta, timestamp: adj.createdAt });
+    if (useTilePoints) {
+      for (const adj of adjustments) {
+        if (adj.teamId !== team.id || adj.isRevoked) continue;
+        if (adj.delta !== 0 && adj.createdAt > 0) {
+          chartEvents.push({ teamId: team.id, points: adj.delta, timestamp: adj.createdAt });
+        }
       }
     }
 
@@ -605,9 +635,9 @@ export function buildScoreboard(params: BuildScoreboardParams): ScoreboardSnapsh
     .sort((a, b) => b.timestamp - a.timestamp)
     .slice(0, activityLimit);
 
-  // Determine the highest-points team outside 1st & 2nd place (e.g. K'rillion's 3rd-place prize)
+  // Determine the highest-points team outside 1st & 2nd place (legacy board_race without rankingConfig)
   let overallPointsLeaderExclTop2TeamId: string | null = null;
-  if (standings.length > 2) {
+  if (!rules.rankingConfig && standings.length > 2) {
     const candidates = standings
       .slice(2)
       .filter((s) => s.score > 0)
@@ -653,6 +683,13 @@ export function buildStandingsSummary(params: {
       boardTileCounts: { ...standing.boardTileCounts },
       bonusTileScore: standing.bonusTileScore,
       adjustmentScore: standing.adjustmentScore,
+      rankedByMetric: standing.rankedByMetric,
+      rankedByLabel: standing.rankedByLabel,
+      progressionTierIndex: standing.progressionTierIndex,
+      progressionTierLabel: standing.progressionTierLabel,
+      progressionReachedAt: standing.progressionReachedAt,
+      progressionTierTileCount: standing.progressionTierTileCount,
+      hardTilesCompleted: standing.hardTilesCompleted,
     })
   );
 

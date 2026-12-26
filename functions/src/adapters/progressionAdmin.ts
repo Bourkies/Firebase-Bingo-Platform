@@ -10,6 +10,7 @@ import {
 import type {
   BoardIndexEntryLike,
   ConditionExpressionLike,
+  RankingConfigLike,
   ScoreAdjustmentLike,
   ScoringModeLike,
   StandingsSummaryDocLike,
@@ -71,6 +72,7 @@ function restoreTilesMap(raw: unknown): Record<string, TileDefinitionLike> {
       name: typeof tile.name === 'string' ? tile.name : undefined,
       points: typeof tile.points === 'number' ? tile.points : undefined,
       boardId: typeof tile.boardId === 'string' ? tile.boardId : undefined,
+      tier: typeof tile.tier === 'string' ? tile.tier : null,
       prerequisites: restorePrerequisites(tile.prerequisites),
       unlockConditions: Array.isArray(tile.unlockConditions)
         ? (tile.unlockConditions as ConditionExpressionLike)
@@ -182,6 +184,14 @@ export function createFirebaseAdminProgressionStore(
           data.scoringMode === 'tile_count' || data.scoringMode === 'board_race'
             ? (data.scoringMode as ScoringModeLike)
             : 'total_points',
+        useTilePoints:
+          typeof data.useTilePoints === 'boolean' ? data.useTilePoints : undefined,
+        rankingConfig:
+          data.rankingConfig &&
+          typeof data.rankingConfig === 'object' &&
+          !Array.isArray(data.rankingConfig)
+            ? (data.rankingConfig as RankingConfigLike)
+            : null,
         scoreOnVerifiedOnly:
           typeof data.scoreOnVerifiedOnly === 'boolean' ? data.scoreOnVerifiedOnly : true,
         boardUnlockOnVerifiedOnly:

@@ -12,6 +12,7 @@ import {
   ChevronDown,
   ChevronUp,
   Layers,
+  RotateCcw,
 } from 'lucide-react';
 import { useEventStore } from '../../stores/eventStore';
 import { useTeamStore } from '../../stores/teamStore';
@@ -43,6 +44,7 @@ import {
   getTileBoardId,
   resolveEventBoards,
   resolveTeamProgression,
+  resolveUseTilePoints,
 } from '../../domain/conditions';
 import { subscribeAdjustments } from '../../services/firestore/adjustments';
 import { subscribeTeamAccessDoc } from '../../services/firestore/board';
@@ -57,7 +59,6 @@ import {
 import type {
   BoardDoc,
   ScoreAdjustment,
-  ScoringMode,
   TeamAccessDoc,
   TileDefinition,
 } from '../../types';
@@ -92,8 +93,7 @@ export const BoardPage: React.FC = () => {
 
   const isArchived = policy.isArchived;
   const isAdminGodView = policy.godView.isActive;
-  const scoringMode: ScoringMode = config.scoringMode ?? 'total_points';
-  const hidePoints = scoringMode === 'tile_count';
+  const hidePoints = !resolveUseTilePoints(config);
   const scoreOnVerifiedOnly = config.scoreOnVerifiedOnly !== false;
   const boardUnlockOnVerifiedOnly = config.boardUnlockOnVerifiedOnly !== false;
   const unlockOnVerifiedOnly = Boolean(config.unlockOnVerifiedOnly);
@@ -164,6 +164,23 @@ export const BoardPage: React.FC = () => {
     setShowPointsBadgeOverride(next);
     try {
       window.localStorage.setItem(`bingo_board_points_badge_${eventId}`, String(next));
+    } catch {
+      // Ignore storage quota / private browsing errors
+    }
+  };
+
+  const hasLocalDisplayOverride =
+    activeFilter !== 'all' ||
+    labelModeOverride !== null ||
+    showPointsBadgeOverride !== null;
+
+  const handleResetDisplayDefaults = () => {
+    setActiveFilter('all');
+    setLabelModeOverride(null);
+    setShowPointsBadgeOverride(null);
+    try {
+      window.localStorage.removeItem(`bingo_board_label_mode_${eventId}`);
+      window.localStorage.removeItem(`bingo_board_points_badge_${eventId}`);
     } catch {
       // Ignore storage quota / private browsing errors
     }
@@ -963,100 +980,48 @@ export const BoardPage: React.FC = () => {
           )}
         </div>
 
-        {/* Team Selector & Filters */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', flexWrap: 'wrap' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <label
-              htmlFor="team-selector"
-              style={{
-                fontSize: '0.85rem',
-                color: 'var(--text-secondary)',
-                display: 'flex',
-                alignItems: 'center',
-                gap: '4px',
-              }}
-            >
-              <Users size={14} />
-              <span>Team:</span>
-            </label>
-            <TeamIcon team={activeTeam} size={22} />
-            <select
-              id="team-selector"
-              className="input"
-              style={{ minWidth: '200px', padding: '6px 12px', width: 'auto' }}
-              value={effectiveTeamId || ''}
-              disabled={isTeamLockedToOwn}
-              onChange={(e) => setSelectedTeamId(e.target.value)}
-            >
-              {isTeamLockedToOwn && !userTeamId && (
-                <option value="">No Team Assigned (Private Board)</option>
-              )}
-              {Object.values(visibleTeams).map((team) => {
-                const isMine = team.id === userTeamId;
-                const p = teamProgress[team.id];
-                return (
-                  <option key={team.id} value={team.id}>
-                    {team.name}
-                    {isMine ? ' (Your Team)' : ''} (
-                    {hidePoints
-                      ? `${p?.completedTileCount || 0} tiles`
-                      : `${p?.totalScore || 0} pts`}
-                    )
-                  </option>
-                );
-              })}
-            </select>
-          </div>
-
-          {/* Filter Pills & Local Display Controls */}
-          {isActiveBoardUnlocked && (
-            <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', alignItems: 'center' }}>
-              {[
-                { id: 'all', label: 'All' },
-                ...BOARD_FILTER_STATUS_ORDER.map((st) => ({
-                  id: st,
-                  label: TILE_STATUS_META[st].filterLabel,
-                })),
-              ].map((f) => (
-                <button
-                  key={f.id}
-                  type="button"
-                  className={`btn ${activeFilter === f.id ? 'btn-primary' : 'btn-secondary'}`}
-                  style={{ padding: '5px 10px', fontSize: '0.78rem' }}
-                  onClick={() => setActiveFilter(f.id)}
-                >
-                  {f.label}
-                </button>
-              ))}
-
-              <select
-                className="input"
-                aria-label="Tile labels"
-                title="Tile label display"
-                style={{ width: 'auto', padding: '5px 8px', fontSize: '0.78rem' }}
-                value={effectiveLabelMode}
-                onChange={(e) => handleLabelModeChange(e.target.value as TileLabelMode)}
-              >
-                <option value="none">Labels: Hidden</option>
-                <option value="id">Labels: IDs Only</option>
-                <option value="name">Labels: Names Only</option>
-                <option value="both">Labels: ID + Name</option>
-              </select>
-
-              {!hidePoints && (
-                <button
-                  type="button"
-                  className={`btn ${effectiveShowPointsBadge ? 'btn-primary' : 'btn-secondary'}`}
-                  style={{ padding: '5px 10px', fontSize: '0.78rem' }}
-                  aria-pressed={effectiveShowPointsBadge}
-                  title="Show or hide corner points badge on tiles (hover tooltips still show points)"
-                  onClick={handleTogglePointsBadge}
-                >
-                  {effectiveShowPointsBadge ? 'Points: On' : 'Points: Off'}
-                </button>
-              )}
-            </div>
-          )}
+        {/* Team Selector */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+          <label
+            htmlFor="team-selector"
+            style={{
+              fontSize: '0.85rem',
+              color: 'var(--text-secondary)',
+              display: 'flex',
+              alignItems: 'center',
+              gap: '4px',
+            }}
+          >
+            <Users size={14} />
+            <span>Team:</span>
+          </label>
+          <TeamIcon team={activeTeam} size={22} />
+          <select
+            id="team-selector"
+            className="input"
+            style={{ minWidth: '200px', padding: '6px 12px', width: 'auto' }}
+            value={effectiveTeamId || ''}
+            disabled={isTeamLockedToOwn}
+            onChange={(e) => setSelectedTeamId(e.target.value)}
+          >
+            {isTeamLockedToOwn && !userTeamId && (
+              <option value="">No Team Assigned (Private Board)</option>
+            )}
+            {Object.values(visibleTeams).map((team) => {
+              const isMine = team.id === userTeamId;
+              const p = teamProgress[team.id];
+              return (
+                <option key={team.id} value={team.id}>
+                  {team.name}
+                  {isMine ? ' (Your Team)' : ''} (
+                  {hidePoints
+                    ? `${p?.completedTileCount || 0} tiles`
+                    : `${p?.totalScore || 0} pts`}
+                  )
+                </option>
+              );
+            })}
+          </select>
         </div>
       </div>
 
@@ -1144,6 +1109,86 @@ export const BoardPage: React.FC = () => {
             />
           ))}
         </VirtualCanvas>
+      )}
+
+      {/* Dedicated Board View & Filters Card (below the board) */}
+      {isActiveBoardUnlocked && (
+        <div
+          className="card"
+          style={{
+            marginTop: '1rem',
+            padding: '12px 16px',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            gap: '0.75rem',
+          }}
+        >
+          <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', alignItems: 'center' }}>
+            <span style={{ fontSize: '0.78rem', fontWeight: 600, color: 'var(--text-secondary)', marginRight: '2px' }}>
+              Filters:
+            </span>
+            {[
+              { id: 'all', label: 'All' },
+              ...BOARD_FILTER_STATUS_ORDER.map((st) => ({
+                id: st,
+                label: TILE_STATUS_META[st].filterLabel,
+              })),
+            ].map((f) => (
+              <button
+                key={f.id}
+                type="button"
+                className={`btn ${activeFilter === f.id ? 'btn-primary' : 'btn-secondary'}`}
+                style={{ padding: '5px 10px', fontSize: '0.78rem' }}
+                onClick={() => setActiveFilter(f.id)}
+              >
+                {f.label}
+              </button>
+            ))}
+          </div>
+
+          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
+            <select
+              className="input"
+              aria-label="Tile labels"
+              title="Tile label display"
+              style={{ width: 'auto', padding: '5px 8px', fontSize: '0.78rem' }}
+              value={effectiveLabelMode}
+              onChange={(e) => handleLabelModeChange(e.target.value as TileLabelMode)}
+            >
+              <option value="none">Labels: Hidden</option>
+              <option value="id">Labels: IDs Only</option>
+              <option value="name">Labels: Names Only</option>
+              <option value="both">Labels: ID + Name</option>
+            </select>
+
+            {!hidePoints && (
+              <button
+                type="button"
+                className={`btn ${effectiveShowPointsBadge ? 'btn-primary' : 'btn-secondary'}`}
+                style={{ padding: '5px 10px', fontSize: '0.78rem' }}
+                aria-pressed={effectiveShowPointsBadge}
+                title="Show or hide corner points badge on tiles (hover tooltips still show points)"
+                onClick={handleTogglePointsBadge}
+              >
+                {effectiveShowPointsBadge ? 'Points: On' : 'Points: Off'}
+              </button>
+            )}
+
+            <button
+              type="button"
+              className="btn btn-secondary"
+              disabled={!hasLocalDisplayOverride}
+              onClick={handleResetDisplayDefaults}
+              title="Reset filters, labels, and points display back to this event's default settings"
+              style={{ padding: '5px 10px', fontSize: '0.78rem' }}
+            >
+              <RotateCcw size={13} />
+              <span>Reset to Default</span>
+            </button>
+          </div>
+        </div>
       )}
 
       {/* Bottom Status Legend & Hovered Tile Details */}

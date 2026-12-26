@@ -17,8 +17,16 @@ A team's per-tile status and **Completion Time** snapshot cached per team so pub
 _Avoid_: bingo state, team cache
 
 **Standing**:
-A team's ranked leaderboard position ordered according to the event's ranking mode (Total Points, Tile Count Only, or Board Progression Race).
+A team's ranked leaderboard position computed sequentially across the event's configured **Rank Slots** and fallback rule (supporting Total Points, Tile Count, **Tile Progression Ladder**, and multi-**Board** progression).
 _Avoid_: rank entry, leaderboard row
+
+**Rank Slot**:
+A configured leaderboard position (such as 1st or 2nd place) evaluated sequentially by a chosen criterion and optional tie-breakers; once a team claims a **Rank Slot**, it is excluded from all lower slots and the fallback rule.
+_Avoid_: prize tier, podium rule
+
+**Tile Progression Ladder**:
+An ordered list of milestone tiers (highest to lowest) where each tier contains one or more equivalent tiles; a tile only counts toward the ladder when its prerequisite chain of **Scored Tiles** is unbroken back to starting tiles.
+_Avoid_: tile order list, race path
 
 **Board**:
 An ordered stage within an event holding its own tile layout, artwork, and optional **Unlock Condition**. Standard events have one **Board**; progressive events chain multiple **Boards**.
@@ -41,7 +49,7 @@ The event-level **Unlock Condition** whose satisfaction timestamp determines whe
 _Avoid_: final tile time, event end
 
 **Standings Summary**:
-A spoiler-free leaderboard snapshot containing only team ranks, current **Board**, point totals, and finish timestamps—never tile states or evidence.
+A spoiler-free leaderboard snapshot containing only team ranks, **Rank Slot** labels, current **Board**, **Tile Progression Ladder** tier labels, point totals, and finish timestamps—never individual tile IDs, tile states, or evidence.
 _Avoid_: public leaderboard, summary doc
 
 **MVP Credit**:
