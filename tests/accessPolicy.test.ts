@@ -272,6 +272,7 @@ describe('Event Access Policy', () => {
       expect(p.teamsHub.canManageAllTeams).toBe(false);
       expect(p.teamsHub.myCaptainTeamId).toBe('team_a');
       expect(p.teamsHub.canEditBranding).toBe(true);
+      expect(p.teamsHub.canSetVotedMvps).toBe(true);
       expect(p.teamsHub.canCreateTeam).toBe(false);
       expect(p.teamsHub.canDeleteTeam).toBe(false);
       expect(p.teamsHub.canPromoteCaptain).toBe(false);
@@ -524,6 +525,7 @@ describe('Event Access Policy', () => {
       expect(p.reviewQueue.canModerate).toBe(false);
       expect(p.teamsHub.canMutateRoster).toBe(false);
       expect(p.teamsHub.canEditBranding).toBe(false);
+      expect(p.teamsHub.canSetVotedMvps).toBe(false);
       expect(p.teamsHub.canCreateTeam).toBe(false);
       expect(p.teamsHub.canDeleteTeam).toBe(false);
       expect(p.usersHub.canPreRegister).toBe(false);
@@ -570,6 +572,7 @@ describe('Event Access Policy', () => {
       expect(p.reviewQueue.canModerate).toBe(false);
       expect(p.teamsHub.canMutateRoster).toBe(false);
       expect(p.teamsHub.canEditBranding).toBe(false);
+      expect(p.teamsHub.canSetVotedMvps).toBe(false);
       expect(p.teamsHub.canCreateTeam).toBe(false);
       expect(p.usersHub.canPreRegister).toBe(false);
       expect(p.usersHub.canEditMemberAdminName({ isLegacyAccount: false })).toBe(false);

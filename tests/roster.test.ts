@@ -6,6 +6,8 @@ import {
   createInMemoryRosterAdapter,
   createRosterService,
   filterAddableDiscordUsers,
+  planRemoveMemberFromTeam,
+  planTeamBrandingUpdate,
 } from '../src/domain/roster';
 import type { UserProfile } from '../src/types';
 import {
@@ -513,5 +515,45 @@ describe('Deep Roster & Team Branding Service (In-Memory Adapter)', () => {
     });
     expect(byHandle.inEvent.map((o) => o.uid)).toEqual([chicken.uid]);
     expect(byHandle.otherSiteUsers).toEqual([]);
+  });
+
+  it('updates votedMvpIds with dedupe/roster check and prunes removed members from votedMvpIds', () => {
+    const team = {
+      id: 't1',
+      name: 'Alpha',
+      primaryColor: null,
+      secondaryColor: null,
+      color: '#a0a0a0',
+      captainId: 'discord_1',
+      captainName: 'Cap',
+      iconUrl: null,
+      bannerUrl: null,
+      members: ['Cap', 'Player'],
+      roster: [
+        { uid: 'discord_1', discordId: '1', displayName: 'Cap', avatarUrl: null, isCaptain: true, isLegacyAccount: false, hasLoggedIn: true },
+        { uid: 'discord_2', discordId: '2', displayName: 'Player', avatarUrl: null, isCaptain: false, isLegacyAccount: false, hasLoggedIn: true },
+      ],
+      votedMvpIds: [],
+      createdAt: 1,
+      updatedAt: 1,
+    };
+
+    const updated = planTeamBrandingUpdate({
+      team,
+      existingTeams: [team],
+      updates: {
+        votedMvpIds: ['discord_2', 'discord_2', 'not_on_roster'],
+      },
+      now: 500,
+    });
+    expect(updated.votedMvpIds).toEqual(['discord_2']);
+
+    const removed = planRemoveMemberFromTeam({
+      uid: 'discord_2',
+      existingMember: null,
+      team: updated,
+      now: 600,
+    });
+    expect(removed.nextTeam?.votedMvpIds).toEqual([]);
   });
 });

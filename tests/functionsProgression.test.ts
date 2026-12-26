@@ -3,6 +3,7 @@ import {
   createInMemoryProgressionStore,
   createProgressionSyncModule,
   hasManualAccessOverridesChanged,
+  hasProgressionBoardDocChanged,
   hasProgressionConfigChanged,
   isLegacyImportedSubmission,
   needsServerProgressionSync,
@@ -539,5 +540,134 @@ describe('Cloud Functions Progression Sync Core', () => {
       { teamId: 'team_b', rank: 1, score: 10 },
       { teamId: 'team_a', rank: 2, score: 6 },
     ]);
+  });
+
+  it('skips cosmetic board edits in hasProgressionBoardDocChanged and detects progression edits', () => {
+    const baseBoard = {
+      id: 'board_1',
+      order: 0,
+      title: 'Plankton',
+      boardImageUrl: 'https://example.com/b1.png',
+      virtualWidth: 3000,
+      virtualHeight: 2000,
+      tileOrder: ['T1', 'T2'],
+      updatedAt: 1000,
+      tiles: {
+        T1: {
+          id: 'T1',
+          name: 'Original Name',
+          description: 'Original Desc',
+          points: 2,
+          boardId: 'board_1',
+          tier: 'medium',
+          bounds: { x: 100, y: 100, width: 200, height: 200 },
+          shape: 'hexagon',
+          rotation: 0,
+          polygonPoints: [],
+          prerequisites: [],
+          overrides: null,
+          iconUrl: null,
+          wikiUrl: null,
+        },
+        T2: {
+          id: 'T2',
+          name: 'Gate',
+          points: 5,
+          boardId: 'board_1',
+          tier: 'hard',
+          prerequisites: [{ reqs: ['T1'] }],
+          isBonusTile: false,
+          autoCompleteOnUnlock: false,
+        },
+      },
+    };
+
+    // Cosmetic edits (name, description, bounds, artwork, tileOrder, updatedAt) must NOT re-sync
+    const cosmeticEdit = {
+      ...baseBoard,
+      title: 'Plankton Renamed',
+      boardImageUrl: 'https://example.com/b1-new.png',
+      virtualWidth: 3200,
+      tileOrder: ['T2', 'T1'],
+      updatedAt: 9999,
+      tiles: {
+        T1: {
+          ...baseBoard.tiles.T1,
+          name: 'Renamed Tile',
+          description: 'New markdown **rules**',
+          bounds: { x: 150, y: 200, width: 220, height: 220 },
+          shape: 'rectangle',
+          rotation: 15,
+          iconUrl: 'https://example.com/icon.png',
+          wikiUrl: 'https://oldschool.runescape.wiki/w/Zulrah',
+        },
+        T2: baseBoard.tiles.T2,
+      },
+    };
+    expect(hasProgressionBoardDocChanged(baseBoard, cosmeticEdit)).toBe(false);
+
+    // Same prerequisites represented as raw string[][] vs Firestore { reqs } must NOT re-sync
+    const rawPrereqShape = {
+      ...baseBoard,
+      tiles: {
+        ...baseBoard.tiles,
+        T2: { ...baseBoard.tiles.T2, prerequisites: [['T1']] },
+      },
+    };
+    expect(hasProgressionBoardDocChanged(baseBoard, rawPrereqShape)).toBe(false);
+
+    // Create / delete / empty
+    expect(hasProgressionBoardDocChanged(null, null)).toBe(false);
+    expect(hasProgressionBoardDocChanged(null, baseBoard)).toBe(true);
+    expect(hasProgressionBoardDocChanged(baseBoard, null)).toBe(true);
+
+    // Order change
+    expect(hasProgressionBoardDocChanged(baseBoard, { ...baseBoard, order: 1 })).toBe(true);
+
+    // Tile added/removed
+    expect(
+      hasProgressionBoardDocChanged(baseBoard, {
+        ...baseBoard,
+        tiles: { T1: baseBoard.tiles.T1 },
+      })
+    ).toBe(true);
+
+    // Progression-relevant field changes
+    expect(
+      hasProgressionBoardDocChanged(baseBoard, {
+        ...baseBoard,
+        tiles: {
+          ...baseBoard.tiles,
+          T1: { ...baseBoard.tiles.T1, points: 3 },
+        },
+      })
+    ).toBe(true);
+    expect(
+      hasProgressionBoardDocChanged(baseBoard, {
+        ...baseBoard,
+        tiles: {
+          ...baseBoard.tiles,
+          T1: { ...baseBoard.tiles.T1, tier: 'elite' },
+        },
+      })
+    ).toBe(true);
+    expect(
+      hasProgressionBoardDocChanged(baseBoard, {
+        ...baseBoard,
+        tiles: {
+          ...baseBoard.tiles,
+          T2: { ...baseBoard.tiles.T2, prerequisites: [] },
+        },
+      })
+    ).toBe(true);
+    expect(
+      hasProgressionBoardDocChanged(baseBoard, {
+        ...baseBoard,
+        tiles: {
+          ...baseBoard.tiles,
+          T2: { ...baseBoard.tiles.T2, isBonusTile: true, autoCompleteOnUnlock: true },
+        },
+      })
+    ).toBe(true);
   });
 });

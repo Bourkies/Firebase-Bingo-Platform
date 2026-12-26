@@ -43,28 +43,31 @@ Firebase-Bingo-Platform/
 ├── src/
 │   ├── assets/                 # Icons, default board backgrounds, branding
 │   ├── components/             # Reusable UI components
-│   │   ├── ui/                 # Buttons, inputs, modals, toast, persona switcher, dev log dock
-│   │   ├── board/              # Virtual resolution canvas, SVG tile renderer, zoom controls
+│   │   ├── ui/                 # Buttons, inputs, modals (`RulesDocModal`, `TypedConfirmModal`), toast, persona switcher, dev log dock
+│   │   ├── board/              # Virtual resolution canvas, SVG tile renderer, Markdown description renderer, tooltips & zoom controls
+│   │   ├── scoreboard/         # Team hover preview tooltip & clickable full Team Scorecard modal
 │   │   └── layout/             # Navbar, connection ribbon, footer, page shells
 │   ├── dev/                    # DEV-only emulator personas, Standard/Multi-Board seeders & QA checklist (isolated from prod bundle)
-│   ├── domain/                 # Pure in-process domain modules (scoring, submission, roster, board, lifecycle, navigation)
+│   ├── domain/                 # Pure in-process domain modules (scoring, submission, roster, board, lifecycle, navigation, progressReset)
 │   ├── features/               # Feature-specific pages & modules
-│   │   ├── board/              # Board view, submission modal, tile info dialog
-│   │   ├── scoreboard/         # Leaderboard table, tie-breaker display, points graph, MVPs
-│   │   ├── admin/              # Moderation review queue, approval modal, audit diffs
-│   │   ├── captain/            # Team roster editor, member assignment
+│   │   ├── home/               # Events Directory landing page (`#` / `#home`)
+│   │   ├── siteAdmin/          # Global Site Admin hub (`#site-admin`)
+│   │   ├── board/              # Board view, submission modal, tile info dialog & lightbox
+│   │   ├── scoreboard/         # Leaderboard table, tie-breaker display, points graph, clickable team scorecards
+│   │   ├── admin/              # Moderation review queue, archived viewer, approval modal, score adjustments, audit diffs
+│   │   ├── teams/              # Team branding, searchable event-aware rosters, Voted MVPs, typed-confirm reset/delete
 │   │   ├── users/              # Pre-join registration, event roles, site-wide name overrides
-│   │   ├── setup/              # Visual board designer, Scoring tab, multi-board strip, backdrop picker & import/export
+│   │   ├── setup/              # Visual board designer, Scoring tab, Rules doc config, Draft Danger Zone reset & import/export
 │   │   └── dev/                # Dev sandbox, seeder tools, custom dev account creator
 │   ├── services/               # Firebase SDK init, Zod converters, auth gateway & Firestore adapters
-│   │   ├── firestore/          # Cycle-free shared primitives + domain adapters (board, eventLifecycle, eventSession, roster, submission)
+│   │   ├── firestore/          # Cycle-free shared primitives + domain adapters (adjustments, board, eventLifecycle, eventSession, progressReset, roster, submission)
 │   │   ├── auth.ts             # Firebase Auth / Discord OAuth / Cloud Functions gateway
 │   │   ├── converters.ts       # Strict Zod-validated FirestoreDataConverters
 │   │   ├── imageResolver.ts    # Client wrapper & pure parser for Postimg URLs
-│   │   └── firebase.ts         # Firebase app, Auth, Firestore (offline cache), Functions init
+│   │   └── firebase.ts         # Firebase app, Auth, Firestore (offline cache + auto-detect long-polling), Functions init
 │   ├── stores/                 # Zustand stores (authStore, connectionStore, eventStore, teamStore, uiStore)
 │   ├── types/                  # TypeScript interfaces & Zod validation schemas
-│   ├── utils/                  # Prerequisite graph math, SVG geometry, board image LRU cache, auto-versioning & dev log capture
+│   ├── utils/                  # Prerequisite graph math, SVG geometry, safe tile Markdown, Rules embed resolver, board image LRU cache, auto-versioning & dev log capture
 │   ├── App.tsx                 # Client-side router & provider shell
 │   ├── main.tsx                # App entrypoint
 │   └── index.css               # Design tokens, CSS custom properties, base reset
@@ -88,7 +91,7 @@ To avoid high Firestore read costs during live events:
 1. **Never read individual tile documents for public spectators.** All board tile positions and metadata must be bundled in `events/{eventId}/board/tiles` (1 read per board load).
 2. **Never query the submissions collection on public pages.** Public scoreboards must read the cached team progress map in `events/{eventId}/progress/{teamId}` (per [`docs/adr/0001-per-team-progress-read-model.md`](./docs/adr/0001-per-team-progress-read-model.md)). Do not maintain a separate `summary/leaderboard` document on the submission hot path.
 3. **Always Clean Up Listeners on Component Unmount.** Any component attaching an `onSnapshot` listener must return an unsubscribe function inside `useEffect`.
-4. **Offline Caching:** Always initialize Firestore with `persistentLocalCache({ tabManager: persistentMultipleTabManager() })`.
+4. **Offline Caching & Ad-Blocker Resilience:** Always initialize Firestore with `persistentLocalCache({ tabManager: persistentMultipleTabManager() })` and `experimentalAutoDetectLongPolling: true`.
 
 ### Rule 2: Identity, Discord Linking & Multi-Event Roles
 * Real Discord users in Firestore are identified by their snowflake ID: `users/discord_{discordId}` (Firebase Auth UID is `discord_{discordId}`).

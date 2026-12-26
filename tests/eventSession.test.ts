@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { createInMemoryEventSessionGateway } from '../src/domain/eventSession';
 import { createEventStore } from '../src/stores/eventStore';
 import { createTeamStore } from '../src/stores/teamStore';
-import { buildDefaultEventConfig } from '../src/domain/eventLifecycle';
+import { buildDefaultEventConfig, resolveEventRulesUrl } from '../src/domain/eventLifecycle';
 import type { EventMeta, PackedTilesDoc, TeamDefinition, TeamProgress } from '../src/types';
 
 function makeEventMeta(overrides: Partial<EventMeta> = {}): EventMeta {
@@ -292,5 +292,48 @@ describe('EventStore & TeamStore via EventSessionGateway Seam', () => {
     gateway.emitBoardTilesError('ev_live', new Error('network-down'));
     expect(onConnectionChange).toHaveBeenCalledWith(false);
     unsubLive();
+  });
+
+  it('preserves saved rulesUrl on Draft/Censored events via applySavedPrivateConfig despite stale null config/main echo', () => {
+    const gateway = createInMemoryEventSessionGateway();
+    const onFirestoreError = vi.fn();
+    const eventStore = createEventStore(gateway, { onFirestoreError });
+
+    eventStore.getState().switchEvent('ev_draft_rules');
+    eventStore.getState().applySavedPrivateConfig('ev_other', {
+      boardImageUrl: 'https://example.com/other.png',
+      boardImageLowResUrl: null,
+      rulesUrl: 'https://docs.google.com/document/d/other/edit',
+    });
+    expect(eventStore.getState().privateRulesUrl).toBeNull();
+
+    // Designer synchronously caches private config fields after save completes
+    eventStore.getState().applySavedPrivateConfig('ev_draft_rules', {
+      boardImageUrl: 'https://example.com/board.png',
+      boardImageLowResUrl: 'https://example.com/board-low.png',
+      rulesUrl: 'https://docs.google.com/document/d/real-rules/edit',
+    });
+
+    const unsub = eventStore.getState().subscribeToEvent('ev_draft_rules');
+    // Public config/main echoes rulesUrl: null while event is Draft/Censored
+    gateway.emitEventConfig(
+      'ev_draft_rules',
+      buildDefaultEventConfig({
+        id: 'ev_draft_rules',
+        censorTilesBeforeEvent: true,
+        showRulesWhenCensored: false,
+        rulesUrl: null,
+      })
+    );
+
+    const resolvedForAdmin = resolveEventRulesUrl({
+      config: eventStore.getState().config,
+      privateRulesUrl: eventStore.getState().privateRulesUrl,
+      isRulesProtected: false,
+      canUsePrivateRules: true,
+    });
+    expect(resolvedForAdmin).toBe('https://docs.google.com/document/d/real-rules/edit');
+    expect(eventStore.getState().privateBoardImageUrl).toBe('https://example.com/board.png');
+    unsub();
   });
 });

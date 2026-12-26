@@ -30,9 +30,12 @@ export async function commitInChunks(
   }
 }
 
-const syncListeners = new Set<() => void>();
+const syncListeners = new Set<(meta?: { fromCache?: boolean }) => void>();
+const errorListeners = new Set<(err: unknown) => void>();
 
-export function registerFirestoreSyncListener(listener: () => void): () => void {
+export function registerFirestoreSyncListener(
+  listener: (meta?: { fromCache?: boolean }) => void
+): () => void {
   syncListeners.add(listener);
   let active = true;
   return () => {
@@ -42,9 +45,27 @@ export function registerFirestoreSyncListener(listener: () => void): () => void 
   };
 }
 
-function notifyFirestoreSync(): void {
+function notifyFirestoreSync(meta?: { fromCache?: boolean }): void {
   for (const listener of Array.from(syncListeners)) {
-    listener();
+    listener(meta);
+  }
+}
+
+export function registerFirestoreErrorListener(
+  listener: (err: unknown) => void
+): () => void {
+  errorListeners.add(listener);
+  let active = true;
+  return () => {
+    if (!active) return;
+    active = false;
+    errorListeners.delete(listener);
+  };
+}
+
+function notifyFirestoreError(err: unknown): void {
+  for (const listener of Array.from(errorListeners)) {
+    listener(err);
   }
 }
 
@@ -63,11 +84,12 @@ export function observeDoc<T>(
   return onSnapshot(
     ref,
     (snap) => {
-      notifyFirestoreSync();
+      notifyFirestoreSync({ fromCache: snap.metadata?.fromCache });
       options?.onSnapshot?.(snap);
       onUpdate(snap.exists() ? snap.data() : null);
     },
     (err) => {
+      notifyFirestoreError(err);
       if (options?.errorMessage) {
         if (options.errorLevel === 'warn') {
           log.warn(options.errorMessage, err);
@@ -95,10 +117,11 @@ export function observeQuery<T, R = T[]>(
   return onSnapshot(
     target,
     (snap) => {
-      notifyFirestoreSync();
+      notifyFirestoreSync({ fromCache: snap.metadata?.fromCache });
       onUpdate(mapSnapshot(snap));
     },
     (err) => {
+      notifyFirestoreError(err);
       if (options?.errorMessage) {
         if (options.errorLevel === 'warn') {
           log.warn(options.errorMessage, err);

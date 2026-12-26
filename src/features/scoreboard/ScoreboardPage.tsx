@@ -1,4 +1,4 @@
-import React, { useMemo, useState, useEffect } from 'react';
+import React, { useMemo, useState, useEffect, useRef, useCallback } from 'react';
 import {
   Trophy,
   Medal,
@@ -26,11 +26,14 @@ import {
   resolveEventBoards,
   resolveUseTilePoints,
 } from '../../domain/conditions';
-import { buildScoreboard } from '../../domain/scoring';
+import { buildRosterOnlyTeamScorecard, buildScoreboard } from '../../domain/scoring';
 import { resolveTeamColors } from '../../domain/teamColors';
 import { subscribeAdjustments } from '../../services/firestore/adjustments';
 import { firestoreEventSessionGateway } from '../../services/firestore/eventSession';
 import { TeamColorSwatch, TeamIcon } from '../../components/ui/TeamSwatch';
+import { TeamHoverTooltip } from '../../components/scoreboard/TeamHoverTooltip';
+import { TeamScorecardModal } from '../../components/scoreboard/TeamScorecardModal';
+import { computeTooltipCoords } from '../../components/board/BoardTileTooltip';
 import type { ScoreAdjustment, ScoringMode, StandingsSummaryDoc } from '../../types';
 
 export interface ScoreboardChartTick {
@@ -147,6 +150,32 @@ export const ScoreboardPage: React.FC = () => {
     );
     return metrics.size > 1;
   }, [effectiveRanking, useTilePoints]);
+
+  const [selectedScorecardTeamId, setSelectedScorecardTeamId] = useState<string | null>(null);
+  const [hoveredScorecardTeamId, setHoveredScorecardTeamId] = useState<string | null>(null);
+  const teamTooltipRef = useRef<HTMLDivElement | null>(null);
+  const teamPointerRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+
+  const positionTeamTooltip = useCallback((clientX: number, clientY: number) => {
+    teamPointerRef.current = { x: clientX, y: clientY };
+    const el = teamTooltipRef.current;
+    if (!el) return;
+    const coords = computeTooltipCoords(
+      clientX,
+      clientY,
+      el.offsetWidth,
+      el.offsetHeight,
+      window.innerWidth,
+      window.innerHeight
+    );
+    el.style.left = `${coords.left}px`;
+    el.style.top = `${coords.top}px`;
+  }, []);
+
+  useEffect(() => {
+    setSelectedScorecardTeamId(null);
+    setHoveredScorecardTeamId(null);
+  }, [eventId]);
 
   const boards = useMemo(
     () => resolveEventBoards(config.boards, config.boardTitle || 'Main Board'),
@@ -283,8 +312,78 @@ export const ScoreboardPage: React.FC = () => {
 
   const visibleRankedTeams = scoreboard.standings;
   const chartSeries = scoreboard.chartSeries;
-  const teamMvps = scoreboard.teamMvps;
   const activityFeed = scoreboard.activityFeed;
+
+  const resolveScorecardInfo = (teamId: string | null) => {
+    if (!teamId) return null;
+    const full = scoreboard.teamScorecards[teamId];
+    const team = teams[teamId];
+    const restrictRivalStats =
+      isStandingsOnly && !policy.isEffectiveGodView && !policy.submission.isOwnTeam(teamId);
+
+    if (restrictRivalStats && team) {
+      return {
+        scorecard: buildRosterOnlyTeamScorecard(team),
+        isSpoilerRestricted: true,
+      };
+    }
+    if (full) {
+      return {
+        scorecard: full,
+        isSpoilerRestricted: false,
+      };
+    }
+    if (team) {
+      return {
+        scorecard: buildRosterOnlyTeamScorecard(team),
+        isSpoilerRestricted: restrictRivalStats,
+      };
+    }
+    return null;
+  };
+
+  const hoveredScorecardInfo = resolveScorecardInfo(hoveredScorecardTeamId);
+  const selectedScorecardInfo = resolveScorecardInfo(selectedScorecardTeamId);
+
+  const selectedSummaryEntry = selectedScorecardTeamId
+    ? standingsSummary?.entries.find((e) => e.teamId === selectedScorecardTeamId) ?? null
+    : null;
+  const selectedFullStanding = selectedScorecardTeamId
+    ? scoreboard.standings.find((s) => s.team.id === selectedScorecardTeamId) ?? null
+    : null;
+
+  const renderTeamTrigger = (
+    teamId: string,
+    label: string,
+    teamObj: typeof teams[string] | undefined,
+    iconSize: number,
+    heading?: boolean
+  ) => (
+    <button
+      type="button"
+      className="team-scorecard-trigger"
+      onClick={() => {
+        setHoveredScorecardTeamId(null);
+        setSelectedScorecardTeamId(teamId);
+      }}
+      onMouseEnter={(e) => {
+        teamPointerRef.current = { x: e.clientX, y: e.clientY };
+        setHoveredScorecardTeamId(teamId);
+        positionTeamTooltip(e.clientX, e.clientY);
+      }}
+      onMouseMove={(e) => positionTeamTooltip(e.clientX, e.clientY)}
+      onMouseLeave={() => setHoveredScorecardTeamId(null)}
+    >
+      <TeamIcon team={teamObj} size={iconSize} />
+      {heading ? (
+        <span className="team-scorecard-trigger-label" style={{ fontSize: '1.2rem', fontWeight: 700 }}>
+          {label}
+        </span>
+      ) : (
+        <strong className="team-scorecard-trigger-label">{label}</strong>
+      )}
+    </button>
+  );
 
   const visibleActiveAdjustments = useMemo(
     () =>
@@ -562,8 +661,7 @@ export const ScoreboardPage: React.FC = () => {
                       </span>
                     </div>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '0.35rem' }}>
-                      <TeamIcon team={team} size={26} />
-                      <h3 style={{ margin: 0, fontSize: '1.2rem' }}>{team?.name || entry.teamId}</h3>
+                      {renderTeamTrigger(entry.teamId, team?.name || entry.teamId, team, 26, true)}
                     </div>
                     {hasTileProgression && (
                       <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', marginBottom: '0.25rem' }}>
@@ -660,10 +758,7 @@ export const ScoreboardPage: React.FC = () => {
                             </div>
                           </td>
                           <td>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                              <TeamIcon team={team} size={22} />
-                              <strong>{team?.name || entry.teamId}</strong>
-                            </div>
+                            {renderTeamTrigger(entry.teamId, team?.name || entry.teamId, team, 22)}
                           </td>
                           {hasTileProgression && (
                             <td style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
@@ -707,6 +802,28 @@ export const ScoreboardPage: React.FC = () => {
             </div>
           </>
         )}
+
+        <TeamHoverTooltip
+          scorecard={hoveredScorecardInfo?.scorecard ?? null}
+          hidePoints={summaryHidePoints}
+          isSpoilerRestricted={Boolean(hoveredScorecardInfo?.isSpoilerRestricted)}
+          tooltipRef={teamTooltipRef}
+          initialPointerRef={teamPointerRef}
+          onDismiss={() => setHoveredScorecardTeamId(null)}
+        />
+
+        <TeamScorecardModal
+          isOpen={Boolean(selectedScorecardInfo)}
+          onClose={() => setSelectedScorecardTeamId(null)}
+          scorecard={selectedScorecardInfo?.scorecard ?? null}
+          rank={selectedSummaryEntry?.rank ?? selectedFullStanding?.rank ?? null}
+          teamScore={selectedSummaryEntry?.score ?? selectedFullStanding?.score ?? null}
+          teamTilesCompleted={
+            selectedSummaryEntry?.completedCount ?? selectedFullStanding?.completedCount ?? null
+          }
+          hidePoints={summaryHidePoints}
+          isSpoilerRestricted={Boolean(selectedScorecardInfo?.isSpoilerRestricted)}
+        />
       </div>
     );
   }
@@ -854,8 +971,7 @@ export const ScoreboardPage: React.FC = () => {
                     </span>
                   </div>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '0.35rem' }}>
-                    <TeamIcon team={entry.team} size={26} />
-                    <h3 style={{ margin: 0, fontSize: '1.2rem' }}>{entry.team.name}</h3>
+                    {renderTeamTrigger(entry.team.id, entry.team.name, entry.team, 26, true)}
                   </div>
                   {hasTileProgression && (
                     <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', marginBottom: '0.25rem' }}>
@@ -1127,10 +1243,7 @@ export const ScoreboardPage: React.FC = () => {
                               </div>
                             </td>
                             <td>
-                              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                                <TeamIcon team={entry.team} size={22} />
-                                <strong>{entry.team.name}</strong>
-                              </div>
+                              {renderTeamTrigger(entry.team.id, entry.team.name, entry.team, 22)}
                             </td>
                             {hasTileProgression && (
                               <td style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
@@ -1311,62 +1424,25 @@ export const ScoreboardPage: React.FC = () => {
             </div>
           )}
 
-          {/* Per-Team MVPs Section */}
-          {teamMvps.length > 0 && (
-            <div className="card" style={{ marginTop: '1.5rem' }}>
-              <h2 style={{ fontSize: '1.15rem', marginBottom: '1rem', display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <Flame size={20} color="#f59e0b" />
-                <span>{hidePoints ? 'Team MVPs (Most Tiles)' : 'Team MVPs (Split Points & Tiles)'}</span>
-              </h2>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(260px, 100%), 1fr))', gap: '1rem' }}>
-                {teamMvps.map((m) => (
-                  <div
-                    key={m.teamId}
-                    style={{
-                      padding: '12px 14px',
-                      borderRadius: '8px',
-                      backgroundColor: 'var(--bg-surface-elevated)',
-                      borderLeft: `4px solid ${m.teamColor}`,
-                      borderTop:
-                        m.teamSecondaryColor && m.teamSecondaryColor !== m.teamColor
-                          ? `2px solid ${m.teamSecondaryColor}`
-                          : undefined,
-                      display: 'flex',
-                      flexDirection: 'column',
-                      gap: '6px',
-                    }}
-                  >
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                      <TeamIcon
-                        team={{
-                          name: m.teamName,
-                          primaryColor: m.teamColor,
-                          secondaryColor: m.teamSecondaryColor,
-                          iconUrl: m.teamIconUrl,
-                        }}
-                        size={20}
-                      />
-                      <strong style={{ color: m.teamColor }}>{m.teamName}</strong>
-                    </div>
-                    {!hidePoints && (
-                      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.84rem' }}>
-                        <span style={{ color: 'var(--text-muted)' }}>Most Points</span>
-                        <strong>
-                          {m.pointsMvp.name} ({m.pointsMvp.value.toFixed(1)})
-                        </strong>
-                      </div>
-                    )}
-                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.84rem' }}>
-                      <span style={{ color: 'var(--text-muted)' }}>Most Tiles</span>
-                      <strong>
-                        {m.tilesMvp.name} ({m.tilesMvp.value})
-                      </strong>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
+          <TeamHoverTooltip
+            scorecard={hoveredScorecardInfo?.scorecard ?? null}
+            hidePoints={hidePoints}
+            isSpoilerRestricted={Boolean(hoveredScorecardInfo?.isSpoilerRestricted)}
+            tooltipRef={teamTooltipRef}
+            initialPointerRef={teamPointerRef}
+            onDismiss={() => setHoveredScorecardTeamId(null)}
+          />
+
+          <TeamScorecardModal
+            isOpen={Boolean(selectedScorecardInfo)}
+            onClose={() => setSelectedScorecardTeamId(null)}
+            scorecard={selectedScorecardInfo?.scorecard ?? null}
+            rank={selectedFullStanding?.rank ?? null}
+            teamScore={selectedFullStanding?.score ?? null}
+            teamTilesCompleted={selectedFullStanding?.completedCount ?? null}
+            hidePoints={hidePoints}
+            isSpoilerRestricted={Boolean(selectedScorecardInfo?.isSpoilerRestricted)}
+          />
         </>
       )}
     </div>

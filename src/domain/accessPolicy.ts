@@ -177,6 +177,7 @@ export interface EventAccessPolicy {
     canPromoteCaptain: boolean;
     canMutateRoster: boolean;
     canEditBranding: boolean;
+    canSetVotedMvps: boolean;
     canRemoveMember: () => boolean;
   };
 
@@ -451,6 +452,7 @@ export function resolveEventAccessPolicy(input: EventAccessPolicyInput): EventAc
       canPromoteCaptain: canAdminMutateEvent,
       canMutateRoster: canAdminMutateEvent,
       canEditBranding: canAccessTeamsHub && !isArchived && !isOffline,
+      canSetVotedMvps: canAccessTeamsHub && !isArchived && !isOffline,
       canRemoveMember: () => canAdminMutateEvent,
     },
 

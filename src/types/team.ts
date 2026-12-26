@@ -55,6 +55,7 @@ export const TeamDefinitionSchema = z
     bannerUrl: z.string().nullable().default(null),
     members: z.array(z.string()).default([]),
     roster: z.array(TeamRosterMemberSchema).default([]),
+    votedMvpIds: z.array(z.string()).default([]),
     createdAt: z.number().default(() => Date.now()),
     updatedAt: z.number().default(() => Date.now()),
   })

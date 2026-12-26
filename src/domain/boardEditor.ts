@@ -204,8 +204,18 @@ export type BoardCommandResult =
 export interface SaveBoardParams {
   eventId: string;
   document: BoardDocument;
+  previousDocument?: BoardDocument | null;
   ensureEventMeta?: { setAsDefaultIfEmpty: boolean };
   updatedAt?: number;
+}
+
+export interface BoardSavePlan {
+  writePrivateConfig: boolean;
+  writePublicConfig: boolean;
+  writeLegacyTiles: boolean;
+  changedBoardIds: string[];
+  pruneRemovedBoards: boolean;
+  writeEventMeta: boolean;
 }
 
 export interface ImportLegacySubmissionsParams {
@@ -417,6 +427,169 @@ function rewriteTileIdInCondition(
         : clause
     ),
   }));
+}
+
+function normalizeOptionalUrl(val: string | null | undefined): string | null {
+  return val?.trim() || null;
+}
+
+export function computeConfigSignature(config: EventConfig): string {
+  return stableStringify({ ...config, updatedAt: 0 });
+}
+
+function buildMultiBoardDocSnapshot(doc: BoardDocument, boardId: string, order: number, title: string) {
+  const slice = filterBoardTiles(doc, boardId);
+  const meta = getBoardCanvasMeta(doc, boardId);
+  return {
+    id: boardId,
+    order,
+    title,
+    boardImageUrl: normalizeOptionalUrl(meta.boardImageUrl),
+    boardImageLowResUrl: normalizeOptionalUrl(meta.boardImageLowResUrl),
+    canvasBackgroundColor: meta.canvasBackgroundColor ?? null,
+    virtualWidth: meta.virtualWidth,
+    virtualHeight: meta.virtualHeight,
+    tiles: slice.tiles,
+    tileOrder: slice.tileOrder,
+  };
+}
+
+function buildSingleBoardDocSnapshot(doc: BoardDocument) {
+  const { config, tiles, tileOrder } = doc;
+  const primaryBoardId = config.boards?.[0]?.id || DEFAULT_BOARD_ID;
+  const primaryBoardTitle = config.boards?.[0]?.title || config.boardTitle || 'Main Board';
+  return {
+    id: primaryBoardId,
+    order: 0,
+    title: primaryBoardTitle,
+    boardImageUrl: normalizeOptionalUrl(config.boardImageUrl),
+    boardImageLowResUrl: normalizeOptionalUrl(config.boardImageLowResUrl),
+    setupModeEnabled: Boolean(config.setupModeEnabled),
+    censorTilesBeforeEvent: Boolean(config.censorTilesBeforeEvent),
+    virtualWidth: config.virtualWidth || 3000,
+    virtualHeight: config.virtualHeight || 2000,
+    tiles,
+    tileOrder,
+  };
+}
+
+function hasEventMetaFieldsChanged(prev: EventConfig, next: EventConfig): boolean {
+  return (
+    prev.pageTitle !== next.pageTitle ||
+    prev.organizationName !== next.organizationName ||
+    (prev.description ?? null) !== (next.description ?? null) ||
+    normalizeOptionalUrl(prev.coverImageUrl) !== normalizeOptionalUrl(next.coverImageUrl) ||
+    normalizeOptionalUrl(prev.censoredBoardImageUrl) !==
+      normalizeOptionalUrl(next.censoredBoardImageUrl) ||
+    normalizeOptionalUrl(prev.boardImageUrl) !== normalizeOptionalUrl(next.boardImageUrl) ||
+    Boolean(prev.setupModeEnabled) !== Boolean(next.setupModeEnabled) ||
+    Boolean(prev.censorTilesBeforeEvent) !== Boolean(next.censorTilesBeforeEvent) ||
+    (prev.enableOverviewPage !== false) !== (next.enableOverviewPage !== false) ||
+    (prev.startTime ?? null) !== (next.startTime ?? null) ||
+    (prev.endTime ?? null) !== (next.endTime ?? null)
+  );
+}
+
+/**
+ * Computes a minimal incremental Firestore write plan comparing `previousDoc` against `nextDoc`.
+ * Falls back to a full sync whenever `previousDoc` is omitted or event metadata does not yet exist.
+ */
+export function computeBoardSavePlan(
+  previousDoc: BoardDocument | null | undefined,
+  nextDoc: BoardDocument,
+  options?: { existingMetaExists?: boolean }
+): BoardSavePlan {
+  const nextOrderedBoards = resolveEventBoards(
+    nextDoc.config.boards,
+    nextDoc.config.boardTitle || 'Main Board'
+  );
+  const isNextMultiBoard = Boolean(nextDoc.config.boards && nextDoc.config.boards.length > 1);
+  const nextPrimaryId = nextDoc.config.boards?.[0]?.id || DEFAULT_BOARD_ID;
+
+  if (!previousDoc || options?.existingMetaExists === false) {
+    return {
+      writePrivateConfig: true,
+      writePublicConfig: true,
+      writeLegacyTiles: true,
+      changedBoardIds: isNextMultiBoard
+        ? nextOrderedBoards.map((b) => b.id)
+        : [nextPrimaryId],
+      pruneRemovedBoards: isNextMultiBoard,
+      writeEventMeta: true,
+    };
+  }
+
+  const prevOrderedBoards = resolveEventBoards(
+    previousDoc.config.boards,
+    previousDoc.config.boardTitle || 'Main Board'
+  );
+  const isPrevMultiBoard = Boolean(
+    previousDoc.config.boards && previousDoc.config.boards.length > 1
+  );
+
+  const writePrivateConfig =
+    normalizeOptionalUrl(previousDoc.config.boardImageUrl) !==
+      normalizeOptionalUrl(nextDoc.config.boardImageUrl) ||
+    normalizeOptionalUrl(previousDoc.config.boardImageLowResUrl) !==
+      normalizeOptionalUrl(nextDoc.config.boardImageLowResUrl) ||
+    normalizeOptionalUrl(previousDoc.config.rulesUrl) !==
+      normalizeOptionalUrl(nextDoc.config.rulesUrl);
+
+  const writePublicConfig =
+    computeConfigSignature(previousDoc.config) !== computeConfigSignature(nextDoc.config);
+
+  const writeLegacyTiles =
+    stableStringify(previousDoc.tiles) !== stableStringify(nextDoc.tiles) ||
+    stableStringify(previousDoc.tileOrder) !== stableStringify(nextDoc.tileOrder);
+
+  let changedBoardIds: string[] = [];
+  if (isNextMultiBoard) {
+    const prevMap = new Map<string, string>();
+    if (isPrevMultiBoard) {
+      for (const board of prevOrderedBoards) {
+        prevMap.set(
+          board.id,
+          stableStringify(
+            buildMultiBoardDocSnapshot(previousDoc, board.id, board.order, board.title)
+          )
+        );
+      }
+    }
+    for (const board of nextOrderedBoards) {
+      const nextSnap = stableStringify(
+        buildMultiBoardDocSnapshot(nextDoc, board.id, board.order, board.title)
+      );
+      if (prevMap.get(board.id) !== nextSnap) {
+        changedBoardIds.push(board.id);
+      }
+    }
+  } else if (isPrevMultiBoard) {
+    changedBoardIds = [nextPrimaryId];
+  } else {
+    const prevSnap = stableStringify(buildSingleBoardDocSnapshot(previousDoc));
+    const nextSnap = stableStringify(buildSingleBoardDocSnapshot(nextDoc));
+    if (prevSnap !== nextSnap) {
+      changedBoardIds = [nextPrimaryId];
+    }
+  }
+
+  const nextIdSet = new Set(
+    isNextMultiBoard ? nextOrderedBoards.map((b) => b.id) : [nextPrimaryId]
+  );
+  const pruneRemovedBoards =
+    (isPrevMultiBoard && !isNextMultiBoard) ||
+    prevOrderedBoards.some((b) => !nextIdSet.has(b.id));
+
+  const writeEventMeta = hasEventMetaFieldsChanged(previousDoc.config, nextDoc.config);
+
+  return {
+    writePrivateConfig,
+    writePublicConfig,
+    writeLegacyTiles,
+    changedBoardIds,
+    pruneRemovedBoards,
+    writeEventMeta,
+  };
 }
 
 export function computeBoardSignature(doc: BoardDocument): string {

@@ -166,6 +166,84 @@ export function hasProgressionConfigChanged(
   return false;
 }
 
+function normalizePrereqsForDiff(raw: unknown): string[][] {
+  if (!Array.isArray(raw)) return [];
+  return raw.map((item) => {
+    if (
+      typeof item === 'object' &&
+      item !== null &&
+      'reqs' in item &&
+      Array.isArray((item as { reqs: unknown }).reqs)
+    ) {
+      return (item as { reqs: unknown[] }).reqs.map(String);
+    }
+    if (Array.isArray(item)) {
+      return item.map(String);
+    }
+    return [String(item)];
+  });
+}
+
+function normalizeBoardTileForProgression(id: string, rawTile: unknown): Record<string, unknown> {
+  if (typeof rawTile !== 'object' || rawTile === null || Array.isArray(rawTile)) {
+    return { id };
+  }
+  const t = rawTile as Record<string, unknown>;
+  return {
+    id: typeof t.id === 'string' && t.id ? t.id : id,
+    points: typeof t.points === 'number' ? t.points : null,
+    boardId: typeof t.boardId === 'string' ? t.boardId : null,
+    tier: typeof t.tier === 'string' ? t.tier : null,
+    prerequisites: normalizePrereqsForDiff(t.prerequisites),
+    unlockConditions: Array.isArray(t.unlockConditions) ? t.unlockConditions : null,
+    isBonusTile: t.isBonusTile === true,
+    autoCompleteOnUnlock: t.autoCompleteOnUnlock === true,
+  };
+}
+
+/**
+ * Zero-read guard for `onBoardWritten`. Returns `true` ONLY when board creation/deletion,
+ * board `order`, tile membership, or progression-relevant tile fields change.
+ * Ignores cosmetic Designer edits (name, description, bounds, shape, artwork, updatedAt, etc.).
+ */
+export function hasProgressionBoardDocChanged(
+  before: Record<string, unknown> | undefined | null,
+  after: Record<string, unknown> | undefined | null
+): boolean {
+  if (!before && !after) return false;
+  if (!before || !after) return true;
+
+  const beforeOrder = typeof before.order === 'number' ? before.order : 0;
+  const afterOrder = typeof after.order === 'number' ? after.order : 0;
+  if (beforeOrder !== afterOrder) return true;
+
+  const beforeTiles =
+    typeof before.tiles === 'object' && before.tiles !== null && !Array.isArray(before.tiles)
+      ? (before.tiles as Record<string, unknown>)
+      : {};
+  const afterTiles =
+    typeof after.tiles === 'object' && after.tiles !== null && !Array.isArray(after.tiles)
+      ? (after.tiles as Record<string, unknown>)
+      : {};
+
+  const beforeIds = Object.keys(beforeTiles).sort();
+  const afterIds = Object.keys(afterTiles).sort();
+  if (beforeIds.length !== afterIds.length) return true;
+  for (let i = 0; i < beforeIds.length; i++) {
+    if (beforeIds[i] !== afterIds[i]) return true;
+  }
+
+  for (const tileId of afterIds) {
+    const bNorm = normalizeBoardTileForProgression(tileId, beforeTiles[tileId]);
+    const aNorm = normalizeBoardTileForProgression(tileId, afterTiles[tileId]);
+    if (JSON.stringify(bNorm) !== JSON.stringify(aNorm)) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
 /**
  * Returns `true` only when the event relies on server-maintained `teamAccess` (multi-board)
  * or spoiler-free `standings/summary` (private board with public/members-only scoreboard).

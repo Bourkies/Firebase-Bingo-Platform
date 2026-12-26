@@ -86,6 +86,33 @@ export interface TeamMvpSummary {
   tilesMvp: MvpLeader;
 }
 
+export interface TeamMemberScoreRow {
+  uid: string;
+  displayName: string;
+  avatarUrl: string | null;
+  isCaptain: boolean;
+  isOnRoster: boolean;
+  isLegacyAccount: boolean;
+  tilesCompleted: number;
+  splitPoints: number;
+  isVotedMvp: boolean;
+  isPointsMvp: boolean;
+  isTilesMvp: boolean;
+}
+
+export interface TeamScorecard {
+  teamId: string;
+  teamName: string;
+  teamColor: string;
+  teamSecondaryColor: string;
+  teamIconUrl: string | null;
+  captains: Array<{ uid: string; displayName: string }>;
+  votedMvps: Array<{ uid: string; displayName: string }>;
+  pointsMvpLeaders: MvpLeader[];
+  tilesMvpLeaders: MvpLeader[];
+  members: TeamMemberScoreRow[];
+}
+
 export interface ScoreActivityItem {
   teamId: string;
   teamName: string;
@@ -105,8 +132,70 @@ export interface ScoreboardSnapshot {
   standings: TeamStanding[];
   chartSeries: ScoreChartPoint[];
   teamMvps: TeamMvpSummary[];
+  teamScorecards: Record<string, TeamScorecard>;
   activityFeed: ScoreActivityItem[];
   overallPointsLeaderExclTop2TeamId: string | null;
+}
+
+const scorecardNameCollator = new Intl.Collator(undefined, {
+  numeric: true,
+  sensitivity: 'base',
+});
+
+/**
+ * Builds a spoiler-free roster-only scorecard for rival teams on private Standings-Only boards.
+ * Preserves Captains, Voted MVPs, and roster membership while keeping tile/point counts hidden at 0.
+ */
+export function buildRosterOnlyTeamScorecard(team: TeamDefinition): TeamScorecard {
+  const teamColors = resolveTeamColors(team);
+  const votedSet = new Set(team.votedMvpIds || []);
+  const roster = team.roster || [];
+
+  const members: TeamMemberScoreRow[] = roster
+    .map((m) => {
+      const isCaptain = Boolean(m.isCaptain || team.captainId === m.uid);
+      return {
+        uid: m.uid,
+        displayName: m.displayName || m.discordId || m.uid,
+        avatarUrl: m.avatarUrl ?? null,
+        isCaptain,
+        isOnRoster: true,
+        isLegacyAccount: Boolean(m.isLegacyAccount),
+        tilesCompleted: 0,
+        splitPoints: 0,
+        isVotedMvp: votedSet.has(m.uid),
+        isPointsMvp: false,
+        isTilesMvp: false,
+      };
+    })
+    .sort((a, b) => {
+      if (a.isCaptain !== b.isCaptain) return a.isCaptain ? -1 : 1;
+      return scorecardNameCollator.compare(a.displayName, b.displayName);
+    });
+
+  const captains = members
+    .filter((m) => m.isCaptain)
+    .map((m) => ({ uid: m.uid, displayName: m.displayName }));
+  if (captains.length === 0 && team.captainId && team.captainName) {
+    captains.push({ uid: team.captainId, displayName: team.captainName });
+  }
+
+  const votedMvps = members
+    .filter((m) => m.isVotedMvp)
+    .map((m) => ({ uid: m.uid, displayName: m.displayName }));
+
+  return {
+    teamId: team.id,
+    teamName: team.name,
+    teamColor: teamColors.primary,
+    teamSecondaryColor: teamColors.secondary,
+    teamIconUrl: team.iconUrl ?? null,
+    captains,
+    votedMvps,
+    pointsMvpLeaders: [],
+    tilesMvpLeaders: [],
+    members,
+  };
 }
 
 export interface BuildTeamProgressParams {
@@ -506,6 +595,7 @@ export function buildScoreboard(params: BuildScoreboardParams): ScoreboardSnapsh
   const chartEvents: Array<{ teamId: string; points: number; timestamp: number }> = [];
   const activityItems: ScoreActivityItem[] = [];
   const teamMvps: TeamMvpSummary[] = [];
+  const teamScorecards: Record<string, TeamScorecard> = {};
 
   for (const standing of standings) {
     const { team, progress } = standing;
@@ -520,6 +610,7 @@ export function buildScoreboard(params: BuildScoreboardParams): ScoreboardSnapsh
     }
 
     const mvpStats = new Map<string, { name: string; points: number; tiles: number }>();
+    const scorecardStats = new Map<string, { name: string; points: number; tiles: number }>();
 
     for (const [tileId, state] of Object.entries(progress.tileStates || {})) {
       if (!isTileScored(state.status, scoreOnVerifiedOnly)) continue;
@@ -532,8 +623,30 @@ export function buildScoreboard(params: BuildScoreboardParams): ScoreboardSnapsh
         chartEvents.push({ teamId: team.id, points: chartDelta, timestamp: compTs });
       }
 
+      const uniqueContributors = dedupePlayerIds(state.playerIds || [], state.players || []);
+      const splitPts = uniqueContributors.length > 0 ? pts / uniqueContributors.length : 0;
+
+      for (const contributor of uniqueContributors) {
+        const displayName = resolvePlayerDisplayName(
+          contributor.uid,
+          contributor.fallbackName,
+          rosterByUid
+        );
+        const existingScore = scorecardStats.get(contributor.uid);
+        if (existingScore) {
+          existingScore.name = displayName;
+          existingScore.points += splitPts;
+          existingScore.tiles += 1;
+        } else {
+          scorecardStats.set(contributor.uid, {
+            name: displayName,
+            points: splitPts,
+            tiles: 1,
+          });
+        }
+      }
+
       if (includeInFiltered) {
-        const uniqueContributors = dedupePlayerIds(state.playerIds || [], state.players || []);
         const resolvedPlayers =
           uniqueContributors.length > 0
             ? uniqueContributors.map((c) =>
@@ -557,7 +670,6 @@ export function buildScoreboard(params: BuildScoreboardParams): ScoreboardSnapsh
         });
 
         if (uniqueContributors.length > 0) {
-          const splitPts = pts / uniqueContributors.length;
           for (const contributor of uniqueContributors) {
             const displayName = resolvePlayerDisplayName(
               contributor.uid,
@@ -580,6 +692,101 @@ export function buildScoreboard(params: BuildScoreboardParams): ScoreboardSnapsh
         }
       }
     }
+
+    // Build full team scorecard (every roster member + historical contributors, ties supported)
+    let maxPoints = 0;
+    let maxTiles = 0;
+    for (const stat of scorecardStats.values()) {
+      if (stat.points > maxPoints) maxPoints = stat.points;
+      if (stat.tiles > maxTiles) maxTiles = stat.tiles;
+    }
+
+    const votedSet = new Set(team.votedMvpIds || []);
+    const rosterList = team.roster || [];
+    const rosterUidSet = new Set(rosterList.map((m) => m.uid));
+    const memberRows: TeamMemberScoreRow[] = [];
+
+    for (const m of rosterList) {
+      const stat = scorecardStats.get(m.uid);
+      const splitPoints = stat?.points ?? 0;
+      const tilesCompleted = stat?.tiles ?? 0;
+      const isCaptain = Boolean(m.isCaptain || team.captainId === m.uid);
+      memberRows.push({
+        uid: m.uid,
+        displayName: m.displayName || m.discordId || m.uid,
+        avatarUrl: m.avatarUrl ?? null,
+        isCaptain,
+        isOnRoster: true,
+        isLegacyAccount: Boolean(m.isLegacyAccount),
+        tilesCompleted,
+        splitPoints,
+        isVotedMvp: votedSet.has(m.uid),
+        isPointsMvp:
+          useTilePoints && maxPoints > 0 && Math.abs(splitPoints - maxPoints) < 1e-6,
+        isTilesMvp: maxTiles > 0 && tilesCompleted === maxTiles,
+      });
+    }
+
+    for (const [uid, stat] of scorecardStats.entries()) {
+      if (rosterUidSet.has(uid)) continue;
+      memberRows.push({
+        uid,
+        displayName: stat.name,
+        avatarUrl: null,
+        isCaptain: team.captainId === uid,
+        isOnRoster: false,
+        isLegacyAccount: uid.startsWith('legacy_'),
+        tilesCompleted: stat.tiles,
+        splitPoints: stat.points,
+        isVotedMvp: votedSet.has(uid),
+        isPointsMvp:
+          useTilePoints && maxPoints > 0 && Math.abs(stat.points - maxPoints) < 1e-6,
+        isTilesMvp: maxTiles > 0 && stat.tiles === maxTiles,
+      });
+    }
+
+    memberRows.sort((a, b) => {
+      if (a.isCaptain !== b.isCaptain) return a.isCaptain ? -1 : 1;
+      if (useTilePoints && Math.abs(b.splitPoints - a.splitPoints) > 1e-6) {
+        return b.splitPoints - a.splitPoints;
+      }
+      if (b.tilesCompleted !== a.tilesCompleted) {
+        return b.tilesCompleted - a.tilesCompleted;
+      }
+      return scorecardNameCollator.compare(a.displayName, b.displayName);
+    });
+
+    const captains = memberRows
+      .filter((m) => m.isCaptain)
+      .map((m) => ({ uid: m.uid, displayName: m.displayName }));
+    if (captains.length === 0 && team.captainId && team.captainName) {
+      captains.push({ uid: team.captainId, displayName: team.captainName });
+    }
+
+    const votedMvps = memberRows
+      .filter((m) => m.isVotedMvp)
+      .map((m) => ({ uid: m.uid, displayName: m.displayName }));
+    const pointsMvpLeaders: MvpLeader[] = memberRows
+      .filter((m) => m.isPointsMvp)
+      .sort((a, b) => scorecardNameCollator.compare(a.displayName, b.displayName))
+      .map((m) => ({ uid: m.uid, name: m.displayName, value: m.splitPoints }));
+    const tilesMvpLeaders: MvpLeader[] = memberRows
+      .filter((m) => m.isTilesMvp)
+      .sort((a, b) => scorecardNameCollator.compare(a.displayName, b.displayName))
+      .map((m) => ({ uid: m.uid, name: m.displayName, value: m.tilesCompleted }));
+
+    teamScorecards[team.id] = {
+      teamId: team.id,
+      teamName: team.name,
+      teamColor: teamColors.primary,
+      teamSecondaryColor: teamColors.secondary,
+      teamIconUrl: team.iconUrl ?? null,
+      captains,
+      votedMvps,
+      pointsMvpLeaders,
+      tilesMvpLeaders,
+      members: memberRows,
+    };
 
     if (useTilePoints) {
       for (const adj of adjustments) {
@@ -652,6 +859,7 @@ export function buildScoreboard(params: BuildScoreboardParams): ScoreboardSnapsh
     standings,
     chartSeries,
     teamMvps,
+    teamScorecards,
     activityFeed,
     overallPointsLeaderExclTop2TeamId,
   };

@@ -119,11 +119,15 @@ export const SetupPage: React.FC = () => {
     isLoaded,
     isReadOnly,
     siteAdmin,
+    onSavedPrivateConfig: (savedEventId, privateConfig) =>
+      useEventStore.getState().applySavedPrivateConfig(savedEventId, privateConfig),
   });
 
   const {
     state: editorState,
     syncStatus,
+    saveError,
+    clearSaveError,
     isImporting,
     dispatch,
     saveNow,
@@ -266,7 +270,7 @@ export const SetupPage: React.FC = () => {
       ? 'badge-verified'
       : syncStatus === 'saving'
         ? 'badge-partially-complete'
-        : syncStatus === 'offline'
+        : syncStatus === 'offline' || syncStatus === 'error'
           ? 'badge-needs-action'
           : 'badge-unlocked';
 
@@ -277,7 +281,9 @@ export const SetupPage: React.FC = () => {
         ? 'Saving...'
         : syncStatus === 'offline'
           ? 'Offline — edits kept in local draft'
-          : 'Unsaved';
+          : syncStatus === 'error'
+            ? 'Save Error'
+            : 'Unsaved';
 
   return (
     <div style={{ padding: '1.25rem', maxWidth: '1600px', margin: '0 auto', width: '100%' }}>
@@ -334,6 +340,7 @@ export const SetupPage: React.FC = () => {
             {syncStatus === 'saving' && <RefreshCw size={12} />}
             {syncStatus === 'unsaved' && <Clock size={12} />}
             {syncStatus === 'offline' && <WifiOff size={12} />}
+            {syncStatus === 'error' && <AlertCircle size={12} />}
             <span>{syncBadgeLabel}</span>
           </span>
 
@@ -348,6 +355,45 @@ export const SetupPage: React.FC = () => {
           </button>
         </div>
       </div>
+
+      {/* Persistent save error banner (quota exceeded, permission denied, network error) */}
+      {saveError && (
+        <div
+          role="alert"
+          className="card"
+          style={{
+            marginBottom: '1rem',
+            padding: '0.75rem 1rem',
+            borderColor: '#dc2626',
+            backgroundColor: 'rgba(220, 38, 38, 0.14)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            gap: '0.75rem',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.88rem', flex: '1 1 320px' }}>
+            <AlertCircle size={18} color="#f87171" style={{ flexShrink: 0 }} />
+            <span>
+              <strong>{saveError.title}:</strong> {saveError.message}
+            </span>
+          </div>
+          <div style={{ display: 'flex', gap: '8px' }}>
+            <button type="button" className="btn btn-secondary" onClick={clearSaveError}>
+              Dismiss
+            </button>
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => void saveNow()}
+              disabled={!isLoaded || isReadOnly}
+            >
+              Retry Save
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Non-destructive remote conflict banner */}
       {editorState.remotePending && (

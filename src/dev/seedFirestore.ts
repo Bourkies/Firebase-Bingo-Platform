@@ -338,6 +338,7 @@ export async function seedFullTestDatabase({
         { uid: zamPreJoin.uid, discordId: zamPreJoin.discordId, displayName: 'PreJoinZamorak', avatarUrl: null, isCaptain: false, isLegacyAccount: false, hasLoggedIn: false },
         { uid: siteAdminPlayer.uid, discordId: siteAdminPlayer.discordId, displayName: 'Zezima', avatarUrl: siteAdminPlayer.avatarUrl, isCaptain: false, isLegacyAccount: false, hasLoggedIn: siteAdminPlayer.hasLoggedIn },
       ],
+      votedMvpIds: [zamP1.uid],
       createdAt: now,
       updatedAt: now,
     },
@@ -356,6 +357,7 @@ export async function seedFullTestDatabase({
         { uid: saraCapt.uid, discordId: saraCapt.discordId, displayName: 'HolyPaladin', avatarUrl: saraCapt.avatarUrl, isCaptain: true, isLegacyAccount: false, hasLoggedIn: saraCapt.hasLoggedIn },
         { uid: saraPreJoin.uid, discordId: saraPreJoin.discordId, displayName: 'PreJoinSaradomin', avatarUrl: null, isCaptain: false, isLegacyAccount: false, hasLoggedIn: false },
       ],
+      votedMvpIds: [],
       createdAt: now,
       updatedAt: now,
     },
@@ -373,6 +375,7 @@ export async function seedFullTestDatabase({
       roster: [
         { uid: guthCapt.uid, discordId: guthCapt.discordId, displayName: 'NatureWarden', avatarUrl: null, isCaptain: true, isLegacyAccount: false, hasLoggedIn: false },
       ],
+      votedMvpIds: [],
       createdAt: now,
       updatedAt: now,
     },
@@ -390,6 +393,7 @@ export async function seedFullTestDatabase({
       roster: [
         { uid: armaCapt.uid, discordId: armaCapt.discordId, displayName: 'SkyAvianse', avatarUrl: null, isCaptain: true, isLegacyAccount: false, hasLoggedIn: false },
       ],
+      votedMvpIds: [],
       createdAt: now,
       updatedAt: now,
     },
@@ -927,6 +931,7 @@ export async function seedMultiBoardRaceEvent({
         { uid: zamP1.uid, discordId: zamP1.discordId, displayName: 'BloodMage', avatarUrl: zamP1.avatarUrl, isCaptain: false, isLegacyAccount: false, hasLoggedIn: zamP1.hasLoggedIn },
         { uid: siteAdminPlayer.uid, discordId: siteAdminPlayer.discordId, displayName: 'Zezima', avatarUrl: siteAdminPlayer.avatarUrl, isCaptain: false, isLegacyAccount: false, hasLoggedIn: siteAdminPlayer.hasLoggedIn },
       ],
+      votedMvpIds: [],
       createdAt: now,
       updatedAt: now,
     },
@@ -944,6 +949,7 @@ export async function seedMultiBoardRaceEvent({
       roster: [
         { uid: saraCapt.uid, discordId: saraCapt.discordId, displayName: 'HolyPaladin', avatarUrl: saraCapt.avatarUrl, isCaptain: true, isLegacyAccount: false, hasLoggedIn: saraCapt.hasLoggedIn },
       ],
+      votedMvpIds: [],
       createdAt: now,
       updatedAt: now,
     },
@@ -961,6 +967,7 @@ export async function seedMultiBoardRaceEvent({
       roster: [
         { uid: guthCapt.uid, discordId: guthCapt.discordId, displayName: 'NatureWarden', avatarUrl: null, isCaptain: true, isLegacyAccount: false, hasLoggedIn: false },
       ],
+      votedMvpIds: [],
       createdAt: now,
       updatedAt: now,
     },

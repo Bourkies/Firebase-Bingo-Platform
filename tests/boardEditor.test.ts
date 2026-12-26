@@ -8,6 +8,7 @@ import {
   dismissRemoteBoard,
   markBoardSaved,
   applyBoardCommand,
+  computeBoardSavePlan,
   computePrereqLines,
   createInMemoryBoardPersistence,
   filterBoardTiles,
@@ -576,6 +577,124 @@ describe('Board Editor Engine', () => {
       expect(state.document.config.boards).toHaveLength(1);
       const blocked = applyBoardCommand(state, { type: 'delete_board', boardId: 'board_1' });
       expect(blocked.ok).toBe(false);
+    });
+  });
+
+  describe('computeBoardSavePlan incremental diffing', () => {
+    function makeSixBoardDoc(): BoardDocument {
+      const boards = Array.from({ length: 6 }, (_, i) => ({
+        id: `board_${i + 1}`,
+        order: i,
+        title: `Board ${i + 1}`,
+        hideTitleUntilUnlocked: false,
+        coverImageUrl: null,
+        censoredBoardImageUrl: null,
+        unlockConditions: [],
+      }));
+      const tiles: Record<string, TileDefinition> = {};
+      const boardMetaById: NonNullable<BoardDocument['boardMetaById']> = {};
+      for (let i = 1; i <= 6; i++) {
+        tiles[`T${i}`] = makeTile(`T${i}`, { boardId: `board_${i}` });
+        boardMetaById[`board_${i}`] = {
+          boardImageUrl: `https://example.com/b${i}.png`,
+          boardImageLowResUrl: null,
+          canvasBackgroundColor: null,
+          virtualWidth: 3000,
+          virtualHeight: 2000,
+        };
+      }
+      return {
+        config: buildDefaultEventConfig({ id: 'ev_six', boards }),
+        tiles,
+        tileOrder: Object.keys(tiles),
+        boardMetaById,
+      };
+    }
+
+    it('writes all docs and prunes on full save when previousDocument is missing', () => {
+      const doc = makeSixBoardDoc();
+      const plan = computeBoardSavePlan(undefined, doc, { existingMetaExists: true });
+      expect(plan).toEqual({
+        writePrivateConfig: true,
+        writePublicConfig: true,
+        writeLegacyTiles: true,
+        changedBoardIds: ['board_1', 'board_2', 'board_3', 'board_4', 'board_5', 'board_6'],
+        pruneRemovedBoards: true,
+        writeEventMeta: true,
+      });
+    });
+
+    it('writes only the modified board slice when editing one tile description', () => {
+      const prev = makeSixBoardDoc();
+      const next: BoardDocument = {
+        ...prev,
+        tiles: {
+          ...prev.tiles,
+          T2: { ...prev.tiles.T2, description: 'Updated line 1\nLine 2' },
+        },
+      };
+      const plan = computeBoardSavePlan(prev, next, { existingMetaExists: true });
+      expect(plan).toEqual({
+        writePrivateConfig: false,
+        writePublicConfig: false,
+        writeLegacyTiles: true,
+        changedBoardIds: ['board_2'],
+        pruneRemovedBoards: false,
+        writeEventMeta: false,
+      });
+    });
+
+    it('writes only config docs when updating rulesUrl', () => {
+      const prev = makeSixBoardDoc();
+      const next: BoardDocument = {
+        ...prev,
+        config: {
+          ...prev.config,
+          rulesUrl: 'https://docs.google.com/document/d/abc/edit',
+        },
+      };
+      const plan = computeBoardSavePlan(prev, next, { existingMetaExists: true });
+      expect(plan).toEqual({
+        writePrivateConfig: true,
+        writePublicConfig: true,
+        writeLegacyTiles: false,
+        changedBoardIds: [],
+        pruneRemovedBoards: false,
+        writeEventMeta: false,
+      });
+    });
+
+    it('writes only changed artwork board and flags pruneRemovedBoards when deleting a board', () => {
+      const prev = makeSixBoardDoc();
+      const artNext: BoardDocument = {
+        ...prev,
+        boardMetaById: {
+          ...prev.boardMetaById!,
+          board_3: {
+            ...prev.boardMetaById!.board_3,
+            boardImageUrl: 'https://example.com/b3-v2.png',
+          },
+        },
+      };
+      expect(computeBoardSavePlan(prev, artNext, { existingMetaExists: true })).toEqual({
+        writePrivateConfig: false,
+        writePublicConfig: false,
+        writeLegacyTiles: false,
+        changedBoardIds: ['board_3'],
+        pruneRemovedBoards: false,
+        writeEventMeta: false,
+      });
+
+      const deletedState = mustApply(createBoardEditorState('ev_six', prev), {
+        type: 'delete_board',
+        boardId: 'board_6',
+      });
+      const deletePlan = computeBoardSavePlan(prev, deletedState.document, {
+        existingMetaExists: true,
+      });
+      expect(deletePlan.pruneRemovedBoards).toBe(true);
+      expect(deletePlan.changedBoardIds).toEqual([]);
+      expect(deletePlan.writeLegacyTiles).toBe(true);
     });
   });
 });
