@@ -221,6 +221,7 @@ export function useBoardEditor(options: UseBoardEditorOptions) {
         });
       }
       prevEventIdRef.current = eventId;
+      hydratedMultiBoardEventRef.current = null;
       const resetState = createBoardEditorState(eventId, remoteDoc);
       commitState(resetState);
       setSyncStatus(isDbConnected ? 'saved' : 'offline');

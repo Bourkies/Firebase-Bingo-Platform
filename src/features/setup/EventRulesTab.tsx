@@ -1,7 +1,9 @@
 import React, { useMemo } from 'react';
-import { Archive, Image as ImageIcon, EyeOff, Layers, Plus } from 'lucide-react';
+import { Archive, EyeOff, Layers, Plus } from 'lucide-react';
 import { HelpTip } from '../../components/ui/HelpTip';
 import { BufferedNumberInput } from '../../components/ui/BufferedNumberInput';
+import type { BoardImageStatus } from '../../components/board/VirtualCanvas';
+import { resolveBoardImageUrl } from '../../services/imageResolver';
 import {
   EVENT_ACCENT_PRESETS,
   buildThemeOverridesUpdate,
@@ -26,6 +28,8 @@ import type {
   TileDefinition,
 } from '../../types';
 import { ConditionBuilder } from './ConditionBuilder';
+import { BoardImageStatusBar } from './BoardImageStatusBar';
+import { usePostimgResolver } from './usePostimgResolver';
 
 function toDateTimeLocalString(ts: number | null | undefined): string {
   if (!ts) return '';
@@ -43,7 +47,7 @@ interface EventRulesTabProps {
   tileOrder: string[];
   canManageLifecycle: boolean;
   isReadOnly: boolean;
-  imageDims: { width: number; height: number } | null;
+  imageStatus: BoardImageStatus;
   onDispatch: (command: BoardEditorCommand) => void;
   onLifecycleChange: (nextStatus: EventStatus, nextHidden?: boolean) => Promise<void>;
 }
@@ -55,10 +59,27 @@ export const EventRulesTab: React.FC<EventRulesTabProps> = ({
   tileOrder,
   canManageLifecycle,
   isReadOnly,
-  imageDims,
+  imageStatus,
   onDispatch,
   onLifecycleChange,
 }) => {
+  const boardArtResolver = usePostimgResolver(`${config.id}:primary`);
+
+  const resolveAuxImageOnBlur = (
+    rawUrl: string,
+    field: 'coverImageUrl' | 'censoredBoardImageUrl'
+  ) => {
+    const trimmed = rawUrl.trim();
+    if (!trimmed) return;
+    void resolveBoardImageUrl(trimmed).then((res) => {
+      if (res.resolvedUrl && res.upgraded && res.resolvedUrl !== trimmed) {
+        onDispatch({
+          type: 'update_config',
+          partial: { [field]: res.resolvedUrl },
+        });
+      }
+    });
+  };
   const currentStatus: EventStatus = eventMeta?.status || 'active';
   const isHiddenFromHome = Boolean(eventMeta?.isHiddenFromHome);
   const boards = useMemo(
@@ -211,6 +232,7 @@ export const EventRulesTab: React.FC<EventRulesTabProps> = ({
                 partial: { coverImageUrl: e.target.value || null },
               })
             }
+            onBlur={(e) => resolveAuxImageOnBlur(e.target.value, 'coverImageUrl')}
           />
           <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: '4px' }}>
             Always used on the Home Page event card when set, even during Setup or Censor Mode.
@@ -233,6 +255,7 @@ export const EventRulesTab: React.FC<EventRulesTabProps> = ({
                 partial: { censoredBoardImageUrl: e.target.value || null },
               })
             }
+            onBlur={(e) => resolveAuxImageOnBlur(e.target.value, 'censoredBoardImageUrl')}
           />
           <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: '4px' }}>
             Shown on the Board (and Home if no Cover Image is set) while Censor Tiles Before Event is enabled.
@@ -270,39 +293,57 @@ export const EventRulesTab: React.FC<EventRulesTabProps> = ({
                 disabled={isReadOnly}
                 value={config.boardImageUrl || ''}
                 placeholder="https://i.postimg.cc/..."
-                onChange={(e) =>
+                onChange={(e) => {
+                  const val = e.target.value;
                   onDispatch({
                     type: 'update_config',
-                    partial: { boardImageUrl: e.target.value || null },
-                  })
+                    partial: { boardImageUrl: val || null },
+                  });
+                  boardArtResolver.scheduleResolve(val, (nextUrl) =>
+                    onDispatch({
+                      type: 'update_config',
+                      partial: { boardImageUrl: nextUrl },
+                    })
+                  );
+                }}
+                onBlur={(e) =>
+                  boardArtResolver.triggerResolve(e.target.value, (nextUrl) =>
+                    onDispatch({
+                      type: 'update_config',
+                      partial: { boardImageUrl: nextUrl },
+                    })
+                  )
                 }
               />
               <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: '4px' }}>
-                Stored in a staff-only private document while Draft, Setup Mode, or Censor Mode is enabled so the URL cannot leak.
+                Stored in a staff-only private document while Draft, Setup Mode, or Censor Mode is enabled so the URL cannot leak. Postimg links auto-upgrade to full resolution.
               </div>
-              {imageDims && (
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginTop: '6px', fontSize: '0.76rem', color: 'var(--text-muted)' }}>
-                  <span>
-                    <ImageIcon size={12} style={{ verticalAlign: 'middle', marginRight: '4px' }} />
-                    Image: {imageDims.width}×{imageDims.height}px
-                  </span>
-                  <button
-                    type="button"
-                    className="btn btn-secondary"
-                    style={{ padding: '2px 8px', fontSize: '0.74rem' }}
-                    disabled={isReadOnly}
-                    onClick={() =>
+              <BoardImageStatusBar
+                url={config.boardImageUrl}
+                imageStatus={imageStatus}
+                isResolving={boardArtResolver.isResolving}
+                notice={boardArtResolver.notice}
+                resolveError={boardArtResolver.resolveError}
+                isReadOnly={isReadOnly}
+                onMatchAspectRatio={(dims) =>
+                  onDispatch({
+                    type: 'match_image_aspect',
+                    imageWidth: dims.width,
+                    imageHeight: dims.height,
+                  })
+                }
+                onRetryResolve={() =>
+                  boardArtResolver.triggerResolve(
+                    config.boardImageUrl || '',
+                    (nextUrl) =>
                       onDispatch({
-                        type: 'match_image_aspect',
-                        imageWidth: imageDims.width,
-                        imageHeight: imageDims.height,
-                      })
-                    }
-                  >
-                    Match Canvas Aspect Ratio
-                  </button>
-                </div>
-              )}
+                        type: 'update_config',
+                        partial: { boardImageUrl: nextUrl },
+                      }),
+                    { force: true }
+                  )
+                }
+              />
             </div>
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>

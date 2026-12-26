@@ -246,10 +246,15 @@ export const BoardPage: React.FC = () => {
   );
 
   // Merge loaded per-board tiles with bundled tiles when evaluating conditions
+  const matchedBoardDoc =
+    isMultiBoard && activeBoardDoc && activeBoardDoc.id === activeBoardId
+      ? activeBoardDoc
+      : null;
+
   const mergedTiles = useMemo(() => {
-    if (!activeBoardDoc) return tiles;
-    return { ...tiles, ...activeBoardDoc.tiles };
-  }, [tiles, activeBoardDoc]);
+    if (!matchedBoardDoc) return tiles;
+    return { ...tiles, ...matchedBoardDoc.tiles };
+  }, [tiles, matchedBoardDoc]);
 
   const progression = useMemo(
     () =>
@@ -304,13 +309,13 @@ export const BoardPage: React.FC = () => {
 
   // Rules-safe per-board subscription: ONLY subscribe when the caller can actually read it
   useEffect(() => {
+    setActiveBoardDoc(null);
     if (
       !canSubscribeProtectedBoardData ||
       !isMultiBoard ||
       !isActiveBoardUnlocked ||
       !firestoreEventSessionGateway.subscribeBoardDoc
     ) {
-      setActiveBoardDoc(null);
       return;
     }
     const unsub = firestoreEventSessionGateway.subscribeBoardDoc(
@@ -573,13 +578,22 @@ export const BoardPage: React.FC = () => {
   const activeBoardScore = progression.boardScores[activeBoard.id] ?? 0;
   const activeBoardTilesDone = progression.boardTileCounts[activeBoard.id] ?? 0;
   const canvasWidth =
-    (isMultiBoard && activeBoardDoc ? activeBoardDoc.virtualWidth : config.virtualWidth) || 3000;
+    (isMultiBoard && matchedBoardDoc ? matchedBoardDoc.virtualWidth : config.virtualWidth) || 3000;
   const canvasHeight =
-    (isMultiBoard && activeBoardDoc ? activeBoardDoc.virtualHeight : config.virtualHeight) || 2000;
+    (isMultiBoard && matchedBoardDoc ? matchedBoardDoc.virtualHeight : config.virtualHeight) || 2000;
   const canvasBackgroundUrl = isCensored
     ? activeBoard.censoredBoardImageUrl?.trim() || config.censoredBoardImageUrl?.trim() || null
-    : isMultiBoard && activeBoardDoc
-      ? activeBoardDoc.boardImageUrl
+    : isMultiBoard
+      ? matchedBoardDoc
+        ? matchedBoardDoc.boardImageUrl
+        : activeBoard.order === 0
+          ? resolveBoardBackgroundImageUrl({
+              config,
+              privateBoardImageUrl,
+              isCensored,
+              canUsePrivateBoardImage: policy.isEventMod,
+            })
+          : null
       : resolveBoardBackgroundImageUrl({
           config,
           privateBoardImageUrl,

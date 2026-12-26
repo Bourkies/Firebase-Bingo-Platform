@@ -449,7 +449,31 @@ export function hydrateBoardCanvasMeta(
   state: BoardEditorState,
   metaById: Record<string, BoardCanvasMeta>
 ): BoardEditorState {
-  const mergedMeta = { ...(state.document.boardMetaById || {}), ...metaById };
+  const boards = resolveEventBoards(
+    state.document.config.boards,
+    state.document.config.boardTitle
+  );
+  const primaryBoardId = boards[0]?.id;
+  const sanitizedIncoming: Record<string, BoardCanvasMeta> = { ...metaById };
+
+  // Never let a null boards/board_1.boardImageUrl wipe primary private artwork
+  if (
+    primaryBoardId &&
+    sanitizedIncoming[primaryBoardId] &&
+    !sanitizedIncoming[primaryBoardId].boardImageUrl &&
+    state.document.config.boardImageUrl
+  ) {
+    sanitizedIncoming[primaryBoardId] = {
+      ...sanitizedIncoming[primaryBoardId],
+      boardImageUrl: state.document.config.boardImageUrl,
+    };
+  }
+
+  // When dirty, preserve local unsaved board metadata edits over incoming hydration
+  const mergedMeta = state.isDirty
+    ? { ...sanitizedIncoming, ...(state.document.boardMetaById || {}) }
+    : { ...(state.document.boardMetaById || {}), ...sanitizedIncoming };
+
   const nextDoc: BoardDocument = {
     ...state.document,
     boardMetaById: mergedMeta,
@@ -1025,11 +1049,20 @@ export function applyBoardCommand(
         order: i,
         unlockConditions: i === 0 ? [] : b.unlockConditions,
       }));
+      const primaryBoard = normalized[0];
+      const primaryMeta = getBoardCanvasMeta(doc, primaryBoard.id);
       return {
         ok: true,
         state: commitDocument(state, {
           ...doc,
-          config: { ...doc.config, boards: normalized },
+          config: {
+            ...doc.config,
+            boards: normalized,
+            boardTitle: primaryBoard.title,
+            boardImageUrl: primaryMeta.boardImageUrl,
+            virtualWidth: primaryMeta.virtualWidth,
+            virtualHeight: primaryMeta.virtualHeight,
+          },
         }),
       };
     }
@@ -1096,6 +1129,8 @@ export function applyBoardCommand(
 
       const nextMetaById = { ...(doc.boardMetaById || {}) };
       delete nextMetaById[command.boardId];
+      const newPrimaryMeta =
+        nextMetaById[nextBoards[0].id] || getBoardCanvasMeta(doc, nextBoards[0].id);
 
       const nextOrder = doc.tileOrder.filter((id) => !removedTileIds.has(id));
       const nextActiveBoardId =
@@ -1127,6 +1162,9 @@ export function applyBoardCommand(
               ...doc.config,
               boards: nextBoards,
               boardTitle: nextBoards[0].title,
+              boardImageUrl: newPrimaryMeta.boardImageUrl,
+              virtualWidth: newPrimaryMeta.virtualWidth,
+              virtualHeight: newPrimaryMeta.virtualHeight,
               raceFinishConditions: nextRaceFinish,
             },
             tiles: finalizedTiles,
