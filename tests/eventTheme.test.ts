@@ -1,9 +1,13 @@
 import { describe, it, expect } from 'vitest';
 import {
   EVENT_ACCENT_PRESETS,
+  buildCanvasBackgroundThemeUpdate,
   buildThemeOverridesUpdate,
   getEventAccentPresetId,
+  getEventCanvasBackground,
   isEventSurfaceTintEnabled,
+  normalizeHexColor,
+  resolveCanvasBackdropColor,
   resolveEventThemeVariables,
 } from '../src/domain/eventTheme';
 import type { ThemeMode } from '../src/types/ui';
@@ -81,5 +85,61 @@ describe('Curated Event Accent Theme (src/domain/eventTheme.ts)', () => {
 
     const resetKeepingOther = buildThemeOverridesUpdate(updated, 'default', false);
     expect(resetKeepingOther).toEqual({ customKey: 'keep' });
+  });
+
+  it('normalizes hex backdrop colors, preserves accent keys, and resolves per-board precedence', () => {
+    expect(normalizeHexColor('  #0Af  ')).toBe('#00aaff');
+    expect(normalizeHexColor('#112233')).toBe('#112233');
+    expect(normalizeHexColor('not-a-hex')).toBeNull();
+    expect(normalizeHexColor('')).toBeNull();
+
+    const withBackdrop = buildCanvasBackgroundThemeUpdate(
+      { accentPreset: 'deep_ocean', surfaceTint: 'true' },
+      '#0D2238'
+    );
+    expect(withBackdrop).toEqual({
+      accentPreset: 'deep_ocean',
+      surfaceTint: 'true',
+      canvasBackground: '#0d2238',
+    });
+    expect(getEventCanvasBackground(withBackdrop)).toBe('#0d2238');
+
+    // Resetting accent preset to default preserves custom backdrop
+    expect(buildThemeOverridesUpdate(withBackdrop, 'default', false)).toEqual({
+      canvasBackground: '#0d2238',
+    });
+
+    // Clearing backdrop preserves accent keys
+    expect(buildCanvasBackgroundThemeUpdate(withBackdrop, null)).toEqual({
+      accentPreset: 'deep_ocean',
+      surfaceTint: 'true',
+    });
+
+    // Per-board > event default > null (auto theme); censored mode hides per-board color
+    expect(
+      resolveCanvasBackdropColor({
+        boardCanvasBackgroundColor: '#000000',
+        themeOverrides: withBackdrop,
+      })
+    ).toBe('#000000');
+    expect(
+      resolveCanvasBackdropColor({
+        boardCanvasBackgroundColor: null,
+        themeOverrides: withBackdrop,
+      })
+    ).toBe('#0d2238');
+    expect(
+      resolveCanvasBackdropColor({
+        boardCanvasBackgroundColor: '#000000',
+        themeOverrides: withBackdrop,
+        isCensored: true,
+      })
+    ).toBe('#0d2238');
+    expect(
+      resolveCanvasBackdropColor({
+        boardCanvasBackgroundColor: null,
+        themeOverrides: null,
+      })
+    ).toBeNull();
   });
 });

@@ -23,6 +23,7 @@ import {
 import type { BoardIndexEntry, ScoringMode, TileDefinition } from '../../types';
 import { ConditionBuilder } from './ConditionBuilder';
 import { BoardImageStatusBar } from './BoardImageStatusBar';
+import { BackdropColorField } from './BackdropColorField';
 import { usePostimgResolver } from './usePostimgResolver';
 
 export interface MultiBoardStripProps {
@@ -33,6 +34,7 @@ export interface MultiBoardStripProps {
   allTiles: Record<string, TileDefinition>;
   allTileOrder: string[];
   scoringMode: ScoringMode;
+  eventDefaultBackdropColor?: string | null;
   imageStatus: BoardImageStatus;
   onResolvingChange?: (resolving: boolean) => void;
   isReadOnly: boolean;
@@ -50,6 +52,7 @@ export const MultiBoardStrip: React.FC<MultiBoardStripProps> = ({
   allTiles,
   allTileOrder,
   scoringMode,
+  eventDefaultBackdropColor = null,
   imageStatus,
   onResolvingChange,
   isReadOnly,
@@ -418,6 +421,23 @@ export const MultiBoardStrip: React.FC<MultiBoardStripProps> = ({
                 {MIN_VIRTUAL_DIM.toLocaleString()}–{MAX_VIRTUAL_DIM.toLocaleString()} px. Press Enter or click outside to apply.
               </div>
             </div>
+
+            <BackdropColorField
+              id="mb-canvas-backdrop-color"
+              label="Board Backdrop Colour (Optional)"
+              helpText="Overrides the area behind this board when zoomed out (great for blending with board edge colours). Leave blank to inherit the event default or active webpage theme."
+              value={activeBoardMeta.canvasBackgroundColor ?? null}
+              placeholder="Auto (Event / Theme)"
+              fallbackSwatchColor={eventDefaultBackdropColor ?? '#0f172a'}
+              disabled={isReadOnly}
+              onChange={(nextColor) =>
+                onDispatch({
+                  type: 'update_board',
+                  boardId: activeBoard.id,
+                  canvasUpdates: { canvasBackgroundColor: nextColor },
+                })
+              }
+            />
 
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px' }}>
               <div>

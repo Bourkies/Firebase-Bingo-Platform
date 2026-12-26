@@ -124,7 +124,7 @@ export const SMOKE_TEST_ITEMS: QaCheckItem[] = [
     section: 'Board Designer & Setup',
     title: 'Multi-Board strip & Condition Builder are intuitive',
     instructions:
-      'Switch between Lumbridge Foothills, Morytania Depths, and Wilderness Summit in #setup; inspect unlock conditions, F_BONUS auto-bonus settings, and confirm invalid/Postimg artwork URLs show an inline warning or auto-upgrade cleanly without bleeding across boards.',
+      'Switch between Lumbridge Foothills, Morytania Depths, and Wilderness Summit in #setup; inspect unlock conditions, F_BONUS auto-bonus settings, per-board backdrop colour picker (with Auto theme default fallback), and confirm invalid/Postimg artwork URLs show an inline warning or auto-upgrade cleanly without bleeding across boards.',
     preset: 'multiboard',
     targetEventId: MULTI_BOARD_SEED_EVENT_ID,
     persona: 'event_admin',

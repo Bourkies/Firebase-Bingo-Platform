@@ -8,8 +8,10 @@ import type { BoardImageStatus } from '../../components/board/VirtualCanvas';
 import { resolveBoardImageUrl } from '../../services/imageResolver';
 import {
   EVENT_ACCENT_PRESETS,
+  buildCanvasBackgroundThemeUpdate,
   buildThemeOverridesUpdate,
   getEventAccentPresetId,
+  getEventCanvasBackground,
   isEventSurfaceTintEnabled,
 } from '../../domain/eventTheme';
 import { resolveScoreboardVisibility } from '../../domain/accessPolicy';
@@ -32,6 +34,7 @@ import type {
 } from '../../types';
 import { ConditionBuilder } from './ConditionBuilder';
 import { BoardImageStatusBar } from './BoardImageStatusBar';
+import { BackdropColorField } from './BackdropColorField';
 import { usePostimgResolver } from './usePostimgResolver';
 
 function toDateTimeLocalString(ts: number | null | undefined): string {
@@ -631,6 +634,42 @@ export const EventRulesTab: React.FC<EventRulesTabProps> = ({
                   />
                   <span>Subtle background surface tint</span>
                 </label>
+
+                <div
+                  style={{
+                    borderTop: '1px solid var(--border-subtle)',
+                    paddingTop: '8px',
+                    marginTop: '2px',
+                  }}
+                >
+                  <BackdropColorField
+                    id="event-canvas-backdrop-color"
+                    label={
+                      isMultiBoard
+                        ? 'Default Board Backdrop (Optional)'
+                        : 'Board Backdrop Colour (Optional)'
+                    }
+                    helpText={
+                      isMultiBoard
+                        ? 'Default colour behind all boards when zoomed out. Automatically matches Dark/Light/Aussie theme when blank; individual boards can override this in Board Settings.'
+                        : 'Colour behind the board when zoomed out. Leave blank to automatically follow the active Dark/Light/Aussie and Event Accent theme.'
+                    }
+                    value={getEventCanvasBackground(config.themeOverrides)}
+                    placeholder="Auto (Matches Theme)"
+                    disabled={isReadOnly}
+                    onChange={(nextColor) =>
+                      onDispatch({
+                        type: 'update_config',
+                        partial: {
+                          themeOverrides: buildCanvasBackgroundThemeUpdate(
+                            config.themeOverrides,
+                            nextColor
+                          ),
+                        },
+                      })
+                    }
+                  />
+                </div>
               </>
             );
           })()}

@@ -22,6 +22,7 @@ interface VirtualCanvasProps {
   virtualHeight?: number;
   backgroundImageUrl?: string | null;
   lowResBackgroundImageUrl?: string | null;
+  canvasBackgroundColor?: string | null;
   preferLowRes?: boolean;
   statusNotice?: string | null;
   onImageDimensions?: (dims: { width: number; height: number }) => void;
@@ -42,6 +43,7 @@ export const VirtualCanvas: React.FC<VirtualCanvasProps> = ({
   virtualHeight = 2000,
   backgroundImageUrl,
   lowResBackgroundImageUrl = null,
+  canvasBackgroundColor = null,
   preferLowRes = false,
   statusNotice = null,
   onImageDimensions,
@@ -445,7 +447,9 @@ export const VirtualCanvas: React.FC<VirtualCanvasProps> = ({
               height: '75vh',
               minHeight: '560px',
             }),
-        background: 'radial-gradient(ellipse at center, #0f172a 0%, #020617 100%)',
+        background:
+          canvasBackgroundColor?.trim() ||
+          'radial-gradient(ellipse at center, var(--bg-surface-elevated) 0%, var(--bg-app) 100%)',
         borderRadius: '12px',
         border: '1px solid var(--border-subtle)',
         overflow: 'hidden',
@@ -577,7 +581,7 @@ export const VirtualCanvas: React.FC<VirtualCanvasProps> = ({
 
         {/* Grid Guidelines only on empty canvases (never overlaid on board artwork) */}
         {!trimmedBgUrl && (
-          <g stroke="rgba(255,255,255,0.035)" strokeWidth={1} style={{ pointerEvents: 'none' }}>
+          <g stroke="var(--border-subtle)" strokeOpacity={0.35} strokeWidth={1} style={{ pointerEvents: 'none' }}>
             {Array.from({ length: Math.ceil(virtualWidth / 200) }).map((_, i) => (
               <line
                 key={`vx_${i}`}

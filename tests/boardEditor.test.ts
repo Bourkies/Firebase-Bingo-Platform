@@ -472,9 +472,18 @@ describe('Board Editor Engine', () => {
       expect(getBoardCanvasMeta(state.document, 'board_2')).toEqual({
         boardImageUrl: 'https://example.com/t.png',
         boardImageLowResUrl: null,
+        canvasBackgroundColor: null,
         virtualWidth: 3000,
         virtualHeight: 2200,
       });
+
+      state = mustApply(state, {
+        type: 'update_board',
+        boardId: 'board_2',
+        canvasUpdates: { canvasBackgroundColor: '#0d2238' },
+      });
+      expect(getBoardCanvasMeta(state.document, 'board_2').canvasBackgroundColor).toBe('#0d2238');
+      expect(getBoardCanvasMeta(state.document, 'board_1').canvasBackgroundColor).toBeNull();
 
       // Hydrating canvas meta when clean keeps isDirty=false
       const clean = markBoardSaved(state, state.document);

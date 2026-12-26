@@ -37,6 +37,7 @@ import {
   resolveBoardBackgroundImageUrl,
   resolveBoardLowResImageUrl,
 } from '../../domain/eventLifecycle';
+import { resolveCanvasBackdropColor } from '../../domain/eventTheme';
 import {
   evaluateCondition,
   getTileBoardId,
@@ -684,6 +685,13 @@ export const BoardPage: React.FC = () => {
           canUsePrivateBoardImage: policy.isEventMod,
         });
 
+  const canvasBackdropColor = resolveCanvasBackdropColor({
+    boardCanvasBackgroundColor:
+      isMultiBoard && matchedBoardDoc ? matchedBoardDoc.canvasBackgroundColor : null,
+    themeOverrides: config.themeOverrides,
+    isCensored,
+  });
+
   const totalCompletedCount = Object.values(progression.boardTileCounts).reduce(
     (sum, n) => sum + n,
     0
@@ -1110,6 +1118,7 @@ export const BoardPage: React.FC = () => {
           virtualHeight={canvasHeight}
           backgroundImageUrl={canvasBackgroundUrl}
           lowResBackgroundImageUrl={canvasLowResBackgroundUrl}
+          canvasBackgroundColor={canvasBackdropColor}
           preferLowRes={preferLowResBoardImages}
         >
           {filteredTiles.map(({ tile, status }) => (
