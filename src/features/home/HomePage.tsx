@@ -446,9 +446,12 @@ export const HomePage: React.FC = () => {
   const siteTitle = useEventStore((s) => s.siteTitle);
   const events = useEventStore((s) => s.events);
   const defaultSiteEventId = useEventStore((s) => s.defaultSiteEventId);
+  const isEventsSettled = useEventStore((s) => s.isEventsSettled);
 
   const userProfile = useAuthStore((s) => s.userProfile);
   const userMemberships = useAuthStore((s) => s.userMemberships);
+  const isAuthInitialized = useAuthStore((s) => s.isInitialized);
+  const isMembershipsSettled = useAuthStore((s) => s.isMembershipsSettled);
 
   const [nowMs, setNowMs] = useState(() => Date.now());
 
@@ -476,6 +479,12 @@ export const HomePage: React.FC = () => {
     activeEvents.length > 0 ||
     staffOnlyEvents.length > 0 ||
     archivedEvents.length > 0;
+
+  const isWaitingForInitialEvents =
+    !hasAnyVisible &&
+    (!isEventsSettled ||
+      !isAuthInitialized ||
+      (userProfile !== null && !isMembershipsSettled));
 
   return (
     <div
@@ -518,7 +527,24 @@ export const HomePage: React.FC = () => {
         )}
       </div>
 
-      {!hasAnyVisible ? (
+      {isWaitingForInitialEvents ? (
+        <div
+          className="card"
+          style={{
+            padding: '3.5rem 2rem',
+            textAlign: 'center',
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            gap: '0.85rem',
+          }}
+        >
+          <LayoutGrid size={42} color="var(--text-muted)" />
+          <p style={{ color: 'var(--text-secondary)', margin: 0, fontSize: '0.95rem' }}>
+            Loading events...
+          </p>
+        </div>
+      ) : !hasAnyVisible ? (
         <div
           className="card"
           style={{

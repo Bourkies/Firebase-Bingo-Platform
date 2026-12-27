@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { createAuthStore } from '../src/stores/authStore';
 import {
   createInMemoryAuthGateway,
@@ -379,5 +379,82 @@ describe('AuthStore via AuthSessionGateway Seam', () => {
     otherUnsub();
     expect(gateway.getListenerCounts()).toEqual({ auth: 1, profile: 1, member: 1 });
     expect(otherGateway.getListenerCounts()).toEqual({ auth: 0, profile: 0, member: 0 });
+  });
+
+  it('resets isMembershipsSettled on OAuth sign-in until subscribeUserMemberships emits', async () => {
+    let emitMemberships: ((members: EventMember[]) => void) | null = null;
+    const oauthProfile = makeProfile({ uid: 'discord_oauth_race', discordId: 'oauth_race' });
+    const delayedGateway = createInMemoryAuthGateway({ supportsEmulatorDevAuth: false });
+    const raceGateway = {
+      ...delayedGateway,
+      async exchangeDiscordCode() {
+        return oauthProfile;
+      },
+      subscribeUserMemberships(_uid: string, onUpdate: (members: EventMember[]) => void) {
+        emitMemberships = onUpdate;
+        return () => {
+          emitMemberships = null;
+        };
+      },
+    };
+    const raceStore = createAuthStore(raceGateway);
+    const unsubRace = raceStore.getState().initialize();
+    try {
+      expect(raceStore.getState().userProfile).toBeNull();
+      expect(raceStore.getState().isMembershipsSettled).toBe(true);
+
+      const profile = await raceStore.getState().handleOAuthCode('fresh_user');
+      expect(raceStore.getState().userProfile?.uid).toBe(profile.uid);
+      expect(raceStore.getState().isMembershipsSettled).toBe(false);
+
+      // Next onAuthStateChanged for the same uid must NOT mistake logged-out state for settled memberships
+      delayedGateway.emitAuthState({ uid: profile.uid, displayName: profile.displayName, photoURL: null });
+      expect(raceStore.getState().isMembershipsSettled).toBe(false);
+
+      emitMemberships?.([
+        makeMember({ uid: profile.uid, discordId: profile.discordId, eventId: 'ev_live', teamId: 'team_alpha' }),
+      ]);
+      expect(raceStore.getState().isMembershipsSettled).toBe(true);
+      expect(raceStore.getState().userMemberships.ev_live?.teamId).toBe('team_alpha');
+    } finally {
+      unsubRace();
+    }
+  });
+
+  it('retries subscribeUserMemberships after a transient error so later team assignments arrive live, and cancels retries on logout', () => {
+    vi.useFakeTimers();
+    try {
+      const retryGateway = createInMemoryAuthGateway({ supportsEmulatorDevAuth: true });
+      const retryStore = createAuthStore(retryGateway, { retryDelaysMs: [100, 250] });
+      const unsub = retryStore.getState().initialize();
+
+      retryGateway.emitAuthState({ uid: 'discord_retry', displayName: 'RetryUser', photoURL: null });
+      expect(retryGateway.getListenerCounts().member).toBe(1);
+
+      // Simulate transient Firestore error on initial login (kills the onSnapshot listener)
+      retryGateway.emitUserMembershipsError('discord_retry', new Error('unavailable'));
+      expect(retryStore.getState().isMembershipsSettled).toBe(true);
+      expect(retryGateway.getListenerCounts().member).toBe(0);
+
+      // Retry attaches after 100ms and delivers subsequent team assignment live
+      vi.advanceTimersByTime(100);
+      expect(retryGateway.getListenerCounts().member).toBe(1);
+
+      retryGateway.emitEventMember(
+        'ev_test',
+        'discord_retry',
+        makeMember({ uid: 'discord_retry', discordId: 'retry', eventId: 'ev_test', teamId: 'team_alpha' })
+      );
+      expect(retryStore.getState().userMemberships.ev_test?.teamId).toBe('team_alpha');
+
+      // Pending retry timer must be cancelled on logout / teardown
+      retryGateway.emitUserMembershipsError('discord_retry', new Error('transient'));
+      expect(retryGateway.getListenerCounts().member).toBe(0);
+      unsub();
+      vi.advanceTimersByTime(500);
+      expect(retryGateway.getListenerCounts().member).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

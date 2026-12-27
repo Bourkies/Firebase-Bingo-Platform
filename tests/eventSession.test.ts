@@ -947,4 +947,32 @@ describe('resolveEventSubscriptionScope (firestore.rules mirror)', () => {
     expect(staff.skipBoardTiles).toBe(false);
     expect(staff.canSubscribeBoardDoc('board_2', true)).toBe(true);
   });
+
+  it('retries subscribeEvents after an initial error and cancels pending retry on teardown', () => {
+    vi.useFakeTimers();
+    try {
+      const gateway = createInMemoryEventSessionGateway();
+      const store = createEventStore(gateway, { retryDelaysMs: [100, 250] });
+      const unsub = store.getState().subscribeEventRegistry();
+      expect(gateway.getListenerCounts().events).toBe(1);
+
+      gateway.emitEventsError(new Error('stream reset'));
+      expect(store.getState().isEventsSettled).toBe(true);
+      expect(gateway.getListenerCounts().events).toBe(0);
+
+      vi.advanceTimersByTime(100);
+      expect(gateway.getListenerCounts().events).toBe(1);
+
+      gateway.emitEvents([makeEventMeta({ id: 'ev_recovered', title: 'Recovered Event' })]);
+      expect(store.getState().events.map((e) => e.id)).toEqual(['ev_recovered']);
+
+      gateway.emitEventsError(new Error('transient'));
+      expect(gateway.getListenerCounts().events).toBe(0);
+      unsub();
+      vi.advanceTimersByTime(500);
+      expect(gateway.getListenerCounts().events).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

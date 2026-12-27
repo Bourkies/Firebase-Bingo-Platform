@@ -13,10 +13,13 @@ import { createLogger } from '../utils/logger';
 
 const log = createLogger('Board');
 
+const DEFAULT_REGISTRY_RETRY_DELAYS_MS = [1500, 4000, 10000, 20000];
+
 export interface EventStoreHooks {
   onConnectionChange?: (connected: boolean) => void;
   onFirestoreError?: (err: unknown) => void;
   shouldSuppressAutoSelect?: () => boolean;
+  retryDelaysMs?: number[];
 }
 
 export interface SubscribeToEventOptions {
@@ -164,77 +167,168 @@ export function createEventStore(
 
     subscribeEventRegistry: () => {
       const gen = ++registryGeneration;
+      const retryDelaysMs = hooks?.retryDelaysMs ?? DEFAULT_REGISTRY_RETRY_DELAYS_MS;
 
-      const unsubRegistry = gateway.subscribeAppRegistry(
-        (reg) => {
-          if (gen !== registryGeneration) return;
-          if (reg) {
+      let registryUnsub: (() => void) | null = null;
+      let eventsUnsub: (() => void) | null = null;
+      let registryRetryTimer: ReturnType<typeof setTimeout> | null = null;
+      let eventsRetryTimer: ReturnType<typeof setTimeout> | null = null;
+
+      const clearRegistryListener = () => {
+        if (registryRetryTimer !== null) {
+          clearTimeout(registryRetryTimer);
+          registryRetryTimer = null;
+        }
+        if (registryUnsub) {
+          const unsub = registryUnsub;
+          registryUnsub = null;
+          unsub();
+        }
+      };
+
+      const clearEventsListener = () => {
+        if (eventsRetryTimer !== null) {
+          clearTimeout(eventsRetryTimer);
+          eventsRetryTimer = null;
+        }
+        if (eventsUnsub) {
+          const unsub = eventsUnsub;
+          eventsUnsub = null;
+          unsub();
+        }
+      };
+
+      const attachRegistry = (attempt: number) => {
+        if (gen !== registryGeneration) return;
+        clearRegistryListener();
+        let syncErrored = false;
+        let registered = false;
+        let nextAttempt = attempt;
+
+        const unsub = gateway.subscribeAppRegistry(
+          (reg) => {
+            if (gen !== registryGeneration) return;
+            nextAttempt = 0;
+            if (reg) {
+              const updates: Partial<EventState> = {
+                siteTitle: reg.siteTitle || 'OSRS Clan Bingo',
+                isRegistrySettled: true,
+              };
+              if (reg.activeEventId) {
+                updates.defaultSiteEventId = reg.activeEventId;
+                const suppressAuto = Boolean(hooks?.shouldSuppressAutoSelect?.());
+                if (
+                  !suppressAuto &&
+                  !get().hasUserSelectedEvent &&
+                  get().eventId !== reg.activeEventId
+                ) {
+                  Object.assign(updates, buildEventResetPatch(reg.activeEventId, get().events));
+                  boardDocCache.clear();
+                }
+              }
+              set(updates);
+            } else {
+              set({ isRegistrySettled: true });
+            }
+          },
+          (err) => {
+            if (gen !== registryGeneration) return;
+            log.warn('Registry listener error:', err);
+            syncErrored = true;
+            if (registered) {
+              clearRegistryListener();
+            }
+            set({ isRegistrySettled: true });
+            if (nextAttempt < retryDelaysMs.length) {
+              const delayMs = retryDelaysMs[nextAttempt];
+              const retryAttempt = nextAttempt + 1;
+              registryRetryTimer = setTimeout(() => {
+                registryRetryTimer = null;
+                if (gen !== registryGeneration) return;
+                attachRegistry(retryAttempt);
+              }, delayMs);
+            }
+          }
+        );
+
+        if (syncErrored || gen !== registryGeneration) {
+          unsub();
+          return;
+        }
+        registryUnsub = unsub;
+        registered = true;
+      };
+
+      const attachEvents = (attempt: number) => {
+        if (gen !== registryGeneration) return;
+        clearEventsListener();
+        let syncErrored = false;
+        let registered = false;
+        let nextAttempt = attempt;
+
+        const unsub = gateway.subscribeEvents(
+          (events) => {
+            if (gen !== registryGeneration) return;
+            nextAttempt = 0;
             const updates: Partial<EventState> = {
-              siteTitle: reg.siteTitle || 'OSRS Clan Bingo',
-              isRegistrySettled: true,
+              events,
+              isEventsSettled: true,
             };
-            if (reg.activeEventId) {
-              updates.defaultSiteEventId = reg.activeEventId;
-              const suppressAuto = Boolean(hooks?.shouldSuppressAutoSelect?.());
-              if (
-                !suppressAuto &&
-                !get().hasUserSelectedEvent &&
-                get().eventId !== reg.activeEventId
-              ) {
-                Object.assign(updates, buildEventResetPatch(reg.activeEventId, get().events));
+            const suppressAuto = Boolean(hooks?.shouldSuppressAutoSelect?.());
+            if (
+              !suppressAuto &&
+              !get().hasUserSelectedEvent &&
+              get().eventId === 'default' &&
+              events.length > 0
+            ) {
+              const fallbackId = resolveFallbackEventId({
+                events,
+                defaultSiteEventId: get().defaultSiteEventId,
+              });
+              if (fallbackId !== 'default') {
+                Object.assign(updates, buildEventResetPatch(fallbackId, events));
                 boardDocCache.clear();
               }
             }
             set(updates);
-          } else {
-            set({ isRegistrySettled: true });
-          }
-        },
-        (err) => {
-          if (gen !== registryGeneration) return;
-          log.warn('Registry listener error:', err);
-          set({ isRegistrySettled: true });
-        }
-      );
-
-      const unsubEvents = gateway.subscribeEvents(
-        (events) => {
-          if (gen !== registryGeneration) return;
-          const updates: Partial<EventState> = {
-            events,
-            isEventsSettled: true,
-          };
-          const suppressAuto = Boolean(hooks?.shouldSuppressAutoSelect?.());
-          if (
-            !suppressAuto &&
-            !get().hasUserSelectedEvent &&
-            get().eventId === 'default' &&
-            events.length > 0
-          ) {
-            const fallbackId = resolveFallbackEventId({
-              events,
-              defaultSiteEventId: get().defaultSiteEventId,
-            });
-            if (fallbackId !== 'default') {
-              Object.assign(updates, buildEventResetPatch(fallbackId, events));
-              boardDocCache.clear();
+          },
+          (err) => {
+            if (gen !== registryGeneration) return;
+            log.warn('Events listener error:', err);
+            syncErrored = true;
+            if (registered) {
+              clearEventsListener();
+            }
+            set({ isEventsSettled: true });
+            if (nextAttempt < retryDelaysMs.length) {
+              const delayMs = retryDelaysMs[nextAttempt];
+              const retryAttempt = nextAttempt + 1;
+              eventsRetryTimer = setTimeout(() => {
+                eventsRetryTimer = null;
+                if (gen !== registryGeneration) return;
+                attachEvents(retryAttempt);
+              }, delayMs);
             }
           }
-          set(updates);
-        },
-        (err) => {
-          if (gen !== registryGeneration) return;
-          log.warn('Events listener error:', err);
-          set({ isEventsSettled: true });
+        );
+
+        if (syncErrored || gen !== registryGeneration) {
+          unsub();
+          return;
         }
-      );
+        eventsUnsub = unsub;
+        registered = true;
+      };
+
+      attachRegistry(0);
+      attachEvents(0);
 
       return () => {
         if (gen === registryGeneration) {
           registryGeneration += 1;
         }
-        unsubRegistry();
-        unsubEvents();
+        clearRegistryListener();
+        clearEventsListener();
       };
     },
 

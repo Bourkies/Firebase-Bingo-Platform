@@ -124,6 +124,7 @@ export interface InMemoryAuthGateway extends AuthSessionGateway {
   emitProfile(uid: string, profile: UserProfile | null): void;
   emitProfileError(uid: string, error: Error): void;
   emitEventMember(eventId: string, uid: string, member: EventMember | null): void;
+  emitUserMembershipsError(uid: string, error: Error): void;
   setNextFailure(method: InMemoryAuthFailureMethod, error: Error | null): void;
   getListenerCounts(): { auth: number; profile: number; member: number };
   getCalls(): InMemoryAuthGatewayCalls;
@@ -218,6 +219,14 @@ export function createInMemoryAuthGateway(
       for (const entry of Array.from(userEntries)) {
         entry.onUpdate(snapshot);
       }
+    }
+  };
+
+  const emitUserMembershipsError = (uid: string, error: Error): void => {
+    const userEntries = userMembershipsListeners.get(uid);
+    if (!userEntries) return;
+    for (const entry of Array.from(userEntries)) {
+      entry.onError(error);
     }
   };
 
@@ -435,6 +444,7 @@ export function createInMemoryAuthGateway(
     emitProfile,
     emitProfileError,
     emitEventMember,
+    emitUserMembershipsError,
 
     getListenerCounts() {
       let profileCount = 0;
