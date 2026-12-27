@@ -18,6 +18,7 @@ import {
   formatDocumentTitle,
   resolveOAuthCallback,
 } from '@/domain/navigation';
+import { resolveViewAsLifecycleAction } from '@/domain/viewAs';
 import {
   applyEventThemeToRoot,
   resolveEventThemeVariables,
@@ -378,25 +379,25 @@ export const App: React.FC = () => {
 
   // Enforce View As lifecycle: clear on leave/event switch/loss of permission, redirect inaccessible staff routes
   useEffect(() => {
-    if (!viewAs) return;
-    if (
-      !inEventView ||
-      viewAs.eventId !== activeEventId ||
-      (isEventLoaded && !policy.preview.canUse)
-    ) {
+    const action = resolveViewAsLifecycleAction({
+      viewAs,
+      inEventView,
+      activeEventId,
+      isEventLoaded,
+      canUsePreview: policy.preview.canUse,
+      isPreviewActive: policy.preview.isActive,
+      currentRoute,
+      nav: {
+        designer: policy.nav.designer,
+        users: policy.nav.users,
+        reviewQueue: policy.nav.reviewQueue,
+        teams: policy.nav.teams,
+      },
+    });
+    if (action.kind === 'clear') {
       clearViewAs();
-      return;
-    }
-    if (!policy.preview.isActive) return;
-
-    const isInaccessibleRoute =
-      (currentRoute === 'setup' && !policy.nav.designer) ||
-      (currentRoute === 'users' && !policy.nav.users) ||
-      (currentRoute === 'admin' && !policy.nav.reviewQueue) ||
-      (currentRoute === 'teams' && !policy.nav.teams);
-
-    if (isInaccessibleRoute) {
-      navigate('board');
+    } else if (action.kind === 'redirect') {
+      navigate(action.route);
     }
   }, [
     viewAs,

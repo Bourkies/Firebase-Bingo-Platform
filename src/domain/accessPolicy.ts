@@ -16,7 +16,6 @@ import {
   type UserProfile,
 } from '../types/user';
 
-import type { AppRoute } from '../types/ui';
 import {
   canAccessEventDirectly,
   canViewEventOnHome,
@@ -28,41 +27,22 @@ import {
   type VisibilityConfigLike,
 } from './conditions';
 
-export { resolveScoreboardVisibility };
+import {
+  normalizeViewAsSelection,
+  type ViewAsEventState,
+  type ViewAsRole,
+  type ViewAsSelection,
+  type ViewAsSession,
+} from './viewAs';
 
-export type ViewAsRole = 'spectator' | 'player' | 'captain' | 'event_mod';
-export type ViewAsEventState = 'current' | 'simulate_live' | 'simulate_censored';
-
-export interface ViewAsSelection {
-  role: ViewAsRole;
-  teamId: string | null;
-  eventState: ViewAsEventState;
-}
-
-export interface ViewAsSession extends ViewAsSelection {
-  eventId: string;
-  returnRoute: AppRoute | null;
-}
-
-export function normalizeViewAsSelection(
-  selection: ViewAsSelection,
-  availableTeamIds: string[]
-): ViewAsSelection {
-  if (selection.role === 'spectator') {
-    return { ...selection, teamId: null };
-  }
-
-  let teamId = selection.teamId;
-  if (teamId !== null && availableTeamIds.length > 0 && !availableTeamIds.includes(teamId)) {
-    teamId = null;
-  }
-
-  if (selection.role === 'captain' && teamId === null && availableTeamIds.length > 0) {
-    teamId = availableTeamIds[0];
-  }
-
-  return { ...selection, teamId };
-}
+export {
+  normalizeViewAsSelection,
+  resolveScoreboardVisibility,
+  type ViewAsEventState,
+  type ViewAsRole,
+  type ViewAsSelection,
+  type ViewAsSession,
+};
 
 export type ScoreboardBlockedReason =
   | 'setup_mode'

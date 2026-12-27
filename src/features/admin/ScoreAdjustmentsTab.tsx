@@ -5,6 +5,7 @@ import { useEventStore } from '../../stores/eventStore';
 import { useTeamStore } from '../../stores/teamStore';
 import { useUIStore } from '../../stores/uiStore';
 import { useEventSubscriptionScope } from '../../hooks/useEventSubscriptionScope';
+import { usePreviewMutationGuard } from '../../hooks/usePreviewMutationGuard';
 import { HelpTip } from '../../components/ui/HelpTip';
 import { ModalDialog } from '../../components/ui/ModalDialog';
 import { TeamColorSwatch } from '../../components/ui/TeamSwatch';
@@ -29,7 +30,6 @@ export interface ScoreAdjustmentsTabProps {
   isEventAdmin: boolean;
   isArchived: boolean;
   isOffline: boolean;
-  isPreviewReadOnly?: boolean;
   onActiveCountChange?: (count: number) => void;
 }
 
@@ -46,7 +46,6 @@ export const ScoreAdjustmentsTab: React.FC<ScoreAdjustmentsTabProps> = ({
   isEventAdmin,
   isArchived,
   isOffline,
-  isPreviewReadOnly = false,
   onActiveCountChange,
 }) => {
   const userProfile = useAuthStore((s) => s.userProfile);
@@ -57,6 +56,7 @@ export const ScoreAdjustmentsTab: React.FC<ScoreAdjustmentsTabProps> = ({
   const ensureTeamAccessSubscription = useTeamStore((s) => s.ensureTeamAccessSubscription);
   const addToast = useUIStore((s) => s.addToast);
   const subscriptionScope = useEventSubscriptionScope();
+  const { blockIfPreview } = usePreviewMutationGuard();
 
   const boards = useMemo(
     () => resolveEventBoards(config.boards, config.boardTitle || 'Main Board'),
@@ -138,16 +138,6 @@ export const ScoreAdjustmentsTab: React.FC<ScoreAdjustmentsTabProps> = ({
       return true;
     });
   }, [adjustments, showRevoked, filterTeamId]);
-
-  const blockIfPreview = (): boolean => {
-    if (!isPreviewReadOnly) return false;
-    addToast({
-      type: 'info',
-      title: 'Preview Mode',
-      message: 'No changes were saved while in View As preview mode.',
-    });
-    return true;
-  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();

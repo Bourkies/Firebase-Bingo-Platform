@@ -24,7 +24,9 @@ import { useTeamStore } from '../../stores/teamStore';
 import { useEventStore } from '../../stores/eventStore';
 import { useUIStore } from '../../stores/uiStore';
 import { useEventAccessPolicy } from '../../hooks/useEventAccessPolicy';
+import { usePreviewMutationGuard } from '../../hooks/usePreviewMutationGuard';
 import { useLiveSubmissionGuard } from '../../hooks/useLiveSubmissionGuard';
+import { PreviewReadOnlyBanner } from '../../components/layout/ViewAsControls';
 import { subscribeTeamTileSubmission, saveTeamSubmission } from '../../services/firestore/submission';
 import { resolveUseTilePoints } from '../../domain/conditions';
 import {
@@ -70,6 +72,7 @@ export const SubmissionModal: React.FC<SubmissionModalProps> = ({
   const { teams, teamProgress } = useTeamStore();
   const addToast = useUIStore((s) => s.addToast);
   const policy = useEventAccessPolicy();
+  const { isPreviewReadOnly, blockIfPreview } = usePreviewMutationGuard();
 
   const isArchived = policy.isArchived;
   const isOffline = policy.isOffline;
@@ -278,14 +281,7 @@ export const SubmissionModal: React.FC<SubmissionModalProps> = ({
       return;
     }
 
-    if (policy.preview.isReadOnly) {
-      addToast({
-        type: 'info',
-        title: 'Preview Mode',
-        message: 'No changes were saved while in View As preview mode.',
-      });
-      return;
-    }
+    if (blockIfPreview()) return;
 
     setIsSaving(true);
     try {
@@ -501,25 +497,15 @@ export const SubmissionModal: React.FC<SubmissionModalProps> = ({
           </div>
         )}
 
-        {hasTeam && canViewDetails && policy.preview.isReadOnly && allowEdit && (
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: '8px',
-              padding: '10px 12px',
-              borderRadius: '8px',
-              backgroundColor: 'rgba(245, 158, 11, 0.14)',
-              border: '1px solid rgba(245, 158, 11, 0.45)',
-              color: '#fbbf24',
-              fontSize: '0.85rem',
-            }}
-          >
-            <AlertTriangle size={16} />
-            <span>
-              <strong>Preview Mode:</strong> Form is interactive for testing, but submissions will not be saved.
-            </span>
-          </div>
+        {hasTeam && canViewDetails && isPreviewReadOnly && allowEdit && (
+          <PreviewReadOnlyBanner
+            marginBottom="0"
+            message={
+              <>
+                <strong>Preview Mode:</strong> Form is interactive for testing, but submissions will not be saved.
+              </>
+            }
+          />
         )}
 
         {hasTeam && canViewDetails && isOffline && (

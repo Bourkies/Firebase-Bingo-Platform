@@ -22,6 +22,8 @@ import { useUIStore } from '../../stores/uiStore';
 import { useUsersStore } from '../../stores/usersStore';
 import { useEventAccessPolicy } from '../../hooks/useEventAccessPolicy';
 import { useActiveEventMember } from '../../hooks/useActiveEventMember';
+import { usePreviewMutationGuard } from '../../hooks/usePreviewMutationGuard';
+import { PreviewReadOnlyBanner } from '../../components/layout/ViewAsControls';
 import {
   buildTeamAssignableUserGroups,
   extractEventIdentityConfig,
@@ -63,6 +65,7 @@ export const TeamsPage: React.FC = () => {
   const { teams, selectedTeamId, setSelectedTeamId } = useTeamStore();
   const addToast = useUIStore((s) => s.addToast);
   const policy = useEventAccessPolicy();
+  const { isPreviewReadOnly, blockIfPreview } = usePreviewMutationGuard();
   const activeEventStatus = events.find((ev) => ev.id === eventId)?.status ?? 'active';
 
   const eventAdmin = policy.teamsHub.canManageAllTeams;
@@ -202,16 +205,6 @@ export const TeamsPage: React.FC = () => {
   const handleSelectSecondary = (hex: string) => {
     if (!canEditBranding) return;
     setEditSecondary(hex);
-  };
-
-  const blockIfPreview = (): boolean => {
-    if (!policy.preview.isReadOnly) return false;
-    addToast({
-      type: 'info',
-      title: 'Preview Mode',
-      message: 'No changes were saved while in View As preview mode.',
-    });
-    return true;
   };
 
   const handleSaveTeamBranding = async (e: React.FormEvent) => {
@@ -587,26 +580,15 @@ export const TeamsPage: React.FC = () => {
         )}
       </div>
 
-      {policy.preview.isReadOnly && (
-        <div
-          style={{
-            marginBottom: '1rem',
-            padding: '0.7rem 1rem',
-            borderRadius: 'var(--radius-sm)',
-            backgroundColor: 'rgba(245, 158, 11, 0.14)',
-            border: '1px solid rgba(245, 158, 11, 0.45)',
-            color: '#fbbf24',
-            fontSize: '0.86rem',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '8px',
-          }}
-        >
-          <ShieldAlert size={16} />
-          <span>
-            <strong>Preview Mode:</strong> Captain branding &amp; Voted MVP controls are interactive for testing, but edits will not be saved.
-          </span>
-        </div>
+      {isPreviewReadOnly && (
+        <PreviewReadOnlyBanner
+          icon="shield"
+          message={
+            <>
+              <strong>Preview Mode:</strong> Captain branding &amp; Voted MVP controls are interactive for testing, but edits will not be saved.
+            </>
+          }
+        />
       )}
 
       {!activeTeam ? (

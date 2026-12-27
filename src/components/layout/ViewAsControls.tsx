@@ -1,82 +1,284 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Eye, Lock, X } from 'lucide-react';
+import React, { useEffect, useId, useRef, useState } from 'react';
+import { AlertTriangle, Eye, Lock, ShieldAlert, X } from 'lucide-react';
 import {
+  VIEW_AS_COMPACT_EVENT_STATE_OPTIONS,
+  VIEW_AS_EVENT_STATE_OPTIONS,
+  VIEW_AS_ROLE_OPTIONS,
   normalizeViewAsSelection,
   type ViewAsEventState,
   type ViewAsRole,
-} from '@/domain/accessPolicy';
-import { useEventAccessPolicy } from '@/hooks/useEventAccessPolicy';
-import { useEventStore } from '@/stores/eventStore';
-import { useTeamStore } from '@/stores/teamStore';
-import { useUIStore } from '@/stores/uiStore';
-import { navigate } from '@/stores/navigation';
+  type ViewAsSelection,
+} from '@/domain/viewAs';
+import { useViewAsSession } from '@/hooks/useViewAsSession';
 import { isEventRoute } from '@/types/ui';
+import type { TeamDefinition } from '@/types';
 import {
   computeClampedPopoverPosition,
   type ClampedPopoverCoords,
 } from '@/utils/mobileNavbar';
 
-const ROLE_OPTIONS: Array<{ value: ViewAsRole; label: string }> = [
-  { value: 'spectator', label: 'Spectator (Logged Out)' },
-  { value: 'player', label: 'Player' },
-  { value: 'captain', label: 'Captain' },
-  { value: 'event_mod', label: 'Event Mod' },
-];
+export interface PreviewReadOnlyBannerProps {
+  message: React.ReactNode;
+  icon?: 'alert' | 'shield';
+  marginBottom?: string;
+}
 
-const EVENT_STATE_OPTIONS: Array<{ value: ViewAsEventState; label: string }> = [
-  { value: 'current', label: 'Current Event Settings' },
-  { value: 'simulate_live', label: 'Simulate Live (Active & Uncensored)' },
-  { value: 'simulate_censored', label: 'Simulate Censored (Active & Censored)' },
-];
+export const PreviewReadOnlyBanner: React.FC<PreviewReadOnlyBannerProps> = ({
+  message,
+  icon = 'alert',
+  marginBottom = '1rem',
+}) => {
+  return (
+    <div
+      style={{
+        marginBottom,
+        padding: '0.7rem 1rem',
+        borderRadius: 'var(--radius-sm)',
+        backgroundColor: 'rgba(245, 158, 11, 0.14)',
+        border: '1px solid rgba(245, 158, 11, 0.45)',
+        color: '#fbbf24',
+        fontSize: '0.86rem',
+        display: 'flex',
+        alignItems: 'center',
+        gap: '8px',
+      }}
+    >
+      {icon === 'shield' ? <ShieldAlert size={16} /> : <AlertTriangle size={16} />}
+      <span>{message}</span>
+    </div>
+  );
+};
 
-const BANNER_EVENT_STATE_OPTIONS: Array<{ value: ViewAsEventState; label: string }> = [
-  { value: 'current', label: 'Current Settings' },
-  { value: 'simulate_live', label: 'Simulate Live' },
-  { value: 'simulate_censored', label: 'Simulate Censored' },
-];
+interface ViewAsSelectionFieldsProps {
+  layout: 'stacked' | 'inline';
+  idPrefix: string;
+  selection: ViewAsSelection;
+  teamList: TeamDefinition[];
+  compactStateLabels?: boolean;
+  onRoleChange: (role: ViewAsRole) => void;
+  onTeamChange: (teamId: string | null) => void;
+  onEventStateChange: (eventState: ViewAsEventState) => void;
+}
+
+const ViewAsSelectionFields: React.FC<ViewAsSelectionFieldsProps> = ({
+  layout,
+  idPrefix,
+  selection,
+  teamList,
+  compactStateLabels = false,
+  onRoleChange,
+  onTeamChange,
+  onEventStateChange,
+}) => {
+  const stateOptions = compactStateLabels
+    ? VIEW_AS_COMPACT_EVENT_STATE_OPTIONS
+    : VIEW_AS_EVENT_STATE_OPTIONS;
+
+  const roleId = `${idPrefix}-role`;
+  const teamId = `${idPrefix}-team`;
+  const stateId = `${idPrefix}-state`;
+
+  if (layout === 'inline') {
+    const inlineLabelStyle: React.CSSProperties = {
+      display: 'inline-flex',
+      alignItems: 'center',
+      gap: '0.35rem',
+      fontSize: '0.76rem',
+      color: 'var(--text-primary)',
+      fontWeight: 600,
+    };
+    const inlineSelectStyle: React.CSSProperties = {
+      width: 'auto',
+      maxWidth: '200px',
+      padding: '0.26rem 0.48rem',
+      fontSize: '0.78rem',
+    };
+
+    return (
+      <>
+        <label htmlFor={roleId} style={inlineLabelStyle}>
+          <span>Role</span>
+          <select
+            id={roleId}
+            aria-label="View As Role"
+            className="input"
+            style={{ ...inlineSelectStyle, minWidth: '140px' }}
+            value={selection.role}
+            onChange={(e) => onRoleChange(e.target.value as ViewAsRole)}
+          >
+            {VIEW_AS_ROLE_OPTIONS.map((opt) => (
+              <option key={opt.value} value={opt.value}>
+                {opt.label}
+              </option>
+            ))}
+          </select>
+        </label>
+
+        <label htmlFor={teamId} style={inlineLabelStyle}>
+          <span>Team</span>
+          <select
+            id={teamId}
+            aria-label="View As Team"
+            className="input"
+            style={{ ...inlineSelectStyle, minWidth: '130px' }}
+            disabled={selection.role === 'spectator'}
+            value={selection.role === 'spectator' ? '' : (selection.teamId ?? '')}
+            onChange={(e) => onTeamChange(e.target.value || null)}
+          >
+            <option value="">No Team</option>
+            {teamList.map((t) => (
+              <option key={t.id} value={t.id}>
+                {t.name}
+              </option>
+            ))}
+          </select>
+        </label>
+
+        <label htmlFor={stateId} style={inlineLabelStyle}>
+          <span>State</span>
+          <select
+            id={stateId}
+            aria-label="View As Event State"
+            className="input"
+            style={{ ...inlineSelectStyle, minWidth: '140px' }}
+            value={selection.eventState}
+            onChange={(e) => onEventStateChange(e.target.value as ViewAsEventState)}
+          >
+            {stateOptions.map((opt) => (
+              <option key={opt.value} value={opt.value}>
+                {opt.label}
+              </option>
+            ))}
+          </select>
+        </label>
+      </>
+    );
+  }
+
+  const labelStyle: React.CSSProperties = {
+    display: 'block',
+    fontSize: '0.74rem',
+    color: 'var(--text-secondary)',
+    marginBottom: '3px',
+  };
+  const selectStyle: React.CSSProperties = {
+    fontSize: '0.8rem',
+    padding: '0.35rem 0.5rem',
+  };
+
+  return (
+    <>
+      <div>
+        <label htmlFor={roleId} style={labelStyle}>
+          Role
+        </label>
+        <select
+          id={roleId}
+          aria-label="View As Role"
+          className="input"
+          style={selectStyle}
+          value={selection.role}
+          onChange={(e) => onRoleChange(e.target.value as ViewAsRole)}
+        >
+          {VIEW_AS_ROLE_OPTIONS.map((opt) => (
+            <option key={opt.value} value={opt.value}>
+              {opt.label}
+            </option>
+          ))}
+        </select>
+      </div>
+
+      <div>
+        <label htmlFor={teamId} style={labelStyle}>
+          Team
+        </label>
+        <select
+          id={teamId}
+          aria-label="View As Team"
+          className="input"
+          style={selectStyle}
+          disabled={selection.role === 'spectator'}
+          value={selection.role === 'spectator' ? '' : (selection.teamId ?? '')}
+          onChange={(e) => onTeamChange(e.target.value || null)}
+        >
+          <option value="">No Team</option>
+          {teamList.map((t) => (
+            <option key={t.id} value={t.id}>
+              {t.name}
+            </option>
+          ))}
+        </select>
+        {selection.role === 'captain' && teamList.length === 0 && (
+          <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)', marginTop: '2px' }}>
+            No teams exist yet — simulating Captain without a team.
+          </div>
+        )}
+      </div>
+
+      <div>
+        <label htmlFor={stateId} style={labelStyle}>
+          Event State
+        </label>
+        <select
+          id={stateId}
+          aria-label="View As Event State"
+          className="input"
+          style={selectStyle}
+          value={selection.eventState}
+          onChange={(e) => onEventStateChange(e.target.value as ViewAsEventState)}
+        >
+          {stateOptions.map((opt) => (
+            <option key={opt.value} value={opt.value}>
+              {opt.label}
+            </option>
+          ))}
+        </select>
+      </div>
+    </>
+  );
+};
+
+function useViewAsDraft(isOpen: boolean) {
+  const session = useViewAsSession();
+  const [draft, setDraft] = useState<ViewAsSelection>(() => session.getDefaultSelection());
+
+  useEffect(() => {
+    if (!isOpen) return;
+    setDraft((prev) =>
+      session.getDefaultSelection({
+        role: prev.role,
+        preferredTeamId: prev.teamId,
+      })
+    );
+  }, [isOpen, session.getDefaultSelection]);
+
+  const setRole = (role: ViewAsRole) => {
+    setDraft((prev) =>
+      normalizeViewAsSelection({ ...prev, role }, session.teamIds)
+    );
+  };
+
+  const setTeamId = (teamId: string | null) => {
+    setDraft((prev) =>
+      normalizeViewAsSelection({ ...prev, teamId }, session.teamIds)
+    );
+  };
+
+  const setEventState = (eventState: ViewAsEventState) => {
+    setDraft((prev) => ({ ...prev, eventState }));
+  };
+
+  return { session, draft, setRole, setTeamId, setEventState };
+}
 
 export const ViewAsNavButton: React.FC = () => {
-  const policy = useEventAccessPolicy();
-  const currentRoute = useUIStore((s) => s.currentRoute);
-  const viewAs = useUIStore((s) => s.viewAs);
-  const startViewAs = useUIStore((s) => s.startViewAs);
-  const clearViewAs = useUIStore((s) => s.clearViewAs);
-
-  const eventId = useEventStore((s) => s.eventId);
-  const events = useEventStore((s) => s.events);
-  const config = useEventStore((s) => s.config);
-  const teams = useTeamStore((s) => s.teams);
-
+  const fieldIdPrefix = useId();
   const [isOpen, setIsOpen] = useState(false);
   const [popoverCoords, setPopoverCoords] = useState<ClampedPopoverCoords | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
 
-  const teamList = useMemo(() => Object.values(teams), [teams]);
-  const teamIds = useMemo(() => teamList.map((t) => t.id), [teamList]);
-  const eventMeta = events.find((ev) => ev.id === eventId) ?? null;
-
-  const defaultEventState: ViewAsEventState =
-    eventMeta?.status === 'draft' || config.setupModeEnabled
-      ? 'simulate_live'
-      : 'current';
-
-  const [draftRole, setDraftRole] = useState<ViewAsRole>('player');
-  const [draftTeamId, setDraftTeamId] = useState<string | null>(null);
-  const [draftEventState, setDraftEventState] = useState<ViewAsEventState>(defaultEventState);
-
-  useEffect(() => {
-    if (!isOpen) return;
-    setDraftEventState(
-      eventMeta?.status === 'draft' || config.setupModeEnabled
-        ? 'simulate_live'
-        : 'current'
-    );
-    setDraftTeamId((prev) => {
-      if (prev && teamIds.includes(prev)) return prev;
-      return teamIds[0] ?? null;
-    });
-  }, [isOpen, eventMeta?.status, config.setupModeEnabled, teamIds]);
+  const { session, draft, setRole, setTeamId, setEventState } = useViewAsDraft(isOpen);
 
   useEffect(() => {
     if (!isOpen) {
@@ -116,49 +318,20 @@ export const ViewAsNavButton: React.FC = () => {
     };
   }, [isOpen]);
 
-  if (!policy.preview.canUse) return null;
+  if (!session.canUse) return null;
 
   const handleExit = () => {
-    const returnRoute = viewAs?.returnRoute ?? null;
-    clearViewAs();
     setIsOpen(false);
-    if (returnRoute && returnRoute !== currentRoute) {
-      navigate(returnRoute);
-    }
+    session.exit();
   };
 
   const handleStart = (e: React.FormEvent) => {
     e.preventDefault();
-    const normalized = normalizeViewAsSelection(
-      {
-        role: draftRole,
-        teamId: draftTeamId,
-        eventState: draftEventState,
-      },
-      teamIds
-    );
-    startViewAs({
-      eventId,
-      returnRoute: currentRoute,
-      ...normalized,
-    });
+    session.start(draft);
     setIsOpen(false);
   };
 
-  const handleRoleChange = (nextRole: ViewAsRole) => {
-    const normalized = normalizeViewAsSelection(
-      {
-        role: nextRole,
-        teamId: draftTeamId,
-        eventState: draftEventState,
-      },
-      teamIds
-    );
-    setDraftRole(normalized.role);
-    setDraftTeamId(normalized.teamId);
-  };
-
-  if (policy.preview.isActive) {
+  if (session.isActive) {
     return (
       <button
         type="button"
@@ -233,78 +406,15 @@ export const ViewAsNavButton: React.FC = () => {
             </div>
           </div>
 
-          <div>
-            <label
-              htmlFor="view-as-popover-role"
-              style={{ display: 'block', fontSize: '0.74rem', color: 'var(--text-secondary)', marginBottom: '3px' }}
-            >
-              Role
-            </label>
-            <select
-              id="view-as-popover-role"
-              className="input"
-              style={{ fontSize: '0.8rem', padding: '0.35rem 0.5rem' }}
-              value={draftRole}
-              onChange={(e) => handleRoleChange(e.target.value as ViewAsRole)}
-            >
-              {ROLE_OPTIONS.map((opt) => (
-                <option key={opt.value} value={opt.value}>
-                  {opt.label}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div>
-            <label
-              htmlFor="view-as-popover-team"
-              style={{ display: 'block', fontSize: '0.74rem', color: 'var(--text-secondary)', marginBottom: '3px' }}
-            >
-              Team
-            </label>
-            <select
-              id="view-as-popover-team"
-              className="input"
-              style={{ fontSize: '0.8rem', padding: '0.35rem 0.5rem' }}
-              disabled={draftRole === 'spectator'}
-              value={draftRole === 'spectator' ? '' : (draftTeamId ?? '')}
-              onChange={(e) => setDraftTeamId(e.target.value || null)}
-            >
-              <option value="">No Team</option>
-              {teamList.map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.name}
-                </option>
-              ))}
-            </select>
-            {draftRole === 'captain' && teamList.length === 0 && (
-              <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)', marginTop: '2px' }}>
-                No teams exist yet — simulating Captain without a team.
-              </div>
-            )}
-          </div>
-
-          <div>
-            <label
-              htmlFor="view-as-popover-state"
-              style={{ display: 'block', fontSize: '0.74rem', color: 'var(--text-secondary)', marginBottom: '3px' }}
-            >
-              Event State
-            </label>
-            <select
-              id="view-as-popover-state"
-              className="input"
-              style={{ fontSize: '0.8rem', padding: '0.35rem 0.5rem' }}
-              value={draftEventState}
-              onChange={(e) => setDraftEventState(e.target.value as ViewAsEventState)}
-            >
-              {EVENT_STATE_OPTIONS.map((opt) => (
-                <option key={opt.value} value={opt.value}>
-                  {opt.label}
-                </option>
-              ))}
-            </select>
-          </div>
+          <ViewAsSelectionFields
+            layout="stacked"
+            idPrefix={fieldIdPrefix}
+            selection={draft}
+            teamList={session.teamList}
+            onRoleChange={setRole}
+            onTeamChange={setTeamId}
+            onEventStateChange={setEventState}
+          />
 
           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '6px', marginTop: '2px' }}>
             <button
@@ -331,90 +441,27 @@ export const ViewAsNavButton: React.FC = () => {
 };
 
 export const ViewAsDrawerControl: React.FC<{ onComplete?: () => void }> = ({ onComplete }) => {
-  const policy = useEventAccessPolicy();
-  const currentRoute = useUIStore((s) => s.currentRoute);
-  const viewAs = useUIStore((s) => s.viewAs);
-  const startViewAs = useUIStore((s) => s.startViewAs);
-  const clearViewAs = useUIStore((s) => s.clearViewAs);
-
-  const eventId = useEventStore((s) => s.eventId);
-  const events = useEventStore((s) => s.events);
-  const config = useEventStore((s) => s.config);
-  const teams = useTeamStore((s) => s.teams);
-
+  const fieldIdPrefix = useId();
   const [isExpanded, setIsExpanded] = useState(false);
 
-  const teamList = useMemo(() => Object.values(teams), [teams]);
-  const teamIds = useMemo(() => teamList.map((t) => t.id), [teamList]);
-  const eventMeta = events.find((ev) => ev.id === eventId) ?? null;
+  const { session, draft, setRole, setTeamId, setEventState } = useViewAsDraft(isExpanded);
 
-  const defaultEventState: ViewAsEventState =
-    eventMeta?.status === 'draft' || config.setupModeEnabled
-      ? 'simulate_live'
-      : 'current';
-
-  const [draftRole, setDraftRole] = useState<ViewAsRole>('player');
-  const [draftTeamId, setDraftTeamId] = useState<string | null>(null);
-  const [draftEventState, setDraftEventState] = useState<ViewAsEventState>(defaultEventState);
-
-  useEffect(() => {
-    if (!isExpanded) return;
-    setDraftEventState(
-      eventMeta?.status === 'draft' || config.setupModeEnabled
-        ? 'simulate_live'
-        : 'current'
-    );
-    setDraftTeamId((prev) => {
-      if (prev && teamIds.includes(prev)) return prev;
-      return teamIds[0] ?? null;
-    });
-  }, [isExpanded, eventMeta?.status, config.setupModeEnabled, teamIds]);
-
-  if (!policy.preview.canUse) return null;
+  if (!session.canUse) return null;
 
   const handleExit = () => {
-    const returnRoute = viewAs?.returnRoute ?? null;
-    clearViewAs();
     setIsExpanded(false);
-    if (returnRoute && returnRoute !== currentRoute) {
-      navigate(returnRoute);
-    }
+    session.exit();
     onComplete?.();
   };
 
   const handleStart = (e: React.FormEvent) => {
     e.preventDefault();
-    const normalized = normalizeViewAsSelection(
-      {
-        role: draftRole,
-        teamId: draftTeamId,
-        eventState: draftEventState,
-      },
-      teamIds
-    );
-    startViewAs({
-      eventId,
-      returnRoute: currentRoute,
-      ...normalized,
-    });
+    session.start(draft);
     setIsExpanded(false);
     onComplete?.();
   };
 
-  const handleRoleChange = (nextRole: ViewAsRole) => {
-    const normalized = normalizeViewAsSelection(
-      {
-        role: nextRole,
-        teamId: draftTeamId,
-        eventState: draftEventState,
-      },
-      teamIds
-    );
-    setDraftRole(normalized.role);
-    setDraftTeamId(normalized.teamId);
-  };
-
-  if (policy.preview.isActive) {
+  if (session.isActive) {
     return (
       <button
         type="button"
@@ -469,49 +516,15 @@ export const ViewAsDrawerControl: React.FC<{ onComplete?: () => void }> = ({ onC
             gap: '0.55rem',
           }}
         >
-          <select
-            aria-label="View As Role"
-            className="input"
-            style={{ fontSize: '0.78rem', padding: '0.32rem 0.45rem' }}
-            value={draftRole}
-            onChange={(e) => handleRoleChange(e.target.value as ViewAsRole)}
-          >
-            {ROLE_OPTIONS.map((opt) => (
-              <option key={opt.value} value={opt.value}>
-                {opt.label}
-              </option>
-            ))}
-          </select>
-
-          <select
-            aria-label="View As Team"
-            className="input"
-            style={{ fontSize: '0.78rem', padding: '0.32rem 0.45rem' }}
-            disabled={draftRole === 'spectator'}
-            value={draftRole === 'spectator' ? '' : (draftTeamId ?? '')}
-            onChange={(e) => setDraftTeamId(e.target.value || null)}
-          >
-            <option value="">No Team</option>
-            {teamList.map((t) => (
-              <option key={t.id} value={t.id}>
-                {t.name}
-              </option>
-            ))}
-          </select>
-
-          <select
-            aria-label="View As Event State"
-            className="input"
-            style={{ fontSize: '0.78rem', padding: '0.32rem 0.45rem' }}
-            value={draftEventState}
-            onChange={(e) => setDraftEventState(e.target.value as ViewAsEventState)}
-          >
-            {EVENT_STATE_OPTIONS.map((opt) => (
-              <option key={opt.value} value={opt.value}>
-                {opt.label}
-              </option>
-            ))}
-          </select>
+          <ViewAsSelectionFields
+            layout="stacked"
+            idPrefix={fieldIdPrefix}
+            selection={draft}
+            teamList={session.teamList}
+            onRoleChange={setRole}
+            onTeamChange={setTeamId}
+            onEventStateChange={setEventState}
+          />
 
           <button
             type="submit"
@@ -528,52 +541,13 @@ export const ViewAsDrawerControl: React.FC<{ onComplete?: () => void }> = ({ onC
 };
 
 export const ViewAsBanner: React.FC = () => {
-  const currentRoute = useUIStore((s) => s.currentRoute);
-  const viewAs = useUIStore((s) => s.viewAs);
-  const updateViewAs = useUIStore((s) => s.updateViewAs);
-  const clearViewAs = useUIStore((s) => s.clearViewAs);
+  const fieldIdPrefix = useId();
+  const session = useViewAsSession();
+  const { viewAs } = session;
 
-  const policy = useEventAccessPolicy();
-  const teams = useTeamStore((s) => s.teams);
-
-  const teamList = useMemo(() => Object.values(teams), [teams]);
-  const teamIds = useMemo(() => teamList.map((t) => t.id), [teamList]);
-
-  if (!isEventRoute(currentRoute) || !policy.preview.isActive || !viewAs) {
+  if (!isEventRoute(session.currentRoute) || !session.isActive || !viewAs) {
     return null;
   }
-
-  const handleRoleChange = (nextRole: ViewAsRole) => {
-    const normalized = normalizeViewAsSelection(
-      {
-        role: nextRole,
-        teamId: viewAs.teamId,
-        eventState: viewAs.eventState,
-      },
-      teamIds
-    );
-    updateViewAs(normalized);
-  };
-
-  const handleTeamChange = (nextTeamId: string | null) => {
-    const normalized = normalizeViewAsSelection(
-      {
-        role: viewAs.role,
-        teamId: nextTeamId,
-        eventState: viewAs.eventState,
-      },
-      teamIds
-    );
-    updateViewAs(normalized);
-  };
-
-  const handleExit = () => {
-    const returnRoute = viewAs.returnRoute;
-    clearViewAs();
-    if (returnRoute && returnRoute !== currentRoute) {
-      navigate(returnRoute);
-    }
-  };
 
   return (
     <div
@@ -643,83 +617,21 @@ export const ViewAsBanner: React.FC = () => {
           maxWidth: '100%',
         }}
       >
-        <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.76rem', color: 'var(--text-primary)', fontWeight: 600 }}>
-          <span>Role</span>
-          <select
-            aria-label="View As Role"
-            className="input"
-            style={{
-              width: 'auto',
-              minWidth: '140px',
-              maxWidth: '200px',
-              padding: '0.26rem 0.48rem',
-              fontSize: '0.78rem',
-            }}
-            value={viewAs.role}
-            onChange={(e) => handleRoleChange(e.target.value as ViewAsRole)}
-          >
-            {ROLE_OPTIONS.map((opt) => (
-              <option key={opt.value} value={opt.value}>
-                {opt.label}
-              </option>
-            ))}
-          </select>
-        </label>
-
-        <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.76rem', color: 'var(--text-primary)', fontWeight: 600 }}>
-          <span>Team</span>
-          <select
-            aria-label="View As Team"
-            className="input"
-            style={{
-              width: 'auto',
-              minWidth: '130px',
-              maxWidth: '200px',
-              padding: '0.26rem 0.48rem',
-              fontSize: '0.78rem',
-            }}
-            disabled={viewAs.role === 'spectator'}
-            value={viewAs.role === 'spectator' ? '' : (viewAs.teamId ?? '')}
-            onChange={(e) => handleTeamChange(e.target.value || null)}
-          >
-            <option value="">No Team</option>
-            {teamList.map((t) => (
-              <option key={t.id} value={t.id}>
-                {t.name}
-              </option>
-            ))}
-          </select>
-        </label>
-
-        <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.76rem', color: 'var(--text-primary)', fontWeight: 600 }}>
-          <span>State</span>
-          <select
-            aria-label="View As Event State"
-            className="input"
-            style={{
-              width: 'auto',
-              minWidth: '140px',
-              maxWidth: '200px',
-              padding: '0.26rem 0.48rem',
-              fontSize: '0.78rem',
-            }}
-            value={viewAs.eventState}
-            onChange={(e) =>
-              updateViewAs({ eventState: e.target.value as ViewAsEventState })
-            }
-          >
-            {BANNER_EVENT_STATE_OPTIONS.map((opt) => (
-              <option key={opt.value} value={opt.value}>
-                {opt.label}
-              </option>
-            ))}
-          </select>
-        </label>
+        <ViewAsSelectionFields
+          layout="inline"
+          idPrefix={fieldIdPrefix}
+          selection={viewAs}
+          teamList={session.teamList}
+          compactStateLabels
+          onRoleChange={(role) => session.update({ role })}
+          onTeamChange={(teamId) => session.update({ teamId })}
+          onEventStateChange={(eventState) => session.update({ eventState })}
+        />
 
         <button
           type="button"
           className="btn"
-          onClick={handleExit}
+          onClick={session.exit}
           style={{
             padding: '0.3rem 0.7rem',
             fontSize: '0.78rem',

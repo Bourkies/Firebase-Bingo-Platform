@@ -21,10 +21,9 @@ import {
 import { useAuthStore } from '../../stores/authStore';
 import { useConnectionStore } from '../../stores/connectionStore';
 import { useEventStore } from '../../stores/eventStore';
-import { useTeamStore } from '../../stores/teamStore';
 import { useUIStore } from '../../stores/uiStore';
-import { navigate } from '../../stores/navigation';
 import { useEventAccessPolicy } from '../../hooks/useEventAccessPolicy';
+import { useViewAsSession } from '../../hooks/useViewAsSession';
 import { VirtualCanvas, type BoardImageStatus } from '../../components/board/VirtualCanvas';
 import { SvgTile, type TileLabelMode } from '../../components/board/SvgTile';
 import { updateEventLifecycle } from '../../services/firestore/eventLifecycle';
@@ -79,8 +78,7 @@ export const SetupPage: React.FC = () => {
   const addToast = useUIStore((s) => s.addToast);
   const theme = useUIStore((s) => s.theme);
   const preferLowResBoardImages = useUIStore((s) => s.preferLowResBoardImages);
-  const startViewAs = useUIStore((s) => s.startViewAs);
-  const teams = useTeamStore((s) => s.teams);
+  const viewAsSession = useViewAsSession();
   const policy = useEventAccessPolicy();
 
   const siteAdmin = policy.isSiteAdmin;
@@ -389,21 +387,13 @@ export const SetupPage: React.FC = () => {
             <button
               type="button"
               className="btn btn-secondary"
-              onClick={() => {
-                const firstTeamId = Object.keys(teams)[0] ?? null;
-                const defaultEventState =
-                  eventMeta?.status === 'draft' || draftConfig.setupModeEnabled
-                    ? 'simulate_live'
-                    : 'current';
-                startViewAs({
-                  eventId,
+              onClick={() =>
+                viewAsSession.start(undefined, {
                   returnRoute: 'setup',
-                  role: 'player',
-                  teamId: firstTeamId,
-                  eventState: defaultEventState,
-                });
-                navigate('board');
-              }}
+                  navigateTo: 'board',
+                  setupModeEnabled: draftConfig.setupModeEnabled,
+                })
+              }
               title="Preview this event as a Player, Captain, Spectator, or Mod (read-only)"
             >
               <Eye size={14} color="#f59e0b" />

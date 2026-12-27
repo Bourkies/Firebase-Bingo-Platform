@@ -95,6 +95,27 @@ export function computeClampedPopoverPosition(params: {
 
 export const DESKTOP_NAV_HYSTERESIS_PX = 16;
 
+export function computeDesktopNavbarNeededWidth(params: {
+  brandWidth: number;
+  navWidth: number;
+  adminWidth: number;
+  accountWidth: number;
+  groupGapPx?: number;
+  safetyBufferPx?: number;
+}): number {
+  const groupGapPx = params.groupGapPx ?? 12;
+  const safetyBufferPx = params.safetyBufferPx ?? 24;
+  const groupCount = 3 + (params.adminWidth > 0 ? 1 : 0);
+  return (
+    params.brandWidth +
+    params.navWidth +
+    params.adminWidth +
+    params.accountWidth +
+    (groupCount - 1) * groupGapPx +
+    safetyBufferPx
+  );
+}
+
 /**
  * Decides whether the desktop navbar should use the measured 1-row layout
  * or the semantic 2-row split (`B4`). Applies hysteresis to prevent resize oscillation.

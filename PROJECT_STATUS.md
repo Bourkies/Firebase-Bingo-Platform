@@ -23,7 +23,7 @@
 | **Pass 2** | **Architecture Deepening (Pass 2)** | 🟢 **Complete** | 6/6 complete (`#1` Event Lifecycle, `#2` Board Import, `#3` Functions Auth, `#4` Navigation/Session, `#5` Submission Seam, `#6` Firestore Adapters) |
 | **Phase 8** | **GitHub Actions CI/CD Pipeline** | 🟢 **Complete** | `.github/workflows/ci.yml`, `firebase-hosting-pull-request.yml` (PR previews), `firebase-hosting-merge.yml` (full-stack Rules/Indexes + Storage + Functions + Hosting deploy to `fir-bingo-test` on `main` / manual dispatch) |
 | **Phase 9** | **Multi-Board Progression, Unified Conditions, Bonuses & Race Mode (ADR-0010)** | 🟢 **Complete** | Ordered boards, spoiler-protected unlocks, unified AND/OR conditions, bonus tiles, score adjustments, race mode, `<HelpTip>` UX |
-| **Pass 3** | **Architecture Deepening (Pass 3 — Pre-v2.1)** | 🟡 **In Progress** | 3/8 complete (`#1` Visibility/Fair-Play, `#2` Shared Progression, `#5` Auth/Subscription Pruning done; `#6` ViewAs/Navbar, `#3` BoardEditor/Checkpoint, `#4` Roster Seam, `#8` Moderation/Crop/Overlays, `#7` Media Parsers) |
+| **Pass 3** | **Architecture Deepening (Pass 3 — Pre-v2.1)** | 🟡 **In Progress** | 4/8 complete (`#1` Visibility/Fair-Play, `#2` Shared Progression, `#5` Auth/Subscription Pruning, `#6` ViewAs/Navbar done; `#3` BoardEditor/Checkpoint, `#4` Roster Seam, `#8` Moderation/Crop/Overlays, `#7` Media Parsers) |
 
 ---
 
@@ -274,7 +274,7 @@
   * **Deepening Direction:** Derive active event membership synchronously from `userMemberships[eventId]` (`null` outside event views) and update all raw `eventMember` callers; delete all 6 dead exports; centralize subscription-scope decisions in a pure tested module; extract a shared keyed-listener cache and `eventStore` reset helper.
   * **Verification:** Unit tests for synchronous off-event membership clearing, subscription-scope matrix, split subscriptions in `tests/eventSession.test.ts`, and `usersStore` error/cancellation races; plus `npm run test`, `npm run typecheck`, and `npm run build`.
 
-- [ ] **Pass 3 Candidate #6: Consolidate `ViewAsControls` Session Coordinator, Read-Only Interception & `Navbar` Shell** (`Strong` · `in-process` · Reinforces ADR-0004 & ADR-0008)
+- [x] **Pass 3 Candidate #6: Consolidate `ViewAsControls` Session Coordinator, Read-Only Interception & `Navbar` Shell** (`Strong` · `in-process` · Reinforces ADR-0004 & ADR-0008)
   * **Files:** `src/components/layout/ViewAsControls.tsx`, `src/components/layout/Navbar.tsx`, `src/utils/mobileNavbar.ts`, `src/stores/uiStore.ts`, `src/domain/accessPolicy.ts`, `src/features/setup/SetupPage.tsx`, `src/features/teams/TeamsPage.tsx`, `src/features/admin/AdminPage.tsx`, `src/features/admin/ScoreAdjustmentsTab.tsx`, `src/features/board/SubmissionModal.tsx`.
   * **Concrete Friction & Bugs:**
     1. *Triplicated **View As Preview** state & forms*: `ViewAsNavButton` and `ViewAsDrawerControl` copy-paste ~170 lines of store wiring, defaults, state, and selects (with drifted labels/hints); `ViewAsBanner` repeats them a 3rd time; `SetupPage.tsx` skips `normalizeViewAsSelection`; `uiStore` partially duplicates normalization; exit-with-`returnRoute` navigation repeats 3×.
