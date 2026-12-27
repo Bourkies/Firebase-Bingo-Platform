@@ -1,6 +1,6 @@
-import * as admin from 'firebase-admin';
+// Keep `firebase-admin` type-only so root Vitest suites can test this adapter without `functions/node_modules`.
+import type * as admin from 'firebase-admin';
 import {
-  createProgressionSyncModule,
   restorePrerequisites,
   toMillisLike,
   toOptionalMillisLike,
@@ -115,7 +115,7 @@ function mapTeamAccessDoc(docId: string, d: Record<string, unknown>): StoredTeam
 }
 
 export function createFirebaseAdminProgressionStore(
-  db: admin.firestore.Firestore = admin.firestore()
+  db: admin.firestore.Firestore
 ): ProgressionStore {
   return {
     async getEventStatus(eventId) {
@@ -354,10 +354,4 @@ export function createFirebaseAdminProgressionStore(
       await commitInChunks(db, ops);
     },
   };
-}
-
-export function createProductionProgressionSync(
-  db: admin.firestore.Firestore = admin.firestore()
-) {
-  return createProgressionSyncModule(createFirebaseAdminProgressionStore(db));
 }

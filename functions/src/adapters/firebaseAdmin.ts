@@ -10,12 +10,14 @@ import {
   type StoredTeamDoc,
   type SyncableUserProfile,
 } from '../core/authIdentity';
+import { createProgressionSyncModule } from '../core/progressionSync';
 import {
   DISCORD_SNOWFLAKE_REGEX,
   type DiscordGuildProfile,
   type RosterEntryLike,
 } from '../shared/identity';
 import { createFetchDiscordOAuthAdapter } from './discordOAuth';
+import { createFirebaseAdminProgressionStore } from './progressionAdmin';
 
 const FIRESTORE_BATCH_LIMIT = 450;
 const GUILD_IDS_CACHE_TTL_MS = 3 * 60 * 1000;
@@ -321,4 +323,10 @@ export function createProductionAuthIdentity(): AuthIdentityModule {
     discord: createFetchDiscordOAuthAdapter(),
     store: createFirebaseAdminAuthStore(),
   });
+}
+
+export function createProductionProgressionSync(
+  db: admin.firestore.Firestore = admin.firestore()
+) {
+  return createProgressionSyncModule(createFirebaseAdminProgressionStore(db));
 }

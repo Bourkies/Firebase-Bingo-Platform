@@ -2,12 +2,12 @@
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.onTeamAccessOverrideUpdated = exports.onBoardWritten = exports.onAdjustmentWritten = exports.onSubmissionWritten = void 0;
 const firestore_1 = require("firebase-functions/v2/firestore");
-const progressionAdmin_1 = require("./adapters/progressionAdmin");
+const firebaseAdmin_1 = require("./adapters/firebaseAdmin");
 const progressionSync_1 = require("./core/progressionSync");
 async function syncForTeamChange(eventId, before, after, submissionHint) {
     const beforeTeam = typeof before?.teamId === 'string' && before.teamId ? before.teamId : null;
     const afterTeam = typeof after?.teamId === 'string' && after.teamId ? after.teamId : null;
-    const sync = (0, progressionAdmin_1.createProductionProgressionSync)();
+    const sync = (0, firebaseAdmin_1.createProductionProgressionSync)();
     if (beforeTeam && afterTeam && beforeTeam !== afterTeam) {
         await sync.syncEventProgression(eventId);
         return;
@@ -57,7 +57,7 @@ exports.onBoardWritten = (0, firestore_1.onDocumentWritten)('events/{eventId}/bo
     if (!(0, progressionSync_1.hasProgressionBoardDocChanged)(before, after)) {
         return;
     }
-    await (0, progressionAdmin_1.createProductionProgressionSync)().syncEventProgression(event.params.eventId);
+    await (0, firebaseAdmin_1.createProductionProgressionSync)().syncEventProgression(event.params.eventId);
 });
 /**
  * Recomputes `teamAccess/{teamId}` and `standings/summary` ONLY when an Event Admin
@@ -69,6 +69,6 @@ exports.onTeamAccessOverrideUpdated = (0, firestore_1.onDocumentWritten)('events
     if (!(0, progressionSync_1.hasManualAccessOverridesChanged)(before, after)) {
         return;
     }
-    await (0, progressionAdmin_1.createProductionProgressionSync)().syncTeamProgression(event.params.eventId, event.params.teamId);
+    await (0, firebaseAdmin_1.createProductionProgressionSync)().syncTeamProgression(event.params.eventId, event.params.teamId);
 });
 //# sourceMappingURL=progression.js.map

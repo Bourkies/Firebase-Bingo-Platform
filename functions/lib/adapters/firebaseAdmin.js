@@ -36,10 +36,13 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.clearNonArchivedGuildIdsCache = clearNonArchivedGuildIdsCache;
 exports.createFirebaseAdminAuthStore = createFirebaseAdminAuthStore;
 exports.createProductionAuthIdentity = createProductionAuthIdentity;
+exports.createProductionProgressionSync = createProductionProgressionSync;
 const admin = __importStar(require("firebase-admin"));
 const authIdentity_1 = require("../core/authIdentity");
+const progressionSync_1 = require("../core/progressionSync");
 const identity_1 = require("../shared/identity");
 const discordOAuth_1 = require("./discordOAuth");
+const progressionAdmin_1 = require("./progressionAdmin");
 const FIRESTORE_BATCH_LIMIT = 450;
 const GUILD_IDS_CACHE_TTL_MS = 3 * 60 * 1000;
 const guildIdsCacheByDb = new WeakMap();
@@ -281,5 +284,8 @@ function createProductionAuthIdentity() {
         discord: (0, discordOAuth_1.createFetchDiscordOAuthAdapter)(),
         store: createFirebaseAdminAuthStore(),
     });
+}
+function createProductionProgressionSync(db = admin.firestore()) {
+    return (0, progressionSync_1.createProgressionSyncModule)((0, progressionAdmin_1.createFirebaseAdminProgressionStore)(db));
 }
 //# sourceMappingURL=firebaseAdmin.js.map

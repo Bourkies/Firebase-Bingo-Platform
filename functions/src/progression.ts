@@ -1,5 +1,5 @@
 import { onDocumentWritten } from 'firebase-functions/v2/firestore';
-import { createProductionProgressionSync } from './adapters/progressionAdmin';
+import { createProductionProgressionSync } from './adapters/firebaseAdmin';
 import {
   hasManualAccessOverridesChanged,
   hasProgressionBoardDocChanged,

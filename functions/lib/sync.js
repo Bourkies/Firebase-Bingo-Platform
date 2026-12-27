@@ -3,7 +3,6 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.onEventConfigUpdated = exports.onUserProfileUpdated = void 0;
 const firestore_1 = require("firebase-functions/v2/firestore");
 const firebaseAdmin_1 = require("./adapters/firebaseAdmin");
-const progressionAdmin_1 = require("./adapters/progressionAdmin");
 const progressionSync_1 = require("./core/progressionSync");
 /**
  * Sole authority for fanning out user profile / guild nickname / avatar / hasLoggedIn changes
@@ -29,7 +28,7 @@ exports.onEventConfigUpdated = (0, firestore_1.onDocumentUpdated)('events/{event
         after,
     }, { fallbackGuildId: process.env.DISCORD_GUILD_ID });
     if ((0, progressionSync_1.hasProgressionConfigChanged)(before, after)) {
-        await (0, progressionAdmin_1.createProductionProgressionSync)().syncEventProgression(event.params.eventId);
+        await (0, firebaseAdmin_1.createProductionProgressionSync)().syncEventProgression(event.params.eventId);
     }
 });
 //# sourceMappingURL=sync.js.map
