@@ -5,7 +5,7 @@ import {
   TileDefinitionSchema,
   EventConfigSchema,
 } from '../src/types';
-import { arePrerequisitesMet } from '../src/utils/prerequisites';
+import { computeTileStatus } from '../src/utils/prerequisites';
 import { resolveTileStyle } from '../src/domain/tileStyle';
 import type { TileProgressState } from '../src/types';
 
@@ -136,15 +136,25 @@ describe('Moderation, 3-Tier Styling & Designer Integration Tests', () => {
       adminFeedback: null,
     });
 
-    expect(arePrerequisitesMet(tile.prerequisites, {})).toBe(false);
-    expect(arePrerequisitesMet(tile.prerequisites, { tile_cox_scout: makeState('verified') })).toBe(false);
+    expect(computeTileStatus(tile, { teamTileStates: {} })).toBe('locked');
     expect(
-      arePrerequisitesMet(tile.prerequisites, {
-        tile_cox_scout: makeState('verified'),
-        tile_overloads: makeState('verified'),
+      computeTileStatus(tile, {
+        teamTileStates: { tile_cox_scout: makeState('verified') },
       })
-    ).toBe(true);
-    expect(arePrerequisitesMet(tile.prerequisites, { tile_master_raider: makeState('verified') })).toBe(true);
+    ).toBe('locked');
+    expect(
+      computeTileStatus(tile, {
+        teamTileStates: {
+          tile_cox_scout: makeState('verified'),
+          tile_overloads: makeState('verified'),
+        },
+      })
+    ).toBe('unlocked');
+    expect(
+      computeTileStatus(tile, {
+        teamTileStates: { tile_master_raider: makeState('verified') },
+      })
+    ).toBe('unlocked');
   });
 
   it('inherits Level 1 statusStyles.shape for rectangle tiles while preserving non-rectangle and Level 3 override shapes', () => {

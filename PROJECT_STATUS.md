@@ -23,7 +23,7 @@
 | **Pass 2** | **Architecture Deepening (Pass 2)** | 🟢 **Complete** | 6/6 complete (`#1` Event Lifecycle, `#2` Board Import, `#3` Functions Auth, `#4` Navigation/Session, `#5` Submission Seam, `#6` Firestore Adapters) |
 | **Phase 8** | **GitHub Actions CI/CD Pipeline** | 🟢 **Complete** | `.github/workflows/ci.yml`, `firebase-hosting-pull-request.yml` (PR previews), `firebase-hosting-merge.yml` (full-stack Rules/Indexes + Storage + Functions + Hosting deploy to `fir-bingo-test` on `main` / manual dispatch) |
 | **Phase 9** | **Multi-Board Progression, Unified Conditions, Bonuses & Race Mode (ADR-0010)** | 🟢 **Complete** | Ordered boards, spoiler-protected unlocks, unified AND/OR conditions, bonus tiles, score adjustments, race mode, `<HelpTip>` UX |
-| **Pass 3** | **Architecture Deepening (Pass 3 — Pre-v2.1)** | 🟡 **Planned** | 0/8 queued (`#1` Visibility/Fair-Play, `#2` Shared Progression, `#5` Auth/Subscription Pruning, `#6` ViewAs/Navbar, `#3` BoardEditor/Checkpoint, `#4` Roster Seam, `#8` Moderation/Crop/Overlays, `#7` Media Parsers) |
+| **Pass 3** | **Architecture Deepening (Pass 3 — Pre-v2.1)** | 🟡 **In Progress** | 1/8 complete (`#1` Visibility/Fair-Play done; `#2` Shared Progression, `#5` Auth/Subscription Pruning, `#6` ViewAs/Navbar, `#3` BoardEditor/Checkpoint, `#4` Roster Seam, `#8` Moderation/Crop/Overlays, `#7` Media Parsers) |
 
 ---
 
@@ -243,7 +243,7 @@
 > **Fresh Session Prompt Template:**  
 > `Let's grill and implement Pass 3 Candidate #N (<Title>) from PROJECT_STATUS.md. Use the grilling, domain-modeling, codebase-design, and tdd skills before writing code.`
 
-- [ ] **Pass 3 Candidate #1: Unify Board & Scoreboard Visibility Projection and Plug Fair-Play / Rival Leaks** (`Strong` · `in-process` · *Top recommendation* · Restores ADR-0004, reinforces ADR-0010 / ADR-0011)
+- [x] **Pass 3 Candidate #1: Unify Board & Scoreboard Visibility Projection and Plug Fair-Play / Rival Leaks** (`Strong` · `in-process` · *Top recommendation* · Restores ADR-0004, reinforces ADR-0010 / ADR-0011)
   * **Files:** `src/domain/accessPolicy.ts`, `src/domain/scoring.ts`, `src/features/scoreboard/ScoreboardPage.tsx`, `src/features/board/BoardPage.tsx`, `src/features/board/LockedBoardView.tsx`, `src/components/layout/Navbar.tsx`, `src/utils/prerequisites.ts`.
   * **Concrete Friction & Bugs:**
     1. *Fair-Play & Event-Mod hidden-Board leak*: `BoardPage.tsx` (`isActiveBoardUnlocked`, L387–392 & L961–962) checks `policy.isEventMod`, unlocking hidden **Boards** for both Event Mods and **Event Admins** in **Fair-Play View** (even under `adminPrivateViewPolicy: 'force_own_team_if_player'`), violating ADR-0004.

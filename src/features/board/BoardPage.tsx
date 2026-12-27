@@ -50,6 +50,10 @@ import {
   resolveTeamProgression,
   resolveUseTilePoints,
 } from '../../domain/conditions';
+import {
+  formatVisibleBoardTitle,
+  resolveBoardUnlockedSet,
+} from '../../domain/visibilityProjection';
 import { SubmissionModal } from './SubmissionModal';
 import { LockedBoardView } from './LockedBoardView';
 import { computeTileStatus, getDirectPrerequisiteIds } from '../../utils/prerequisites';
@@ -409,27 +413,27 @@ export const BoardPage: React.FC = () => {
     ]
   );
 
-  const unlockedBoardIdsSet = useMemo(() => {
-    const set = new Set<string>();
-    const manualLocked = new Set(teamAccess?.manualLockedBoardIds || []);
-    if (boards[0] && boards[0].unlockConditions.length === 0 && !manualLocked.has(boards[0].id)) {
-      set.add(boards[0].id);
-    }
-    const trusted = teamAccess?.unlockedBoardIds ?? currentProgress?.unlockedBoardIds;
-    if (trusted && trusted.length > 0) {
-      for (const bid of trusted) set.add(bid);
-    } else {
-      for (const bid of progression.unlockedBoardIds) set.add(bid);
-    }
-    return set;
-  }, [boards, teamAccess, currentProgress?.unlockedBoardIds, progression.unlockedBoardIds]);
+  const unlockedBoardIdsSet = useMemo(
+    () =>
+      resolveBoardUnlockedSet({
+        boards,
+        canBypassAll: policy.board.canBypassBoardLocks,
+        teamAccess,
+        progressUnlockedBoardIds: currentProgress?.unlockedBoardIds,
+        fallbackUnlockedBoardIds: progression.unlockedBoardIds,
+      }),
+    [
+      boards,
+      policy.board.canBypassBoardLocks,
+      teamAccess,
+      currentProgress?.unlockedBoardIds,
+      progression.unlockedBoardIds,
+    ]
+  );
 
   const activeBoard = boards.find((b) => b.id === activeBoardId) || boards[0];
   const isActiveBoardUnlocked =
-    !isMultiBoard ||
-    isAdminGodView ||
-    policy.isEventMod ||
-    unlockedBoardIdsSet.has(activeBoard.id);
+    !isMultiBoard || unlockedBoardIdsSet.has(activeBoard.id);
 
   // Rules-safe cached per-board subscription: ONLY subscribe when the caller can actually read it
   useEffect(() => {
@@ -754,12 +758,9 @@ export const BoardPage: React.FC = () => {
     };
   }
 
-  const activeBoardTitle =
-    isMultiBoard && !isActiveBoardUnlocked && activeBoard.hideTitleUntilUnlocked
-      ? `Board ${activeBoard.order + 1}`
-      : isMultiBoard
-        ? activeBoard.title
-        : config.boardTitle || config.pageTitle;
+  const activeBoardTitle = isMultiBoard
+    ? formatVisibleBoardTitle(activeBoard, isActiveBoardUnlocked)
+    : config.boardTitle || config.pageTitle;
 
   const activeBoardScore = progression.boardScores[activeBoard.id] ?? 0;
   const activeBoardTilesDone = progression.boardTileCounts[activeBoard.id] ?? 0;
@@ -784,16 +785,14 @@ export const BoardPage: React.FC = () => {
               config,
               privateBoardImageUrl,
               isCensored,
-              canUsePrivateBoardImage:
-                policy.isEventMod || policy.preview.canUsePrivateBoardArt,
+              canUsePrivateBoardImage: policy.board.canUsePrivateArt,
             })
           : null
       : resolveBoardBackgroundImageUrl({
           config,
           privateBoardImageUrl,
           isCensored,
-          canUsePrivateBoardImage:
-            policy.isEventMod || policy.preview.canUsePrivateBoardArt,
+          canUsePrivateBoardImage: policy.board.canUsePrivateArt,
         });
 
   const canvasLowResBackgroundUrl = isCensored
@@ -806,16 +805,14 @@ export const BoardPage: React.FC = () => {
               config,
               privateBoardImageLowResUrl,
               isCensored,
-              canUsePrivateBoardImage:
-                policy.isEventMod || policy.preview.canUsePrivateBoardArt,
+              canUsePrivateBoardImage: policy.board.canUsePrivateArt,
             })
           : null
       : resolveBoardLowResImageUrl({
           config,
           privateBoardImageLowResUrl,
           isCensored,
-          canUsePrivateBoardImage:
-            policy.isEventMod || policy.preview.canUsePrivateBoardArt,
+          canUsePrivateBoardImage: policy.board.canUsePrivateArt,
         });
 
   const canvasBackdropColor = resolveCanvasBackdropColor({
@@ -961,13 +958,9 @@ export const BoardPage: React.FC = () => {
           </span>
 
           {boards.map((b) => {
-            const isUnlocked =
-              isAdminGodView || policy.isEventMod || unlockedBoardIdsSet.has(b.id);
+            const isUnlocked = unlockedBoardIdsSet.has(b.id);
             const isCurrent = b.id === activeBoard.id;
-            const label =
-              !isUnlocked && b.hideTitleUntilUnlocked
-                ? `Board ${b.order + 1}`
-                : b.title;
+            const label = formatVisibleBoardTitle(b, isUnlocked);
             const bScore = progression.boardScores[b.id] ?? 0;
             const bTiles = progression.boardTileCounts[b.id] ?? 0;
             const bTarget = boardTargetsById.get(b.id) ?? null;
@@ -1203,9 +1196,18 @@ export const BoardPage: React.FC = () => {
           {breakdownAdjustments.length > 0 && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', marginTop: '4px' }}>
               {breakdownAdjustments.map((adj) => {
+                const foundBoard =
+                  adj.scope === 'board' && adj.boardId
+                    ? boards.find((b) => b.id === adj.boardId)
+                    : undefined;
                 const boardName =
                   adj.scope === 'board' && adj.boardId
-                    ? boards.find((b) => b.id === adj.boardId)?.title || adj.boardId
+                    ? foundBoard
+                      ? formatVisibleBoardTitle(
+                          foundBoard,
+                          unlockedBoardIdsSet.has(foundBoard.id)
+                        )
+                      : adj.boardId
                     : 'Overall';
                 return (
                   <div key={adj.id} style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap', color: 'var(--text-secondary)' }}>

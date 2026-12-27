@@ -29,7 +29,7 @@ import {
   type TileDefinition,
   type TileProgressState,
 } from '../src/types';
-import { arePrerequisitesMet, computeTileStatus } from '../src/utils/prerequisites';
+import { computeTileStatus } from '../src/utils/prerequisites';
 
 function makeTile(overrides: Partial<TileDefinition> = {}): TileDefinition {
   return {
@@ -304,11 +304,26 @@ describe('Canonical Status & Tile Style Resolution (src/domain/tileStyle.ts)', (
   });
 
   it('normalizes legacy status aliases inside prerequisites.ts', () => {
-    expect(arePrerequisitesMet([['A']], { A: makeProgressState('approved') }, true)).toBe(true);
-    expect(arePrerequisitesMet([['A']], { A: makeProgressState('pending') }, false)).toBe(true);
-    expect(arePrerequisitesMet([['A']], { A: makeProgressState('pending') }, true)).toBe(false);
-
     const tile = makeTile({ prerequisites: [['A']] });
+    expect(
+      computeTileStatus(tile, {
+        teamTileStates: { A: makeProgressState('approved') },
+        unlockOnVerifiedOnly: true,
+      })
+    ).toBe('unlocked');
+    expect(
+      computeTileStatus(tile, {
+        teamTileStates: { A: makeProgressState('pending') },
+        unlockOnVerifiedOnly: false,
+      })
+    ).toBe('unlocked');
+    expect(
+      computeTileStatus(tile, {
+        teamTileStates: { A: makeProgressState('pending') },
+        unlockOnVerifiedOnly: true,
+      })
+    ).toBe('locked');
+
     expect(
       computeTileStatus(tile, { teamTileStates: { tile_1: makeProgressState('Requires Action') } })
     ).toBe('needs_action');

@@ -134,7 +134,7 @@ export const Navbar: React.FC = () => {
     config,
     privateRulesUrl,
     isRulesProtected: !policy.nav.rules,
-    canUsePrivateRules: policy.isEffectiveGodView || policy.preview.canUsePrivateRules,
+    canUsePrivateRules: policy.nav.canUsePrivateRules,
   });
   const rulesEmbed = effectiveRulesUrl ? resolveRulesEmbed(effectiveRulesUrl) : null;
   const rulesButtonLabel = resolveRulesButtonLabel(config.rulesLabel);
@@ -144,9 +144,7 @@ export const Navbar: React.FC = () => {
     config,
     privateRecapUrl,
     isRecapProtected: !policy.nav.recap,
-    canUsePrivateRecap: policy.preview.isActive
-      ? policy.preview.canUsePrivateRecap
-      : policy.isEventMod,
+    canUsePrivateRecap: policy.nav.canUsePrivateRecap,
   });
   const recapEmbed = effectiveRecapUrl ? resolveRulesEmbed(effectiveRecapUrl) : null;
   const recapButtonLabel = resolveRecapButtonLabel(config.recapLabel);

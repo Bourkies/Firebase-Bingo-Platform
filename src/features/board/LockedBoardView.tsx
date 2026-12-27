@@ -1,6 +1,7 @@
 import React from 'react';
 import { CheckCircle2, Circle, Lock } from 'lucide-react';
 import type { ConditionEvalResult } from '../../domain/conditions';
+import { formatVisibleBoardTitle } from '../../domain/visibilityProjection';
 import type { BoardIndexEntry } from '../../types';
 
 export interface LockedBoardViewProps {
@@ -16,9 +17,7 @@ export const LockedBoardView: React.FC<LockedBoardViewProps> = ({
   board,
   evalResult,
 }) => {
-  const displayTitle = board.hideTitleUntilUnlocked
-    ? `Board ${board.order + 1}`
-    : board.title || `Board ${board.order + 1}`;
+  const displayTitle = formatVisibleBoardTitle(board, false);
   const censoredUrl = board.censoredBoardImageUrl?.trim() || null;
   const coverUrl = !board.hideTitleUntilUnlocked
     ? board.coverImageUrl?.trim() || null

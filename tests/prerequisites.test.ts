@@ -1,6 +1,5 @@
 import { describe, it, expect } from 'vitest';
 import {
-  arePrerequisitesMet,
   computeTileStatus,
   getDirectPrerequisiteIds,
   parsePrerequisites,
@@ -50,32 +49,38 @@ describe('Prerequisites Engine', () => {
   });
 
   it('unblocks tile when NO prerequisites are specified', () => {
-    expect(arePrerequisitesMet([], {})).toBe(true);
+    expect(
+      computeTileStatus({ ...baseTile, prerequisites: [] }, { teamTileStates: {} })
+    ).toBe('unlocked');
   });
 
   it('evaluates DNF (OR of ANDs) correctly', () => {
     const states: Record<string, TileProgressState> = {
       tile_wildy_boss: makeState('verified'),
     };
-    expect(arePrerequisitesMet(baseTile.prerequisites, states)).toBe(true);
+    expect(computeTileStatus(baseTile, { teamTileStates: states })).toBe('unlocked');
   });
 
-  it('returns false when neither branch is satisfied', () => {
+  it('returns locked when neither branch is satisfied', () => {
     const states: Record<string, TileProgressState> = {
       tile_gwd1: makeState('verified'),
     };
-    expect(arePrerequisitesMet(baseTile.prerequisites, states)).toBe(false);
+    expect(computeTileStatus(baseTile, { teamTileStates: states })).toBe('locked');
   });
 
   it('respects unlockOnVerifiedOnly flag', () => {
     const states: Record<string, TileProgressState> = {
       tile_wildy_boss: makeState('submitted'),
     };
-    expect(arePrerequisitesMet(baseTile.prerequisites, states, true)).toBe(false);
-    expect(arePrerequisitesMet(baseTile.prerequisites, states, false)).toBe(true);
+    expect(
+      computeTileStatus(baseTile, { teamTileStates: states, unlockOnVerifiedOnly: true })
+    ).toBe('locked');
+    expect(
+      computeTileStatus(baseTile, { teamTileStates: states, unlockOnVerifiedOnly: false })
+    ).toBe('unlocked');
   });
 
-  it('preserves needs_action and partially_complete statuses in computeTileStatus', () => {
+  it('preserves needs_action and partially_complete statuses and never spoofs unlocked status', () => {
     expect(
       computeTileStatus(baseTile, {
         teamTileStates: { tile_boss_nex: makeState('needs_action') },
@@ -88,13 +93,7 @@ describe('Prerequisites Engine', () => {
       })
     ).toBe('partially_complete');
 
-    expect(
-      computeTileStatus(baseTile, { teamTileStates: {}, isAdminGodView: false })
-    ).toBe('locked');
-
-    expect(
-      computeTileStatus(baseTile, { teamTileStates: {}, isAdminGodView: true })
-    ).toBe('unlocked');
+    expect(computeTileStatus(baseTile, { teamTileStates: {} })).toBe('locked');
   });
 
   it('flattens direct prerequisite IDs for hover highlighting', () => {

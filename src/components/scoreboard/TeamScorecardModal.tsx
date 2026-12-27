@@ -4,6 +4,7 @@ import { ModalDialog } from '../ui/ModalDialog';
 import { TeamIcon } from '../ui/TeamSwatch';
 import { TeamBanner } from '../teams/TeamBanner';
 import type { TeamScorecard } from '../../domain/scoring';
+import type { ScorecardRestrictionReason } from '../../domain/visibilityProjection';
 
 export interface TeamScorecardModalProps {
   isOpen: boolean;
@@ -14,6 +15,7 @@ export interface TeamScorecardModalProps {
   teamTilesCompleted?: number | null;
   hidePoints: boolean;
   isSpoilerRestricted: boolean;
+  restrictionReason?: ScorecardRestrictionReason;
 }
 
 export const TeamScorecardModal: React.FC<TeamScorecardModalProps> = ({
@@ -25,6 +27,7 @@ export const TeamScorecardModal: React.FC<TeamScorecardModalProps> = ({
   teamTilesCompleted,
   hidePoints,
   isSpoilerRestricted,
+  restrictionReason = null,
 }) => {
   if (!scorecard) return null;
 
@@ -183,7 +186,9 @@ export const TeamScorecardModal: React.FC<TeamScorecardModalProps> = ({
               fontSize: '0.8rem',
             }}
           >
-            Individual tile and point contributions are hidden while this private board is in Standings Only mode.
+            {restrictionReason === 'rival_scores_hidden'
+              ? 'Individual tile and point contributions are hidden while rival scores are masked.'
+              : 'Individual tile and point contributions are hidden while this private board is in Standings Only mode.'}
           </div>
         )}
 

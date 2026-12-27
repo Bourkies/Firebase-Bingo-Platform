@@ -51,7 +51,7 @@ export const SMOKE_TEST_ITEMS: QaCheckItem[] = [
     section: 'Multi-Board Race & Permissions',
     title: 'Locked boards hide spoilers and show LockedBoardView',
     instructions:
-      'As Saradomin captain (HolyPaladin), switch to Morytania Depths and Wilderness Summit tabs and verify titles/tiles stay spoiler-protected.',
+      'As Saradomin captain (HolyPaladin), and also as Event Mod or Fair-Play Event Admin, switch to Morytania Depths and Wilderness Summit tabs and verify titles/tiles stay spoiler-protected until unlocked or God View is enabled.',
     preset: 'multiboard',
     targetEventId: MULTI_BOARD_SEED_EVENT_ID,
     persona: 'player_saradomin',
@@ -379,7 +379,7 @@ export const SMOKE_TEST_ITEMS: QaCheckItem[] = [
     section: 'Lifecycle, Views & Responsive UX',
     title: 'Granular visibility controls, hidden board title masking & Presentation modal',
     instructions:
-      'In #setup -> Event Rules, test Board Visibility = Members Only (blocked for logged-out spectators, open to event members), Rival Standings toggles (Show Rival Stage/Scores, Top 3 Only + Own Team, Chart/Activity toggles on open boards), and optional Event Presentation / Recap link (Archived Only vs Always vs Staff Only). On a multi-board event with hideTitleUntilUnlocked, confirm Scoreboard masks rival locked board titles as "Board N" and omits "/ target" thresholds.',
+      'In #setup -> Event Rules, test Board Visibility = Members Only (blocked for logged-out spectators, open to event members), Rival Standings toggles (Show Rival Stage/Scores — confirming rival hover/click Team Scorecards and Score Adjustments mask while own team shows real scores, Top 3 Only + Own Team, Chart/Activity toggles on open boards), and optional Event Presentation / Recap link (Archived Only vs Always vs Staff Only — confirming Fair-Play Admins and Event Mods cannot preview pre-archive Archived Only recaps). On a multi-board event with hideTitleUntilUnlocked, confirm Scoreboard masks rival locked board titles as "Board N" and omits "/ target" thresholds.',
     preset: 'multiboard',
     persona: 'event_admin',
     route: 'setup',

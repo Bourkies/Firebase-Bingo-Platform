@@ -174,6 +174,8 @@ export interface EventAccessPolicy {
     teams: boolean;
     users: boolean;
     designer: boolean;
+    canUsePrivateRules: boolean;
+    canUsePrivateRecap: boolean;
     getVisibleEvents: (events: EventMeta[], currentEventId: string) => EventMeta[];
   };
 
@@ -184,6 +186,8 @@ export interface EventAccessPolicy {
     showSetupModeWarning: boolean;
     isCensored: boolean;
     canBypassGatesWithGodView: boolean;
+    canBypassBoardLocks: boolean;
+    canUsePrivateArt: boolean;
     canViewAllTeams: boolean;
     isTeamLockedToOwn: boolean;
     canClickLockedTiles: boolean;
@@ -492,10 +496,19 @@ export function resolveEventAccessPolicy(input: EventAccessPolicyInput): EventAc
     censorTilesBeforeEvent: config.censorTilesBeforeEvent,
     recapVisibility: config.recapVisibility,
   });
+  const isRecapStaffOnly = (config.recapVisibility ?? 'archived_only') === 'staff_only';
   const recapNavVisible =
     !eventAccess.isBlocked &&
     !isBlockedBySetupMode &&
-    (!isRecapProtectedForEffective || isEffectiveGodView || isEventMod);
+    (!isRecapProtectedForEffective ||
+      isEffectiveGodView ||
+      (isRecapStaffOnly && isEventMod));
+
+  const canBypassBoardLocks = isEffectiveGodView;
+  const canUsePrivateBoardArt =
+    realIsEventMod && !eventAccess.isBlocked && !isBlockedBySetupMode && !isCensored;
+  const canUsePrivateRules = realIsEventMod && rulesNavVisible;
+  const canUsePrivateRecap = realIsEventMod && recapNavVisible;
 
   const scoreboardVisibility = resolveScoreboardVisibility(config);
   const effectiveVisibilityConfig: Required<VisibilityConfigLike> = isEffectiveGodView
@@ -563,6 +576,8 @@ export function resolveEventAccessPolicy(input: EventAccessPolicyInput): EventAc
       teams: canAccessTeamsHub,
       users: canAccessUsersHub,
       designer: isEventAdmin,
+      canUsePrivateRules,
+      canUsePrivateRecap,
       getVisibleEvents: (events: EventMeta[], _currentEventId: string) =>
         events.filter((ev) => {
           const memberForEvent =
@@ -578,6 +593,8 @@ export function resolveEventAccessPolicy(input: EventAccessPolicyInput): EventAc
       showSetupModeWarning,
       isCensored,
       canBypassGatesWithGodView,
+      canBypassBoardLocks,
+      canUsePrivateArt: canUsePrivateBoardArt,
       canViewAllTeams,
       isTeamLockedToOwn,
       canClickLockedTiles,
@@ -685,10 +702,9 @@ export function resolveEventAccessPolicy(input: EventAccessPolicyInput): EventAc
       role: activeViewAs?.role ?? null,
       teamId: activeViewAs?.teamId ?? null,
       eventState: activeViewAs?.eventState ?? null,
-      canUsePrivateBoardArt:
-        realIsEventMod && !eventAccess.isBlocked && !isBlockedBySetupMode && !isCensored,
-      canUsePrivateRules: realIsEventMod && rulesNavVisible,
-      canUsePrivateRecap: realIsEventMod && recapNavVisible,
+      canUsePrivateBoardArt,
+      canUsePrivateRules,
+      canUsePrivateRecap,
     },
   };
 }
