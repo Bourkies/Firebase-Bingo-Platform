@@ -6,6 +6,7 @@ import {
   createInMemorySubmissionStore,
   createSubmissionService,
   filterAndSortReviewQueue,
+  formatModerationFeedback,
   formatTimestampForDateTimeInput,
   getSubmissionLastActorName,
   getSubmissionLastEditedAt,
@@ -17,6 +18,7 @@ import {
   prepareTeamSubmission,
   reduceLiveSubmissionGuard,
   resolveContributors,
+  resolveModerationCompletedAtOverride,
   shouldPromptMissingContributors,
   SubmissionConflictError,
   SubmissionValidationError,
@@ -1357,6 +1359,112 @@ describe('Submission & Moderation Workflow Domain Module', () => {
       expect(store.readCounts.listTeamIds).toBe(0);
       expect(store.readCounts.progressDocsWritten).toBe(1);
       expect(store.getProgress('ev_1', 'team_b')).toBeNull();
+    });
+  });
+
+  describe('resolveModerationCompletedAtOverride & formatModerationFeedback', () => {
+    it('suppresses completedAtOverride for drafts, unchanged values, reverts, and needs_action resets', () => {
+      expect(
+        resolveModerationCompletedAtOverride({
+          existing: { status: 'partially_complete', completedAt: null },
+          editedCompletedAtMs: 5000,
+          targetStatus: 'verified',
+        })
+      ).toBeUndefined();
+
+      expect(
+        resolveModerationCompletedAtOverride({
+          existing: { status: 'submitted', completedAt: 1000 },
+          editedCompletedAtMs: 1000,
+          targetStatus: 'verified',
+        })
+      ).toBeUndefined();
+
+      expect(
+        resolveModerationCompletedAtOverride({
+          existing: { status: 'submitted', completedAt: 1000 },
+          editedCompletedAtMs: 2000,
+          targetStatus: 'partially_complete',
+        })
+      ).toBeUndefined();
+
+      expect(
+        resolveModerationCompletedAtOverride({
+          existing: { status: 'submitted', completedAt: 1000 },
+          editedCompletedAtMs: 2000,
+          targetStatus: 'needs_action',
+          completionTimePolicy: 'reset',
+        })
+      ).toBeUndefined();
+
+      expect(
+        resolveModerationCompletedAtOverride({
+          existing: { status: 'submitted', completedAt: 1000 },
+          editedCompletedAtMs: 2500,
+          targetStatus: 'verified',
+        })
+      ).toBe(2500);
+
+      expect(
+        resolveModerationCompletedAtOverride({
+          existing: { status: 'submitted', completedAt: 1000 },
+          editedCompletedAtMs: 2500,
+          targetStatus: 'needs_action',
+          completionTimePolicy: 'keep',
+        })
+      ).toBe(2500);
+
+      expect(
+        resolveModerationCompletedAtOverride({
+          existing: { status: 'verified', completedAt: 1000 },
+          editedCompletedAtMs: 3000,
+          targetStatus: undefined,
+        })
+      ).toBe(3000);
+
+      expect(
+        resolveModerationCompletedAtOverride({
+          existing: { status: 'verified', completedAt: 1000 },
+          editedCompletedAtMs: null,
+          targetStatus: undefined,
+        })
+      ).toBeNull();
+    });
+
+    it('formats moderation feedback idempotently without double-prefixing preset labels', () => {
+      const broken = MODERATION_FEEDBACK_PRESETS[0];
+
+      expect(formatModerationFeedback(broken.id, '')).toEqual({
+        preset: broken,
+        feedback: broken.label,
+      });
+
+      expect(formatModerationFeedback(broken.id, '   ')).toEqual({
+        preset: broken,
+        feedback: broken.label,
+      });
+
+      expect(formatModerationFeedback(broken.id, '  Please re-upload on Imgur  ')).toEqual({
+        preset: broken,
+        feedback: `${broken.label}: Please re-upload on Imgur`,
+      });
+
+      expect(formatModerationFeedback(broken.id, broken.label)).toEqual({
+        preset: broken,
+        feedback: broken.label,
+      });
+
+      expect(
+        formatModerationFeedback(broken.id, `  ${broken.label}: Already prefixed note  `)
+      ).toEqual({
+        preset: broken,
+        feedback: `${broken.label}: Already prefixed note`,
+      });
+
+      expect(formatModerationFeedback('unknown_preset_id', 'Custom note')).toEqual({
+        preset: broken,
+        feedback: `${broken.label}: Custom note`,
+      });
     });
   });
 });

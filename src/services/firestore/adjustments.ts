@@ -17,6 +17,7 @@ import {
   type AdjustmentStore,
 } from '../../domain/adjustments';
 import type { ScoreAdjustment } from '../../types';
+import { recalculateTeamProgress } from './submission';
 import { log, observeQuery } from './shared';
 
 const firestoreAdjustmentStore: AdjustmentStore = {
@@ -56,7 +57,9 @@ const firestoreAdjustmentStore: AdjustmentStore = {
   },
 };
 
-const adjustmentService = createAdjustmentService(firestoreAdjustmentStore);
+const adjustmentService = createAdjustmentService(firestoreAdjustmentStore, {
+  recalculateTeamProgress,
+});
 
 export const createScoreAdjustment = adjustmentService.create;
 export const revokeScoreAdjustment = adjustmentService.revoke;

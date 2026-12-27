@@ -64,6 +64,39 @@ export const MODERATION_FEEDBACK_PRESETS: readonly FeedbackPreset[] = [
   },
 ] as const;
 
+export function formatModerationFeedback(
+  presetId: string,
+  notes?: string | null
+): { preset: FeedbackPreset; feedback: string } {
+  const preset =
+    MODERATION_FEEDBACK_PRESETS.find((p) => p.id === presetId) ?? MODERATION_FEEDBACK_PRESETS[0];
+  const trimmed = (notes ?? '').trim();
+  if (!trimmed) {
+    return { preset, feedback: preset.label };
+  }
+  if (trimmed === preset.label || trimmed.startsWith(`${preset.label}:`)) {
+    return { preset, feedback: trimmed };
+  }
+  return { preset, feedback: `${preset.label}: ${trimmed}` };
+}
+
+export function resolveModerationCompletedAtOverride(params: {
+  existing: Pick<Submission, 'status' | 'completedAt'>;
+  editedCompletedAtMs: number | null;
+  targetStatus?: SubmissionStatus;
+  completionTimePolicy?: CompletionTimePolicy;
+}): number | null | undefined {
+  const { existing, editedCompletedAtMs, targetStatus, completionTimePolicy } = params;
+  const originalCompletedAt = existing.completedAt ?? null;
+  const hasCompletedAtEdit =
+    existing.status !== 'partially_complete' && editedCompletedAtMs !== originalCompletedAt;
+  const shouldApplyOverride =
+    hasCompletedAtEdit &&
+    targetStatus !== 'partially_complete' &&
+    !(targetStatus === 'needs_action' && completionTimePolicy === 'reset');
+  return shouldApplyOverride ? editedCompletedAtMs : undefined;
+}
+
 export type ReviewSortColumn =
   | 'status'
   | 'tileId'

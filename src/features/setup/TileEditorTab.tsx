@@ -13,15 +13,11 @@ import {
   Link2,
   ImagePlus,
   Loader2,
-  ZoomIn,
-  ZoomOut,
-  RotateCcw,
-  ExternalLink,
 } from 'lucide-react';
 import { HelpTip } from '../../components/ui/HelpTip';
 import { BufferedNumberInput } from '../../components/ui/BufferedNumberInput';
 import { AutoGrowTextarea } from '../../components/ui/AutoGrowTextarea';
-import { ModalDialog } from '../../components/ui/ModalDialog';
+import { ImageLightboxModal } from '../../components/ui/ImageLightboxModal';
 import { TileDescriptionMarkdown } from '../../components/board/TileDescriptionMarkdown';
 import { TileIdentityEmblem } from '../../components/board/TileIdentityEmblem';
 import { resolveTileIdentityStamp } from '../../utils/tileIconStamp';
@@ -106,7 +102,6 @@ export const TileEditorTab: React.FC<TileEditorTabProps> = ({
   const [insertError, setInsertError] = useState<string | null>(null);
   const [isResolvingInsertImage, setIsResolvingInsertImage] = useState(false);
   const [previewLightbox, setPreviewLightbox] = useState<{ url: string; alt: string } | null>(null);
-  const [previewLightboxZoom, setPreviewLightboxZoom] = useState(1);
   const [isIconComposerOpen, setIsIconComposerOpen] = useState(false);
   const descSelectionRef = useRef<{ start: number; end: number } | null>(null);
 
@@ -663,10 +658,7 @@ export const TileEditorTab: React.FC<TileEditorTabProps> = ({
                   <TileDescriptionMarkdown
                     content={activeTile.description}
                     variant="preview"
-                    onImageClick={(url, alt) => {
-                      setPreviewLightbox({ url, alt });
-                      setPreviewLightboxZoom(1);
-                    }}
+                    onImageClick={(url, alt) => setPreviewLightbox({ url, alt })}
                   />
                 ) : (
                   <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
@@ -682,69 +674,11 @@ export const TileEditorTab: React.FC<TileEditorTabProps> = ({
             </div>
           </div>
 
-          <ModalDialog
-            isOpen={Boolean(previewLightbox)}
+          <ImageLightboxModal
+            imageUrl={previewLightbox?.url ?? null}
+            alt={previewLightbox?.alt}
             onClose={() => setPreviewLightbox(null)}
-            maxWidth="900px"
-            title={previewLightbox?.alt?.trim() || 'Image Preview'}
-          >
-            {previewLightbox && (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem', alignItems: 'center' }}>
-                <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap', justifyContent: 'center' }}>
-                  <button
-                    type="button"
-                    className="btn btn-secondary"
-                    aria-label="Zoom in"
-                    onClick={() => setPreviewLightboxZoom((z) => Math.min(3, z + 0.25))}
-                  >
-                    <ZoomIn size={15} />
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-secondary"
-                    aria-label="Zoom out"
-                    onClick={() => setPreviewLightboxZoom((z) => Math.max(0.5, z - 0.25))}
-                  >
-                    <ZoomOut size={15} />
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-secondary"
-                    aria-label="Reset zoom"
-                    onClick={() => setPreviewLightboxZoom(1)}
-                  >
-                    <RotateCcw size={15} />
-                  </button>
-                  <span style={{ fontSize: '0.85rem', minWidth: '46px', textAlign: 'center' }}>
-                    {Math.round(previewLightboxZoom * 100)}%
-                  </span>
-                  <a
-                    href={previewLightbox.url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="btn btn-secondary"
-                  >
-                    <ExternalLink size={14} />
-                    <span>Open Original</span>
-                  </a>
-                </div>
-                <div style={{ overflow: 'auto', maxHeight: '70vh', maxWidth: '100%' }}>
-                  <img
-                    src={previewLightbox.url}
-                    alt={previewLightbox.alt || 'Image preview'}
-                    style={{
-                      transform: `scale(${previewLightboxZoom})`,
-                      transformOrigin: 'top center',
-                      maxWidth: '100%',
-                      maxHeight: '65vh',
-                      borderRadius: '8px',
-                      display: 'block',
-                    }}
-                  />
-                </div>
-              </div>
-            )}
-          </ModalDialog>
+          />
 
           {/* Tile Identity Icon (Optional — Modal, Activity Feed & Tooltips) */}
           {(() => {

@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   buildFallbackUserForEventMember,
   buildLegacyUserStub,
+  buildRosterMemberLookup,
   buildTeamAssignableUserGroups,
   classifyDiscordMemberAddInput,
   classifyEventStaffAddInput,
@@ -13,6 +14,9 @@ import {
   planRemoveMemberFromTeam,
   planTeamBrandingUpdate,
   rebuildTeamRosterFromMembers,
+  resolveContributorDisplays,
+  resolveContributorNames,
+  resolveRosterMemberDisplayName,
 } from '../src/domain/roster';
 import type { EventMember, ScoreAdjustment, Submission, UserProfile } from '../src/types';
 import {
@@ -1163,5 +1167,111 @@ describe('Deep Roster & Team Branding Service (In-Memory Adapter)', () => {
     expect(classifyEventStaffAddInput({ rawInput: playerUser.discordId, usersByDiscordId, staffByUid }).kind).toBe('existing_linked');
     expect(classifyEventStaffAddInput({ rawInput: preJoinUser.discordId, usersByDiscordId, staffByUid }).kind).toBe('existing_prejoin');
     expect(classifyEventStaffAddInput({ rawInput: '999999999999999999', usersByDiscordId, staffByUid }).kind).toBe('new_prejoin');
+  });
+
+  it('deduplicates contributor displays, prefers live roster metadata, and falls back to legacy names', () => {
+    const roster = [
+      {
+        uid: 'discord_1',
+        discordId: '100',
+        displayName: 'NewAlice',
+        avatarUrl: 'https://cdn.example/alice.png',
+        isCaptain: true,
+        isLegacyAccount: false,
+        hasLoggedIn: true,
+      },
+      {
+        uid: 'discord_2',
+        discordId: '200',
+        displayName: 'Bob',
+        avatarUrl: null,
+        isCaptain: false,
+        isLegacyAccount: false,
+        hasLoggedIn: true,
+      },
+    ];
+
+    const resolved = resolveContributorDisplays({
+      playerIds: [' discord_1 ', 'discord_1', 'discord_missing', '', 'discord_2'],
+      fallbackNames: ['OldAlice', 'DupAlice', 'DepartedPlayer', 'Ignored', 'OldBob'],
+      roster,
+    });
+    expect(resolved).toEqual([
+      {
+        key: 'discord_1',
+        uid: 'discord_1',
+        displayName: 'NewAlice',
+        avatarUrl: 'https://cdn.example/alice.png',
+      },
+      {
+        key: 'discord_missing',
+        uid: 'discord_missing',
+        displayName: 'DepartedPlayer',
+        avatarUrl: null,
+      },
+      {
+        key: 'discord_2',
+        uid: 'discord_2',
+        displayName: 'Bob',
+        avatarUrl: null,
+      },
+    ]);
+
+    expect(
+      resolveContributorNames({
+        playerIds: ['discord_1', 'discord_1', 'discord_raw_only'],
+        fallbackNames: ['OldAlice', 'OldAlice'],
+        roster,
+      })
+    ).toEqual(['NewAlice', 'discord_raw_only']);
+
+    // Uses prebuilt lookup map when supplied
+    const lookup = buildRosterMemberLookup(roster);
+    expect(
+      resolveContributorDisplays({
+        playerIds: ['discord_1'],
+        fallbackNames: ['Stale'],
+        rosterByUid: lookup,
+      })
+    ).toEqual([
+      {
+        key: 'discord_1',
+        uid: 'discord_1',
+        displayName: 'NewAlice',
+        avatarUrl: 'https://cdn.example/alice.png',
+      },
+    ]);
+
+    // Legacy name-only entries when playerIds is empty or whitespace
+    expect(
+      resolveContributorDisplays({
+        playerIds: ['  ', ''],
+        fallbackNames: ['LegacyOne', '  ', 'LegacyTwo'],
+        roster,
+      })
+    ).toEqual([
+      { key: 'LegacyOne_0', uid: null, displayName: 'LegacyOne', avatarUrl: null },
+      { key: 'LegacyTwo_2', uid: null, displayName: 'LegacyTwo', avatarUrl: null },
+    ]);
+
+    // Submitter resolution prefers uid, then discordId, then stored displayName
+    expect(
+      resolveRosterMemberDisplayName(
+        { uid: 'discord_1', discordId: '200', displayName: 'OldName' },
+        roster
+      )
+    ).toBe('NewAlice');
+    expect(
+      resolveRosterMemberDisplayName(
+        { uid: undefined, discordId: '200', displayName: 'OldBob' },
+        roster
+      )
+    ).toBe('Bob');
+    expect(
+      resolveRosterMemberDisplayName(
+        { uid: 'discord_999', discordId: '999', displayName: 'Guest' },
+        roster
+      )
+    ).toBe('Guest');
   });
 });

@@ -12,11 +12,17 @@ import { TeamColorSwatch } from '../../components/ui/TeamSwatch';
 import { resolveEventBoards } from '../../domain/conditions';
 import { resolveTeamColors } from '../../domain/teamColors';
 import {
+  applyBoardOverrideMode,
+  getBoardOverrideMode,
+  parseAdjustmentFormInput,
+  type AdjustmentFormField,
+  type BoardOverrideMode,
+} from '../../domain/adjustments';
+import {
   createScoreAdjustment,
   revokeScoreAdjustment,
 } from '../../services/firestore/adjustments';
 import { setTeamAccessOverride } from '../../services/firestore/board';
-import { recalculateTeamProgress } from '../../services/firestore/submission';
 import type {
   ScoreAdjustment,
   ScoreAdjustmentScope,
@@ -79,7 +85,10 @@ export const ScoreAdjustmentsTab: React.FC<ScoreAdjustmentsTabProps> = ({
   const [boardId, setBoardId] = useState<string>('');
   const [deltaStr, setDeltaStr] = useState<string>('');
   const [reason, setReason] = useState<string>('');
-  const [formError, setFormError] = useState<string | null>(null);
+  const [formError, setFormError] = useState<{
+    field: AdjustmentFormField | 'general';
+    message: string;
+  } | null>(null);
   const [submitting, setSubmitting] = useState<boolean>(false);
 
   // Revoke modal state
@@ -144,67 +153,57 @@ export const ScoreAdjustmentsTab: React.FC<ScoreAdjustmentsTabProps> = ({
     if (!canManageAdjustments || !userProfile) return;
     if (blockIfPreview()) return;
 
-    const delta = Number(deltaStr);
-    if (!teamId) {
-      setFormError('Please select a team.');
-      return;
-    }
-    if (!deltaStr.trim() || !Number.isFinite(delta) || delta === 0) {
-      setFormError('Enter a non-zero number (e.g., 5 for bonus or -5 for penalty).');
-      return;
-    }
-    if (Math.abs(delta) > 100000) {
-      setFormError('Points delta must be between -100,000 and 100,000.');
-      return;
-    }
-    const trimmedReason = reason.trim();
-    if (!trimmedReason) {
-      setFormError('A reason is required for every score adjustment.');
-      return;
-    }
-    if (scope === 'board' && !boardId) {
-      setFormError('Select a board for a board-scoped adjustment.');
+    const parsed = parseAdjustmentFormInput({
+      teamId,
+      scope,
+      boardId,
+      deltaInput: deltaStr,
+      reason,
+    });
+    if (!parsed.ok) {
+      setFormError({ field: parsed.field, message: parsed.error });
       return;
     }
 
+    const { value } = parsed;
     setFormError(null);
     setSubmitting(true);
     try {
-      await createScoreAdjustment({
+      const { recalcPending, recalcError } = await createScoreAdjustment({
         eventId,
-        teamId,
-        scope,
-        boardId: scope === 'board' ? boardId : null,
-        delta,
-        reason: trimmedReason,
+        teamId: value.teamId,
+        scope: value.scope,
+        boardId: value.boardId,
+        delta: value.delta,
+        reason: value.reason,
         actor: {
           uid: userProfile.uid,
           displayName: userProfile.displayName,
         },
       });
 
-      try {
-        await recalculateTeamProgress(eventId, teamId);
-      } catch (recalcErr) {
+      if (recalcPending) {
         addToast({
           type: 'warning',
           title: 'Adjustment Saved (Recalc Pending)',
           message:
-            recalcErr instanceof Error
-              ? recalcErr.message
-              : 'Score adjustment recorded; progress recalculation will sync shortly.',
+            recalcError ||
+            'Score adjustment recorded; progress recalculation will sync shortly.',
         });
       }
 
       addToast({
         type: 'success',
-        title: delta > 0 ? 'Bonus Applied' : 'Penalty Applied',
-        message: `${delta > 0 ? `+${delta}` : delta} pts applied to ${teams[teamId]?.name || teamId}.`,
+        title: value.delta > 0 ? 'Bonus Applied' : 'Penalty Applied',
+        message: `${value.delta > 0 ? `+${value.delta}` : value.delta} pts applied to ${teams[value.teamId]?.name || value.teamId}.`,
       });
       setDeltaStr('');
       setReason('');
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : 'Could not apply adjustment.');
+      setFormError({
+        field: 'general',
+        message: err instanceof Error ? err.message : 'Could not apply adjustment.',
+      });
     } finally {
       setSubmitting(false);
     }
@@ -215,7 +214,7 @@ export const ScoreAdjustmentsTab: React.FC<ScoreAdjustmentsTabProps> = ({
     if (blockIfPreview()) return;
     setRevoking(true);
     try {
-      await revokeScoreAdjustment({
+      const { recalcPending, recalcError } = await revokeScoreAdjustment({
         eventId,
         adjId: revokeTarget.id,
         actor: {
@@ -224,10 +223,14 @@ export const ScoreAdjustmentsTab: React.FC<ScoreAdjustmentsTabProps> = ({
         },
         revokeReason: revokeReason.trim() || null,
       });
-      try {
-        await recalculateTeamProgress(eventId, revokeTarget.teamId);
-      } catch {
-        // Non-fatal: Cloud Function trigger also recalculates standings
+      if (recalcPending) {
+        addToast({
+          type: 'warning',
+          title: 'Adjustment Revoked (Recalc Pending)',
+          message:
+            recalcError ||
+            'Score adjustment revoked; progress recalculation will sync shortly.',
+        });
       }
       addToast({
         type: 'success',
@@ -249,27 +252,15 @@ export const ScoreAdjustmentsTab: React.FC<ScoreAdjustmentsTabProps> = ({
 
   const handleOverrideChange = async (
     targetBoardId: string,
-    mode: 'auto' | 'force_unlock' | 'force_lock'
+    mode: BoardOverrideMode
   ) => {
     if (!isEventAdmin || !overrideTeamId || isArchived || isOffline) return;
     if (blockIfPreview()) return;
-    const prevUnlocked = (teamAccess?.manualUnlockedBoardIds || []).filter(
-      (id) => id !== targetBoardId
-    );
-    const prevLocked = (teamAccess?.manualLockedBoardIds || []).filter(
-      (id) => id !== targetBoardId
-    );
-    const nextUnlocked =
-      mode === 'force_unlock' ? [...prevUnlocked, targetBoardId] : prevUnlocked;
-    const nextLocked =
-      mode === 'force_lock' ? [...prevLocked, targetBoardId] : prevLocked;
+    const nextOverrides = applyBoardOverrideMode(teamAccess, targetBoardId, mode);
 
     setSavingOverride(true);
     try {
-      await setTeamAccessOverride(eventId, overrideTeamId, {
-        manualUnlockedBoardIds: nextUnlocked,
-        manualLockedBoardIds: nextLocked,
-      });
+      await setTeamAccessOverride(eventId, overrideTeamId, nextOverrides);
       addToast({
         type: 'success',
         title: 'Board Override Saved',
@@ -330,6 +321,7 @@ export const ScoreAdjustmentsTab: React.FC<ScoreAdjustmentsTabProps> = ({
               className="input"
               required
               disabled={!canManageAdjustments || submitting}
+              aria-invalid={formError?.field === 'teamId'}
               value={teamId}
               onChange={(e) => {
                 setTeamId(e.target.value);
@@ -363,7 +355,7 @@ export const ScoreAdjustmentsTab: React.FC<ScoreAdjustmentsTabProps> = ({
                 className="input"
                 placeholder="e.g. 5 or -3"
                 disabled={!canManageAdjustments || submitting}
-                aria-invalid={Boolean(formError && (!deltaStr.trim() || Number(deltaStr) === 0))}
+                aria-invalid={formError?.field === 'delta'}
                 value={deltaStr}
                 onChange={(e) => {
                   setDeltaStr(e.target.value);
@@ -450,6 +442,7 @@ export const ScoreAdjustmentsTab: React.FC<ScoreAdjustmentsTabProps> = ({
                 className="input"
                 required
                 disabled={!canManageAdjustments || submitting}
+                aria-invalid={formError?.field === 'boardId'}
                 value={boardId}
                 onChange={(e) => {
                   setBoardId(e.target.value);
@@ -484,7 +477,7 @@ export const ScoreAdjustmentsTab: React.FC<ScoreAdjustmentsTabProps> = ({
               className="input"
               placeholder="e.g. Daily bounty winner — Too Clever"
               disabled={!canManageAdjustments || submitting}
-              aria-invalid={Boolean(formError && !reason.trim())}
+              aria-invalid={formError?.field === 'reason'}
               value={reason}
               onChange={(e) => {
                 setReason(e.target.value);
@@ -505,7 +498,7 @@ export const ScoreAdjustmentsTab: React.FC<ScoreAdjustmentsTabProps> = ({
 
         {formError && (
           <div role="alert" style={{ fontSize: '0.82rem', color: '#f87171', fontWeight: 600 }}>
-            {formError}
+            {formError.message}
           </div>
         )}
       </form>
@@ -673,14 +666,8 @@ export const ScoreAdjustmentsTab: React.FC<ScoreAdjustmentsTabProps> = ({
 
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '0.75rem' }}>
             {boards.slice(1).map((board) => {
-              const isManualLocked = Boolean(teamAccess?.manualLockedBoardIds?.includes(board.id));
-              const isManualUnlocked = Boolean(teamAccess?.manualUnlockedBoardIds?.includes(board.id));
               const isEffectiveUnlocked = Boolean(teamAccess?.unlockedBoardIds?.includes(board.id));
-              const currentMode: 'auto' | 'force_unlock' | 'force_lock' = isManualLocked
-                ? 'force_lock'
-                : isManualUnlocked
-                  ? 'force_unlock'
-                  : 'auto';
+              const currentMode = getBoardOverrideMode(teamAccess, board.id);
 
               return (
                 <div

@@ -28,13 +28,12 @@ import {
   resolveShowTilePointsBadge,
   type TileLabelMode,
 } from '../../components/board/SvgTile';
-import {
-  BoardTileTooltip,
-  computeTooltipCoords,
-} from '../../components/board/BoardTileTooltip';
+import { BoardTileTooltip } from '../../components/board/BoardTileTooltip';
+import { computeTooltipCoords } from '../../components/ui/FloatingPopoverTooltip';
 import { BoardStatusLegend } from '../../components/board/BoardStatusLegend';
 import { TeamIcon } from '../../components/ui/TeamSwatch';
 import { TeamBanner } from '../../components/teams/TeamBanner';
+import { resolveContributorNames } from '../../domain/roster';
 import { resolveTeamColors } from '../../domain/teamColors';
 import {
   resolveBoardBackgroundImageUrl,
@@ -1385,18 +1384,12 @@ export const BoardPage: React.FC = () => {
         }
         tileState={hoveredTile ? progression.tileStates[hoveredTile.id] ?? null : null}
         completedByNames={
-          hoveredTile
-            ? (() => {
-                const st = progression.tileStates[hoveredTile.id];
-                if (!st) return [];
-                const roster = activeTeam?.roster || [];
-                const byUid = new Map(roster.map((m) => [m.uid, m.displayName]));
-                const ids = st.playerIds || [];
-                const fallback = st.players || [];
-                return ids.length > 0
-                  ? ids.map((id, idx) => byUid.get(id) || fallback[idx] || id)
-                  : fallback;
-              })()
+          hoveredTile && progression.tileStates[hoveredTile.id]
+            ? resolveContributorNames({
+                playerIds: progression.tileStates[hoveredTile.id].playerIds,
+                fallbackNames: progression.tileStates[hoveredTile.id].players,
+                roster: activeTeam?.roster,
+              })
             : []
         }
         isCensored={isCensored}

@@ -31,7 +31,7 @@ import { TeamHoverTooltip } from '../../components/scoreboard/TeamHoverTooltip';
 import { TeamScorecardModal } from '../../components/scoreboard/TeamScorecardModal';
 import { TileIdentityEmblem } from '../../components/board/TileIdentityEmblem';
 import { ScoreboardProgressChart } from '../../components/scoreboard/ScoreboardProgressChart';
-import { computeTooltipCoords } from '../../components/board/BoardTileTooltip';
+import { computeTooltipCoords } from '../../components/ui/FloatingPopoverTooltip';
 import type { StandingsSummaryDoc, TeamAccessDoc } from '../../types';
 
 export const ScoreboardPage: React.FC = () => {

@@ -1,14 +1,7 @@
-import React, { useCallback, useEffect, useLayoutEffect } from 'react';
-import { computeTooltipCoords } from '../board/BoardTileTooltip';
+import React from 'react';
+import { FloatingPopoverTooltip } from '../ui/FloatingPopoverTooltip';
 import { TeamIcon } from '../ui/TeamSwatch';
 import type { TeamScorecard } from '../../domain/scoring';
-
-function supportsNativePopover(): boolean {
-  return (
-    typeof HTMLElement !== 'undefined' &&
-    Object.hasOwn(HTMLElement.prototype, 'popover')
-  );
-}
 
 export interface TeamHoverTooltipProps {
   scorecard: TeamScorecard | null;
@@ -27,64 +20,6 @@ export const TeamHoverTooltip: React.FC<TeamHoverTooltipProps> = ({
   initialPointerRef,
   onDismiss,
 }) => {
-  const isVisible = Boolean(scorecard);
-
-  const reposition = useCallback(() => {
-    const el = tooltipRef.current;
-    if (!el) return;
-    const pointer = initialPointerRef.current;
-    const coords = computeTooltipCoords(
-      pointer.x,
-      pointer.y,
-      el.offsetWidth,
-      el.offsetHeight,
-      window.innerWidth,
-      window.innerHeight
-    );
-    el.style.left = `${coords.left}px`;
-    el.style.top = `${coords.top}px`;
-  }, [tooltipRef, initialPointerRef]);
-
-  useLayoutEffect(() => {
-    const el = tooltipRef.current;
-    if (!isVisible || !el) return;
-
-    const hasPopover = supportsNativePopover();
-    if (hasPopover) {
-      el.setAttribute('popover', 'manual');
-      try {
-        if (!el.matches(':popover-open')) {
-          el.showPopover();
-        }
-      } catch {
-        // Ignore if top-layer promotion is unavailable
-      }
-    }
-
-    reposition();
-
-    return () => {
-      if (hasPopover) {
-        try {
-          if (el.matches(':popover-open')) {
-            el.hidePopover();
-          }
-        } catch {
-          // Ignore teardown errors
-        }
-      }
-    };
-  }, [isVisible, scorecard?.teamId, reposition, tooltipRef]);
-
-  useEffect(() => {
-    if (!isVisible) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onDismiss();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isVisible, onDismiss]);
-
   if (!scorecard) return null;
 
   const captainText =
@@ -106,9 +41,12 @@ export const TeamHoverTooltip: React.FC<TeamHoverTooltipProps> = ({
     scorecard.teamColor.toLowerCase() === scorecard.teamSecondaryColor.toLowerCase();
 
   return (
-    <div
-      ref={tooltipRef}
-      role="tooltip"
+    <FloatingPopoverTooltip
+      isVisible={true}
+      identityKey={scorecard.teamId}
+      tooltipRef={tooltipRef}
+      initialPointerRef={initialPointerRef}
+      onDismiss={onDismiss}
       className="board-tile-tooltip team-hover-tooltip"
       style={{
         borderTop: `3px solid ${scorecard.teamColor}`,
@@ -168,6 +106,6 @@ export const TeamHoverTooltip: React.FC<TeamHoverTooltipProps> = ({
       </div>
 
       <div className="board-tile-tooltip-hint">Click for full team scorecard</div>
-    </div>
+    </FloatingPopoverTooltip>
   );
 };

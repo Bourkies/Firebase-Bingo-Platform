@@ -1674,3 +1674,98 @@ export function createInMemoryRosterStore(
     },
   };
 }
+
+// ============================================================================
+// Canonical Contributor Display Resolution (Read / Display Sites)
+// ============================================================================
+
+export interface ResolvedContributorDisplay {
+  key: string;
+  uid: string | null;
+  displayName: string;
+  avatarUrl: string | null;
+}
+
+export interface ResolveContributorDisplaysParams {
+  playerIds?: readonly string[] | null;
+  fallbackNames?: readonly string[] | null;
+  roster?: readonly TeamRosterMember[] | null;
+  rosterByUid?: ReadonlyMap<string, TeamRosterMember>;
+}
+
+export function buildRosterMemberLookup(
+  roster?: readonly TeamRosterMember[] | null
+): Map<string, TeamRosterMember> {
+  const byUid = new Map<string, TeamRosterMember>();
+  if (!roster) return byUid;
+  for (const member of roster) {
+    if (member.uid) {
+      byUid.set(member.uid, member);
+    }
+  }
+  return byUid;
+}
+
+/**
+ * Resolves deduplicated contributor entries against live team roster metadata,
+ * falling back to positional stored names, raw UIDs, or legacy name-only entries.
+ */
+export function resolveContributorDisplays(
+  params: ResolveContributorDisplaysParams
+): ResolvedContributorDisplay[] {
+  const { playerIds, fallbackNames, roster, rosterByUid } = params;
+  const ids = playerIds ?? [];
+  const names = fallbackNames ?? [];
+  const lookup = rosterByUid ?? buildRosterMemberLookup(roster);
+
+  const seen = new Set<string>();
+  const resolved: ResolvedContributorDisplay[] = [];
+
+  for (let i = 0; i < ids.length; i += 1) {
+    const uid = ids[i]?.trim();
+    if (!uid || seen.has(uid)) continue;
+    seen.add(uid);
+    const member = lookup.get(uid);
+    const fallback = names[i]?.trim() || '';
+    resolved.push({
+      key: uid,
+      uid,
+      displayName: member?.displayName || fallback || uid,
+      avatarUrl: member?.avatarUrl ?? null,
+    });
+  }
+
+  if (resolved.length > 0) {
+    return resolved;
+  }
+
+  const legacy: ResolvedContributorDisplay[] = [];
+  for (let i = 0; i < names.length; i += 1) {
+    const name = names[i]?.trim();
+    if (!name) continue;
+    legacy.push({
+      key: `${name}_${i}`,
+      uid: null,
+      displayName: name,
+      avatarUrl: null,
+    });
+  }
+  return legacy;
+}
+
+export function resolveContributorNames(
+  params: ResolveContributorDisplaysParams
+): string[] {
+  return resolveContributorDisplays(params).map((c) => c.displayName);
+}
+
+export function resolveRosterMemberDisplayName(
+  identity: { uid?: string | null; discordId?: string | null; displayName: string },
+  roster?: readonly TeamRosterMember[] | null
+): string {
+  if (!roster || roster.length === 0) return identity.displayName;
+  const match =
+    (identity.uid ? roster.find((m) => m.uid === identity.uid) : undefined) ??
+    (identity.discordId ? roster.find((m) => m.discordId === identity.discordId) : undefined);
+  return match?.displayName || identity.displayName;
+}

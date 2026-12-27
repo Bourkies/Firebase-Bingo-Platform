@@ -1,16 +1,9 @@
-import React, { useCallback, useEffect, useLayoutEffect } from 'react';
-import { computeTooltipCoords } from '../board/BoardTileTooltip';
+import React from 'react';
+import { FloatingPopoverTooltip } from '../ui/FloatingPopoverTooltip';
 import { TileIdentityEmblem } from '../board/TileIdentityEmblem';
 import { TeamIcon } from '../ui/TeamSwatch';
 import type { ScoreChartPoint } from '../../domain/scoring';
 import type { TeamDefinition } from '../../types';
-
-function supportsNativePopover(): boolean {
-  return (
-    typeof HTMLElement !== 'undefined' &&
-    Object.hasOwn(HTMLElement.prototype, 'popover')
-  );
-}
 
 const MAX_TOOLTIP_ITEMS = 4;
 
@@ -33,75 +26,24 @@ export const ChartPointTooltip: React.FC<ChartPointTooltipProps> = ({
   initialPointerRef,
   onDismiss,
 }) => {
-  const isVisible = points.length > 0;
+  if (points.length === 0) return null;
+
   const visiblePoints = points.slice(0, MAX_TOOLTIP_ITEMS);
   const hiddenCount = Math.max(0, points.length - visiblePoints.length);
   const identityKey = visiblePoints
     .map((p) => `${p.activeTeamId}_${p.timestamp}_${p.kind}_${p.tileId ?? ''}`)
     .join('|');
-
-  const reposition = useCallback(() => {
-    const el = tooltipRef.current;
-    if (!el) return;
-    const pointer = initialPointerRef.current;
-    const coords = computeTooltipCoords(
-      pointer.x,
-      pointer.y,
-      el.offsetWidth,
-      el.offsetHeight,
-      window.innerWidth,
-      window.innerHeight
-    );
-    el.style.left = `${coords.left}px`;
-    el.style.top = `${coords.top}px`;
-  }, [tooltipRef, initialPointerRef]);
-
-  useLayoutEffect(() => {
-    const el = tooltipRef.current;
-    if (!isVisible || !el) return;
-
-    const hasPopover = supportsNativePopover();
-    if (hasPopover) {
-      el.setAttribute('popover', 'manual');
-      try {
-        if (!el.matches(':popover-open')) {
-          el.showPopover();
-        }
-      } catch {
-        // Ignore if top-layer promotion is unavailable
-      }
-    }
-
-    reposition();
-
-    return () => {
-      if (hasPopover) {
-        try {
-          if (el.matches(':popover-open')) {
-            el.hidePopover();
-          }
-        } catch {
-          // Ignore teardown errors
-        }
-      }
-    };
-  }, [isVisible, identityKey, reposition, tooltipRef]);
-
-  useEffect(() => {
-    if (!isVisible) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onDismiss();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isVisible, onDismiss]);
-
-  if (!isVisible) return null;
-
   const unit = hidePoints ? 'tiles' : 'pts';
 
   return (
-    <div ref={tooltipRef} role="tooltip" className="board-tile-tooltip chart-point-tooltip">
+    <FloatingPopoverTooltip
+      isVisible={true}
+      identityKey={identityKey}
+      tooltipRef={tooltipRef}
+      initialPointerRef={initialPointerRef}
+      onDismiss={onDismiss}
+      className="board-tile-tooltip chart-point-tooltip"
+    >
       {visiblePoints.map((pt, idx) => {
         const team = teams[pt.activeTeamId];
         const teamName = team?.name || pt.activeTeamId;
@@ -207,6 +149,6 @@ export const ChartPointTooltip: React.FC<ChartPointTooltipProps> = ({
           +{hiddenCount} more at this point
         </div>
       )}
-    </div>
+    </FloatingPopoverTooltip>
   );
 };

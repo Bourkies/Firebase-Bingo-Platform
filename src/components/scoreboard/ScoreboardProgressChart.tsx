@@ -3,7 +3,7 @@ import { RotateCcw, TrendingUp, ZoomIn, ZoomOut } from 'lucide-react';
 import type { ScoreChartPoint } from '../../domain/scoring';
 import { resolveTeamColors } from '../../domain/teamColors';
 import { TeamColorSwatch } from '../ui/TeamSwatch';
-import { computeTooltipCoords } from '../board/BoardTileTooltip';
+import { computeTooltipCoords } from '../ui/FloatingPopoverTooltip';
 import { ChartPointTooltip } from './ChartPointTooltip';
 import type { TeamDefinition } from '../../types';
 

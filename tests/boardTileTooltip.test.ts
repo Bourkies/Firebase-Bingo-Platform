@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
-import { computeTooltipCoords } from '../src/components/board/BoardTileTooltip';
+import { computeTooltipCoords } from '../src/components/ui/FloatingPopoverTooltip';
 
-describe('computeTooltipCoords (BoardTileTooltip)', () => {
+describe('computeTooltipCoords (FloatingPopoverTooltip)', () => {
   it('places tooltip offset down-right from pointer when space permits', () => {
     expect(computeTooltipCoords(200, 150, 260, 120, 1280, 720)).toEqual({
       left: 216,

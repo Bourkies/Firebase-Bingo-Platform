@@ -31,6 +31,10 @@ import {
   selectLatestSubmissionsByTile,
   toSpoilerSafeStandingsEntry,
 } from './conditions';
+import {
+  buildRosterMemberLookup,
+  resolveContributorDisplays,
+} from './roster';
 import { resolveTeamColors } from './teamColors';
 
 export interface ScoringRules {
@@ -238,34 +242,6 @@ export interface BuildScoreboardParams {
   activityLimit?: number;
 }
 
-function dedupePlayerIds(
-  playerIds: string[],
-  players: string[]
-): Array<{ uid: string; fallbackName: string }> {
-  const seen = new Set<string>();
-  const result: Array<{ uid: string; fallbackName: string }> = [];
-
-  for (let i = 0; i < playerIds.length; i++) {
-    const uid = playerIds[i]?.trim();
-    if (!uid || seen.has(uid)) continue;
-    seen.add(uid);
-    result.push({
-      uid,
-      fallbackName: players[i]?.trim() || '',
-    });
-  }
-
-  return result;
-}
-
-function resolvePlayerDisplayName(
-  uid: string,
-  fallbackName: string,
-  rosterByUid: Map<string, string>
-): string {
-  return rosterByUid.get(uid) || fallbackName || uid;
-}
-
 function createEmptyProgress(teamId: string, updatedAt: number): TeamProgress {
   return {
     teamId,
@@ -336,7 +312,10 @@ export function buildTeamProgress(params: BuildTeamProgressParams): TeamProgress
     const tile = tiles[tileId];
     const points = tile?.points ?? state.pointsAwarded ?? 1;
 
-    const uniqueContributors = dedupePlayerIds(state.playerIds || [], state.players || []);
+    const uniqueContributors = resolveContributorDisplays({
+      playerIds: state.playerIds,
+      fallbackNames: state.players,
+    }).filter((c): c is typeof c & { uid: string } => c.uid !== null);
     if (uniqueContributors.length > 0 && points > 0) {
       const splitPts = points / uniqueContributors.length;
       for (const contributor of uniqueContributors) {
@@ -492,16 +471,7 @@ export function buildScoreboard(params: BuildScoreboardParams): ScoreboardSnapsh
     const teamColors = resolveTeamColors(team);
     const includeInFiltered = !effectiveFilter || team.id === effectiveFilter;
 
-    const rosterByUid = new Map<string, string>();
-    const rosterAvatarByUid = new Map<string, string | null>();
-    for (const member of team.roster || []) {
-      if (member.uid && member.displayName) {
-        rosterByUid.set(member.uid, member.displayName);
-      }
-      if (member.uid) {
-        rosterAvatarByUid.set(member.uid, member.avatarUrl ?? null);
-      }
-    }
+    const rosterByUid = buildRosterMemberLookup(team.roster);
 
     const scorecardStats = new Map<string, { name: string; points: number; tiles: number }>();
 
@@ -512,14 +482,16 @@ export function buildScoreboard(params: BuildScoreboardParams): ScoreboardSnapsh
       const chartDelta = useTilePoints ? pts : 1;
       const compTs = resolveTileCompletionTime(state);
 
-      const uniqueContributors = dedupePlayerIds(state.playerIds || [], state.players || []);
-      const splitPts = uniqueContributors.length > 0 ? pts / uniqueContributors.length : 0;
-      const resolvedPlayers =
-        uniqueContributors.length > 0
-          ? uniqueContributors.map((c) =>
-              resolvePlayerDisplayName(c.uid, c.fallbackName, rosterByUid)
-            )
-          : state.players || [];
+      const resolvedContributors = resolveContributorDisplays({
+        playerIds: state.playerIds,
+        fallbackNames: state.players,
+        rosterByUid,
+      });
+      const uidContributors = resolvedContributors.filter(
+        (c): c is typeof c & { uid: string } => c.uid !== null
+      );
+      const splitPts = uidContributors.length > 0 ? pts / uidContributors.length : 0;
+      const resolvedPlayers = resolvedContributors.map((c) => c.displayName);
 
       const resolvedTileStamp = resolveTileIdentityStamp(tile);
 
@@ -538,20 +510,15 @@ export function buildScoreboard(params: BuildScoreboardParams): ScoreboardSnapsh
         });
       }
 
-      for (const contributor of uniqueContributors) {
-        const displayName = resolvePlayerDisplayName(
-          contributor.uid,
-          contributor.fallbackName,
-          rosterByUid
-        );
+      for (const contributor of uidContributors) {
         const existingScore = scorecardStats.get(contributor.uid);
         if (existingScore) {
-          existingScore.name = displayName;
+          existingScore.name = contributor.displayName;
           existingScore.points += splitPts;
           existingScore.tiles += 1;
         } else {
           scorecardStats.set(contributor.uid, {
-            name: displayName,
+            name: contributor.displayName,
             points: splitPts,
             tiles: 1,
           });
@@ -559,13 +526,10 @@ export function buildScoreboard(params: BuildScoreboardParams): ScoreboardSnapsh
       }
 
       if (includeInFiltered) {
-        const playerDetails: ActivityPlayerDetail[] =
-          uniqueContributors.length > 0
-            ? uniqueContributors.map((c) => ({
-                name: resolvePlayerDisplayName(c.uid, c.fallbackName, rosterByUid),
-                avatarUrl: rosterAvatarByUid.get(c.uid) ?? null,
-              }))
-            : (state.players || []).map((name) => ({ name, avatarUrl: null }));
+        const playerDetails: ActivityPlayerDetail[] = resolvedContributors.map((c) => ({
+          name: c.displayName,
+          avatarUrl: c.avatarUrl,
+        }));
 
         activityItems.push({
           teamId: team.id,

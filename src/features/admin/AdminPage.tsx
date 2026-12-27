@@ -6,7 +6,6 @@ import {
   ExternalLink,
   History,
   ZoomIn,
-  ZoomOut,
   RotateCcw,
   Send,
   Clock,
@@ -35,19 +34,26 @@ import {
 import {
   MODERATION_FEEDBACK_PRESETS,
   filterAndSortReviewQueue,
+  formatModerationFeedback,
   formatTimestampForDateTimeInput,
   getSubmissionLastEditedAt,
   isSelfTeamReview,
   parseDateTimeInputToTimestamp,
   resolveContributors,
+  resolveModerationCompletedAtOverride,
   SubmissionConflictError,
   type CompletionTimePolicy,
   type ReviewSortColumn,
   type ReviewSortDirection,
 } from '../../domain/submission';
+import {
+  resolveContributorNames,
+  resolveRosterMemberDisplayName,
+} from '../../domain/roster';
 import { REVIEW_QUEUE_STATUS_ORDER, TILE_STATUS_META } from '../../domain/tileStyle';
 import { HelpTip } from '../../components/ui/HelpTip';
 import { ModalDialog } from '../../components/ui/ModalDialog';
+import { ImageLightboxModal } from '../../components/ui/ImageLightboxModal';
 import { ScoreAdjustmentsTab } from './ScoreAdjustmentsTab';
 import type { Submission, SubmissionStatus } from '../../types';
 import { createLogger } from '../../utils/logger';
@@ -112,7 +118,6 @@ export const AdminPage: React.FC = () => {
 
   // Lightbox State
   const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
-  const [lightboxZoom, setLightboxZoom] = useState<number>(1);
 
   useEffect(() => {
     if (!modAccess) return;
@@ -262,8 +267,6 @@ export const AdminPage: React.FC = () => {
   const isViewingArchivedSub = Boolean(displayReviewSub?.isArchived);
   const canActOnReview = canModerate && !isRemotelyRemoved && !isViewingArchivedSub;
   const activeTeamRoster = displayReviewSub ? teams[displayReviewSub.teamId]?.roster || [] : [];
-  const selectedPreset =
-    MODERATION_FEEDBACK_PRESETS.find((p) => p.id === feedbackPresetId) || DEFAULT_PRESET;
   const selfTeamWarning = isSelfTeamReview({ teamId: policy.userTeamId }, displayReviewSub);
 
   const handleCloseReview = () => {
@@ -291,14 +294,12 @@ export const AdminPage: React.FC = () => {
         existing: displayReviewSub,
       });
 
-      const originalCompletedAt = displayReviewSub.completedAt ?? null;
-      const hasCompletedAtEdit =
-        displayReviewSub.status !== 'partially_complete' &&
-        editedCompletedAtMs !== originalCompletedAt;
-      const shouldApplyOverride =
-        hasCompletedAtEdit &&
-        targetStatus !== 'partially_complete' &&
-        !(targetStatus === 'needs_action' && options?.completionTimePolicy === 'reset');
+      const completedAtOverride = resolveModerationCompletedAtOverride({
+        existing: displayReviewSub,
+        editedCompletedAtMs,
+        targetStatus,
+        completionTimePolicy: options?.completionTimePolicy,
+      });
 
       await moderateSubmission({
         submissionId: displayReviewSub.id,
@@ -311,7 +312,7 @@ export const AdminPage: React.FC = () => {
         newStatus: targetStatus,
         feedback: options?.feedback,
         completionTimePolicy: options?.completionTimePolicy,
-        completedAtOverride: shouldApplyOverride ? editedCompletedAtMs : undefined,
+        completedAtOverride,
         contributingPlayerIds: ids,
         contributingPlayers: names,
         archive: options?.archive,
@@ -630,14 +631,11 @@ export const AdminPage: React.FC = () => {
                       </td>
                       <td style={{ fontSize: '0.82rem' }}>
                         {(() => {
-                          const roster = teamObj?.roster || [];
-                          const byUid = new Map(roster.map((m) => [m.uid, m.displayName]));
-                          const ids = sub.contributingPlayerIds || [];
-                          const fallbackNames = sub.contributingPlayers || [];
-                          const names =
-                            ids.length > 0
-                              ? ids.map((id, idx) => byUid.get(id) || fallbackNames[idx] || id)
-                              : fallbackNames;
+                          const names = resolveContributorNames({
+                            playerIds: sub.contributingPlayerIds,
+                            fallbackNames: sub.contributingPlayers,
+                            roster: teamObj?.roster,
+                          });
                           return names.length ? names.join(', ') : '—';
                         })()}
                       </td>
@@ -688,16 +686,10 @@ export const AdminPage: React.FC = () => {
               </strong>{' '}
               • Submitted by{' '}
               <strong>
-                {(() => {
-                  const roster = teams[displayReviewSub.teamId]?.roster || [];
-                  const match = roster.find(
-                    (m) =>
-                      (displayReviewSub.submittedBy.uid &&
-                        m.uid === displayReviewSub.submittedBy.uid) ||
-                      m.discordId === displayReviewSub.submittedBy.discordId
-                  );
-                  return match?.displayName || displayReviewSub.submittedBy.displayName;
-                })()}
+                {resolveRosterMemberDisplayName(
+                  displayReviewSub.submittedBy,
+                  teams[displayReviewSub.teamId]?.roster
+                )}
               </strong>
               {displayReviewSub.completedAt && (
                 <>
@@ -842,10 +834,7 @@ export const AdminPage: React.FC = () => {
                             type="button"
                             className="btn btn-secondary"
                             style={{ padding: '4px 8px', fontSize: '0.76rem' }}
-                            onClick={() => {
-                              setLightboxUrl(ev.url);
-                              setLightboxZoom(1);
-                            }}
+                            onClick={() => setLightboxUrl(ev.url)}
                           >
                             <ZoomIn size={14} />
                             <span>Zoom</span>
@@ -1086,11 +1075,9 @@ export const AdminPage: React.FC = () => {
                     disabled={actionInProgress}
                     style={{ background: '#f59e0b', color: '#0f172a' }}
                     onClick={() => {
-                      const full = feedbackNotes.trim()
-                        ? `${selectedPreset.label}: ${feedbackNotes.trim()}`
-                        : selectedPreset.label;
+                      const { feedback } = formatModerationFeedback(feedbackPresetId, feedbackNotes);
                       handleModerate('needs_action', {
-                        feedback: full,
+                        feedback,
                         completionTimePolicy,
                       });
                     }}
@@ -1218,54 +1205,12 @@ export const AdminPage: React.FC = () => {
       )}
 
       {/* Evidence Lightbox */}
-      <ModalDialog
-        isOpen={Boolean(lightboxUrl)}
-        onClose={() => setLightboxUrl(null)}
-        maxWidth="900px"
+      <ImageLightboxModal
+        imageUrl={lightboxUrl}
         title="Evidence Preview"
-      >
-        {lightboxUrl && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem', alignItems: 'center' }}>
-            <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-              <button
-                type="button"
-                className="btn btn-secondary"
-                onClick={() => setLightboxZoom((z) => Math.min(3, z + 0.25))}
-              >
-                <ZoomIn size={15} />
-              </button>
-              <button
-                type="button"
-                className="btn btn-secondary"
-                onClick={() => setLightboxZoom((z) => Math.max(0.5, z - 0.25))}
-              >
-                <ZoomOut size={15} />
-              </button>
-              <button type="button" className="btn btn-secondary" onClick={() => setLightboxZoom(1)}>
-                <RotateCcw size={15} />
-              </button>
-              <span style={{ fontSize: '0.85rem' }}>{Math.round(lightboxZoom * 100)}%</span>
-              <a href={lightboxUrl} target="_blank" rel="noreferrer" className="btn btn-secondary">
-                <ExternalLink size={14} />
-                <span>Open Original</span>
-              </a>
-            </div>
-            <div style={{ overflow: 'auto', maxHeight: '70vh', maxWidth: '100%' }}>
-              <img
-                src={lightboxUrl}
-                alt="Evidence Full View"
-                style={{
-                  transform: `scale(${lightboxZoom})`,
-                  transformOrigin: 'top center',
-                  maxWidth: '100%',
-                  maxHeight: '65vh',
-                  borderRadius: '8px',
-                }}
-              />
-            </div>
-          </div>
-        )}
-      </ModalDialog>
+        alt="Evidence Full View"
+        onClose={() => setLightboxUrl(null)}
+      />
         </>
       )}
     </div>

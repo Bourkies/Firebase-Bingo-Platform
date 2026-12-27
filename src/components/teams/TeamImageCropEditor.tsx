@@ -2,15 +2,20 @@ import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Image as ImageIcon, Move, RotateCcw, ZoomIn } from 'lucide-react';
 import {
   DEFAULT_TEAM_IMAGE_CROP,
-  bannerRectTopToPct,
+  applyBannerFrameDrag,
+  applyBannerPreviewPan,
+  applyIconCropDrag,
   clampBannerInnerCrop,
   computeBannerVisibleRect,
   getBannerGeomCase,
   getTeamBannerMetrics,
   getTeamImageResolutionHint,
-  resolveTeamImageCrop,
+  hitTestBannerFrame,
   resolveTeamImageStyle,
-  type BannerGeomCase,
+  toFullBannerCrop,
+  toTeamImageCrop,
+  type BannerDragMode,
+  type BannerHoverTarget,
   type BannerVisibleRect,
   type FullBannerCropValue,
   type ResolvedTeamColors,
@@ -29,57 +34,97 @@ interface TeamImageCropEditorProps {
 }
 
 type BannerPreviewMode = 'frame' | 'narrow' | 'medium' | 'wide';
-type BannerDragMode =
-  | 'both'
-  | 'wide-inner'
-  | 'narrow-inner'
-  | 'narrow-only'
-  | 'wide-only'
-  | 'cross-both';
 
-function clamp(val: number, min: number, max: number): number {
-  return Math.max(min, Math.min(max, val));
+interface CropControlsFooterProps {
+  zoom: number;
+  accentColor: string;
+  disabled: boolean;
+  isDefaultCrop: boolean;
+  naturalDims: { width: number; height: number } | null;
+  resolutionHint: string | null;
+  onZoomChange: (nextZoom: number) => void;
+  onReset: () => void;
 }
 
-function round1(val: number): number {
-  return Math.round(val * 10) / 10;
-}
+const CropControlsFooter: React.FC<CropControlsFooterProps> = ({
+  zoom,
+  accentColor,
+  disabled,
+  isDefaultCrop,
+  naturalDims,
+  resolutionHint,
+  onZoomChange,
+  onReset,
+}) => (
+  <>
+    <div
+      style={{
+        display: 'flex',
+        alignItems: 'center',
+        gap: '10px',
+        flexWrap: 'wrap',
+        fontSize: '0.75rem',
+      }}
+    >
+      <label
+        style={{
+          display: 'inline-flex',
+          alignItems: 'center',
+          gap: '6px',
+          color: 'var(--text-secondary)',
+          flex: '1 1 170px',
+          maxWidth: '260px',
+        }}
+      >
+        <ZoomIn size={13} />
+        <span>Zoom</span>
+        <input
+          type="range"
+          min={1}
+          max={3}
+          step={0.05}
+          disabled={disabled}
+          value={zoom}
+          onChange={(e) => onZoomChange(Number(e.target.value))}
+          style={{ flex: 1, minWidth: '80px', accentColor }}
+        />
+        <span style={{ fontVariantNumeric: 'tabular-nums', minWidth: '2.8em', textAlign: 'right' }}>
+          {zoom.toFixed(1)}x
+        </span>
+      </label>
 
-function round2(val: number): number {
-  return Math.round(val * 100) / 100;
-}
+      <button
+        type="button"
+        className="btn btn-secondary"
+        disabled={disabled || isDefaultCrop}
+        onClick={onReset}
+        style={{ padding: '3px 8px', fontSize: '0.72rem' }}
+      >
+        <RotateCcw size={12} />
+        <span>Reset Framing</span>
+      </button>
 
-function lerp(a: number, b: number, t: number): number {
-  return a + (b - a) * t;
-}
+      {naturalDims && (
+        <span
+          className="badge"
+          style={{
+            fontSize: '0.68rem',
+            padding: '2px 7px',
+            backgroundColor: 'var(--bg-surface-elevated)',
+            color: 'var(--text-secondary)',
+            fontVariantNumeric: 'tabular-nums',
+          }}
+        >
+          {naturalDims.width} × {naturalDims.height}px
+        </span>
+      )}
+    </div>
 
-function insideRect(u: number, v: number, r: BannerVisibleRect): boolean {
-  return u >= r.x && u <= r.x + r.w && v >= r.y && v <= r.y + r.h;
-}
-
-function toFullBannerCrop(crop: TeamImageCrop): FullBannerCropValue {
-  const resolved = resolveTeamImageCrop(crop);
-  return {
-    x: resolved.x,
-    y: resolved.y,
-    wideX: resolved.wideX ?? resolved.x,
-    wideY: resolved.wideY ?? resolved.y,
-    zoom: resolved.zoom,
-  };
-}
-
-function toTeamImageCrop(full: FullBannerCropValue): TeamImageCrop {
-  const next: TeamImageCrop = {
-    x: round1(clamp(full.x, 0, 100)),
-    y: round1(clamp(full.y, 0, 100)),
-    zoom: round2(clamp(full.zoom, 1, 3)),
-  };
-  const wx = round1(clamp(full.wideX, 0, 100));
-  const wy = round1(clamp(full.wideY, 0, 100));
-  if (wx !== next.x) next.wideX = wx;
-  if (wy !== next.y) next.wideY = wy;
-  return next;
-}
+    {resolutionHint && (
+      <div style={{ fontSize: '0.72rem', color: 'var(--warning)' }}>{resolutionHint}</div>
+    )}
+  </>
+);
 
 /**
  * Interactive drag-to-reposition + zoom framing preview for Team Icon and Team Banner URLs.
@@ -105,7 +150,7 @@ export const TeamImageCropEditor: React.FC<TeamImageCropEditorProps> = ({
   const [naturalDims, setNaturalDims] = useState<{ width: number; height: number } | null>(null);
   const [isDragging, setIsDragging] = useState(false);
   const [previewMode, setPreviewMode] = useState<BannerPreviewMode>('frame');
-  const [hoverTarget, setHoverTarget] = useState<'narrow' | 'wide' | 'both' | null>(null);
+  const [hoverTarget, setHoverTarget] = useState<BannerHoverTarget | null>(null);
 
   const frameRef = useRef<HTMLDivElement | null>(null);
   const dragRef = useRef<
@@ -157,102 +202,24 @@ export const TeamImageCropEditor: React.FC<TeamImageCropEditorProps> = ({
     onChange(toTeamImageCrop(clamped));
   };
 
-  const hitTestBannerFrame = (
+  const getFrameHit = (
     clientX: number,
     clientY: number,
     target: EventTarget | null,
     rect: DOMRect
-  ): {
-    mode: BannerDragMode;
-    geomCase: BannerGeomCase;
-    narrowRect: BannerVisibleRect;
-    wideRect: BannerVisibleRect;
-    cursor: string;
-  } => {
-    const geomCase = getBannerGeomCase(imgAr, bannerMetrics.narrow.ar, bannerMetrics.wide.ar);
-    const narrowRect = computeBannerVisibleRect(
-      imgAr,
-      bannerMetrics.narrow.ar,
-      fullCrop.x,
-      fullCrop.y,
-      fullCrop.zoom
-    );
-    const wideRect = computeBannerVisibleRect(
-      imgAr,
-      bannerMetrics.wide.ar,
-      fullCrop.wideX,
-      fullCrop.wideY,
-      fullCrop.zoom
-    );
-
+  ) => {
     const pillEl = target instanceof HTMLElement ? target.closest('[data-drag-role]') : null;
-    const pillRole = pillEl?.getAttribute('data-drag-role');
-    if (pillRole === 'wide') {
-      if (geomCase === 'wide_in_narrow') {
-        return {
-          mode: 'wide-inner',
-          geomCase,
-          narrowRect,
-          wideRect,
-          cursor: fullCrop.zoom > 1.01 ? 'move' : 'ns-resize',
-        };
-      }
-      if (geomCase === 'narrow_in_wide') {
-        return { mode: 'both', geomCase, narrowRect, wideRect, cursor: 'grab' };
-      }
-      return { mode: 'wide-only', geomCase, narrowRect, wideRect, cursor: 'grab' };
-    }
-    if (pillRole === 'narrow') {
-      if (geomCase === 'narrow_in_wide') {
-        return {
-          mode: 'narrow-inner',
-          geomCase,
-          narrowRect,
-          wideRect,
-          cursor: fullCrop.zoom > 1.01 ? 'move' : 'ew-resize',
-        };
-      }
-      if (geomCase === 'wide_in_narrow') {
-        return { mode: 'both', geomCase, narrowRect, wideRect, cursor: 'grab' };
-      }
-      return { mode: 'narrow-only', geomCase, narrowRect, wideRect, cursor: 'grab' };
-    }
-
-    const u = (clientX - rect.left) / Math.max(1, rect.width);
-    const v = (clientY - rect.top) / Math.max(1, rect.height);
-    const inNarrow = insideRect(u, v, narrowRect);
-    const inWide = insideRect(u, v, wideRect);
-
-    if (geomCase === 'wide_in_narrow') {
-      if (inWide) {
-        return {
-          mode: 'wide-inner',
-          geomCase,
-          narrowRect,
-          wideRect,
-          cursor: fullCrop.zoom > 1.01 ? 'move' : 'ns-resize',
-        };
-      }
-      return { mode: 'both', geomCase, narrowRect, wideRect, cursor: 'grab' };
-    }
-    if (geomCase === 'narrow_in_wide') {
-      if (inNarrow) {
-        return {
-          mode: 'narrow-inner',
-          geomCase,
-          narrowRect,
-          wideRect,
-          cursor: fullCrop.zoom > 1.01 ? 'move' : 'ew-resize',
-        };
-      }
-      return { mode: 'both', geomCase, narrowRect, wideRect, cursor: 'grab' };
-    }
-    if (inNarrow && inWide) {
-      return { mode: 'cross-both', geomCase, narrowRect, wideRect, cursor: 'move' };
-    }
-    if (inNarrow) return { mode: 'narrow-only', geomCase, narrowRect, wideRect, cursor: 'grab' };
-    if (inWide) return { mode: 'wide-only', geomCase, narrowRect, wideRect, cursor: 'grab' };
-    return { mode: 'both', geomCase, narrowRect, wideRect, cursor: 'grab' };
+    const rawRole = pillEl?.getAttribute('data-drag-role');
+    const pillRole = rawRole === 'narrow' || rawRole === 'wide' ? rawRole : null;
+    return hitTestBannerFrame({
+      u: (clientX - rect.left) / Math.max(1, rect.width),
+      v: (clientY - rect.top) / Math.max(1, rect.height),
+      pillRole,
+      crop: fullCrop,
+      imgAr,
+      narrowAr: bannerMetrics.narrow.ar,
+      wideAr: bannerMetrics.wide.ar,
+    });
   };
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -264,7 +231,7 @@ export const TeamImageCropEditor: React.FC<TeamImageCropEditorProps> = ({
 
     if (isBanner && previewMode === 'frame') {
       const rect = frame.getBoundingClientRect();
-      const hit = hitTestBannerFrame(e.clientX, e.clientY, e.target, rect);
+      const hit = getFrameHit(e.clientX, e.clientY, e.target, rect);
       dragRef.current = {
         pointerId: e.pointerId,
         kind: 'frame',
@@ -302,15 +269,9 @@ export const TeamImageCropEditor: React.FC<TeamImageCropEditorProps> = ({
 
     if (!drag) {
       if (!disabled && isBanner && previewMode === 'frame') {
-        const hit = hitTestBannerFrame(e.clientX, e.clientY, e.target, rect);
+        const hit = getFrameHit(e.clientX, e.clientY, e.target, rect);
         frame.style.cursor = hit.cursor;
-        const nextHover: 'narrow' | 'wide' | 'both' =
-          hit.mode === 'wide-inner' || hit.mode === 'wide-only'
-            ? 'wide'
-            : hit.mode === 'narrow-inner' || hit.mode === 'narrow-only'
-              ? 'narrow'
-              : 'both';
-        if (nextHover !== hoverTarget) setHoverTarget(nextHover);
+        if (hit.hoverTarget !== hoverTarget) setHoverTarget(hit.hoverTarget);
       }
       return;
     }
@@ -318,65 +279,18 @@ export const TeamImageCropEditor: React.FC<TeamImageCropEditorProps> = ({
     if (drag.pointerId !== e.pointerId) return;
 
     if (drag.kind === 'frame') {
-      const dxNorm = (e.clientX - drag.startX) / width;
-      const dyNorm = (e.clientY - drag.startY) / height;
-      const { origNarrow: n0, origWide: w0 } = drag;
-
-      let nextX = fullCrop.x;
-      let nextY = fullCrop.y;
-      let nextWideX = fullCrop.wideX;
-      let nextWideY = fullCrop.wideY;
-
-      if (drag.mode === 'both') {
-        const uLeft = Math.min(n0.x, w0.x);
-        const uTop = Math.min(n0.y, w0.y);
-        const uRight = Math.max(n0.x + n0.w, w0.x + w0.w);
-        const uBottom = Math.max(n0.y + n0.h, w0.y + w0.h);
-        const shiftX = clamp(dxNorm, -uLeft, 1 - uRight);
-        const shiftY = clamp(dyNorm, -uTop, 1 - uBottom);
-
-        nextX = bannerRectTopToPct(n0.x + shiftX, n0.w);
-        nextY = bannerRectTopToPct(n0.y + shiftY, n0.h);
-        nextWideX = bannerRectTopToPct(w0.x + shiftX, w0.w);
-        nextWideY = bannerRectTopToPct(w0.y + shiftY, w0.h);
-      } else if (drag.mode === 'wide-inner') {
-        const maxWideTop = Math.max(n0.y, n0.y + (n0.h - w0.h));
-        const nextWideTop = clamp(w0.y + dyNorm, n0.y, maxWideTop);
-        nextWideY = bannerRectTopToPct(nextWideTop, w0.h);
-        if (1 - n0.w > 1e-4) {
-          const nextLeft = clamp(n0.x + dxNorm, 0, 1 - n0.w);
-          nextX = bannerRectTopToPct(nextLeft, n0.w);
-          nextWideX = nextX;
-        }
-      } else if (drag.mode === 'narrow-inner') {
-        const maxNarrowLeft = Math.max(w0.x, w0.x + (w0.w - n0.w));
-        const nextNarrowLeft = clamp(n0.x + dxNorm, w0.x, maxNarrowLeft);
-        nextX = bannerRectTopToPct(nextNarrowLeft, n0.w);
-        if (1 - w0.h > 1e-4) {
-          const nextTop = clamp(w0.y + dyNorm, 0, 1 - w0.h);
-          nextWideY = bannerRectTopToPct(nextTop, w0.h);
-          nextY = nextWideY;
-        }
-      } else if (drag.mode === 'narrow-only') {
-        nextX = bannerRectTopToPct(n0.x + dxNorm, n0.w);
-        nextY = bannerRectTopToPct(n0.y + dyNorm, n0.h);
-      } else if (drag.mode === 'wide-only') {
-        nextWideX = bannerRectTopToPct(w0.x + dxNorm, w0.w);
-        nextWideY = bannerRectTopToPct(w0.y + dyNorm, w0.h);
-      } else {
-        nextX = bannerRectTopToPct(n0.x + dxNorm, n0.w);
-        nextY = bannerRectTopToPct(n0.y + dyNorm, n0.h);
-        nextWideX = bannerRectTopToPct(w0.x + dxNorm, w0.w);
-        nextWideY = bannerRectTopToPct(w0.y + dyNorm, w0.h);
-      }
-
-      emitBannerCrop({
-        x: nextX,
-        y: nextY,
-        wideX: nextWideX,
-        wideY: nextWideY,
-        zoom: fullCrop.zoom,
+      const nextFull = applyBannerFrameDrag({
+        mode: drag.mode,
+        dxNorm: (e.clientX - drag.startX) / width,
+        dyNorm: (e.clientY - drag.startY) / height,
+        origNarrow: drag.origNarrow,
+        origWide: drag.origWide,
+        currentCrop: fullCrop,
+        imgAr: naturalDims ? imgAr : null,
+        narrowAr: bannerMetrics.narrow.ar,
+        wideAr: bannerMetrics.wide.ar,
       });
+      onChange(toTeamImageCrop(nextFull));
       return;
     }
 
@@ -385,37 +299,27 @@ export const TeamImageCropEditor: React.FC<TeamImageCropEditorProps> = ({
     const deltaY = ((e.clientY - drag.startY) / height) * sensitivity;
 
     if (drag.kind === 'icon') {
-      onChange({
-        x: round1(clamp(drag.originFull.x - deltaX, 0, 100)),
-        y: round1(clamp(drag.originFull.y - deltaY, 0, 100)),
-        zoom: drag.originFull.zoom,
-      });
+      onChange(
+        applyIconCropDrag({
+          originCrop: drag.originFull,
+          deltaX,
+          deltaY,
+        })
+      );
       return;
     }
 
     // Banner single-viewport preview pan
-    const orig = drag.originFull;
-    if (previewMode === 'narrow') {
-      emitBannerCrop({
-        ...orig,
-        x: round1(clamp(orig.x - deltaX, 0, 100)),
-        y: round1(clamp(orig.y - deltaY, 0, 100)),
-      });
-    } else if (previewMode === 'wide') {
-      emitBannerCrop({
-        ...orig,
-        wideX: round1(clamp(orig.wideX - deltaX, 0, 100)),
-        wideY: round1(clamp(orig.wideY - deltaY, 0, 100)),
-      });
-    } else {
-      emitBannerCrop({
-        x: round1(clamp(orig.x - deltaX, 0, 100)),
-        y: round1(clamp(orig.y - deltaY, 0, 100)),
-        wideX: round1(clamp(orig.wideX - deltaX, 0, 100)),
-        wideY: round1(clamp(orig.wideY - deltaY, 0, 100)),
-        zoom: orig.zoom,
-      });
-    }
+    const nextFull = applyBannerPreviewPan({
+      mode: previewMode === 'narrow' ? 'narrow' : previewMode === 'wide' ? 'wide' : 'medium',
+      deltaX,
+      deltaY,
+      originCrop: drag.originFull,
+      imgAr: naturalDims ? imgAr : null,
+      narrowAr: bannerMetrics.narrow.ar,
+      wideAr: bannerMetrics.wide.ar,
+    });
+    onChange(toTeamImageCrop(nextFull));
   };
 
   const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -437,7 +341,7 @@ export const TeamImageCropEditor: React.FC<TeamImageCropEditorProps> = ({
     if (img.naturalWidth > 0 && img.naturalHeight > 0) {
       const nextDims = { width: img.naturalWidth, height: img.naturalHeight };
       setNaturalDims(nextDims);
-      if (isBanner) {
+      if (isBanner && !disabled) {
         const loadedAr = nextDims.width / Math.max(1, nextDims.height);
         const clamped = clampBannerInnerCrop(
           fullCrop,
@@ -462,7 +366,7 @@ export const TeamImageCropEditor: React.FC<TeamImageCropEditorProps> = ({
   };
 
   const handleZoomChange = (nextZoom: number) => {
-    const z = round2(nextZoom);
+    const z = Math.round(nextZoom * 100) / 100;
     if (isBanner) {
       emitBannerCrop({ ...fullCrop, zoom: z });
     } else {
@@ -587,72 +491,16 @@ export const TeamImageCropEditor: React.FC<TeamImageCropEditorProps> = ({
           </div>
         </div>
 
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: '10px',
-            flexWrap: 'wrap',
-            fontSize: '0.75rem',
-          }}
-        >
-          <label
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '6px',
-              color: 'var(--text-secondary)',
-              flex: '1 1 170px',
-              maxWidth: '260px',
-            }}
-          >
-            <ZoomIn size={13} />
-            <span>Zoom</span>
-            <input
-              type="range"
-              min={1}
-              max={3}
-              step={0.05}
-              disabled={disabled}
-              value={fullCrop.zoom}
-              onChange={(e) => handleZoomChange(Number(e.target.value))}
-              style={{ flex: 1, minWidth: '80px', accentColor: colors.primary }}
-            />
-            <span style={{ fontVariantNumeric: 'tabular-nums', minWidth: '2.8em', textAlign: 'right' }}>
-              {fullCrop.zoom.toFixed(1)}x
-            </span>
-          </label>
-
-          <button
-            type="button"
-            className="btn btn-secondary"
-            disabled={disabled || isDefaultCrop}
-            onClick={handleReset}
-            style={{ padding: '3px 8px', fontSize: '0.72rem' }}
-          >
-            <RotateCcw size={12} />
-            <span>Reset Framing</span>
-          </button>
-
-          {naturalDims && (
-            <span
-              className="badge"
-              style={{
-                fontSize: '0.68rem',
-                padding: '2px 7px',
-                backgroundColor: 'var(--bg-surface-elevated)',
-                color: 'var(--text-secondary)',
-                fontVariantNumeric: 'tabular-nums',
-              }}
-            >
-              {naturalDims.width} × {naturalDims.height}px
-            </span>
-          )}
-        </div>
-
-        {resolutionHint && (
-          <div style={{ fontSize: '0.72rem', color: 'var(--warning)' }}>{resolutionHint}</div>
-        )}
+        <CropControlsFooter
+          zoom={fullCrop.zoom}
+          accentColor={colors.primary}
+          disabled={disabled}
+          isDefaultCrop={isDefaultCrop}
+          naturalDims={naturalDims}
+          resolutionHint={resolutionHint}
+          onZoomChange={handleZoomChange}
+          onReset={handleReset}
+        />
       </div>
     );
   }
@@ -677,9 +525,6 @@ export const TeamImageCropEditor: React.FC<TeamImageCropEditorProps> = ({
     fullCrop.wideY,
     fullCrop.zoom
   );
-
-  const medX = round1(lerp(fullCrop.x, fullCrop.wideX, bannerMetrics.tMedium));
-  const medY = round1(lerp(fullCrop.y, fullCrop.wideY, bannerMetrics.tMedium));
 
   const dragHint = disabled
     ? null
@@ -709,8 +554,9 @@ export const TeamImageCropEditor: React.FC<TeamImageCropEditorProps> = ({
     previewMode === 'narrow'
       ? { x: fullCrop.x, y: fullCrop.y, zoom: fullCrop.zoom }
       : previewMode === 'medium'
-        ? { x: medX, y: medY, zoom: fullCrop.zoom }
-        : { x: fullCrop.wideX, y: fullCrop.wideY, zoom: fullCrop.zoom }
+        ? fullCrop
+        : { x: fullCrop.wideX, y: fullCrop.wideY, zoom: fullCrop.zoom },
+    previewMode === 'medium' ? bannerMetrics.medium.w : undefined
   );
 
   const isFrameMode = previewMode === 'frame';
@@ -1034,72 +880,16 @@ export const TeamImageCropEditor: React.FC<TeamImageCropEditorProps> = ({
       </div>
 
       {/* Controls row: zoom slider + reset + dimensions */}
-      <div
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          gap: '10px',
-          flexWrap: 'wrap',
-          fontSize: '0.75rem',
-        }}
-      >
-        <label
-          style={{
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: '6px',
-            color: 'var(--text-secondary)',
-            flex: '1 1 170px',
-            maxWidth: '260px',
-          }}
-        >
-          <ZoomIn size={13} />
-          <span>Zoom</span>
-          <input
-            type="range"
-            min={1}
-            max={3}
-            step={0.05}
-            disabled={disabled}
-            value={fullCrop.zoom}
-            onChange={(e) => handleZoomChange(Number(e.target.value))}
-            style={{ flex: 1, minWidth: '80px', accentColor: colors.primary }}
-          />
-          <span style={{ fontVariantNumeric: 'tabular-nums', minWidth: '2.8em', textAlign: 'right' }}>
-            {fullCrop.zoom.toFixed(1)}x
-          </span>
-        </label>
-
-        <button
-          type="button"
-          className="btn btn-secondary"
-          disabled={disabled || isDefaultCrop}
-          onClick={handleReset}
-          style={{ padding: '3px 8px', fontSize: '0.72rem' }}
-        >
-          <RotateCcw size={12} />
-          <span>Reset Framing</span>
-        </button>
-
-        {naturalDims && (
-          <span
-            className="badge"
-            style={{
-              fontSize: '0.68rem',
-              padding: '2px 7px',
-              backgroundColor: 'var(--bg-surface-elevated)',
-              color: 'var(--text-secondary)',
-              fontVariantNumeric: 'tabular-nums',
-            }}
-          >
-            {naturalDims.width} × {naturalDims.height}px
-          </span>
-        )}
-      </div>
-
-      {resolutionHint && (
-        <div style={{ fontSize: '0.72rem', color: 'var(--warning)' }}>{resolutionHint}</div>
-      )}
+      <CropControlsFooter
+        zoom={fullCrop.zoom}
+        accentColor={colors.primary}
+        disabled={disabled}
+        isDefaultCrop={isDefaultCrop}
+        naturalDims={naturalDims}
+        resolutionHint={resolutionHint}
+        onZoomChange={handleZoomChange}
+        onReset={handleReset}
+      />
     </div>
   );
 };
