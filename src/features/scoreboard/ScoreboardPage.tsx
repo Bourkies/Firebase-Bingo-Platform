@@ -35,8 +35,6 @@ import {
   buildStandingsSummary,
 } from '../../domain/scoring';
 import { resolveTeamColors } from '../../domain/teamColors';
-import { subscribeAdjustments } from '../../services/firestore/adjustments';
-import { subscribeTeamAccessDoc } from '../../services/firestore/board';
 import { firestoreEventSessionGateway } from '../../services/firestore/eventSession';
 import { TeamIcon } from '../../components/ui/TeamSwatch';
 import { TeamHoverTooltip } from '../../components/scoreboard/TeamHoverTooltip';
@@ -60,7 +58,13 @@ export { computeScoreboardChartDimensions, buildChartTimeTicks, type ScoreboardC
 
 export const ScoreboardPage: React.FC = () => {
   const { eventId, config, isLoaded: isEventLoaded, tiles } = useEventStore();
-  const { teams, teamProgress } = useTeamStore();
+  const {
+    teams,
+    teamProgress,
+    adjustments: storeAdjustments,
+    teamAccessByTeam,
+    ensureTeamAccessSubscription,
+  } = useTeamStore();
   const togglePrivilegedViewMode = useAuthStore((s) => s.togglePrivilegedViewMode);
   const policy = useEventAccessPolicy();
 
@@ -150,8 +154,6 @@ export const ScoreboardPage: React.FC = () => {
 
   const [selectedFilterTeam, setSelectedFilterTeam] = useState<string>('all');
   const [standingsSummary, setStandingsSummary] = useState<StandingsSummaryDoc | null>(null);
-  const [adjustments, setAdjustments] = useState<ScoreAdjustment[]>([]);
-  const [ownTeamAccess, setOwnTeamAccess] = useState<TeamAccessDoc | null>(null);
 
   useEffect(() => {
     if (isTeamLockedToOwn && !isStandingsOnly) {
@@ -166,34 +168,22 @@ export const ScoreboardPage: React.FC = () => {
     !policy.eventAccess.isBlocked &&
     policy.scoreboard.blockedReason === null;
 
-  // Subscribe to own team's `teamAccess` so Scoreboard masks `hideTitleUntilUnlocked` boards
+  // Ensure own team's `teamAccess` is cached in teamStore so Scoreboard masks `hideTitleUntilUnlocked` boards
   // the viewer's team has not unlocked yet.
+  const needsOwnTeamAccess =
+    canSubscribeScoreboardData &&
+    isMultiBoard &&
+    Boolean(userTeamId) &&
+    !policy.isEffectiveGodView &&
+    !policy.isArchived;
+
   useEffect(() => {
-    if (
-      !canSubscribeScoreboardData ||
-      !isMultiBoard ||
-      !userTeamId ||
-      policy.isEffectiveGodView ||
-      policy.isArchived
-    ) {
-      setOwnTeamAccess(null);
-      return;
-    }
-    const unsub = subscribeTeamAccessDoc(
-      eventId,
-      userTeamId,
-      (doc) => setOwnTeamAccess(doc),
-      () => setOwnTeamAccess(null)
-    );
-    return () => unsub();
-  }, [
-    canSubscribeScoreboardData,
-    isMultiBoard,
-    userTeamId,
-    policy.isEffectiveGodView,
-    policy.isArchived,
-    eventId,
-  ]);
+    if (!needsOwnTeamAccess || !userTeamId) return;
+    ensureTeamAccessSubscription(eventId, userTeamId);
+  }, [needsOwnTeamAccess, userTeamId, eventId, ensureTeamAccessSubscription]);
+
+  const ownTeamAccess: TeamAccessDoc | null =
+    needsOwnTeamAccess && userTeamId ? (teamAccessByTeam[userTeamId] ?? null) : null;
 
   const viewerUnlockedBoardIds = useMemo(() => {
     const ids = new Set<string>();
@@ -260,34 +250,11 @@ export const ScoreboardPage: React.FC = () => {
     return () => unsub();
   }, [canSubscribeScoreboardData, isStandingsOnly, eventId]);
 
-  // Subscribe to active score adjustments (also kept active in Standings-Only View As preview for accurate Draft fallback)
-  const hasStaffFirestoreAccess = policy.isEventMod || policy.preview.realIsEventMod;
-  useEffect(() => {
-    if (!canSubscribeScoreboardData || (isStandingsOnly && !policy.preview.isActive)) {
-      setAdjustments([]);
-      return;
-    }
-    const isPrivateNonStaff = policy.isPrivateBoard && !hasStaffFirestoreAccess;
-    if (isPrivateNonStaff && !userTeamId) {
-      setAdjustments([]);
-      return;
-    }
-    const unsub = subscribeAdjustments(
-      eventId,
-      isPrivateNonStaff ? userTeamId : null,
-      (items) => setAdjustments(items),
-      () => setAdjustments([])
-    );
-    return () => unsub();
-  }, [
-    canSubscribeScoreboardData,
-    isStandingsOnly,
-    policy.preview.isActive,
-    eventId,
-    policy.isPrivateBoard,
-    hasStaffFirestoreAccess,
-    userTeamId,
-  ]);
+  // Read lifted adjustments from teamStore (subscribed once in App.tsx)
+  const adjustments: ScoreAdjustment[] =
+    canSubscribeScoreboardData && (!isStandingsOnly || policy.preview.isActive)
+      ? storeAdjustments
+      : [];
 
   const totalTilesCount = Object.keys(tiles).length || 1;
   const scoreOnVerifiedOnly = config.scoreOnVerifiedOnly !== false;

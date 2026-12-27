@@ -18,6 +18,20 @@ import {
 import { createFetchDiscordOAuthAdapter } from './discordOAuth';
 
 const FIRESTORE_BATCH_LIMIT = 450;
+const GUILD_IDS_CACHE_TTL_MS = 3 * 60 * 1000;
+
+interface GuildIdsCacheEntry {
+  expiresAt: number;
+  guildIds: string[];
+}
+
+const guildIdsCacheByDb = new WeakMap<admin.firestore.Firestore, GuildIdsCacheEntry>();
+
+export function clearNonArchivedGuildIdsCache(db?: admin.firestore.Firestore): void {
+  if (db) {
+    guildIdsCacheByDb.delete(db);
+  }
+}
 
 async function getAllBatched(
   db: admin.firestore.Firestore,
@@ -99,12 +113,24 @@ export function createFirebaseAdminAuthStore(
     },
 
     async listNonArchivedEventGuildIds() {
+      const cached = guildIdsCacheByDb.get(db);
+      const now = Date.now();
+      if (cached && now < cached.expiresAt) {
+        return [...cached.guildIds];
+      }
+
       const eventsSnap = await db
         .collection('events')
         .where('status', 'in', ['draft', 'active'])
         .get();
 
-      if (eventsSnap.empty) return [];
+      if (eventsSnap.empty) {
+        guildIdsCacheByDb.set(db, {
+          expiresAt: now + GUILD_IDS_CACHE_TTL_MS,
+          guildIds: [],
+        });
+        return [];
+      }
 
       const configRefs = eventsSnap.docs.map((evDoc) =>
         db.collection('events').doc(evDoc.id).collection('config').doc('main')
@@ -119,7 +145,12 @@ export function createFirebaseAdminAuthStore(
           guildIds.add(gid);
         }
       }
-      return Array.from(guildIds);
+      const list = Array.from(guildIds);
+      guildIdsCacheByDb.set(db, {
+        expiresAt: now + GUILD_IDS_CACHE_TTL_MS,
+        guildIds: list,
+      });
+      return [...list];
     },
 
     async getEventMember(eventId, uid) {

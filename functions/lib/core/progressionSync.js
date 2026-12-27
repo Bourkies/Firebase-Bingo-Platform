@@ -3,6 +3,8 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.hasManualAccessOverridesChanged = hasManualAccessOverridesChanged;
 exports.hasProgressionConfigChanged = hasProgressionConfigChanged;
 exports.hasProgressionBoardDocChanged = hasProgressionBoardDocChanged;
+exports.needsTeamAccessSync = needsTeamAccessSync;
+exports.needsStandingsSummarySync = needsStandingsSummarySync;
 exports.needsServerProgressionSync = needsServerProgressionSync;
 exports.isLegacyImportedSubmission = isLegacyImportedSubmission;
 exports.shouldRunSubmissionProgressionSync = shouldRunSubmissionProgressionSync;
@@ -149,14 +151,18 @@ function hasProgressionBoardDocChanged(before, after) {
     return false;
 }
 /**
- * Returns `true` only when the event relies on server-maintained `teamAccess` (multi-board)
- * or spoiler-free `standings/summary` (private board with public/members-only scoreboard).
+ * Returns `true` when the event has multiple boards and needs server-trusted
+ * `teamAccess/{teamId}` unlock documents.
  */
-function needsServerProgressionSync(config) {
+function needsTeamAccessSync(config) {
     const boards = (0, progression_1.resolveEventBoards)(config.boards, config.boardTitle || 'Main Board');
-    if (boards.length > 1) {
-        return true;
-    }
+    return boards.length > 1;
+}
+/**
+ * Returns `true` when the event is a private board with a public or members-only
+ * scoreboard and therefore needs a spoiler-free `standings/summary` snapshot.
+ */
+function needsStandingsSummarySync(config) {
     let effective;
     if (config.scoreboardVisibility) {
         effective =
@@ -172,6 +178,13 @@ function needsServerProgressionSync(config) {
     }
     return (config.boardVisibility === 'private' &&
         (effective === 'public' || effective === 'members_only'));
+}
+/**
+ * Returns `true` only when the event relies on server-maintained `teamAccess` (multi-board)
+ * or spoiler-free `standings/summary` (private board with public/members-only scoreboard).
+ */
+function needsServerProgressionSync(config) {
+    return needsTeamAccessSync(config) || needsStandingsSummarySync(config);
 }
 function toMillisLike(val) {
     if (typeof val === 'number' && Number.isFinite(val))
@@ -462,26 +475,33 @@ function createProgressionSyncModule(store, options) {
         };
         return { entry, accessUpdate };
     }
-    async function syncEventProgression(eventId) {
-        const [status, config] = await Promise.all([
-            store.getEventStatus(eventId),
-            store.getEventConfig(eventId),
-        ]);
+    async function syncEventProgression(eventId, preloaded) {
+        const [status, config] = preloaded
+            ? [preloaded.status, preloaded.config]
+            : await Promise.all([
+                store.getEventStatus(eventId),
+                store.getEventConfig(eventId),
+            ]);
         if (status === 'archived') {
             return { skipped: true, reason: 'archived' };
         }
         if (!config) {
             return { skipped: true, reason: 'missing_config' };
         }
-        if (!needsServerProgressionSync(config)) {
+        const needAccess = needsTeamAccessSync(config);
+        const needSummary = needsStandingsSummarySync(config);
+        if (!needAccess && !needSummary) {
             return { skipped: true, reason: 'not_required' };
         }
-        const [boardDocs, teamIds, activeSubmissions, activeAdjustments, existingAccess] = await Promise.all([
+        const teamIds = await store.listTeamIds(eventId);
+        if (status === 'draft' && teamIds.length === 0) {
+            return { skipped: true, reason: 'not_required' };
+        }
+        const [boardDocs, activeSubmissions, activeAdjustments, existingAccess] = await Promise.all([
             store.listBoards(eventId),
-            store.listTeamIds(eventId),
             store.listActiveSubmissions(eventId),
             store.listActiveAdjustments(eventId),
-            store.listTeamAccess(eventId),
+            needAccess ? store.listTeamAccess(eventId) : Promise.resolve({}),
         ]);
         const boards = (0, progression_1.resolveEventBoards)(config.boards, config.boardTitle || 'Main Board');
         const defaultBoardId = boards[0]?.id;
@@ -535,33 +555,40 @@ function createProgressionSyncModule(store, options) {
                 progressionTiers: effectiveRanking.progressionTiers,
                 now,
             });
-            if (accessUpdate) {
+            if (needAccess && accessUpdate) {
                 teamAccessUpdates.push(accessUpdate);
             }
             entries.push(entry);
         }
-        const rankedEntries = (0, progression_1.rankStandingsWithConfig)(entries, effectiveRanking, useTilePoints);
-        const summaryEntries = config.boardVisibility === 'private'
-            ? (0, progression_1.redactStandingsSummaryForVisibility)(rankedEntries, config.visibilityConfig)
-            : rankedEntries;
-        const standingsSummary = {
-            eventId,
-            scoringMode,
-            entries: summaryEntries,
-            updatedAt: now,
-        };
-        await store.commitProgressionUpdates(eventId, {
-            teamAccessUpdates,
-            standingsSummary,
-        });
+        let standingsSummary = null;
+        let standingsCount = 0;
+        if (needSummary) {
+            const rankedEntries = (0, progression_1.rankStandingsWithConfig)(entries, effectiveRanking, useTilePoints);
+            const summaryEntries = config.boardVisibility === 'private'
+                ? (0, progression_1.redactStandingsSummaryForVisibility)(rankedEntries, config.visibilityConfig)
+                : rankedEntries;
+            standingsSummary = {
+                eventId,
+                scoringMode,
+                entries: summaryEntries,
+                updatedAt: now,
+            };
+            standingsCount = summaryEntries.length;
+        }
+        if (teamAccessUpdates.length > 0 || standingsSummary !== null) {
+            await store.commitProgressionUpdates(eventId, {
+                teamAccessUpdates,
+                standingsSummary,
+            });
+        }
         return {
             skipped: false,
             teamAccessUpdatedCount: teamAccessUpdates.length,
-            standingsCount: summaryEntries.length,
+            standingsCount,
             scoringMode,
         };
     }
-    async function syncTeamProgression(eventId, teamId) {
+    async function syncTeamProgression(eventId, teamId, options) {
         const [status, config] = await Promise.all([
             store.getEventStatus(eventId),
             store.getEventConfig(eventId),
@@ -572,33 +599,99 @@ function createProgressionSyncModule(store, options) {
         if (!config) {
             return { skipped: true, reason: 'missing_config' };
         }
-        if (!needsServerProgressionSync(config)) {
+        const needAccess = needsTeamAccessSync(config);
+        const needSummary = needsStandingsSummarySync(config);
+        if (!needAccess && !needSummary) {
             return { skipped: true, reason: 'not_required' };
         }
+        const scoreOnVerifiedOnly = config.scoreOnVerifiedOnly ?? true;
+        const boardUnlockOnVerifiedOnly = config.boardUnlockOnVerifiedOnly ?? true;
+        if (options?.submissionHint &&
+            scoreOnVerifiedOnly &&
+            boardUnlockOnVerifiedOnly) {
+            const beforeNorm = options.submissionHint.beforeStatus
+                ? (0, progression_1.normalizeTileStatusSimple)(options.submissionHint.beforeStatus)
+                : null;
+            const afterNorm = options.submissionHint.afterStatus
+                ? (0, progression_1.normalizeTileStatusSimple)(options.submissionHint.afterStatus)
+                : null;
+            if (beforeNorm !== 'verified' && afterNorm !== 'verified') {
+                return { skipped: true, reason: 'not_required' };
+            }
+        }
+        // Public multi-board events only need `teamAccess/{teamId}` — never read/write `standings/summary`.
+        if (needAccess && !needSummary) {
+            const [boardDocs, teamSubmissions, teamAdjustments, currentAccess] = await Promise.all([
+                store.listBoards(eventId),
+                store.listTeamActiveSubmissions(eventId, teamId),
+                store.listTeamActiveAdjustments(eventId, teamId),
+                store.getTeamAccess(eventId, teamId),
+            ]);
+            const boards = (0, progression_1.resolveEventBoards)(config.boards, config.boardTitle || 'Main Board');
+            const defaultBoardId = boards[0]?.id;
+            const scoringMode = config.scoringMode ?? 'total_points';
+            const effectiveRanking = (0, progression_1.resolveEffectiveRankingConfig)(config);
+            const raceFinishConditions = config.raceFinishConditions ?? [];
+            const mergedTiles = await loadMergedTiles(eventId, boardDocs, defaultBoardId);
+            const latestTeamSubs = {};
+            for (const sub of teamSubmissions) {
+                if (sub.isArchived)
+                    continue;
+                const prev = latestTeamSubs[sub.tileId];
+                if (!prev || sub.submittedAt >= prev.submittedAt) {
+                    latestTeamSubs[sub.tileId] = sub;
+                }
+            }
+            const activeTeamAdjustments = teamAdjustments.filter((adj) => !adj.isRevoked);
+            const now = getNow();
+            const { accessUpdate } = evaluateTeamProgressionEntry({
+                teamId,
+                boards,
+                mergedTiles,
+                teamSubs: latestTeamSubs,
+                teamAdjustments: activeTeamAdjustments,
+                currentAccess,
+                scoreOnVerifiedOnly,
+                boardUnlockOnVerifiedOnly,
+                raceFinishConditions,
+                progressionTiers: effectiveRanking.progressionTiers,
+                now,
+            });
+            if (accessUpdate) {
+                await store.commitProgressionUpdates(eventId, {
+                    teamAccessUpdates: [accessUpdate],
+                    standingsSummary: null,
+                });
+            }
+            return {
+                skipped: false,
+                teamAccessUpdatedCount: accessUpdate ? 1 : 0,
+                standingsCount: 0,
+                scoringMode,
+            };
+        }
         // Redacted or top-3-scoped summaries strip data needed for incremental re-ranking,
-        // so fall back to a clean full recompute.
+        // so fall back to a clean full recompute reusing the already-loaded status & config.
         const vis = (0, progression_1.resolveVisibilityConfig)(config.visibilityConfig);
         if (config.boardVisibility === 'private' &&
             (!vis.showRivalStage || !vis.showRivalScores || vis.standingsScope === 'top_3')) {
-            return syncEventProgression(eventId);
+            return syncEventProgression(eventId, { status, config });
         }
         const existingSummary = await store.getStandingsSummary(eventId);
         if (!existingSummary || !existingSummary.entries.some((e) => e.teamId === teamId)) {
-            return syncEventProgression(eventId);
+            return syncEventProgression(eventId, { status, config });
         }
         const [boardDocs, teamSubmissions, teamAdjustments, currentAccess] = await Promise.all([
             store.listBoards(eventId),
             store.listTeamActiveSubmissions(eventId, teamId),
             store.listTeamActiveAdjustments(eventId, teamId),
-            store.getTeamAccess(eventId, teamId),
+            needAccess ? store.getTeamAccess(eventId, teamId) : Promise.resolve(null),
         ]);
         const boards = (0, progression_1.resolveEventBoards)(config.boards, config.boardTitle || 'Main Board');
         const defaultBoardId = boards[0]?.id;
         const scoringMode = config.scoringMode ?? 'total_points';
         const useTilePoints = (0, progression_1.resolveUseTilePoints)(config);
         const effectiveRanking = (0, progression_1.resolveEffectiveRankingConfig)(config);
-        const scoreOnVerifiedOnly = config.scoreOnVerifiedOnly ?? true;
-        const boardUnlockOnVerifiedOnly = config.boardUnlockOnVerifiedOnly ?? true;
         const raceFinishConditions = config.raceFinishConditions ?? [];
         const mergedTiles = await loadMergedTiles(eventId, boardDocs, defaultBoardId);
         const latestTeamSubs = {};
@@ -627,7 +720,7 @@ function createProgressionSyncModule(store, options) {
         });
         const mergedEntries = existingSummary.entries.map((existing) => existing.teamId === teamId ? entry : existing);
         const rankedEntries = (0, progression_1.rankStandingsWithConfig)(mergedEntries, effectiveRanking, useTilePoints);
-        const teamAccessUpdates = accessUpdate ? [accessUpdate] : [];
+        const teamAccessUpdates = needAccess && accessUpdate ? [accessUpdate] : [];
         const standingsSummary = {
             eventId,
             scoringMode,
@@ -661,12 +754,15 @@ function createInMemoryProgressionStore(initial = {}) {
         teamAccessByEvent,
         commitCount: 0,
         teamAccessWrites: 0,
+        standingsWrites: 0,
+        configReads: 0,
         fullSubmissionListReads: 0,
         teamSubmissionListReads: 0,
         async getEventStatus(eventId) {
             return initial.eventStatus?.[eventId] ?? 'active';
         },
         async getEventConfig(eventId) {
+            store.configReads += 1;
             const cfg = initial.configs?.[eventId] ?? null;
             return cfg ? structuredClone(cfg) : null;
         },
@@ -712,7 +808,10 @@ function createInMemoryProgressionStore(initial = {}) {
                 store.teamAccessWrites += 1;
             }
             teamAccessByEvent.set(eventId, currentMap);
-            standingsByEvent.set(eventId, structuredClone(payload.standingsSummary));
+            if (payload.standingsSummary !== null) {
+                standingsByEvent.set(eventId, structuredClone(payload.standingsSummary));
+                store.standingsWrites += 1;
+            }
         },
     };
     return store;

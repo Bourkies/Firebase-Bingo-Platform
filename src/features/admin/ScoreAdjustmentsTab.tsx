@@ -12,13 +12,9 @@ import { resolveTeamColors } from '../../domain/teamColors';
 import {
   createScoreAdjustment,
   revokeScoreAdjustment,
-  subscribeAdjustments,
 } from '../../services/firestore/adjustments';
-import {
-  setTeamAccessOverride,
-  subscribeTeamAccessDoc,
-} from '../../services/firestore/board';
-import { recalculateAllEventProgress } from '../../services/firestore/submission';
+import { setTeamAccessOverride } from '../../services/firestore/board';
+import { recalculateTeamProgress } from '../../services/firestore/submission';
 import type {
   ScoreAdjustment,
   ScoreAdjustmentScope,
@@ -55,6 +51,9 @@ export const ScoreAdjustmentsTab: React.FC<ScoreAdjustmentsTabProps> = ({
   const userProfile = useAuthStore((s) => s.userProfile);
   const config = useEventStore((s) => s.config);
   const teams = useTeamStore((s) => s.teams);
+  const adjustments = useTeamStore((s) => s.adjustments);
+  const teamAccessByTeam = useTeamStore((s) => s.teamAccessByTeam);
+  const ensureTeamAccessSubscription = useTeamStore((s) => s.ensureTeamAccessSubscription);
   const addToast = useUIStore((s) => s.addToast);
 
   const boards = useMemo(
@@ -68,8 +67,7 @@ export const ScoreAdjustmentsTab: React.FC<ScoreAdjustmentsTabProps> = ({
     [boards]
   );
 
-  // Live adjustments ledger
-  const [adjustments, setAdjustments] = useState<ScoreAdjustment[]>([]);
+  // Adjustments ledger (lifted in teamStore)
   const [filterTeamId, setFilterTeamId] = useState<string>('all');
   const [showRevoked, setShowRevoked] = useState<boolean>(false);
 
@@ -89,29 +87,13 @@ export const ScoreAdjustmentsTab: React.FC<ScoreAdjustmentsTabProps> = ({
 
   // Manual Board Access Overrides (Event Admin + multi-board only)
   const [overrideTeamId, setOverrideTeamId] = useState<string>('');
-  const [teamAccess, setTeamAccess] = useState<TeamAccessDoc | null>(null);
   const [savingOverride, setSavingOverride] = useState<boolean>(false);
 
   useEffect(() => {
-    const unsub = subscribeAdjustments(
-      eventId,
-      null,
-      (items) => {
-        setAdjustments(items);
-        if (onActiveCountChange) {
-          onActiveCountChange(items.filter((a) => !a.isRevoked).length);
-        }
-      },
-      (err) => {
-        addToast({
-          type: 'error',
-          title: 'Could Not Load Adjustments',
-          message: err.message,
-        });
-      }
-    );
-    return () => unsub();
-  }, [eventId, addToast, onActiveCountChange]);
+    if (onActiveCountChange) {
+      onActiveCountChange(adjustments.filter((a) => !a.isRevoked).length);
+    }
+  }, [adjustments, onActiveCountChange]);
 
   useEffect(() => {
     if (!teamId && teamList.length > 0) {
@@ -132,17 +114,15 @@ export const ScoreAdjustmentsTab: React.FC<ScoreAdjustmentsTabProps> = ({
 
   useEffect(() => {
     if (!isEventAdmin || !isMultiBoard || !overrideTeamId) {
-      setTeamAccess(null);
       return;
     }
-    const unsub = subscribeTeamAccessDoc(
-      eventId,
-      overrideTeamId,
-      (doc) => setTeamAccess(doc),
-      () => setTeamAccess(null)
-    );
-    return () => unsub();
-  }, [isEventAdmin, isMultiBoard, eventId, overrideTeamId]);
+    ensureTeamAccessSubscription(eventId, overrideTeamId);
+  }, [isEventAdmin, isMultiBoard, eventId, overrideTeamId, ensureTeamAccessSubscription]);
+
+  const teamAccess: TeamAccessDoc | null =
+    isEventAdmin && isMultiBoard && overrideTeamId
+      ? (teamAccessByTeam[overrideTeamId] ?? null)
+      : null;
 
   const filteredAdjustments = useMemo(() => {
     return adjustments.filter((adj) => {
@@ -207,7 +187,7 @@ export const ScoreAdjustmentsTab: React.FC<ScoreAdjustmentsTabProps> = ({
       });
 
       try {
-        await recalculateAllEventProgress(eventId);
+        await recalculateTeamProgress(eventId, teamId);
       } catch (recalcErr) {
         addToast({
           type: 'warning',
@@ -248,7 +228,7 @@ export const ScoreAdjustmentsTab: React.FC<ScoreAdjustmentsTabProps> = ({
         revokeReason: revokeReason.trim() || null,
       });
       try {
-        await recalculateAllEventProgress(eventId);
+        await recalculateTeamProgress(eventId, revokeTarget.teamId);
       } catch {
         // Non-fatal: Cloud Function trigger also recalculates standings
       }

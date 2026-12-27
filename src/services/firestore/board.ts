@@ -36,11 +36,15 @@ async function saveBoardAtomically(params: SaveBoardParams): Promise<void> {
   );
 
   let existingMeta: EventMeta | null = null;
-  try {
-    const metaSnap = await getDoc(eventMetaDocRef(eventId));
-    existingMeta = metaSnap.exists() ? metaSnap.data() : null;
-  } catch (err) {
-    log.warn(`Could not check EventMeta for [${eventId}] before atomic save:`, err);
+  if (params.existingEventMeta !== undefined) {
+    existingMeta = params.existingEventMeta;
+  } else {
+    try {
+      const metaSnap = await getDoc(eventMetaDocRef(eventId));
+      existingMeta = metaSnap.exists() ? metaSnap.data() : null;
+    } catch (err) {
+      log.warn(`Could not check EventMeta for [${eventId}] before atomic save:`, err);
+    }
   }
 
   const effectiveStatus = existingMeta?.status ?? 'active';

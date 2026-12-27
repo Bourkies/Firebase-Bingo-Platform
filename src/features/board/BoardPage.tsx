@@ -50,9 +50,6 @@ import {
   resolveTeamProgression,
   resolveUseTilePoints,
 } from '../../domain/conditions';
-import { subscribeAdjustments } from '../../services/firestore/adjustments';
-import { subscribeTeamAccessDoc } from '../../services/firestore/board';
-import { firestoreEventSessionGateway } from '../../services/firestore/eventSession';
 import { SubmissionModal } from './SubmissionModal';
 import { LockedBoardView } from './LockedBoardView';
 import { computeTileStatus, getDirectPrerequisiteIds } from '../../utils/prerequisites';
@@ -61,7 +58,6 @@ import {
   TILE_STATUS_META,
 } from '../../domain/tileStyle';
 import type {
-  BoardDoc,
   ScoreAdjustment,
   TeamAccessDoc,
   TileDefinition,
@@ -87,10 +83,20 @@ export const BoardPage: React.FC = () => {
     privateBoardImageLowResUrl,
     tiles,
     tileOrder,
+    boardDocsById,
+    ensureBoardDocSubscription,
     selectedTileId,
     setSelectedTileId,
   } = useEventStore();
-  const { teams, teamProgress, selectedTeamId, setSelectedTeamId } = useTeamStore();
+  const {
+    teams,
+    teamProgress,
+    adjustments: storeAdjustments,
+    teamAccessByTeam,
+    ensureTeamAccessSubscription,
+    selectedTeamId,
+    setSelectedTeamId,
+  } = useTeamStore();
   const togglePrivilegedViewMode = useAuthStore((s) => s.togglePrivilegedViewMode);
   const preferLowResBoardImages = useUIStore((s) => s.preferLowResBoardImages);
   const policy = useEventAccessPolicy();
@@ -113,9 +119,6 @@ export const BoardPage: React.FC = () => {
   const defaultBoardId = boards[0]?.id || 'board_1';
 
   const [activeBoardId, setActiveBoardId] = useState<string>(defaultBoardId);
-  const [activeBoardDoc, setActiveBoardDoc] = useState<BoardDoc | null>(null);
-  const [teamAccess, setTeamAccess] = useState<TeamAccessDoc | null>(null);
-  const [adjustments, setAdjustments] = useState<ScoreAdjustment[]>([]);
   const [showBreakdown, setShowBreakdown] = useState<boolean>(false);
 
   const [activeFilter, setActiveFilter] = useState<string>('all');
@@ -321,23 +324,15 @@ export const BoardPage: React.FC = () => {
     !policy.eventAccess.isBlocked &&
     (!policy.board.isBlockedBySetupMode || hasStaffFirestoreAccess);
 
-  // Subscribe to trusted `teamAccess/{teamId}` for multi-board unlock state
+  // Ensure trusted `teamAccess/{teamId}` is cached in teamStore for multi-board unlock state
   useEffect(() => {
     if (!canSubscribeProtectedBoardData || !isMultiBoard || !effectiveTeamId) {
-      setTeamAccess(null);
       return;
     }
     if (policy.isPrivateBoard && !hasStaffFirestoreAccess && effectiveTeamId !== userTeamId) {
-      setTeamAccess(null);
       return;
     }
-    const unsub = subscribeTeamAccessDoc(
-      eventId,
-      effectiveTeamId,
-      (doc) => setTeamAccess(doc),
-      () => setTeamAccess(null)
-    );
-    return () => unsub();
+    ensureTeamAccessSubscription(eventId, effectiveTeamId);
   }, [
     canSubscribeProtectedBoardData,
     isMultiBoard,
@@ -346,33 +341,21 @@ export const BoardPage: React.FC = () => {
     policy.isPrivateBoard,
     hasStaffFirestoreAccess,
     userTeamId,
+    ensureTeamAccessSubscription,
   ]);
 
-  // Subscribe to active team/event adjustments (team-scoped on private boards for non-staff)
-  useEffect(() => {
-    if (!canSubscribeProtectedBoardData) {
-      setAdjustments([]);
-      return;
-    }
-    const isPrivateNonStaff = policy.isPrivateBoard && !hasStaffFirestoreAccess;
-    if (isPrivateNonStaff && !userTeamId) {
-      setAdjustments([]);
-      return;
-    }
-    const unsub = subscribeAdjustments(
-      eventId,
-      isPrivateNonStaff ? userTeamId : null,
-      (items) => setAdjustments(items),
-      () => setAdjustments([])
-    );
-    return () => unsub();
-  }, [
-    canSubscribeProtectedBoardData,
-    eventId,
-    policy.isPrivateBoard,
-    hasStaffFirestoreAccess,
-    userTeamId,
-  ]);
+  const teamAccess: TeamAccessDoc | null =
+    canSubscribeProtectedBoardData &&
+    isMultiBoard &&
+    effectiveTeamId &&
+    !(policy.isPrivateBoard && !hasStaffFirestoreAccess && effectiveTeamId !== userTeamId)
+      ? (teamAccessByTeam[effectiveTeamId] ?? null)
+      : null;
+
+  // Read lifted adjustments from teamStore (subscribed once in App.tsx)
+  const adjustments: ScoreAdjustment[] = canSubscribeProtectedBoardData
+    ? storeAdjustments
+    : [];
 
   const currentProgress = effectiveTeamId ? teamProgress[effectiveTeamId] : null;
   const teamTileStates = currentProgress?.tileStates || {};
@@ -386,6 +369,7 @@ export const BoardPage: React.FC = () => {
   );
 
   // Merge loaded per-board tiles with bundled tiles when evaluating conditions
+  const activeBoardDoc = isMultiBoard ? (boardDocsById[activeBoardId] ?? null) : null;
   const matchedBoardDoc =
     isMultiBoard && activeBoardDoc && activeBoardDoc.id === activeBoardId
       ? activeBoardDoc
@@ -447,30 +431,19 @@ export const BoardPage: React.FC = () => {
     policy.isEventMod ||
     unlockedBoardIdsSet.has(activeBoard.id);
 
-  // Rules-safe per-board subscription: ONLY subscribe when the caller can actually read it
+  // Rules-safe cached per-board subscription: ONLY subscribe when the caller can actually read it
   useEffect(() => {
-    setActiveBoardDoc(null);
-    if (
-      !canSubscribeProtectedBoardData ||
-      !isMultiBoard ||
-      !isActiveBoardUnlocked ||
-      !firestoreEventSessionGateway.subscribeBoardDoc
-    ) {
+    if (!canSubscribeProtectedBoardData || !isMultiBoard || !isActiveBoardUnlocked) {
       return;
     }
-    const unsub = firestoreEventSessionGateway.subscribeBoardDoc(
-      eventId,
-      activeBoard.id,
-      (doc) => setActiveBoardDoc(doc),
-      () => setActiveBoardDoc(null)
-    );
-    return () => unsub();
+    ensureBoardDocSubscription(eventId, activeBoard.id);
   }, [
     canSubscribeProtectedBoardData,
     isMultiBoard,
     isActiveBoardUnlocked,
     eventId,
     activeBoard.id,
+    ensureBoardDocSubscription,
   ]);
 
   const isCensored = policy.board.isCensored;

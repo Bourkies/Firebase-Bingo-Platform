@@ -9,6 +9,8 @@ import {
   markBoardSaved,
   applyBoardCommand,
   computeBoardSavePlan,
+  estimatePackedBoardSize,
+  BOARD_SIZE_WARNING_BYTES,
   computePrereqLines,
   createInMemoryBoardPersistence,
   filterBoardTiles,
@@ -695,6 +697,43 @@ describe('Board Editor Engine', () => {
       expect(deletePlan.pruneRemovedBoards).toBe(true);
       expect(deletePlan.changedBoardIds).toEqual([]);
       expect(deletePlan.writeLegacyTiles).toBe(true);
+    });
+
+    it('marks writePrivateConfig when only recapUrl changes and flags oversized packed boards', () => {
+      const base = makeDoc({ T1: makeTile('T1') });
+      const recapNext = {
+        ...base,
+        config: {
+          ...base.config,
+          recapUrl: 'https://docs.google.com/document/d/recap-123/edit',
+        },
+      };
+      const plan = computeBoardSavePlan(base, recapNext, { existingMetaExists: true });
+      expect(plan.writePrivateConfig).toBe(true);
+
+      const smallEstimate = estimatePackedBoardSize(base);
+      expect(smallEstimate.status).toBe('ok');
+      expect(smallEstimate.legacyBytes).toBeLessThan(BOARD_SIZE_WARNING_BYTES);
+
+      const bigDesc = 'x'.repeat(25_000);
+      const hugeTiles = { ...base.tiles };
+      const hugeOrder = [...base.tileOrder];
+      for (let i = 0; i < 25; i++) {
+        const id = `BIG_${i}`;
+        hugeOrder.push(id);
+        hugeTiles[id] = {
+          ...base.tiles[base.tileOrder[0]],
+          id,
+          name: `Big Tile ${i}`,
+          description: bigDesc,
+        };
+      }
+      const largeEstimate = estimatePackedBoardSize({
+        ...base,
+        tiles: hugeTiles,
+        tileOrder: hugeOrder,
+      });
+      expect(['warning', 'critical']).toContain(largeEstimate.status);
     });
   });
 });

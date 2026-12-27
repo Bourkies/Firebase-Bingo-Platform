@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import type { EventConfig, EventMeta, PackedTilesDoc, TileDefinition } from '../types';
+import type { BoardDoc, EventConfig, EventMeta, PackedTilesDoc, TileDefinition } from '../types';
 import { buildDefaultEventConfig } from '../domain/eventLifecycle';
 import { resolveFallbackEventId } from '../domain/navigation';
 import type { EventSessionGateway } from '../domain/eventSession';
@@ -32,8 +32,11 @@ export interface EventState {
   privateRecapUrl: string | null;
   tiles: Record<string, TileDefinition>;
   tileOrder: string[];
+  boardDocsById: Record<string, BoardDoc>;
   isLoading: boolean;
   isLoaded: boolean;
+  isConfigLoaded: boolean;
+  isTilesLoaded: boolean;
   isInitialized: boolean;
   isRegistrySettled: boolean;
   isEventsSettled: boolean;
@@ -53,8 +56,15 @@ export interface EventState {
     }
   ) => void;
   subscribeEventRegistry: () => () => void;
+  subscribeEventConfigOnly: (eventId?: string) => () => void;
+  subscribeBoardTilesOnly: (
+    eventId?: string,
+    options?: SubscribeToEventOptions
+  ) => () => void;
   subscribeToEvent: (eventId?: string, options?: SubscribeToEventOptions) => () => void;
   subscribePrivateConfig: (eventId: string) => () => void;
+  ensureBoardDocSubscription: (eventId: string, boardId: string) => void;
+  clearBoardDocSubscriptions: () => void;
 }
 
 function buildResetConfig(eventId: string, events: EventMeta[]): EventConfig {
@@ -75,8 +85,19 @@ export function createEventStore(
   hooks?: EventStoreHooks
 ) {
   let registryGeneration = 0;
-  let eventGeneration = 0;
+  let configGeneration = 0;
+  let tilesGeneration = 0;
   let privateConfigGeneration = 0;
+  let boardDocsGeneration = 0;
+  const boardDocUnsubs = new Map<string, () => void>();
+
+  const teardownBoardDocListeners = () => {
+    boardDocsGeneration += 1;
+    for (const unsub of boardDocUnsubs.values()) {
+      unsub();
+    }
+    boardDocUnsubs.clear();
+  };
 
   return create<EventState>((set, get) => ({
     eventId: 'default',
@@ -90,8 +111,11 @@ export function createEventStore(
     privateRecapUrl: null,
     tiles: {},
     tileOrder: [],
+    boardDocsById: {},
     isLoading: false,
     isLoaded: false,
+    isConfigLoaded: false,
+    isTilesLoaded: false,
     isInitialized: false,
     isRegistrySettled: false,
     isEventsSettled: false,
@@ -101,8 +125,10 @@ export function createEventStore(
 
     switchEvent: (eventId) => {
       log.info(`Switching active viewed event to [${eventId}]`);
-      eventGeneration += 1;
+      configGeneration += 1;
+      tilesGeneration += 1;
       privateConfigGeneration += 1;
+      teardownBoardDocListeners();
       set({
         eventId,
         hasUserSelectedEvent: true,
@@ -113,7 +139,10 @@ export function createEventStore(
         privateRecapUrl: null,
         tiles: {},
         tileOrder: [],
+        boardDocsById: {},
         isLoaded: false,
+        isConfigLoaded: false,
+        isTilesLoaded: false,
         isInitialized: false,
         selectedTileId: null,
       });
@@ -161,8 +190,12 @@ export function createEventStore(
                 updates.privateRecapUrl = null;
                 updates.tiles = {};
                 updates.tileOrder = [];
+                updates.boardDocsById = {};
                 updates.isLoaded = false;
+                updates.isConfigLoaded = false;
+                updates.isTilesLoaded = false;
                 updates.isInitialized = false;
+                teardownBoardDocListeners();
               }
             }
             set(updates);
@@ -204,8 +237,12 @@ export function createEventStore(
               updates.privateRecapUrl = null;
               updates.tiles = {};
               updates.tileOrder = [];
+              updates.boardDocsById = {};
               updates.isLoaded = false;
+              updates.isConfigLoaded = false;
+              updates.isTilesLoaded = false;
               updates.isInitialized = false;
+              teardownBoardDocListeners();
             }
           }
           set(updates);
@@ -226,39 +263,25 @@ export function createEventStore(
       };
     },
 
-    subscribeToEvent: (eventId, options) => {
+    subscribeEventConfigOnly: (eventId) => {
       const targetId = eventId || get().eventId || 'default';
-      const skipTiles = Boolean(options?.skipTiles);
-      const gen = ++eventGeneration;
-      log.debug(`Setting up event subscription for [${targetId}] (skipTiles=${skipTiles})...`);
-      let configReceived = false;
-      let tilesReceived = skipTiles;
-
-      if (skipTiles) {
-        set({ tiles: {}, tileOrder: [], isInitialized: false });
-      }
-
-      const markLoadedIfReady = () => {
-        if (configReceived && tilesReceived) {
-          set({ isLoaded: true });
-        }
-      };
+      const gen = ++configGeneration;
+      log.debug(`Setting up config subscription for [${targetId}]...`);
 
       const unsubConfig = gateway.subscribeEventConfig(
         targetId,
         (config) => {
-          if (gen !== eventGeneration || get().eventId !== targetId) return;
-          configReceived = true;
-          if (config) {
-            set({ config });
-          } else {
-            set({ config: buildResetConfig(targetId, get().events) });
-          }
-          markLoadedIfReady();
+          if (gen !== configGeneration || get().eventId !== targetId) return;
+          const nextConfig = config ?? buildResetConfig(targetId, get().events);
+          set({
+            config: nextConfig,
+            isConfigLoaded: true,
+            isLoaded: get().isTilesLoaded,
+          });
           hooks?.onConnectionChange?.(true);
         },
         (err) => {
-          if (gen !== eventGeneration || get().eventId !== targetId) return;
+          if (gen !== configGeneration || get().eventId !== targetId) return;
           log.warn('Config subscription offline / error:', err);
           if ((err as { code?: string })?.code !== 'permission-denied') {
             hooks?.onConnectionChange?.(false);
@@ -266,43 +289,135 @@ export function createEventStore(
         }
       );
 
-      const unsubTiles = skipTiles
-        ? () => {}
-        : gateway.subscribeBoardTiles(
-            targetId,
-            (doc: PackedTilesDoc | null) => {
-              if (gen !== eventGeneration || get().eventId !== targetId) return;
-              tilesReceived = true;
-              if (doc && doc.tiles) {
-                const count = Object.keys(doc.tiles).length;
-                set({
-                  tiles: doc.tiles,
-                  tileOrder: doc.tileOrder || Object.keys(doc.tiles),
-                  isInitialized: count > 0,
-                });
-              } else {
-                set({ tiles: {}, tileOrder: [], isInitialized: false });
-              }
-              markLoadedIfReady();
-              hooks?.onConnectionChange?.(true);
-            },
-            (err) => {
-              if (gen !== eventGeneration || get().eventId !== targetId) return;
-              log.warn('Tiles subscription offline / error:', err);
-              if ((err as { code?: string })?.code !== 'permission-denied') {
-                hooks?.onConnectionChange?.(false);
-              }
-            }
-          );
+      return () => {
+        log.debug(`Cleaning up config subscription for [${targetId}]`);
+        if (gen === configGeneration) {
+          configGeneration += 1;
+        }
+        unsubConfig();
+      };
+    },
+
+    subscribeBoardTilesOnly: (eventId, options) => {
+      const targetId = eventId || get().eventId || 'default';
+      const skipTiles = Boolean(options?.skipTiles);
+      const gen = ++tilesGeneration;
+      log.debug(`Setting up tiles subscription for [${targetId}] (skipTiles=${skipTiles})...`);
+
+      if (skipTiles) {
+        set({
+          tiles: {},
+          tileOrder: [],
+          isInitialized: false,
+          isTilesLoaded: true,
+          isLoaded: get().isConfigLoaded,
+        });
+        return () => {
+          if (gen === tilesGeneration) {
+            tilesGeneration += 1;
+          }
+        };
+      }
+
+      const unsubTiles = gateway.subscribeBoardTiles(
+        targetId,
+        (doc: PackedTilesDoc | null) => {
+          if (gen !== tilesGeneration || get().eventId !== targetId) return;
+          if (doc && doc.tiles) {
+            const count = Object.keys(doc.tiles).length;
+            set({
+              tiles: doc.tiles,
+              tileOrder: doc.tileOrder || Object.keys(doc.tiles),
+              isInitialized: count > 0,
+              isTilesLoaded: true,
+              isLoaded: get().isConfigLoaded,
+            });
+          } else {
+            set({
+              tiles: {},
+              tileOrder: [],
+              isInitialized: false,
+              isTilesLoaded: true,
+              isLoaded: get().isConfigLoaded,
+            });
+          }
+          hooks?.onConnectionChange?.(true);
+        },
+        (err) => {
+          if (gen !== tilesGeneration || get().eventId !== targetId) return;
+          log.warn('Tiles subscription offline / error:', err);
+          if ((err as { code?: string })?.code !== 'permission-denied') {
+            hooks?.onConnectionChange?.(false);
+          }
+        }
+      );
 
       return () => {
-        log.debug(`Cleaning up event subscriptions for [${targetId}]`);
-        if (gen === eventGeneration) {
-          eventGeneration += 1;
+        log.debug(`Cleaning up tiles subscription for [${targetId}]`);
+        if (gen === tilesGeneration) {
+          tilesGeneration += 1;
         }
+        unsubTiles();
+      };
+    },
+
+    subscribeToEvent: (eventId, options) => {
+      const targetId = eventId || get().eventId || 'default';
+      set({ isConfigLoaded: false, isTilesLoaded: false, isLoaded: false });
+      const unsubConfig = get().subscribeEventConfigOnly(targetId);
+      const unsubTiles = get().subscribeBoardTilesOnly(targetId, options);
+      return () => {
         unsubConfig();
         unsubTiles();
       };
+    },
+
+    ensureBoardDocSubscription: (eventId, boardId) => {
+      if (!eventId || !boardId || !gateway.subscribeBoardDoc) return;
+      if (get().eventId !== eventId) return;
+      const cacheKey = `${eventId}::${boardId}`;
+      if (boardDocUnsubs.has(cacheKey)) return;
+      const gen = boardDocsGeneration;
+
+      const unsub = gateway.subscribeBoardDoc(
+        eventId,
+        boardId,
+        (doc) => {
+          if (gen !== boardDocsGeneration || get().eventId !== eventId) return;
+          set((state) => {
+            if (doc) {
+              return {
+                boardDocsById: {
+                  ...state.boardDocsById,
+                  [boardId]: doc,
+                },
+              };
+            }
+            if (!(boardId in state.boardDocsById)) return state;
+            const next = { ...state.boardDocsById };
+            delete next[boardId];
+            return { boardDocsById: next };
+          });
+        },
+        (err) => {
+          if (gen !== boardDocsGeneration || get().eventId !== eventId) return;
+          log.warn(`Board doc [${eventId}/${boardId}] unavailable:`, err);
+          const unsubCurrent = boardDocUnsubs.get(cacheKey);
+          if (unsubCurrent) {
+            unsubCurrent();
+            boardDocUnsubs.delete(cacheKey);
+          }
+        }
+      );
+
+      boardDocUnsubs.set(cacheKey, unsub);
+    },
+
+    clearBoardDocSubscriptions: () => {
+      teardownBoardDocListeners();
+      if (Object.keys(get().boardDocsById).length > 0) {
+        set({ boardDocsById: {} });
+      }
     },
 
     subscribePrivateConfig: (eventId) => {

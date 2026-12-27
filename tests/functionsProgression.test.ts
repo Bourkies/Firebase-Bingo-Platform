@@ -64,6 +64,8 @@ describe('Cloud Functions Progression Sync Core', () => {
     const store = createInMemoryProgressionStore({
       configs: {
         ev_k: {
+          boardVisibility: 'private',
+          scoreboardVisibility: 'public',
           scoringMode: 'board_race',
           scoreOnVerifiedOnly: true,
           boardUnlockOnVerifiedOnly: true,
@@ -480,6 +482,8 @@ describe('Cloud Functions Progression Sync Core', () => {
     const store = createInMemoryProgressionStore({
       configs: {
         ev_scoped: {
+          boardVisibility: 'private',
+          scoreboardVisibility: 'public',
           scoringMode: 'total_points',
           scoreOnVerifiedOnly: true,
           boardUnlockOnVerifiedOnly: true,
@@ -768,8 +772,102 @@ describe('Cloud Functions Progression Sync Core', () => {
     expect(store.standingsByEvent.get('ev_red')?.entries[0].furthestBoardId).toBeNull();
 
     // Calling syncTeamProgression while redacted must fall back to full event sync
+    // without re-reading config/main
     const readsBefore = store.fullSubmissionListReads;
+    const configReadsBefore = store.configReads;
     await sync.syncTeamProgression('ev_red', 't1');
     expect(store.fullSubmissionListReads).toBe(readsBefore + 1);
+    expect(store.configReads).toBe(configReadsBefore + 1);
+  });
+
+  it('skips standings/summary reads/writes on public multi-board events and skips verified-only non-verified submission edits', async () => {
+    const store = createInMemoryProgressionStore({
+      configs: {
+        ev_pub_mb: {
+          boardVisibility: 'public',
+          scoreboardVisibility: 'public',
+          scoringMode: 'board_race',
+          scoreOnVerifiedOnly: true,
+          boardUnlockOnVerifiedOnly: true,
+          boards: makeBoards(),
+        },
+      },
+      boards: {
+        ev_pub_mb: [
+          {
+            id: 'plankton',
+            order: 0,
+            tiles: {
+              P1: { id: 'P1', name: 'P1', points: 10 },
+              P_DESCENT: { id: 'P_DESCENT', name: 'Descent', points: 0 },
+            },
+          },
+          {
+            id: 'too_clever',
+            order: 1,
+            tiles: { T1: { id: 'T1', name: 'T1', points: 5 } },
+          },
+        ],
+      },
+      teamIds: { ev_pub_mb: ['team_a'] },
+      submissions: {
+        ev_pub_mb: [
+          { id: 's1', teamId: 'team_a', tileId: 'P1', status: 'verified', submittedAt: 100 },
+          { id: 's2', teamId: 'team_a', tileId: 'P_DESCENT', status: 'verified', submittedAt: 200 },
+        ],
+      },
+    });
+
+    const sync = createProgressionSyncModule(store, { now: () => 1234 });
+
+    // Verified-only short-circuit skips submitted <-> needs_action with 0 submission reads
+    const skipped = await sync.syncTeamProgression('ev_pub_mb', 'team_a', {
+      submissionHint: { beforeStatus: 'submitted', afterStatus: 'needs_action' },
+    });
+    expect(skipped).toEqual({ skipped: true, reason: 'not_required' });
+    expect(store.teamSubmissionListReads).toBe(0);
+    expect(store.commitCount).toBe(0);
+
+    // Real verified submission updates teamAccess ONLY (never standings/summary)
+    const updated = await sync.syncTeamProgression('ev_pub_mb', 'team_a', {
+      submissionHint: { beforeStatus: 'submitted', afterStatus: 'verified' },
+    });
+    expect(updated).toEqual({
+      skipped: false,
+      teamAccessUpdatedCount: 1,
+      standingsCount: 0,
+      scoringMode: 'board_race',
+    });
+    expect(store.teamAccessWrites).toBe(1);
+    expect(store.standingsWrites).toBe(0);
+    expect(store.teamAccessByEvent.get('ev_pub_mb')?.team_a.unlockedBoardIds).toEqual([
+      'plankton',
+      'too_clever',
+    ]);
+
+    // Repeating with unchanged unlocks skips commit completely
+    const commitsBefore = store.commitCount;
+    const noop = await sync.syncTeamProgression('ev_pub_mb', 'team_a');
+    expect(noop.skipped).toBe(false);
+    expect(store.commitCount).toBe(commitsBefore);
+  });
+
+  it('skips draft multi-board events with 0 teams', async () => {
+    const store = createInMemoryProgressionStore({
+      eventStatus: { ev_draft: 'draft' },
+      configs: {
+        ev_draft: {
+          boardVisibility: 'public',
+          boards: makeBoards(),
+        },
+      },
+      teamIds: { ev_draft: [] },
+    });
+
+    const sync = createProgressionSyncModule(store);
+    const res = await sync.syncEventProgression('ev_draft');
+    expect(res).toEqual({ skipped: true, reason: 'not_required' });
+    expect(store.fullSubmissionListReads).toBe(0);
+    expect(store.commitCount).toBe(0);
   });
 });

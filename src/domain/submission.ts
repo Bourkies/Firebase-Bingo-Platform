@@ -792,6 +792,7 @@ export interface SubmissionStore {
 export interface SubmissionService {
   saveTeamSubmission(params: SaveTeamSubmissionInput): Promise<Submission>;
   moderateSubmission(params: ModerateSubmissionInput): Promise<Submission>;
+  recalculateTeamProgress(eventId: string, teamId: string): Promise<TeamProgress>;
   recalculateAllEventProgress(eventId: string): Promise<void>;
 }
 
@@ -913,6 +914,10 @@ export function createSubmissionService(
 
       await syncTeamProgress(params.eventId, updated.teamId);
       return updated;
+    },
+
+    async recalculateTeamProgress(eventId: string, teamId: string): Promise<TeamProgress> {
+      return syncTeamProgress(eventId, teamId);
     },
 
     async recalculateAllEventProgress(eventId: string): Promise<void> {

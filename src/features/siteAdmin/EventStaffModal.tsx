@@ -3,6 +3,7 @@ import { Users, UserPlus } from 'lucide-react';
 import { ModalDialog } from '@/components/ui/ModalDialog';
 import { assignEventStaff, removeEventStaff } from '@/services/firestore/eventLifecycle';
 import { useUIStore } from '@/stores/uiStore';
+import { useUsersStore } from '@/stores/usersStore';
 import {
   isValidDiscordSnowflake,
   type EventMember,
@@ -27,6 +28,7 @@ export const EventStaffModal: React.FC<EventStaffModalProps> = ({
   onClose,
 }) => {
   const addToast = useUIStore((s) => s.addToast);
+  const upsertUser = useUsersStore((s) => s.upsertUser);
 
   const [assignExistingUid, setAssignExistingUid] = useState('');
   const [assignRole, setAssignRole] = useState<'event_admin' | 'event_mod'>('event_admin');
@@ -89,11 +91,12 @@ export const EventStaffModal: React.FC<EventStaffModalProps> = ({
 
     setIsUpdatingStaff(true);
     try {
-      await assignEventStaff({
+      const { user } = await assignEventStaff({
         eventId: event.id,
         discordId: cleanId,
         role: preRegStaffRole,
       });
+      upsertUser(user);
       setPreRegStaffDiscordId('');
       addToast({
         type: 'success',

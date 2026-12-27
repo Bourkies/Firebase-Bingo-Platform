@@ -16,6 +16,7 @@ import type {
   StandingsSummaryDocLike,
   StandingsSummaryEntryLike,
   TileDefinitionLike,
+  VisibilityConfigLike,
 } from '../shared/progression';
 
 const FIRESTORE_BATCH_LIMIT = 450;
@@ -174,10 +175,30 @@ export function createFirebaseAdminProgressionStore(
         data.scoreboardVisibility === 'disabled'
           ? data.scoreboardVisibility
           : undefined;
+      const rawVis = data.visibilityConfig;
+      let visibilityConfig: VisibilityConfigLike | null = null;
+      if (rawVis && typeof rawVis === 'object' && !Array.isArray(rawVis)) {
+        const v = rawVis as Record<string, unknown>;
+        visibilityConfig = {
+          showRivalStage:
+            typeof v.showRivalStage === 'boolean' ? v.showRivalStage : undefined,
+          showRivalScores:
+            typeof v.showRivalScores === 'boolean' ? v.showRivalScores : undefined,
+          showProgressChart:
+            typeof v.showProgressChart === 'boolean' ? v.showProgressChart : undefined,
+          showActivityFeed:
+            typeof v.showActivityFeed === 'boolean' ? v.showActivityFeed : undefined,
+          standingsScope:
+            v.standingsScope === 'top_3' || v.standingsScope === 'all'
+              ? v.standingsScope
+              : undefined,
+        };
+      }
       const config: StoredProgressionConfig = {
         boardTitle: typeof data.boardTitle === 'string' ? data.boardTitle : undefined,
         boardVisibility: data.boardVisibility === 'private' ? 'private' : 'public',
         scoreboardVisibility,
+        visibilityConfig,
         enableOverviewPage:
           typeof data.enableOverviewPage === 'boolean' ? data.enableOverviewPage : undefined,
         scoringMode:
@@ -307,6 +328,7 @@ export function createFirebaseAdminProgressionStore(
         .collection('events')
         .doc(eventId)
         .collection('adjustments')
+        .where('isRevoked', '==', false)
         .get();
       const adjs: ScoreAdjustmentLike[] = [];
       for (const docSnap of snap.docs) {
@@ -353,9 +375,13 @@ export function createFirebaseAdminProgressionStore(
         ops.push((batch) => batch.set(ref, accessDoc));
       }
 
-      const summaryRef = eventRef.collection('standings').doc('summary');
-      ops.push((batch) => batch.set(summaryRef, payload.standingsSummary));
+      if (payload.standingsSummary != null) {
+        const summaryRef = eventRef.collection('standings').doc('summary');
+        const summaryDoc = payload.standingsSummary;
+        ops.push((batch) => batch.set(summaryRef, summaryDoc));
+      }
 
+      if (ops.length === 0) return;
       await commitInChunks(db, ops);
     },
   };

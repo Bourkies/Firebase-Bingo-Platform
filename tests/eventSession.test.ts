@@ -336,4 +336,107 @@ describe('EventStore & TeamStore via EventSessionGateway Seam', () => {
     expect(eventStore.getState().privateBoardImageUrl).toBe('https://example.com/board.png');
     unsub();
   });
+
+  it('caches per-board doc & teamAccess subscriptions and clears them on switchEvent / clear', () => {
+    const gateway = createInMemoryEventSessionGateway({
+      initialBoardDocs: {
+        'ev_mb::b1': {
+          id: 'b1',
+          eventId: 'ev_mb',
+          order: 0,
+          title: 'Board 1',
+          boardImageUrl: null,
+          virtualWidth: 3000,
+          virtualHeight: 2000,
+          tiles: {},
+          tileOrder: [],
+          version: 3,
+          updatedAt: 1,
+        },
+      },
+      initialTeamAccess: {
+        'ev_mb::t1': {
+          teamId: 't1',
+          unlockedBoardIds: ['b1'],
+          manualUnlockedBoardIds: [],
+          manualLockedBoardIds: [],
+          updatedAt: 1,
+        },
+      },
+    });
+    const boardSpy = vi.spyOn(gateway, 'subscribeBoardDoc');
+    const accessSpy = vi.spyOn(gateway, 'subscribeTeamAccess');
+
+    const eventStore = createEventStore(gateway);
+    const teamStore = createTeamStore(gateway);
+
+    eventStore.getState().switchEvent('ev_mb');
+    eventStore.getState().ensureBoardDocSubscription('ev_mb', 'b1');
+    eventStore.getState().ensureBoardDocSubscription('ev_mb', 'b1');
+    expect(boardSpy).toHaveBeenCalledTimes(1);
+    expect(eventStore.getState().boardDocsById.b1?.title).toBe('Board 1');
+
+    teamStore.getState().ensureTeamAccessSubscription('ev_mb', 't1');
+    teamStore.getState().ensureTeamAccessSubscription('ev_mb', 't1');
+    expect(accessSpy).toHaveBeenCalledTimes(1);
+    expect(teamStore.getState().teamAccessByTeam.t1?.unlockedBoardIds).toEqual(['b1']);
+
+    eventStore.getState().switchEvent('ev_other');
+    teamStore.getState().clearTeamAccessSubscriptions();
+    expect(eventStore.getState().boardDocsById).toEqual({});
+    expect(teamStore.getState().teamAccessByTeam).toEqual({});
+    expect(gateway.getListenerCounts().boardDocs).toBe(0);
+    expect(gateway.getListenerCounts().teamAccess).toBe(0);
+  });
+
+  it('lifts adjustments into teamStore with scoped filtering and cleans up on teardown', () => {
+    const gateway = createInMemoryEventSessionGateway({
+      initialAdjustments: {
+        ev_adj: [
+          {
+            id: 'a1',
+            eventId: 'ev_adj',
+            teamId: 't1',
+            scope: 'event',
+            boardId: null,
+            delta: 5,
+            reason: 'Bonus',
+            actorUid: 'u1',
+            actorName: 'Admin',
+            createdAt: 1,
+            isRevoked: false,
+          },
+          {
+            id: 'a2',
+            eventId: 'ev_adj',
+            teamId: 't2',
+            scope: 'event',
+            boardId: null,
+            delta: -2,
+            reason: 'Penalty',
+            actorUid: 'u1',
+            actorName: 'Admin',
+            createdAt: 2,
+            isRevoked: false,
+          },
+        ],
+      },
+    });
+    const teamStore = createTeamStore(gateway);
+
+    const unsubOwn = teamStore.getState().subscribeEventAdjustments('ev_adj', {
+      scope: 'own_team',
+      ownTeamId: 't1',
+    });
+    expect(teamStore.getState().adjustments.map((a) => a.id)).toEqual(['a1']);
+    unsubOwn();
+    expect(gateway.getListenerCounts().adjustments).toBe(0);
+
+    const unsubNone = teamStore.getState().subscribeEventAdjustments('ev_adj', {
+      scope: 'none',
+    });
+    expect(teamStore.getState().adjustments).toEqual([]);
+    expect(gateway.getListenerCounts().adjustments).toBe(0);
+    unsubNone();
+  });
 });

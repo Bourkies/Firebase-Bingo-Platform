@@ -180,10 +180,25 @@ function createFirebaseAdminProgressionStore(db = admin.firestore()) {
                 data.scoreboardVisibility === 'disabled'
                 ? data.scoreboardVisibility
                 : undefined;
+            const rawVis = data.visibilityConfig;
+            let visibilityConfig = null;
+            if (rawVis && typeof rawVis === 'object' && !Array.isArray(rawVis)) {
+                const v = rawVis;
+                visibilityConfig = {
+                    showRivalStage: typeof v.showRivalStage === 'boolean' ? v.showRivalStage : undefined,
+                    showRivalScores: typeof v.showRivalScores === 'boolean' ? v.showRivalScores : undefined,
+                    showProgressChart: typeof v.showProgressChart === 'boolean' ? v.showProgressChart : undefined,
+                    showActivityFeed: typeof v.showActivityFeed === 'boolean' ? v.showActivityFeed : undefined,
+                    standingsScope: v.standingsScope === 'top_3' || v.standingsScope === 'all'
+                        ? v.standingsScope
+                        : undefined,
+                };
+            }
             const config = {
                 boardTitle: typeof data.boardTitle === 'string' ? data.boardTitle : undefined,
                 boardVisibility: data.boardVisibility === 'private' ? 'private' : 'public',
                 scoreboardVisibility,
+                visibilityConfig,
                 enableOverviewPage: typeof data.enableOverviewPage === 'boolean' ? data.enableOverviewPage : undefined,
                 scoringMode: data.scoringMode === 'tile_count' || data.scoringMode === 'board_race'
                     ? data.scoringMode
@@ -301,6 +316,7 @@ function createFirebaseAdminProgressionStore(db = admin.firestore()) {
                 .collection('events')
                 .doc(eventId)
                 .collection('adjustments')
+                .where('isRevoked', '==', false)
                 .get();
             const adjs = [];
             for (const docSnap of snap.docs) {
@@ -344,8 +360,13 @@ function createFirebaseAdminProgressionStore(db = admin.firestore()) {
                 const ref = eventRef.collection('teamAccess').doc(accessDoc.teamId);
                 ops.push((batch) => batch.set(ref, accessDoc));
             }
-            const summaryRef = eventRef.collection('standings').doc('summary');
-            ops.push((batch) => batch.set(summaryRef, payload.standingsSummary));
+            if (payload.standingsSummary != null) {
+                const summaryRef = eventRef.collection('standings').doc('summary');
+                const summaryDoc = payload.standingsSummary;
+                ops.push((batch) => batch.set(summaryRef, summaryDoc));
+            }
+            if (ops.length === 0)
+                return;
             await commitInChunks(db, ops);
         },
     };

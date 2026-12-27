@@ -109,6 +109,7 @@ export interface PrepareCheckpointPreviewParams {
   sections: CheckpointSectionKey[];
   mode: CheckpointImportMode;
   includeStaffRoles: boolean;
+  prefetchedTargetState?: CheckpointTargetState;
 }
 
 export interface PreparedCheckpointPreview {
@@ -222,10 +223,13 @@ export function useBoardEditor(options: UseBoardEditorOptions) {
       }
       saveInFlightRef.current = true;
       try {
+        const existingEventMeta =
+          metaRef.current.events.find((e) => e.id === targetEventId) ?? undefined;
         await persistence.saveBoard({
           eventId: targetEventId,
           document: docToSave,
           previousDocument: opts.forceFullSave ? undefined : lastSavedDocRef.current,
+          existingEventMeta,
           ensureEventMeta: getEnsureMetaOption(targetEventId),
         });
         // Update editor state only if still viewing the same event
@@ -319,10 +323,13 @@ export function useBoardEditor(options: UseBoardEditorOptions) {
       const prevMeta = metaRef.current;
       clearAutoSaveTimer();
       if (prevState.isDirty && prevMeta.isLoaded && !prevMeta.isReadOnly && prevMeta.isDbConnected) {
+        const prevEventMeta =
+          prevMeta.events.find((e) => e.id === prevState.eventId) ?? undefined;
         void persistence.saveBoard({
           eventId: prevState.eventId,
           document: prevState.document,
           previousDocument: lastSavedDocRef.current,
+          existingEventMeta: prevEventMeta,
           ensureEventMeta: getEnsureMetaOption(prevState.eventId),
         });
       }
@@ -376,8 +383,11 @@ export function useBoardEditor(options: UseBoardEditorOptions) {
             virtualHeight: d.virtualHeight || 2000,
           };
         }
-        lastSavedDocRef.current = null;
-        commitState(hydrateBoardCanvasMeta(stateRef.current, metaById));
+        const hydratedState = hydrateBoardCanvasMeta(stateRef.current, metaById);
+        if (!stateRef.current.isDirty) {
+          lastSavedDocRef.current = cloneBoardDocument(hydratedState.document);
+        }
+        commitState(hydratedState);
       })
       .catch((err) => {
         log.warn(`Could not hydrate per-board canvas metadata for [${eventId}]:`, err);
@@ -408,10 +418,13 @@ export function useBoardEditor(options: UseBoardEditorOptions) {
       const current = stateRef.current;
       const meta = metaRef.current;
       if (current.isDirty && meta.isLoaded && !meta.isReadOnly && meta.isDbConnected) {
+        const currentEventMeta =
+          meta.events.find((e) => e.id === current.eventId) ?? undefined;
         void persistence.saveBoard({
           eventId: current.eventId,
           document: current.document,
           previousDocument: lastSavedDocRef.current,
+          existingEventMeta: currentEventMeta,
           ensureEventMeta: getEnsureMetaOption(current.eventId),
         });
       }
@@ -626,19 +639,21 @@ export function useBoardEditor(options: UseBoardEditorOptions) {
         return null;
       }
 
-      const targetState: CheckpointTargetState = needsOnline
-        ? await checkpointPersistence.readTargetState(current.eventId, {
-            sections: params.sections,
-            candidateUserUids: collectCandidateUserUids(params.checkpoint, params.sections),
-          })
-        : {
-            teams: [],
-            members: [],
-            submissions: [],
-            adjustments: [],
-            teamAccessDocs: [],
-            existingUserUids: new Set<string>(),
-          };
+      const targetState: CheckpointTargetState = params.prefetchedTargetState
+        ? params.prefetchedTargetState
+        : needsOnline
+          ? await checkpointPersistence.readTargetState(current.eventId, {
+              sections: params.sections,
+              candidateUserUids: collectCandidateUserUids(params.checkpoint, params.sections),
+            })
+          : {
+              teams: [],
+              members: [],
+              submissions: [],
+              adjustments: [],
+              teamAccessDocs: [],
+              existingUserUids: new Set<string>(),
+            };
 
       const plan = planCheckpointImport({
         eventId: current.eventId,

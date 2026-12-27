@@ -1301,5 +1301,62 @@ describe('Submission & Moderation Workflow Domain Module', () => {
         })
       ).toEqual({ ids: [], names: [] });
     });
+
+    it('recalculateTeamProgress updates only the target team without listing all event teams', async () => {
+      const store = createInMemorySubmissionStore({
+        teamIdsByEvent: { ev_1: ['team_a', 'team_b'] },
+        scoringContextByEvent: {
+          ev_1: {
+            scoreOnVerifiedOnly: true,
+            tiles: {
+              T1: {
+                id: 'T1',
+                docId: '',
+                name: 'Tile 1',
+                description: '',
+                points: 10,
+                shape: 'rectangle',
+                polygonPoints: [],
+                bounds: { x: 0, y: 0, width: 100, height: 100 },
+                rotation: 0,
+                prerequisites: [],
+                isCensored: false,
+              },
+            },
+          },
+        },
+        submissions: [
+          {
+            id: 'sub_1',
+            eventId: 'ev_1',
+            tileId: 'T1',
+            tileName: 'Tile 1',
+            teamId: 'team_a',
+            teamName: 'Team A',
+            submittedBy: { uid: 'discord_1', discordId: '1', displayName: 'Alice' },
+            contributingPlayerIds: ['discord_1'],
+            contributingPlayers: ['Alice'],
+            evidence: [{ id: 'ev1', label: 'Proof', url: 'https://i.imgur.com/test.png' }],
+            evidenceUrl: 'https://i.imgur.com/test.png',
+            notes: null,
+            status: 'verified',
+            adminFeedback: null,
+            reviewedBy: { uid: 'discord_mod', discordId: '2', displayName: 'Mod' },
+            reviewedAt: 200,
+            submittedAt: 100,
+            completedAt: 100,
+            isArchived: false,
+            history: [],
+          },
+        ],
+      });
+      const service = createSubmissionService(store, { now: () => 500 });
+      const progress = await service.recalculateTeamProgress('ev_1', 'team_a');
+      expect(progress.teamId).toBe('team_a');
+      expect(progress.totalScore).toBe(10);
+      expect(store.readCounts.listTeamIds).toBe(0);
+      expect(store.readCounts.progressDocsWritten).toBe(1);
+      expect(store.getProgress('ev_1', 'team_b')).toBeNull();
+    });
   });
 });

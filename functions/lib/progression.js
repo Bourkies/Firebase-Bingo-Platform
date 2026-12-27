@@ -4,7 +4,7 @@ exports.onTeamAccessOverrideUpdated = exports.onBoardWritten = exports.onAdjustm
 const firestore_1 = require("firebase-functions/v2/firestore");
 const progressionAdmin_1 = require("./adapters/progressionAdmin");
 const progressionSync_1 = require("./core/progressionSync");
-async function syncForTeamChange(eventId, before, after) {
+async function syncForTeamChange(eventId, before, after, submissionHint) {
     const beforeTeam = typeof before?.teamId === 'string' && before.teamId ? before.teamId : null;
     const afterTeam = typeof after?.teamId === 'string' && after.teamId ? after.teamId : null;
     const sync = (0, progressionAdmin_1.createProductionProgressionSync)();
@@ -14,7 +14,7 @@ async function syncForTeamChange(eventId, before, after) {
     }
     const targetTeam = afterTeam || beforeTeam;
     if (targetTeam) {
-        await sync.syncTeamProgression(eventId, targetTeam);
+        await sync.syncTeamProgression(eventId, targetTeam, { submissionHint });
         return;
     }
     await sync.syncEventProgression(eventId);
@@ -29,7 +29,11 @@ exports.onSubmissionWritten = (0, firestore_1.onDocumentWritten)('events/{eventI
     if (!(0, progressionSync_1.shouldRunSubmissionProgressionSync)(before, after)) {
         return;
     }
-    await syncForTeamChange(event.params.eventId, before, after);
+    const submissionHint = {
+        beforeStatus: typeof before?.status === 'string' ? before.status : null,
+        afterStatus: typeof after?.status === 'string' ? after.status : null,
+    };
+    await syncForTeamChange(event.params.eventId, before, after, submissionHint);
 });
 /**
  * Recomputes `teamAccess/{teamId}` and `standings/summary` whenever a manual

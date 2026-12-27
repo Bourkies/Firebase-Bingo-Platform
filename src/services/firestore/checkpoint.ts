@@ -1,4 +1,10 @@
-import { getDoc, getDocs, type WriteBatch } from 'firebase/firestore';
+import {
+  documentId,
+  getDocs,
+  query,
+  where,
+  type WriteBatch,
+} from 'firebase/firestore';
 import {
   adjustmentDocRef,
   adjustmentsCollectionRef,
@@ -13,7 +19,9 @@ import {
   teamProgressDocRef,
   teamsCollectionRef,
   userDocRef,
+  usersCollectionRef,
 } from '../converters';
+import type { UserProfile } from '../../types';
 import type {
   CheckpointImportPlan,
   CheckpointLegacyUser,
@@ -27,8 +35,36 @@ import { firestoreBoardPersistence } from './board';
 import { recalculateAllEventProgress } from './submission';
 import { commitInChunks, log } from './shared';
 
+const FIRESTORE_IN_QUERY_LIMIT = 30;
+
 function isLegacyUid(uid: string | null | undefined): uid is string {
   return Boolean(uid && uid.startsWith('legacy_'));
+}
+
+async function fetchUsersByUidsChunked(uids: string[]): Promise<UserProfile[]> {
+  const uniqueUids = Array.from(new Set(uids.filter(Boolean)));
+  if (uniqueUids.length === 0) return [];
+
+  const chunks: string[][] = [];
+  for (let i = 0; i < uniqueUids.length; i += FIRESTORE_IN_QUERY_LIMIT) {
+    chunks.push(uniqueUids.slice(i, i + FIRESTORE_IN_QUERY_LIMIT));
+  }
+
+  const results = await Promise.all(
+    chunks.map(async (chunk) => {
+      try {
+        const snap = await getDocs(
+          query(usersCollectionRef(), where(documentId(), 'in', chunk))
+        );
+        return snap.docs.map((d) => d.data());
+      } catch (err) {
+        log.debug(`Chunked user lookup failed for ${chunk.length} uid(s):`, err);
+        return [] as UserProfile[];
+      }
+    })
+  );
+
+  return results.flat();
 }
 
 async function readEventSnapshot(
@@ -112,27 +148,18 @@ async function readEventSnapshot(
     }
 
     if (legacyUids.size > 0) {
+      const fetchedUsers = await fetchUsersByUidsChunked(Array.from(legacyUids));
       const legacyUsers: CheckpointLegacyUser[] = [];
-      await Promise.all(
-        Array.from(legacyUids).map(async (uid) => {
-          try {
-            const snap = await getDoc(userDocRef(uid));
-            if (snap.exists()) {
-              const u = snap.data();
-              if (u.isLegacyAccount) {
-                legacyUsers.push({
-                  uid: u.uid,
-                  discordId: u.discordId,
-                  displayName: u.displayName,
-                  isLegacyAccount: true,
-                });
-              }
-            }
-          } catch (err) {
-            log.debug(`Could not fetch legacy user [${uid}] during export:`, err);
-          }
-        })
-      );
+      for (const u of fetchedUsers) {
+        if (u.isLegacyAccount) {
+          legacyUsers.push({
+            uid: u.uid,
+            discordId: u.discordId,
+            displayName: u.displayName,
+            isLegacyAccount: true,
+          });
+        }
+      }
       if (legacyUsers.length > 0) {
         snapshot.legacyUsers = legacyUsers;
       }
@@ -200,20 +227,12 @@ async function readTargetState(
   }
 
   if (params.candidateUserUids.length > 0) {
-    const uniqueUids = Array.from(new Set(params.candidateUserUids));
     tasks.push(
-      Promise.all(
-        uniqueUids.map(async (uid) => {
-          try {
-            const snap = await getDoc(userDocRef(uid));
-            if (snap.exists()) {
-              state.existingUserUids.add(uid);
-            }
-          } catch (err) {
-            log.debug(`Could not check user existence for [${uid}]:`, err);
-          }
-        })
-      ).then(() => undefined)
+      fetchUsersByUidsChunked(params.candidateUserUids).then((users) => {
+        for (const u of users) {
+          state.existingUserUids.add(u.uid);
+        }
+      })
     );
   }
 

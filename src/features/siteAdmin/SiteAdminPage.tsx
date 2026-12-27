@@ -11,8 +11,9 @@ import { useEventStore } from '@/stores/eventStore';
 import { useAuthStore } from '@/stores/authStore';
 import { navigate } from '@/stores/navigation';
 import { useEventAccessPolicy } from '@/hooks/useEventAccessPolicy';
-import { subscribeEventMembers, subscribeUsers } from '@/services/firestore/roster';
-import type { EventMember, EventMeta, UserProfile } from '@/types';
+import { useUsersStore } from '@/stores/usersStore';
+import { subscribeEventMembers } from '@/services/firestore/roster';
+import type { EventMember, EventMeta } from '@/types';
 import { SiteEventsTab } from './SiteEventsTab';
 import { SiteAdminsTab } from './SiteAdminsTab';
 import { SiteSettingsTab } from './SiteSettingsTab';
@@ -31,15 +32,15 @@ export const SiteAdminPage: React.FC = () => {
   const canManageSite = policy.siteAdmin.canManageSite;
 
   const [activeTab, setActiveTab] = useState<SiteAdminTab>('events');
-  const [users, setUsers] = useState<UserProfile[]>([]);
+  const users = useUsersStore((s) => s.users);
+  const ensureUsersLoaded = useUsersStore((s) => s.ensureUsersLoaded);
   const [staffModalEvent, setStaffModalEvent] = useState<EventMeta | null>(null);
   const [staffMembers, setStaffMembers] = useState<EventMember[]>([]);
 
   useEffect(() => {
     if (!canAccess) return;
-    const unsub = subscribeUsers((list) => setUsers(list));
-    return () => unsub();
-  }, [canAccess]);
+    void ensureUsersLoaded().catch(() => {});
+  }, [canAccess, ensureUsersLoaded]);
 
   useEffect(() => {
     if (!canAccess || !staffModalEvent) {

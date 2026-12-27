@@ -107,7 +107,7 @@ describe('AuthStore via AuthSessionGateway Seam', () => {
     expect(state.userMemberships['ev_test']?.teamId).toBe('team_zamorak');
 
     unsubMember();
-    // Only the userMemberships listener remains active until logout/teardown
+    // Only the single userMemberships listener remains active until logout/teardown
     expect(gateway.getListenerCounts().member).toBe(1);
     unsubInit();
     expect(gateway.getListenerCounts().member).toBe(0);
@@ -136,14 +136,32 @@ describe('AuthStore via AuthSessionGateway Seam', () => {
     unsubMember();
   });
 
-  it('cleans up all auth, profile, member, and userMemberships listeners on initialize teardown', () => {
+  it('cleans up all auth, profile, and single userMemberships listeners on initialize teardown', () => {
     gateway.emitAuthState({ uid: 'discord_12345', displayName: 'Tester', photoURL: null });
     store.getState().subscribeEventMembership('ev_test', 'discord_12345');
 
-    // 1 single-event member listener + 1 userMemberships collection-group listener
-    expect(gateway.getListenerCounts()).toEqual({ auth: 1, profile: 1, member: 2 });
+    // Only 1 userMemberships collection-group listener (no redundant per-event member listener)
+    expect(gateway.getListenerCounts()).toEqual({ auth: 1, profile: 1, member: 1 });
+    expect(store.getState().isMembershipsSettled).toBe(true);
     unsubInit();
     expect(gateway.getListenerCounts()).toEqual({ auth: 0, profile: 0, member: 0 });
+  });
+
+  it('derives eventMember synchronously when switching events and updates when userMemberships emits', () => {
+    gateway.emitAuthState({ uid: 'discord_12345', displayName: 'Tester', photoURL: null });
+    gateway.emitEventMember('ev_one', 'discord_12345', makeMember({ eventId: 'ev_one', teamId: 'team_a', role: 'player' }));
+    gateway.emitEventMember('ev_two', 'discord_12345', makeMember({ eventId: 'ev_two', teamId: 'team_b', role: 'event_admin' }));
+
+    const unsubOne = store.getState().subscribeEventMembership('ev_one', 'discord_12345');
+    expect(store.getState().eventMember?.teamId).toBe('team_a');
+    expect(store.getState().eventMember?.role).toBe('player');
+    unsubOne();
+
+    const unsubTwo = store.getState().subscribeEventMembership('ev_two', 'discord_12345');
+    expect(store.getState().eventMember?.teamId).toBe('team_b');
+    expect(store.getState().eventMember?.role).toBe('event_admin');
+    expect(gateway.getListenerCounts().member).toBe(1);
+    unsubTwo();
   });
 
   it('signs in preset dev personas through signInAsDevUser and enforces decoupled RBAC helpers', async () => {

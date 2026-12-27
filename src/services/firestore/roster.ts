@@ -49,6 +49,11 @@ async function getUserProfile(discordIdOrUid: string): Promise<UserProfile | nul
   return snap.exists() ? snap.data() : null;
 }
 
+export async function listAllUsers(): Promise<UserProfile[]> {
+  const snap = await getDocs(usersCollectionRef());
+  return snap.docs.map((d) => d.data());
+}
+
 export function subscribeUsers(
   onUpdate: (users: UserProfile[]) => void,
   onError?: (err: Error) => void
@@ -107,18 +112,11 @@ async function runTeamAssignmentTransaction(
     forceAdminNameOverride,
   } = params;
   const memberRef = eventMemberDocRef(eventId, user.uid);
-  const existingMemberSnap = await getDoc(memberRef);
-  const hintOldTeamId = existingMemberSnap.exists() ? existingMemberSnap.data().teamId : null;
-  const hintNewTeamSnap = targetTeamId
-    ? await getDoc(teamDocRef(eventId, targetTeamId))
-    : null;
-  const hintPrevCapUid =
-    isCaptain && hintNewTeamSnap?.exists() ? hintNewTeamSnap.data().captainId : null;
 
   return runTransaction(db, async (tx) => {
     const mSnap = await tx.get(memberRef);
     const existingMember = mSnap.exists() ? mSnap.data() : null;
-    const oldTeamId = existingMember?.teamId ?? hintOldTeamId ?? null;
+    const oldTeamId = existingMember?.teamId ?? null;
 
     const oldTeam =
       oldTeamId && oldTeamId !== targetTeamId
@@ -127,7 +125,7 @@ async function runTeamAssignmentTransaction(
     const newTeam = targetTeamId
       ? ((await tx.get(teamDocRef(eventId, targetTeamId))).data() ?? null)
       : null;
-    const effectivePrevCapUid = newTeam?.captainId ?? hintPrevCapUid;
+    const effectivePrevCapUid = newTeam?.captainId ?? null;
     const prevCaptainMember =
       isCaptain && effectivePrevCapUid && effectivePrevCapUid !== user.uid
         ? ((await tx.get(eventMemberDocRef(eventId, effectivePrevCapUid))).data() ?? null)
@@ -206,13 +204,11 @@ const firestoreRosterAdapter: RosterStoreAdapter = {
 
   async removeUserFromTeam(eventId, uid) {
     const memberRef = eventMemberDocRef(eventId, uid);
-    const existingMemberSnap = await getDoc(memberRef);
-    const hintTeamId = existingMemberSnap.exists() ? existingMemberSnap.data().teamId : null;
 
     await runTransaction(db, async (tx) => {
       const mSnap = await tx.get(memberRef);
       const existingMember = mSnap.exists() ? mSnap.data() : null;
-      const effectiveTeamId = existingMember?.teamId ?? hintTeamId ?? null;
+      const effectiveTeamId = existingMember?.teamId ?? null;
       const team = effectiveTeamId
         ? ((await tx.get(teamDocRef(eventId, effectiveTeamId))).data() ?? null)
         : null;
@@ -229,15 +225,12 @@ const firestoreRosterAdapter: RosterStoreAdapter = {
 
   async removeMemberFromEvent(eventId, uid) {
     const memberRef = eventMemberDocRef(eventId, uid);
-    const existingMemberSnap = await getDoc(memberRef);
-    if (!existingMemberSnap.exists()) return;
-    const hintTeamId = existingMemberSnap.data().teamId ?? null;
 
     await runTransaction(db, async (tx) => {
       const mSnap = await tx.get(memberRef);
       if (!mSnap.exists()) return;
       const existingMember = mSnap.data();
-      const effectiveTeamId = existingMember.teamId ?? hintTeamId ?? null;
+      const effectiveTeamId = existingMember.teamId ?? null;
       const team = effectiveTeamId
         ? ((await tx.get(teamDocRef(eventId, effectiveTeamId))).data() ?? null)
         : null;
@@ -290,8 +283,6 @@ const firestoreRosterAdapter: RosterStoreAdapter = {
     if (!user) throw new Error(`User [${uid}] not found`);
 
     const memberRef = eventMemberDocRef(eventId, uid);
-    const hintSnap = await getDoc(memberRef);
-    const hintTeamId = hintSnap.exists() ? hintSnap.data().teamId : null;
 
     return runTransaction(db, async (tx) => {
       const mSnap = await tx.get(memberRef);
@@ -299,7 +290,7 @@ const firestoreRosterAdapter: RosterStoreAdapter = {
         throw new Error(`Member [${uid}] not found in event [${eventId}]`);
       }
       const existingMember = mSnap.data();
-      const effectiveTeamId = existingMember.teamId ?? hintTeamId ?? null;
+      const effectiveTeamId = existingMember.teamId ?? null;
       const team = effectiveTeamId
         ? ((await tx.get(teamDocRef(eventId, effectiveTeamId))).data() ?? null)
         : null;
@@ -363,9 +354,29 @@ const firestoreRosterAdapter: RosterStoreAdapter = {
   },
 
   async updateTeamBranding(params) {
+    const isColorChange =
+      'primaryColor' in params.updates || 'secondaryColor' in params.updates;
+    const targetRef = teamDocRef(params.eventId, params.teamId);
+
+    if (!isColorChange) {
+      return runTransaction(db, async (tx) => {
+        const snap = await tx.get(targetRef);
+        if (!snap.exists()) {
+          throw new Error(`Team "${params.teamId}" not found.`);
+        }
+        const team = snap.data();
+        const updated = planTeamBrandingUpdate({
+          team,
+          existingTeams: [team],
+          updates: params.updates,
+        });
+        tx.set(targetRef, updated);
+        return updated;
+      });
+    }
+
     const teamIdsSnap = await getDocs(teamsCollectionRef(params.eventId));
     const allIds = Array.from(new Set([...teamIdsSnap.docs.map((d) => d.id), params.teamId]));
-    const targetRef = teamDocRef(params.eventId, params.teamId);
 
     return runTransaction(db, async (tx) => {
       const snaps = await Promise.all(

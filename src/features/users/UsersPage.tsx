@@ -16,6 +16,7 @@ import {
 import { useEventStore } from '../../stores/eventStore';
 import { useTeamStore } from '../../stores/teamStore';
 import { useUIStore } from '../../stores/uiStore';
+import { useUsersStore } from '../../stores/usersStore';
 import { useEventAccessPolicy } from '../../hooks/useEventAccessPolicy';
 import { ModalDialog } from '../../components/ui/ModalDialog';
 import {
@@ -31,7 +32,6 @@ import {
   type UserProfile,
 } from '../../types/user';
 import {
-  subscribeUsers,
   subscribeEventMembers,
   preRegisterAndAssignMember,
   removeMemberFromEvent,
@@ -125,7 +125,9 @@ export const UsersPage: React.FC = () => {
   const isOffline = policy.isOffline;
   const identityConfig = useMemo(() => extractEventIdentityConfig(config), [config]);
 
-  const [users, setUsers] = useState<UserProfile[]>([]);
+  const users = useUsersStore((s) => s.users);
+  const ensureUsersLoaded = useUsersStore((s) => s.ensureUsersLoaded);
+  const upsertUser = useUsersStore((s) => s.upsertUser);
   const [members, setMembers] = useState<EventMember[]>([]);
   const [searchTerm, setSearchTerm] = useState('');
   const [teamFilter, setTeamFilter] = useState('all');
@@ -151,13 +153,12 @@ export const UsersPage: React.FC = () => {
 
   useEffect(() => {
     if (!hasAccess) return;
-    const unsubUsers = subscribeUsers((list) => setUsers(list));
+    void ensureUsersLoaded().catch(() => {});
     const unsubMembers = subscribeEventMembers(eventId, (list) => setMembers(list));
     return () => {
-      unsubUsers();
       unsubMembers();
     };
-  }, [hasAccess, eventId]);
+  }, [hasAccess, eventId, ensureUsersLoaded]);
 
   const userByUid = useMemo(() => {
     const map: Record<string, UserProfile> = {};
@@ -309,6 +310,7 @@ export const UsersPage: React.FC = () => {
         isCaptain: Boolean(preTeamId && preCaptain),
         eventConfig: identityConfig,
       });
+      upsertUser(createdUser);
 
       setAddInput('');
       setIsAddDropdownOpen(false);

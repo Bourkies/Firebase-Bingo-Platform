@@ -3,6 +3,7 @@ import { useUIStore } from '@/stores/uiStore';
 import { useAuthStore } from '@/stores/authStore';
 import { useEventStore } from '@/stores/eventStore';
 import { useTeamStore, type TeamProgressScope } from '@/stores/teamStore';
+import { useUsersStore } from '@/stores/usersStore';
 import { startConnectionMonitor } from '@/stores/connectionStore';
 import { useEventAccessPolicy } from '@/hooks/useEventAccessPolicy';
 import {
@@ -142,20 +143,35 @@ export const App: React.FC = () => {
   const handleOAuthCode = useAuthStore((state) => state.handleOAuthCode);
   const userProfile = useAuthStore((state) => state.userProfile);
   const eventMember = useAuthStore((state) => state.eventMember);
+  const isAuthInitialized = useAuthStore((state) => state.isInitialized);
+  const isMembershipsSettled = useAuthStore((state) => state.isMembershipsSettled);
 
   const activeEventId = useEventStore((state) => state.eventId);
   const events = useEventStore((state) => state.events);
-  const isEventLoaded = useEventStore((state) => state.isLoaded);
+  const isConfigLoaded = useEventStore((state) => state.isConfigLoaded);
   const isRegistrySettled = useEventStore((state) => state.isRegistrySettled);
   const isEventsSettled = useEventStore((state) => state.isEventsSettled);
   const siteTitle = useEventStore((state) => state.siteTitle);
   const config = useEventStore((state) => state.config);
   const subscribeEventRegistry = useEventStore((state) => state.subscribeEventRegistry);
-  const subscribeToEvent = useEventStore((state) => state.subscribeToEvent);
+  const subscribeEventConfigOnly = useEventStore((state) => state.subscribeEventConfigOnly);
+  const subscribeBoardTilesOnly = useEventStore((state) => state.subscribeBoardTilesOnly);
   const subscribePrivateConfig = useEventStore((state) => state.subscribePrivateConfig);
-  const subscribeToTeams = useTeamStore((state) => state.subscribeToTeams);
+  const clearBoardDocSubscriptions = useEventStore(
+    (state) => state.clearBoardDocSubscriptions
+  );
+  const subscribeTeamsList = useTeamStore((state) => state.subscribeTeamsList);
+  const subscribeTeamProgress = useTeamStore((state) => state.subscribeTeamProgress);
+  const subscribeEventAdjustments = useTeamStore(
+    (state) => state.subscribeEventAdjustments
+  );
+  const clearTeamAccessSubscriptions = useTeamStore(
+    (state) => state.clearTeamAccessSubscriptions
+  );
 
   const inEventView = isEventRoute(currentRoute);
+  const isMembershipsReady =
+    isAuthInitialized && (userProfile === null || isMembershipsSettled);
   const isStaffOfActiveEvent = isEventMod(userProfile, eventMember);
   const activeEventMeta = events.find((e) => e.id === activeEventId) ?? null;
   // Mirrors firestore.rules `isEventRestrictedFromPublic`: draft, setupModeEnabled, or hidden archived.
@@ -166,8 +182,9 @@ export const App: React.FC = () => {
         (activeEventMeta.status === 'draft' ||
           activeEventMeta.setupModeEnabled ||
           (activeEventMeta.status === 'archived' && activeEventMeta.isHiddenFromHome))) ||
-        (isEventLoaded && config.setupModeEnabled)
+        (isConfigLoaded && config.setupModeEnabled)
     );
+  const isEventLoaded = useEventStore((state) => state.isLoaded);
 
   // Initialize connection monitor, Auth, Global Event Registry, OAuth callback & browser history once at root
   useEffect(() => {
@@ -251,54 +268,26 @@ export const App: React.FC = () => {
     }
   }, [pendingBareRoute, isRegistrySettled, isEventsSettled]);
 
-  // Subscribe to active event config & (when permitted) board tiles once events registry settles
+  // Clear cached staff users list whenever the signed-in user changes or logs out
+  const clearUsersCache = useUsersStore((state) => state.clearUsersCache);
+  const currentUserUid = userProfile?.uid ?? null;
+  const prevUserUidRef = React.useRef<string | null>(currentUserUid);
   useEffect(() => {
-    if (!inEventView || pendingBareRoute || !isEventsSettled) return;
-    const unsubEvent = subscribeToEvent(activeEventId, {
-      skipTiles: isEventRestrictedForCaller,
-    });
-    return () => {
-      unsubEvent();
-    };
-  }, [
-    inEventView,
-    pendingBareRoute,
-    isEventsSettled,
-    activeEventId,
-    isEventRestrictedForCaller,
-    subscribeToEvent,
-  ]);
+    if (prevUserUidRef.current !== currentUserUid) {
+      prevUserUidRef.current = currentUserUid;
+      clearUsersCache();
+    }
+  }, [currentUserUid, clearUsersCache]);
 
-  // Subscribe to teams + properly scoped progress once event config is loaded (prevents permission-denied list on private/restricted boards)
-  const progressScope: TeamProgressScope = isEventRestrictedForCaller
-    ? 'none'
-    : config.boardVisibility === 'private' && !isStaffOfActiveEvent
-      ? eventMember?.teamId
-        ? 'own_team'
-        : 'none'
-      : 'all';
-  const effectiveOwnTeamId =
-    progressScope === 'own_team' ? (eventMember?.teamId ?? null) : null;
-
+  // Clear cached per-board & teamAccess listeners when leaving event views
   useEffect(() => {
-    if (!inEventView || pendingBareRoute || !isEventLoaded) return;
-    const unsubTeams = subscribeToTeams(activeEventId, {
-      progressScope,
-      ownTeamId: effectiveOwnTeamId,
-    });
-    return () => {
-      unsubTeams();
-    };
-  }, [
-    inEventView,
-    pendingBareRoute,
-    isEventLoaded,
-    activeEventId,
-    progressScope,
-    effectiveOwnTeamId,
-    subscribeToTeams,
-  ]);
+    if (!inEventView) {
+      clearBoardDocSubscriptions();
+      clearTeamAccessSubscriptions();
+    }
+  }, [inEventView, clearBoardDocSubscriptions, clearTeamAccessSubscriptions]);
 
+  // Bind active event membership synchronously from authStore.userMemberships (0 extra Firestore reads)
   useEffect(() => {
     if (!inEventView || pendingBareRoute) return;
     const unsubMember = subscribeEventMembership(activeEventId, userProfile?.uid);
@@ -306,6 +295,98 @@ export const App: React.FC = () => {
       unsubMember();
     };
   }, [inEventView, pendingBareRoute, activeEventId, userProfile?.uid, subscribeEventMembership]);
+
+  // Effect A: Subscribe to active event config immediately once events registry settles
+  useEffect(() => {
+    if (!inEventView || pendingBareRoute || !isEventsSettled) return;
+    const unsubConfig = subscribeEventConfigOnly(activeEventId);
+    return () => {
+      unsubConfig();
+    };
+  }, [inEventView, pendingBareRoute, isEventsSettled, activeEventId, subscribeEventConfigOnly]);
+
+  // Effect B: Subscribe to board tiles once memberships settle (eliminates 20ms skipTiles bounce)
+  useEffect(() => {
+    if (!inEventView || pendingBareRoute || !isEventsSettled || !isMembershipsReady) return;
+    const unsubTiles = subscribeBoardTilesOnly(activeEventId, {
+      skipTiles: isEventRestrictedForCaller,
+    });
+    return () => {
+      unsubTiles();
+    };
+  }, [
+    inEventView,
+    pendingBareRoute,
+    isEventsSettled,
+    isMembershipsReady,
+    activeEventId,
+    isEventRestrictedForCaller,
+    subscribeBoardTilesOnly,
+  ]);
+
+  // Effect C: Subscribe to teams list independently so progress/scope changes never tear down teams
+  useEffect(() => {
+    if (!inEventView || pendingBareRoute || !isEventsSettled) return;
+    const unsubTeams = subscribeTeamsList(activeEventId);
+    return () => {
+      unsubTeams();
+    };
+  }, [inEventView, pendingBareRoute, isEventsSettled, activeEventId, subscribeTeamsList]);
+
+  // Scope progress & adjustments identically (prevents permission-denied list on private/members_only/restricted boards)
+  const scopedBoardAccessScope: TeamProgressScope = isEventRestrictedForCaller
+    ? 'none'
+    : config.boardVisibility === 'members_only' && !isStaffOfActiveEvent && !eventMember
+      ? 'none'
+      : config.boardVisibility === 'private' && !isStaffOfActiveEvent
+        ? eventMember?.teamId
+          ? 'own_team'
+          : 'none'
+        : 'all';
+  const effectiveOwnTeamId =
+    scopedBoardAccessScope === 'own_team' ? (eventMember?.teamId ?? null) : null;
+
+  // Effect D: Subscribe to team progress once config + memberships are ready
+  useEffect(() => {
+    if (!inEventView || pendingBareRoute || !isConfigLoaded || !isMembershipsReady) return;
+    const unsubProgress = subscribeTeamProgress(activeEventId, {
+      progressScope: scopedBoardAccessScope,
+      ownTeamId: effectiveOwnTeamId,
+    });
+    return () => {
+      unsubProgress();
+    };
+  }, [
+    inEventView,
+    pendingBareRoute,
+    isConfigLoaded,
+    isMembershipsReady,
+    activeEventId,
+    scopedBoardAccessScope,
+    effectiveOwnTeamId,
+    subscribeTeamProgress,
+  ]);
+
+  // Effect E: Lifted event adjustments listener shared across Board, Scoreboard, and Admin
+  useEffect(() => {
+    if (!inEventView || pendingBareRoute || !isConfigLoaded || !isMembershipsReady) return;
+    const unsubAdjustments = subscribeEventAdjustments(activeEventId, {
+      scope: scopedBoardAccessScope,
+      ownTeamId: effectiveOwnTeamId,
+    });
+    return () => {
+      unsubAdjustments();
+    };
+  }, [
+    inEventView,
+    pendingBareRoute,
+    isConfigLoaded,
+    isMembershipsReady,
+    activeEventId,
+    scopedBoardAccessScope,
+    effectiveOwnTeamId,
+    subscribeEventAdjustments,
+  ]);
 
   // Subscribe to staff-only private config ONLY for assigned Event Admins/Mods (0 extra reads for players)
   useEffect(() => {

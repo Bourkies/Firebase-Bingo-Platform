@@ -204,6 +204,7 @@ export interface SaveBoardParams {
   eventId: string;
   document: BoardDocument;
   previousDocument?: BoardDocument | null;
+  existingEventMeta?: EventMeta | null;
   ensureEventMeta?: { setAsDefaultIfEmpty: boolean };
   updatedAt?: number;
 }
@@ -523,7 +524,9 @@ export function computeBoardSavePlan(
     normalizeOptionalUrl(previousDoc.config.boardImageLowResUrl) !==
       normalizeOptionalUrl(nextDoc.config.boardImageLowResUrl) ||
     normalizeOptionalUrl(previousDoc.config.rulesUrl) !==
-      normalizeOptionalUrl(nextDoc.config.rulesUrl);
+      normalizeOptionalUrl(nextDoc.config.rulesUrl) ||
+    normalizeOptionalUrl(previousDoc.config.recapUrl) !==
+      normalizeOptionalUrl(nextDoc.config.recapUrl);
 
   const writePublicConfig =
     computeConfigSignature(previousDoc.config) !== computeConfigSignature(nextDoc.config);
@@ -592,6 +595,78 @@ export function computeBoardSignature(doc: BoardDocument): string {
     payload.boardMetaById = doc.boardMetaById;
   }
   return stableStringify(payload);
+}
+
+export const FIRESTORE_DOC_LIMIT_BYTES = 1_048_576;
+export const BOARD_SIZE_WARNING_BYTES = 700 * 1024;
+export const BOARD_SIZE_CRITICAL_BYTES = 920 * 1024;
+const FIRESTORE_ENCODING_OVERHEAD = 1.25;
+
+export interface PackedBoardSizeEstimate {
+  legacyBytes: number;
+  maxBoardBytes: number;
+  maxBoardId: string;
+  limitBytes: number;
+  status: 'ok' | 'warning' | 'critical';
+}
+
+function estimateUtf8Bytes(raw: string): number {
+  if (typeof TextEncoder !== 'undefined') {
+    return new TextEncoder().encode(raw).length;
+  }
+  return raw.length * 2;
+}
+
+/**
+ * Estimates serialized Firestore document size (JSON UTF-8 bytes x 1.25 overhead)
+ * for both the combined legacy `board/tiles` doc and each per-board `boards/{boardId}` doc.
+ */
+export function estimatePackedBoardSize(doc: BoardDocument): PackedBoardSizeEstimate {
+  const legacyRaw = JSON.stringify({
+    tiles: doc.tiles,
+    tileOrder: doc.tileOrder,
+    version: 2,
+  });
+  const legacyBytes = Math.ceil(estimateUtf8Bytes(legacyRaw) * FIRESTORE_ENCODING_OVERHEAD);
+
+  const orderedBoards = resolveEventBoards(
+    doc.config.boards,
+    doc.config.boardTitle || 'Main Board'
+  );
+  let maxBoardBytes = 0;
+  let maxBoardId = orderedBoards[0]?.id || DEFAULT_BOARD_ID;
+
+  for (const board of orderedBoards) {
+    const slice = filterBoardTiles(doc, board.id);
+    const boardRaw = JSON.stringify({
+      id: board.id,
+      title: board.title,
+      tiles: slice.tiles,
+      tileOrder: slice.tileOrder,
+      version: 3,
+    });
+    const est = Math.ceil(estimateUtf8Bytes(boardRaw) * FIRESTORE_ENCODING_OVERHEAD);
+    if (est > maxBoardBytes) {
+      maxBoardBytes = est;
+      maxBoardId = board.id;
+    }
+  }
+
+  const peakBytes = Math.max(legacyBytes, maxBoardBytes);
+  const status: PackedBoardSizeEstimate['status'] =
+    peakBytes >= BOARD_SIZE_CRITICAL_BYTES
+      ? 'critical'
+      : peakBytes >= BOARD_SIZE_WARNING_BYTES
+        ? 'warning'
+        : 'ok';
+
+  return {
+    legacyBytes,
+    maxBoardBytes,
+    maxBoardId,
+    limitBytes: FIRESTORE_DOC_LIMIT_BYTES,
+    status,
+  };
 }
 
 export function createBoardEditorState(

@@ -30,6 +30,7 @@ import { SvgTile, type TileLabelMode } from '../../components/board/SvgTile';
 import { updateEventLifecycle } from '../../services/firestore/eventLifecycle';
 import {
   computePrereqLines,
+  estimatePackedBoardSize,
   filterBoardTiles,
   getBoardCanvasMeta,
 } from '../../domain/boardEditor';
@@ -250,6 +251,11 @@ export const SetupPage: React.FC = () => {
     [prereqVisMode, selectedTileId, activeBoardSlice.tiles]
   );
 
+  const boardSizeEstimate = useMemo(
+    () => estimatePackedBoardSize(editorState.document),
+    [editorState.document]
+  );
+
   if (!adminAccess) {
     return (
       <div style={{ padding: '3rem 1.5rem', maxWidth: '800px', margin: '0 auto', textAlign: 'center' }}>
@@ -416,6 +422,51 @@ export const SetupPage: React.FC = () => {
           </button>
         </div>
       </div>
+
+      {/* Board document 1 MiB size guardrail warning */}
+      {boardSizeEstimate.status !== 'ok' && (
+        <div
+          className="card"
+          role="alert"
+          style={{
+            marginBottom: '1rem',
+            padding: '0.75rem 1rem',
+            borderColor:
+              boardSizeEstimate.status === 'critical'
+                ? 'var(--danger)'
+                : 'rgba(245, 158, 11, 0.5)',
+            backgroundColor:
+              boardSizeEstimate.status === 'critical'
+                ? 'rgba(239, 68, 68, 0.12)'
+                : 'rgba(245, 158, 11, 0.1)',
+            display: 'flex',
+            alignItems: 'center',
+            gap: '0.6rem',
+            fontSize: '0.84rem',
+          }}
+        >
+          <AlertCircle
+            size={16}
+            color={boardSizeEstimate.status === 'critical' ? 'var(--danger)' : '#f59e0b'}
+          />
+          <span>
+            <strong>
+              {boardSizeEstimate.status === 'critical'
+                ? 'Board nearing Firestore 1 MiB limit:'
+                : 'Large board document size:'}
+            </strong>{' '}
+            Estimated packed size is{' '}
+            <strong>
+              {Math.round(Math.max(boardSizeEstimate.legacyBytes, boardSizeEstimate.maxBoardBytes) / 1024)} KiB
+            </strong>{' '}
+            / 1,024 KiB
+            {isMultiBoard
+              ? ` (largest board "${boardSizeEstimate.maxBoardId}": ${Math.round(boardSizeEstimate.maxBoardBytes / 1024)} KiB; combined legacy doc: ${Math.round(boardSizeEstimate.legacyBytes / 1024)} KiB).`
+              : '.'}{' '}
+            Trim long descriptions/icon layers or split tiles across multiple boards to avoid save failures.
+          </span>
+        </div>
+      )}
 
       {/* Persistent save error banner (quota exceeded, permission denied, network error) */}
       {saveError && (

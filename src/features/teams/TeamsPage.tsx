@@ -19,6 +19,7 @@ import { useTeamStore } from '../../stores/teamStore';
 import { useAuthStore } from '../../stores/authStore';
 import { useEventStore } from '../../stores/eventStore';
 import { useUIStore } from '../../stores/uiStore';
+import { useUsersStore } from '../../stores/usersStore';
 import { useEventAccessPolicy } from '../../hooks/useEventAccessPolicy';
 import {
   buildTeamAssignableUserGroups,
@@ -42,10 +43,9 @@ import { TeamImageCropEditor } from '../../components/teams/TeamImageCropEditor'
 import { TypedConfirmModal } from '../../components/ui/TypedConfirmModal';
 import { resetTeamProgress } from '../../services/firestore/progressReset';
 import type { ResetCleanupMode } from '../../domain/progressReset';
-import { isValidDiscordSnowflake, type EventMember, type UserProfile } from '../../types/user';
+import { isValidDiscordSnowflake, type EventMember } from '../../types/user';
 import type { TeamDefinition, TeamImageCrop } from '../../types';
 import {
-  subscribeUsers,
   subscribeEventMembers,
   createTeam,
   updateTeamBranding,
@@ -71,7 +71,9 @@ export const TeamsPage: React.FC = () => {
   const canMutateRoster = policy.teamsHub.canMutateRoster;
   const identityConfig = useMemo(() => extractEventIdentityConfig(config), [config]);
 
-  const [allUsers, setAllUsers] = useState<UserProfile[]>([]);
+  const allUsers = useUsersStore((s) => s.users);
+  const ensureUsersLoaded = useUsersStore((s) => s.ensureUsersLoaded);
+  const upsertUser = useUsersStore((s) => s.upsertUser);
   const [eventMembers, setEventMembers] = useState<EventMember[]>([]);
   const [userSearchQuery, setUserSearchQuery] = useState('');
   const [isUserPickerOpen, setIsUserPickerOpen] = useState(false);
@@ -121,17 +123,15 @@ export const TeamsPage: React.FC = () => {
 
   useEffect(() => {
     if (!eventAdmin) {
-      setAllUsers([]);
       setEventMembers([]);
       return;
     }
-    const unsubUsers = subscribeUsers((list) => setAllUsers(list));
+    void ensureUsersLoaded().catch(() => {});
     const unsubMembers = subscribeEventMembers(eventId, (list) => setEventMembers(list));
     return () => {
-      unsubUsers();
       unsubMembers();
     };
-  }, [eventAdmin, eventId]);
+  }, [eventAdmin, eventId, ensureUsersLoaded]);
 
   useEffect(() => {
     setSelectedExistingOption(null);
@@ -416,6 +416,7 @@ export const TeamsPage: React.FC = () => {
         isCaptain: false,
         eventConfig: identityConfig,
       });
+      upsertUser(user);
       setPreDiscordId('');
       setPreAdminName('');
       addToast({

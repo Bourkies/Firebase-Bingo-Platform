@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { UserPlus, Search } from 'lucide-react';
 import { preRegisterUser, setUserSiteAdmin } from '@/services/firestore/eventLifecycle';
 import { useUIStore } from '@/stores/uiStore';
+import { useUsersStore } from '@/stores/usersStore';
 import { isValidDiscordSnowflake, type UserProfile } from '@/types';
 
 interface SiteAdminsTabProps {
@@ -20,6 +21,8 @@ export const SiteAdminsTab: React.FC<SiteAdminsTabProps> = ({
   canToggleSiteAdmin,
 }) => {
   const addToast = useUIStore((s) => s.addToast);
+  const upsertUser = useUsersStore((s) => s.upsertUser);
+  const patchUser = useUsersStore((s) => s.patchUser);
 
   const [adminSearch, setAdminSearch] = useState('');
   const [preRegSiteAdminId, setPreRegSiteAdminId] = useState('');
@@ -48,11 +51,12 @@ export const SiteAdminsTab: React.FC<SiteAdminsTabProps> = ({
 
     setIsPromotingSiteAdmin(true);
     try {
-      await preRegisterUser({
+      const created = await preRegisterUser({
         discordId: cleanId,
         createdForEventId: defaultSiteEventId || 'default',
         isSiteAdmin: true,
       });
+      upsertUser(created);
       setPreRegSiteAdminId('');
       addToast({
         type: 'success',
@@ -78,6 +82,7 @@ export const SiteAdminsTab: React.FC<SiteAdminsTabProps> = ({
         targetUser,
         isSiteAdmin: nextValue,
       });
+      patchUser(targetUser.uid, { isSiteAdmin: nextValue });
       addToast({
         type: 'success',
         title: 'Site Admin Updated',
