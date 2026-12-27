@@ -14,7 +14,6 @@ import {
 } from '../../utils/rulesEmbed';
 import { resolveDefaultTileLabelMode } from '../../components/board/SvgTile';
 import type { BoardImageStatus } from '../../components/board/VirtualCanvas';
-import { resolveBoardImageUrl } from '../../services/imageResolver';
 import {
   EVENT_ACCENT_PRESETS,
   buildCanvasBackgroundThemeUpdate,
@@ -136,15 +135,11 @@ export const EventRulesTab: React.FC<EventRulesTabProps> = ({
     rawUrl: string,
     field: 'coverImageUrl' | 'censoredBoardImageUrl'
   ) => {
-    const trimmed = rawUrl.trim();
-    if (!trimmed) return;
-    void resolveBoardImageUrl(trimmed).then((res) => {
-      if (res.resolvedUrl && res.upgraded && res.resolvedUrl !== trimmed) {
-        onDispatch({
-          type: 'update_config',
-          partial: { [field]: res.resolvedUrl },
-        });
-      }
+    boardArtResolver.resolveField(field, rawUrl, ({ url }) => {
+      onDispatch({
+        type: 'update_config',
+        partial: { [field]: url },
+      });
     });
   };
   const currentStatus: EventStatus = eventMeta?.status || 'active';
@@ -553,12 +548,14 @@ export const EventRulesTab: React.FC<EventRulesTabProps> = ({
             disabled={isReadOnly}
             value={config.coverImageUrl || ''}
             placeholder="https://i.postimg.cc/..."
-            onChange={(e) =>
+            onChange={(e) => {
+              const val = e.target.value;
+              boardArtResolver.markFieldInput('coverImageUrl', val);
               onDispatch({
                 type: 'update_config',
-                partial: { coverImageUrl: e.target.value || null },
-              })
-            }
+                partial: { coverImageUrl: val || null },
+              });
+            }}
             onBlur={(e) => resolveAuxImageOnBlur(e.target.value, 'coverImageUrl')}
           />
           <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: '4px' }}>
@@ -576,12 +573,14 @@ export const EventRulesTab: React.FC<EventRulesTabProps> = ({
             disabled={isReadOnly}
             value={config.censoredBoardImageUrl || ''}
             placeholder="https://i.postimg.cc/..."
-            onChange={(e) =>
+            onChange={(e) => {
+              const val = e.target.value;
+              boardArtResolver.markFieldInput('censoredBoardImageUrl', val);
               onDispatch({
                 type: 'update_config',
-                partial: { censoredBoardImageUrl: e.target.value || null },
-              })
-            }
+                partial: { censoredBoardImageUrl: val || null },
+              });
+            }}
             onBlur={(e) => resolveAuxImageOnBlur(e.target.value, 'censoredBoardImageUrl')}
           />
           <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: '4px' }}>

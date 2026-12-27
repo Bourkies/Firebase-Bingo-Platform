@@ -12,7 +12,6 @@ import {
 import { HelpTip } from '../../components/ui/HelpTip';
 import { BufferedNumberInput } from '../../components/ui/BufferedNumberInput';
 import type { BoardImageStatus } from '../../components/board/VirtualCanvas';
-import { resolveBoardImageUrl } from '../../services/imageResolver';
 import {
   MAX_VIRTUAL_DIM,
   MIN_VIRTUAL_DIM,
@@ -27,6 +26,7 @@ import { BackdropColorField } from './BackdropColorField';
 import { usePostimgResolver } from './usePostimgResolver';
 
 export interface MultiBoardStripProps {
+  eventId: string;
   boards: BoardIndexEntry[];
   activeBoardId: string;
   activeBoardMeta: BoardCanvasMeta;
@@ -45,6 +45,7 @@ export interface MultiBoardStripProps {
 }
 
 export const MultiBoardStrip: React.FC<MultiBoardStripProps> = ({
+  eventId,
   boards,
   activeBoardId,
   activeBoardMeta,
@@ -59,7 +60,7 @@ export const MultiBoardStrip: React.FC<MultiBoardStripProps> = ({
   onDispatch,
 }) => {
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const boardArtResolver = usePostimgResolver(`multiboard:${activeBoardId}`);
+  const boardArtResolver = usePostimgResolver(`${eventId}:multiboard:${activeBoardId}`);
 
   useEffect(() => {
     onResolvingChange?.(boardArtResolver.isResolving);
@@ -94,17 +95,13 @@ export const MultiBoardStrip: React.FC<MultiBoardStripProps> = ({
     rawUrl: string,
     field: 'coverImageUrl' | 'censoredBoardImageUrl'
   ) => {
-    const trimmed = rawUrl.trim();
     const targetBoardId = activeBoard.id;
-    if (!trimmed) return;
-    void resolveBoardImageUrl(trimmed).then((res) => {
-      if (res.resolvedUrl && res.upgraded && res.resolvedUrl !== trimmed) {
-        onDispatch({
-          type: 'update_board',
-          boardId: targetBoardId,
-          updates: { [field]: res.resolvedUrl },
-        });
-      }
+    boardArtResolver.resolveField(field, rawUrl, ({ url }) => {
+      onDispatch({
+        type: 'update_board',
+        boardId: targetBoardId,
+        updates: { [field]: url },
+      });
     });
   };
 
@@ -450,13 +447,15 @@ export const MultiBoardStrip: React.FC<MultiBoardStripProps> = ({
                   disabled={isReadOnly}
                   placeholder="Spoiler-safe teaser..."
                   value={activeBoard.coverImageUrl || ''}
-                  onChange={(e) =>
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    boardArtResolver.markFieldInput('coverImageUrl', val);
                     onDispatch({
                       type: 'update_board',
                       boardId: activeBoard.id,
-                      updates: { coverImageUrl: e.target.value || null },
-                    })
-                  }
+                      updates: { coverImageUrl: val || null },
+                    });
+                  }}
                   onBlur={(e) => resolveAuxImageOnBlur(e.target.value, 'coverImageUrl')}
                 />
               </div>
@@ -474,13 +473,15 @@ export const MultiBoardStrip: React.FC<MultiBoardStripProps> = ({
                   disabled={isReadOnly}
                   placeholder="Blank = no board shown"
                   value={activeBoard.censoredBoardImageUrl || ''}
-                  onChange={(e) =>
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    boardArtResolver.markFieldInput('censoredBoardImageUrl', val);
                     onDispatch({
                       type: 'update_board',
                       boardId: activeBoard.id,
-                      updates: { censoredBoardImageUrl: e.target.value || null },
-                    })
-                  }
+                      updates: { censoredBoardImageUrl: val || null },
+                    });
+                  }}
                   onBlur={(e) => resolveAuxImageOnBlur(e.target.value, 'censoredBoardImageUrl')}
                 />
               </div>

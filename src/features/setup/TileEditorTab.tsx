@@ -23,7 +23,7 @@ import { TileIdentityEmblem } from '../../components/board/TileIdentityEmblem';
 import { resolveTileIdentityStamp } from '../../utils/tileIconStamp';
 import { TileIconComposerModal } from './TileIconComposerModal';
 import { sanitizeMarkdownUrl } from '../../utils/tileMarkdown';
-import { inspectPostimgUrl, resolveBoardImageUrl } from '../../services/imageResolver';
+import { usePostimgResolver } from './usePostimgResolver';
 import {
   MIN_TILE_SIZE,
   type BoardCanvasMeta,
@@ -105,16 +105,29 @@ export const TileEditorTab: React.FC<TileEditorTabProps> = ({
   const [isIconComposerOpen, setIsIconComposerOpen] = useState(false);
   const descSelectionRef = useRef<{ start: number; end: number } | null>(null);
 
+  const insertImageResolver = usePostimgResolver(
+    `${config.id}:${activeTile?.boardId ?? 'board_1'}:${selectedTileId}`
+  );
+  const activeTileRef = useRef<TileDefinition | null>(activeTile);
+  activeTileRef.current = activeTile;
+  const isReadOnlyRef = useRef(isReadOnly);
+  isReadOnlyRef.current = isReadOnly;
+  const descInsertPanelRef = useRef(descInsertPanel);
+  descInsertPanelRef.current = descInsertPanel;
+
   useEffect(() => {
     setRenameIdInput(selectedTileId || '');
     setDescInsertPanel('none');
     setInsertError(null);
+    setIsResolvingInsertImage(false);
+    insertImageResolver.cancelField('descImage');
     descSelectionRef.current = null;
-  }, [selectedTileId]);
+  }, [selectedTileId, insertImageResolver.cancelField]);
 
   const insertIntoDescription = (snippet: string, prependNewline = false) => {
-    if (!activeTile || isReadOnly) return;
-    const current = activeTile.description || '';
+    const targetTile = activeTileRef.current;
+    if (!targetTile || isReadOnlyRef.current) return;
+    const current = targetTile.description || '';
     const sel = descSelectionRef.current;
     let next: string;
     if (sel && sel.start >= 0 && sel.end <= current.length) {
@@ -130,7 +143,7 @@ export const TileEditorTab: React.FC<TileEditorTabProps> = ({
     }
     onDispatch({
       type: 'update_tile',
-      tileId: activeTile.id,
+      tileId: targetTile.id,
       updates: { description: next },
     });
     descSelectionRef.current = null;
@@ -151,8 +164,11 @@ export const TileEditorTab: React.FC<TileEditorTabProps> = ({
     setDescMode('edit');
   };
 
-  const handleInsertImage = async () => {
+  const handleInsertImage = () => {
     setInsertError(null);
+    const targetTile = activeTileRef.current;
+    if (!targetTile || isReadOnlyRef.current) return;
+
     const rawUrl = imageUrlInput.trim();
     const initialSanitized = sanitizeMarkdownUrl(rawUrl);
     if (!initialSanitized) {
@@ -160,29 +176,34 @@ export const TileEditorTab: React.FC<TileEditorTabProps> = ({
       return;
     }
 
-    let finalUrl = initialSanitized;
-    const postimgInfo = inspectPostimgUrl(initialSanitized);
-    if (postimgInfo.isPostimg) {
-      setIsResolvingInsertImage(true);
-      try {
-        const res = await resolveBoardImageUrl(initialSanitized);
+    const targetTileId = targetTile.id;
+    const alt = imageAltInput.trim() || 'Reference image';
+
+    insertImageResolver.resolveOneShot('descImage', initialSanitized, {
+      onStart: () => setIsResolvingInsertImage(true),
+      onResolved: (res) => {
+        if (
+          activeTileRef.current?.id !== targetTileId ||
+          isReadOnlyRef.current ||
+          descInsertPanelRef.current !== 'image'
+        ) {
+          return;
+        }
+        let finalUrl = initialSanitized;
         if (res.resolvedUrl) {
           finalUrl = sanitizeMarkdownUrl(res.resolvedUrl) ?? initialSanitized;
         } else if (res.error) {
           setInsertError(res.error);
           return;
         }
-      } finally {
-        setIsResolvingInsertImage(false);
-      }
-    }
-
-    const alt = imageAltInput.trim() || 'Reference image';
-    insertIntoDescription(`![${alt}](${finalUrl})`, true);
-    setImageAltInput('');
-    setImageUrlInput('');
-    setDescInsertPanel('none');
-    setDescMode('edit');
+        insertIntoDescription(`![${alt}](${finalUrl})`, true);
+        setImageAltInput('');
+        setImageUrlInput('');
+        setDescInsertPanel('none');
+        setDescMode('edit');
+      },
+      onSettled: () => setIsResolvingInsertImage(false),
+    });
   };
 
   const handleConditionsChange = (next: ConditionExpression) => {
@@ -488,6 +509,8 @@ export const TileEditorTab: React.FC<TileEditorTabProps> = ({
                       style={{ padding: '2px 7px', fontSize: '0.7rem' }}
                       onClick={() => {
                         setInsertError(null);
+                        setIsResolvingInsertImage(false);
+                        insertImageResolver.cancelField('descImage');
                         setDescInsertPanel((p) => (p === 'link' ? 'none' : 'link'));
                       }}
                     >
@@ -500,6 +523,8 @@ export const TileEditorTab: React.FC<TileEditorTabProps> = ({
                       style={{ padding: '2px 7px', fontSize: '0.7rem' }}
                       onClick={() => {
                         setInsertError(null);
+                        setIsResolvingInsertImage(false);
+                        insertImageResolver.cancelField('descImage');
                         setDescInsertPanel((p) => (p === 'image' ? 'none' : 'image'));
                       }}
                     >
@@ -588,7 +613,12 @@ export const TileEditorTab: React.FC<TileEditorTabProps> = ({
                   className="input"
                   placeholder="https://... (Postimg links auto-resolve)"
                   value={imageUrlInput}
-                  onChange={(e) => setImageUrlInput(e.target.value)}
+                  onChange={(e) => {
+                    const nextVal = e.target.value;
+                    setImageUrlInput(nextVal);
+                    setIsResolvingInsertImage(false);
+                    insertImageResolver.markFieldInput('descImage', nextVal);
+                  }}
                 />
                 {insertError && (
                   <div style={{ fontSize: '0.72rem', color: 'var(--danger)' }}>{insertError}</div>
@@ -599,6 +629,8 @@ export const TileEditorTab: React.FC<TileEditorTabProps> = ({
                     className="btn btn-secondary"
                     style={{ padding: '3px 8px', fontSize: '0.72rem' }}
                     onClick={() => {
+                      setIsResolvingInsertImage(false);
+                      insertImageResolver.cancelField('descImage');
                       setDescInsertPanel('none');
                       setInsertError(null);
                     }}
@@ -610,7 +642,7 @@ export const TileEditorTab: React.FC<TileEditorTabProps> = ({
                     className="btn btn-primary"
                     disabled={isResolvingInsertImage}
                     style={{ padding: '3px 8px', fontSize: '0.72rem' }}
-                    onClick={() => void handleInsertImage()}
+                    onClick={handleInsertImage}
                   >
                     {isResolvingInsertImage && <Loader2 size={12} className="spin-icon" />}
                     <span>{isResolvingInsertImage ? 'Resolving...' : 'Insert Image'}</span>

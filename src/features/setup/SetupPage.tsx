@@ -572,6 +572,7 @@ export const SetupPage: React.FC = () => {
       {/* Multi-Board Switcher Strip (progressive disclosure: only when > 1 board) */}
       {isMultiBoard && (
         <MultiBoardStrip
+          eventId={eventId}
           boards={boards}
           activeBoardId={activeBoardId}
           activeBoardMeta={activeBoardMeta}
