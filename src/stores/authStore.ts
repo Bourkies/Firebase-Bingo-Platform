@@ -161,6 +161,12 @@ export function createAuthStore(
               isLoading: false,
               isInitialized: true,
             });
+          } else if (get().userProfile?.uid === uid) {
+            log.debug(`Waiting for server profile snapshot for uid=${uid}...`);
+            set({
+              isLoading: false,
+              isInitialized: true,
+            });
           } else {
             log.warn(`Profile doc not found for uid=${uid}. Using fallback profile.`);
             set({

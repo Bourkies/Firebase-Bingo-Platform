@@ -36,6 +36,7 @@ export interface EventSubscriptionScopeInput {
 }
 
 export interface EventSubscriptionScope {
+  listenerScopeKey: string;
   isStaff: boolean;
   isRestrictedForCaller: boolean;
   skipBoardTiles: boolean;
@@ -111,7 +112,10 @@ export function resolveEventSubscriptionScope(
     isRestrictedForCaller ||
     (!isStaff && (!isConfigLoaded || (boardVis === 'members_only' && !hasMembership)));
 
+  const listenerScopeKey = `${userProfile?.uid ?? 'anon'}::${activeEventMember?.role ?? 'none'}::${activeEventMember?.teamId ?? 'none'}`;
+
   return {
+    listenerScopeKey,
     isStaff,
     isRestrictedForCaller,
     skipBoardTiles,

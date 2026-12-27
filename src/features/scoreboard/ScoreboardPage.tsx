@@ -109,8 +109,14 @@ export const ScoreboardPage: React.FC = () => {
 
   useEffect(() => {
     if (!needsOwnTeamAccess || !userTeamId) return;
-    ensureTeamAccessSubscription(eventId, userTeamId);
-  }, [needsOwnTeamAccess, userTeamId, eventId, ensureTeamAccessSubscription]);
+    ensureTeamAccessSubscription(eventId, userTeamId, subscriptionScope.listenerScopeKey);
+  }, [
+    needsOwnTeamAccess,
+    userTeamId,
+    eventId,
+    subscriptionScope.listenerScopeKey,
+    ensureTeamAccessSubscription,
+  ]);
 
   const ownTeamAccess: TeamAccessDoc | null =
     needsOwnTeamAccess && userTeamId ? (teamAccessByTeam[userTeamId] ?? null) : null;

@@ -975,4 +975,68 @@ describe('resolveEventSubscriptionScope (firestore.rules mirror)', () => {
       vi.useRealTimers();
     }
   });
+
+  it('clears cached boardDocs & teamAccess listeners when listenerScopeKey changes for the same event', () => {
+    const gateway = createInMemoryEventSessionGateway();
+    const eventStore = createEventStore(gateway);
+    const teamStore = createTeamStore(gateway);
+    eventStore.getState().switchEvent('ev_race');
+
+    const scopeMod = resolveEventSubscriptionScope({
+      userProfile: makeProfile({ uid: 'discord_mod' }),
+      activeEventMember: makeMember({ uid: 'discord_mod', eventId: 'ev_race', role: 'event_mod', teamId: null }),
+      eventMeta: makeEventMeta({ id: 'ev_race', status: 'active' }),
+      config: buildDefaultEventConfig({ id: 'ev_race', boardVisibility: 'private' }),
+      isConfigLoaded: true,
+      isEventLoaded: true,
+      isMembershipsReady: true,
+    });
+    const scopePlayer = resolveEventSubscriptionScope({
+      userProfile: makeProfile({ uid: 'discord_p1' }),
+      activeEventMember: makeMember({ uid: 'discord_p1', eventId: 'ev_race', role: 'player', teamId: 'team_saradomin' }),
+      eventMeta: makeEventMeta({ id: 'ev_race', status: 'active' }),
+      config: buildDefaultEventConfig({ id: 'ev_race', boardVisibility: 'private' }),
+      isConfigLoaded: true,
+      isEventLoaded: true,
+      isMembershipsReady: true,
+    });
+    expect(scopeMod.listenerScopeKey).toBe('discord_mod::event_mod::none');
+    expect(scopePlayer.listenerScopeKey).toBe('discord_p1::player::team_saradomin');
+
+    // Mod caches tier_2 and rival team_zamorak access
+    eventStore.getState().ensureBoardDocSubscription('ev_race', 'tier_2', scopeMod.listenerScopeKey);
+    teamStore.getState().ensureTeamAccessSubscription('ev_race', 'team_zamorak', scopeMod.listenerScopeKey);
+    gateway.emitBoardDoc('ev_race', 'tier_2', {
+      id: 'tier_2',
+      eventId: 'ev_race',
+      order: 1,
+      title: 'Tier 2',
+      boardImageUrl: null,
+      virtualWidth: 3000,
+      virtualHeight: 2000,
+      tiles: {},
+      tileOrder: [],
+      version: 3,
+      updatedAt: 1,
+    });
+    gateway.emitTeamAccess('ev_race', 'team_zamorak', {
+      teamId: 'team_zamorak',
+      unlockedBoardIds: ['board_1', 'tier_2'],
+      manualUnlockedBoardIds: [],
+      manualLockedBoardIds: [],
+      updatedAt: 1,
+    });
+    expect(eventStore.getState().boardDocsById.tier_2?.title).toBe('Tier 2');
+    expect(teamStore.getState().teamAccessByTeam.team_zamorak?.unlockedBoardIds).toContain('tier_2');
+    expect(gateway.getListenerCounts().boardDocs).toBe(1);
+    expect(gateway.getListenerCounts().teamAccess).toBe(1);
+
+    // Switching to Saradomin player tears down mod listeners and clears stale cached docs
+    eventStore.getState().ensureBoardDocSubscription('ev_race', 'board_1', scopePlayer.listenerScopeKey);
+    teamStore.getState().ensureTeamAccessSubscription('ev_race', 'team_saradomin', scopePlayer.listenerScopeKey);
+    expect(eventStore.getState().boardDocsById.tier_2).toBeUndefined();
+    expect(teamStore.getState().teamAccessByTeam.team_zamorak).toBeUndefined();
+    expect(gateway.getListenerCounts().boardDocs).toBe(1);
+    expect(gateway.getListenerCounts().teamAccess).toBe(1);
+  });
 });

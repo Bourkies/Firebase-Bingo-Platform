@@ -46,7 +46,11 @@ export interface TeamState {
     eventId: string,
     options: SubscribeAdjustmentsOptions
   ) => () => void;
-  ensureTeamAccessSubscription: (eventId: string, teamId: string) => void;
+  ensureTeamAccessSubscription: (
+    eventId: string,
+    teamId: string,
+    scopeKey?: string
+  ) => void;
   clearTeamAccessSubscriptions: () => void;
 }
 
@@ -69,8 +73,12 @@ export function createTeamStore(gateway: EventSessionGateway) {
 
     subscribeTeamsList: (eventId = 'default') => {
       const gen = ++teamsListGeneration;
-      const activeTeamAccessEventId = teamAccessCache.getActiveScopeId();
-      if (activeTeamAccessEventId && activeTeamAccessEventId !== eventId) {
+      const activeTeamAccessScopeId = teamAccessCache.getActiveScopeId();
+      if (
+        activeTeamAccessScopeId &&
+        activeTeamAccessScopeId !== eventId &&
+        !activeTeamAccessScopeId.startsWith(`${eventId}::`)
+      ) {
         teamAccessCache.clear();
         set({ teamAccessByTeam: {} });
       }
@@ -214,12 +222,12 @@ export function createTeamStore(gateway: EventSessionGateway) {
       };
     },
 
-    ensureTeamAccessSubscription: (eventId, teamId) => {
+    ensureTeamAccessSubscription: (eventId, teamId, scopeKey) => {
       const subscribeTeamAccess = gateway.subscribeTeamAccess;
       if (!eventId || !teamId || !subscribeTeamAccess) return;
 
       teamAccessCache.ensure({
-        scopeId: eventId,
+        scopeId: scopeKey ? `${eventId}::${scopeKey}` : eventId,
         key: teamId,
         subscribe: (onUpdate, onError) =>
           subscribeTeamAccess(eventId, teamId, onUpdate, onError),

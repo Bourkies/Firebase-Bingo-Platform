@@ -68,7 +68,11 @@ export interface EventState {
     options?: SubscribeToEventOptions
   ) => () => void;
   subscribePrivateConfig: (eventId: string) => () => void;
-  ensureBoardDocSubscription: (eventId: string, boardId: string) => void;
+  ensureBoardDocSubscription: (
+    eventId: string,
+    boardId: string,
+    scopeKey?: string
+  ) => void;
   clearBoardDocSubscriptions: () => void;
 }
 
@@ -430,13 +434,13 @@ export function createEventStore(
       };
     },
 
-    ensureBoardDocSubscription: (eventId, boardId) => {
+    ensureBoardDocSubscription: (eventId, boardId, scopeKey) => {
       const subscribeBoardDoc = gateway.subscribeBoardDoc;
       if (!eventId || !boardId || !subscribeBoardDoc) return;
       if (get().eventId !== eventId) return;
 
       boardDocCache.ensure({
-        scopeId: eventId,
+        scopeId: scopeKey ? `${eventId}::${scopeKey}` : eventId,
         key: boardId,
         subscribe: (onUpdate, onError) => subscribeBoardDoc(eventId, boardId, onUpdate, onError),
         onScopeChange: () => {

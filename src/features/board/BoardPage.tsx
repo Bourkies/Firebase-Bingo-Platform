@@ -334,10 +334,10 @@ export const BoardPage: React.FC = () => {
     isMultiBoard && Boolean(callerTeamId) && subscriptionScope.canSubscribeTeamAccess(callerTeamId);
   useEffect(() => {
     if (canSubscribeActiveTeamAccess && effectiveTeamId) {
-      ensureTeamAccessSubscription(eventId, effectiveTeamId);
+      ensureTeamAccessSubscription(eventId, effectiveTeamId, subscriptionScope.listenerScopeKey);
     }
     if (canSubscribeCallerTeamAccess && callerTeamId && callerTeamId !== effectiveTeamId) {
-      ensureTeamAccessSubscription(eventId, callerTeamId);
+      ensureTeamAccessSubscription(eventId, callerTeamId, subscriptionScope.listenerScopeKey);
     }
   }, [
     canSubscribeActiveTeamAccess,
@@ -345,6 +345,7 @@ export const BoardPage: React.FC = () => {
     eventId,
     effectiveTeamId,
     callerTeamId,
+    subscriptionScope.listenerScopeKey,
     ensureTeamAccessSubscription,
   ]);
 
@@ -456,11 +457,12 @@ export const BoardPage: React.FC = () => {
     if (!canSubscribeActiveBoardDoc) {
       return;
     }
-    ensureBoardDocSubscription(eventId, activeBoard.id);
+    ensureBoardDocSubscription(eventId, activeBoard.id, subscriptionScope.listenerScopeKey);
   }, [
     canSubscribeActiveBoardDoc,
     eventId,
     activeBoard.id,
+    subscriptionScope.listenerScopeKey,
     ensureBoardDocSubscription,
   ]);
 

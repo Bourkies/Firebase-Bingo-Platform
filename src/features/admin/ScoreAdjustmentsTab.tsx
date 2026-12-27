@@ -132,8 +132,14 @@ export const ScoreAdjustmentsTab: React.FC<ScoreAdjustmentsTabProps> = ({
     if (!canSubscribeOverrideTeamAccess || !overrideTeamId) {
       return;
     }
-    ensureTeamAccessSubscription(eventId, overrideTeamId);
-  }, [canSubscribeOverrideTeamAccess, eventId, overrideTeamId, ensureTeamAccessSubscription]);
+    ensureTeamAccessSubscription(eventId, overrideTeamId, subscriptionScope.listenerScopeKey);
+  }, [
+    canSubscribeOverrideTeamAccess,
+    eventId,
+    overrideTeamId,
+    subscriptionScope.listenerScopeKey,
+    ensureTeamAccessSubscription,
+  ]);
 
   const teamAccess: TeamAccessDoc | null =
     canSubscribeOverrideTeamAccess && overrideTeamId

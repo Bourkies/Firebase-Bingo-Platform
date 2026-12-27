@@ -457,4 +457,21 @@ describe('AuthStore via AuthSessionGateway Seam', () => {
       vi.useRealTimers();
     }
   });
+
+  it('preserves an already hydrated userProfile when subscribeUserProfile emits a transient null snapshot', async () => {
+    const profile = await store
+      .getState()
+      .signInAsDevUser(buildDevPersonaSignInPayload('event_admin', 'ev_test'), 'event_admin');
+    expect(store.getState().userProfile?.displayName).toBe('Wise Old Man');
+
+    // Simulate IndexedDB cache miss firing null before server snapshot arrives
+    gateway.emitProfile(profile.uid, null);
+    expect(store.getState().userProfile?.displayName).toBe('Wise Old Man');
+    expect(store.getState().userProfile?.username).toBe('wiseoldman');
+    expect(store.getState().userProfile?.privilegedViewMode).toBe('god_view');
+    expect(store.getState().privilegedViewMode).toBe('god_view');
+    expect(store.getState().userProfile?.uid).toBe(profile.uid);
+    expect(store.getState().isInitialized).toBe(true);
+    expect(store.getState().isLoading).toBe(false);
+  });
 });

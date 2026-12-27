@@ -255,7 +255,7 @@ export const App: React.FC = () => {
     }
   }, [pendingBareRoute, isRegistrySettled, isEventsSettled]);
 
-  // Clear cached staff users list whenever the signed-in user changes or logs out
+  // Clear cached staff users list and auth-scoped listener caches on account switch or logout
   const clearUsersCache = useUsersStore((state) => state.clearUsersCache);
   const currentUserUid = userProfile?.uid ?? null;
   const prevUserUidRef = React.useRef<string | null>(currentUserUid);
@@ -263,16 +263,18 @@ export const App: React.FC = () => {
     if (prevUserUidRef.current !== currentUserUid) {
       prevUserUidRef.current = currentUserUid;
       clearUsersCache();
-    }
-  }, [currentUserUid, clearUsersCache]);
-
-  // Clear cached per-board & teamAccess listeners when leaving event views
-  useEffect(() => {
-    if (!inEventView) {
       clearBoardDocSubscriptions();
       clearTeamAccessSubscriptions();
     }
-  }, [inEventView, clearBoardDocSubscriptions, clearTeamAccessSubscriptions]);
+  }, [currentUserUid, clearUsersCache, clearBoardDocSubscriptions, clearTeamAccessSubscriptions]);
+
+  // Clear cached per-board & teamAccess listeners when leaving event views or while memberships settle
+  useEffect(() => {
+    if (!inEventView || !isMembershipsReady) {
+      clearBoardDocSubscriptions();
+      clearTeamAccessSubscriptions();
+    }
+  }, [inEventView, isMembershipsReady, clearBoardDocSubscriptions, clearTeamAccessSubscriptions]);
 
   // Effect A: Subscribe to active event config immediately once events registry settles
   useEffect(() => {
