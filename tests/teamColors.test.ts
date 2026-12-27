@@ -4,6 +4,9 @@ import {
   TEAM_BANNER_CONFIG,
   TEAM_COLOR_PALETTE,
   UNASSIGNED_TEAM_COLOR,
+  applyBannerFrameDrag,
+  applyBannerPreviewPan,
+  applyIconCropDrag,
   buildTeamAccentGradient,
   clampBannerInnerCrop,
   colorPairKey,
@@ -15,10 +18,13 @@ import {
   getTeamBannerMetrics,
   getTeamImageResolutionHint,
   hasIndependentWideCrop,
+  hitTestBannerFrame,
   normalizeTeamImageCrop,
   resolveResponsiveBannerCrop,
   resolveTeamColors,
   resolveTeamImageStyle,
+  toFullBannerCrop,
+  toTeamImageCrop,
   TeamColorConflictError,
   validateTeamColorPair,
 } from '../src/domain/teamColors';
@@ -237,5 +243,383 @@ describe('10×10 Team Colorway Palette & Uniqueness Engine', () => {
     const wRectB = computeBannerVisibleRect(8, metrics.wide.ar, clampedB.wideX, clampedB.wideY, 1);
     expect(nRectB.x).toBeGreaterThanOrEqual(wRectB.x - 0.002);
     expect(nRectB.x + nRectB.w).toBeLessThanOrEqual(wRectB.x + wRectB.w + 0.002);
+  });
+
+  it('converts between FullBannerCropValue and minimal TeamImageCropValue', () => {
+    expect(toFullBannerCrop({ x: 20, y: 80, zoom: 1.5 })).toEqual({
+      x: 20,
+      y: 80,
+      wideX: 20,
+      wideY: 80,
+      zoom: 1.5,
+    });
+    expect(
+      toTeamImageCrop({ x: 20.14, y: 120, wideX: 20.14, wideY: 40.26, zoom: 5 })
+    ).toEqual({
+      x: 20.1,
+      y: 100,
+      zoom: 3,
+      wideY: 40.3,
+    });
+  });
+
+  it('hit-tests all 3 banner geometry cases and drag pill overrides', () => {
+    const metrics = getTeamBannerMetrics();
+    const baseCrop = { x: 50, y: 50, wideX: 50, wideY: 50, zoom: 1 };
+    const zoomedCrop = { x: 50, y: 50, wideX: 50, wideY: 50, zoom: 1.5 };
+
+    // Case A: wide_in_narrow (16:9)
+    expect(
+      hitTestBannerFrame({
+        u: 0.5,
+        v: 0.5,
+        crop: baseCrop,
+        imgAr: 16 / 9,
+        narrowAr: metrics.narrow.ar,
+        wideAr: metrics.wide.ar,
+      })
+    ).toMatchObject({ mode: 'wide-inner', geomCase: 'wide_in_narrow', cursor: 'ns-resize', hoverTarget: 'wide' });
+
+    expect(
+      hitTestBannerFrame({
+        u: 0.5,
+        v: 0.5,
+        crop: zoomedCrop,
+        imgAr: 16 / 9,
+        narrowAr: metrics.narrow.ar,
+        wideAr: metrics.wide.ar,
+      })
+    ).toMatchObject({ mode: 'wide-inner', cursor: 'move', hoverTarget: 'wide' });
+
+    expect(
+      hitTestBannerFrame({
+        u: 0.5,
+        v: 0.02,
+        crop: baseCrop,
+        imgAr: 16 / 9,
+        narrowAr: metrics.narrow.ar,
+        wideAr: metrics.wide.ar,
+      })
+    ).toMatchObject({ mode: 'both', cursor: 'grab', hoverTarget: 'both' });
+
+    expect(
+      hitTestBannerFrame({
+        u: 0,
+        v: 0,
+        pillRole: 'wide',
+        crop: baseCrop,
+        imgAr: 16 / 9,
+        narrowAr: metrics.narrow.ar,
+        wideAr: metrics.wide.ar,
+      })
+    ).toMatchObject({ mode: 'wide-inner', hoverTarget: 'wide' });
+
+    expect(
+      hitTestBannerFrame({
+        u: 0.5,
+        v: 0.5,
+        pillRole: 'narrow',
+        crop: baseCrop,
+        imgAr: 16 / 9,
+        narrowAr: metrics.narrow.ar,
+        wideAr: metrics.wide.ar,
+      })
+    ).toMatchObject({ mode: 'both', hoverTarget: 'both' });
+
+    // Case B: narrow_in_wide (8:1)
+    expect(
+      hitTestBannerFrame({
+        u: 0.5,
+        v: 0.5,
+        crop: baseCrop,
+        imgAr: 8,
+        narrowAr: metrics.narrow.ar,
+        wideAr: metrics.wide.ar,
+      })
+    ).toMatchObject({ mode: 'narrow-inner', geomCase: 'narrow_in_wide', cursor: 'ew-resize', hoverTarget: 'narrow' });
+
+    expect(
+      hitTestBannerFrame({
+        u: 0.5,
+        v: 0.5,
+        crop: zoomedCrop,
+        imgAr: 8,
+        narrowAr: metrics.narrow.ar,
+        wideAr: metrics.wide.ar,
+      })
+    ).toMatchObject({ mode: 'narrow-inner', cursor: 'move', hoverTarget: 'narrow' });
+
+    expect(
+      hitTestBannerFrame({
+        u: 0.02,
+        v: 0.5,
+        crop: baseCrop,
+        imgAr: 8,
+        narrowAr: metrics.narrow.ar,
+        wideAr: metrics.wide.ar,
+      })
+    ).toMatchObject({ mode: 'both', hoverTarget: 'both' });
+
+    expect(
+      hitTestBannerFrame({
+        u: 0,
+        v: 0,
+        pillRole: 'narrow',
+        crop: baseCrop,
+        imgAr: 8,
+        narrowAr: metrics.narrow.ar,
+        wideAr: metrics.wide.ar,
+      })
+    ).toMatchObject({ mode: 'narrow-inner', hoverTarget: 'narrow' });
+
+    expect(
+      hitTestBannerFrame({
+        u: 0.5,
+        v: 0.5,
+        pillRole: 'wide',
+        crop: baseCrop,
+        imgAr: 8,
+        narrowAr: metrics.narrow.ar,
+        wideAr: metrics.wide.ar,
+      })
+    ).toMatchObject({ mode: 'both', hoverTarget: 'both' });
+
+    // Case C: cross (5:1)
+    expect(
+      hitTestBannerFrame({
+        u: 0.5,
+        v: 0.5,
+        crop: baseCrop,
+        imgAr: 5,
+        narrowAr: metrics.narrow.ar,
+        wideAr: metrics.wide.ar,
+      })
+    ).toMatchObject({ mode: 'cross-both', geomCase: 'cross', cursor: 'move', hoverTarget: 'both' });
+
+    expect(
+      hitTestBannerFrame({
+        u: 0.5,
+        v: 0.05,
+        crop: baseCrop,
+        imgAr: 5,
+        narrowAr: metrics.narrow.ar,
+        wideAr: metrics.wide.ar,
+      })
+    ).toMatchObject({ mode: 'narrow-only', hoverTarget: 'narrow' });
+
+    expect(
+      hitTestBannerFrame({
+        u: 0.05,
+        v: 0.5,
+        crop: baseCrop,
+        imgAr: 5,
+        narrowAr: metrics.narrow.ar,
+        wideAr: metrics.wide.ar,
+      })
+    ).toMatchObject({ mode: 'wide-only', hoverTarget: 'wide' });
+
+    expect(
+      hitTestBannerFrame({
+        u: 0.02,
+        v: 0.02,
+        crop: baseCrop,
+        imgAr: 5,
+        narrowAr: metrics.narrow.ar,
+        wideAr: metrics.wide.ar,
+      })
+    ).toMatchObject({ mode: 'both', hoverTarget: 'both' });
+
+    expect(
+      hitTestBannerFrame({
+        u: 0.02,
+        v: 0.02,
+        pillRole: 'narrow',
+        crop: baseCrop,
+        imgAr: 5,
+        narrowAr: metrics.narrow.ar,
+        wideAr: metrics.wide.ar,
+      })
+    ).toMatchObject({ mode: 'narrow-only', hoverTarget: 'narrow' });
+
+    expect(
+      hitTestBannerFrame({
+        u: 0.02,
+        v: 0.02,
+        pillRole: 'wide',
+        crop: baseCrop,
+        imgAr: 5,
+        narrowAr: metrics.narrow.ar,
+        wideAr: metrics.wide.ar,
+      })
+    ).toMatchObject({ mode: 'wide-only', hoverTarget: 'wide' });
+  });
+
+  it('applies all 6 banner frame drag modes, preview pans, and icon crop drags cleanly', () => {
+    const metrics = getTeamBannerMetrics();
+    const { ar: nAr } = metrics.narrow;
+    const { ar: wAr } = metrics.wide;
+
+    // 1. wide-inner on 16:9 (zoomed to allow horizontal outer shift too)
+    const cropA = { x: 50, y: 50, wideX: 50, wideY: 50, zoom: 1.5 };
+    const origNA = computeBannerVisibleRect(16 / 9, nAr, 50, 50, 1.5);
+    const origWA = computeBannerVisibleRect(16 / 9, wAr, 50, 50, 1.5);
+    const movedWideInner = applyBannerFrameDrag({
+      mode: 'wide-inner',
+      dxNorm: 0.1,
+      dyNorm: -0.9, // Should clamp vertically inside origNA
+      origNarrow: origNA,
+      origWide: origWA,
+      currentCrop: cropA,
+      imgAr: 16 / 9,
+      narrowAr: nAr,
+      wideAr: wAr,
+    });
+    expect(movedWideInner.wideX).toBe(movedWideInner.x);
+    expect(movedWideInner.wideY).toBeLessThan(50);
+    const resNA = computeBannerVisibleRect(16 / 9, nAr, movedWideInner.x, movedWideInner.y, 1.5);
+    const resWA = computeBannerVisibleRect(16 / 9, wAr, movedWideInner.wideX, movedWideInner.wideY, 1.5);
+    expect(resWA.y).toBeGreaterThanOrEqual(resNA.y - 0.002);
+
+    // 2. narrow-inner on 8:1
+    const cropB = { x: 50, y: 50, wideX: 50, wideY: 50, zoom: 1.5 };
+    const origNB = computeBannerVisibleRect(8, nAr, 50, 50, 1.5);
+    const origWB = computeBannerVisibleRect(8, wAr, 50, 50, 1.5);
+    const movedNarrowInner = applyBannerFrameDrag({
+      mode: 'narrow-inner',
+      dxNorm: 0.9, // Should clamp horizontally inside origWB
+      dyNorm: -0.05,
+      origNarrow: origNB,
+      origWide: origWB,
+      currentCrop: cropB,
+      imgAr: 8,
+      narrowAr: nAr,
+      wideAr: wAr,
+    });
+    expect(movedNarrowInner.y).toBe(movedNarrowInner.wideY);
+    expect(movedNarrowInner.x).toBeGreaterThan(50);
+
+    // 3. cross (5:1): both, narrow-only, wide-only, cross-both
+    const cropC = { x: 50, y: 50, wideX: 50, wideY: 50, zoom: 1 };
+    const origNC = computeBannerVisibleRect(5, nAr, 50, 50, 1);
+    const origWC = computeBannerVisibleRect(5, wAr, 50, 50, 1);
+
+    const movedBothAt1x = applyBannerFrameDrag({
+      mode: 'both',
+      dxNorm: -0.5,
+      dyNorm: 0.5,
+      origNarrow: origNC,
+      origWide: origWC,
+      currentCrop: cropC,
+      imgAr: 5,
+      narrowAr: nAr,
+      wideAr: wAr,
+    });
+    expect(movedBothAt1x).toEqual(cropC);
+
+    const cropCZoomed = { x: 50, y: 50, wideX: 50, wideY: 50, zoom: 1.5 };
+    const origNCZ = computeBannerVisibleRect(5, nAr, 50, 50, 1.5);
+    const origWCZ = computeBannerVisibleRect(5, wAr, 50, 50, 1.5);
+    const movedBoth = applyBannerFrameDrag({
+      mode: 'both',
+      dxNorm: -0.5,
+      dyNorm: 0.5,
+      origNarrow: origNCZ,
+      origWide: origWCZ,
+      currentCrop: cropCZoomed,
+      imgAr: 5,
+      narrowAr: nAr,
+      wideAr: wAr,
+    });
+    expect(movedBoth.wideX).toBe(0);
+    expect(movedBoth.y).toBe(100);
+
+    // At zoom=1 in cross (5:1): narrow has horizontal slack (h=1), wide has vertical slack (w=1)
+    const movedNarrowOnly = applyBannerFrameDrag({
+      mode: 'narrow-only',
+      dxNorm: -0.2,
+      dyNorm: 0,
+      origNarrow: origNC,
+      origWide: origWC,
+      currentCrop: cropC,
+      imgAr: 5,
+      narrowAr: nAr,
+      wideAr: wAr,
+    });
+    expect(movedNarrowOnly.x).toBeLessThan(50);
+    expect(movedNarrowOnly.wideX).toBe(50);
+
+    const movedWideOnly = applyBannerFrameDrag({
+      mode: 'wide-only',
+      dxNorm: 0,
+      dyNorm: 0.2,
+      origNarrow: origNC,
+      origWide: origWC,
+      currentCrop: cropC,
+      imgAr: 5,
+      narrowAr: nAr,
+      wideAr: wAr,
+    });
+    expect(movedWideOnly.wideY).toBeGreaterThan(50);
+    expect(movedWideOnly.y).toBe(50);
+
+    const movedCrossBoth = applyBannerFrameDrag({
+      mode: 'cross-both',
+      dxNorm: 0.1,
+      dyNorm: -0.1,
+      origNarrow: origNC,
+      origWide: origWC,
+      currentCrop: cropC,
+      imgAr: 5,
+      narrowAr: nAr,
+      wideAr: wAr,
+    });
+    expect(movedCrossBoth.x).toBeGreaterThan(50);
+    expect(movedCrossBoth.wideY).toBeLessThan(50);
+
+    // 4. preview pans
+    expect(
+      applyBannerPreviewPan({
+        mode: 'narrow',
+        deltaX: 10,
+        deltaY: -10,
+        originCrop: cropC,
+        imgAr: 5,
+        narrowAr: nAr,
+        wideAr: wAr,
+      })
+    ).toEqual({ x: 40, y: 60, wideX: 50, wideY: 50, zoom: 1 });
+
+    expect(
+      applyBannerPreviewPan({
+        mode: 'wide',
+        deltaX: -15,
+        deltaY: 5,
+        originCrop: cropC,
+        imgAr: 5,
+        narrowAr: nAr,
+        wideAr: wAr,
+      })
+    ).toEqual({ x: 50, y: 50, wideX: 65, wideY: 45, zoom: 1 });
+
+    expect(
+      applyBannerPreviewPan({
+        mode: 'medium',
+        deltaX: 20,
+        deltaY: 60,
+        originCrop: cropC,
+        imgAr: 5,
+        narrowAr: nAr,
+        wideAr: wAr,
+      })
+    ).toEqual({ x: 30, y: 0, wideX: 30, wideY: 0, zoom: 1 });
+
+    // 5. icon crop drag
+    expect(
+      applyIconCropDrag({
+        originCrop: { x: 50, y: 50, zoom: 2 },
+        deltaX: 10,
+        deltaY: -200,
+      })
+    ).toEqual({ x: 40, y: 100, zoom: 2 });
   });
 });

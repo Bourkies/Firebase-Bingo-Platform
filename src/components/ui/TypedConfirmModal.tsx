@@ -14,6 +14,7 @@ export interface TypedConfirmModalProps {
   showCleanupModeToggle?: boolean;
   hardDeleteDeletesAdjustments?: boolean;
   isBusy?: boolean;
+  errorMessage?: string | null;
   onConfirm: (mode: ResetCleanupMode) => void | Promise<void>;
 }
 
@@ -33,6 +34,7 @@ export const TypedConfirmModal: React.FC<TypedConfirmModalProps> = ({
   showCleanupModeToggle = false,
   hardDeleteDeletesAdjustments = false,
   isBusy = false,
+  errorMessage = null,
   onConfirm,
 }) => {
   const [typedText, setTypedText] = useState('');
@@ -151,6 +153,22 @@ export const TypedConfirmModal: React.FC<TypedConfirmModalProps> = ({
             onChange={(e) => setTypedText(e.target.value)}
           />
         </div>
+
+        {errorMessage && (
+          <div
+            role="alert"
+            style={{
+              padding: '8px 10px',
+              borderRadius: 'var(--radius-sm)',
+              backgroundColor: 'rgba(239, 68, 68, 0.12)',
+              border: '1px solid rgba(239, 68, 68, 0.35)',
+              color: 'var(--danger)',
+              fontSize: '0.8rem',
+            }}
+          >
+            {errorMessage}
+          </div>
+        )}
 
         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', flexWrap: 'wrap' }}>
           <button

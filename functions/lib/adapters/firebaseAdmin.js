@@ -33,13 +33,24 @@ var __importStar = (this && this.__importStar) || (function () {
     };
 })();
 Object.defineProperty(exports, "__esModule", { value: true });
+exports.clearNonArchivedGuildIdsCache = clearNonArchivedGuildIdsCache;
 exports.createFirebaseAdminAuthStore = createFirebaseAdminAuthStore;
 exports.createProductionAuthIdentity = createProductionAuthIdentity;
+exports.createProductionProgressionSync = createProductionProgressionSync;
 const admin = __importStar(require("firebase-admin"));
 const authIdentity_1 = require("../core/authIdentity");
+const progressionSync_1 = require("../core/progressionSync");
 const identity_1 = require("../shared/identity");
 const discordOAuth_1 = require("./discordOAuth");
+const progressionAdmin_1 = require("./progressionAdmin");
 const FIRESTORE_BATCH_LIMIT = 450;
+const GUILD_IDS_CACHE_TTL_MS = 3 * 60 * 1000;
+const guildIdsCacheByDb = new WeakMap();
+function clearNonArchivedGuildIdsCache(db) {
+    if (db) {
+        guildIdsCacheByDb.delete(db);
+    }
+}
 async function getAllBatched(db, refs) {
     if (refs.length === 0)
         return [];
@@ -101,12 +112,22 @@ function createFirebaseAdminAuthStore(db = admin.firestore(), auth = admin.auth(
             await db.collection('users').doc(uid).set(profile);
         },
         async listNonArchivedEventGuildIds() {
+            const cached = guildIdsCacheByDb.get(db);
+            const now = Date.now();
+            if (cached && now < cached.expiresAt) {
+                return [...cached.guildIds];
+            }
             const eventsSnap = await db
                 .collection('events')
                 .where('status', 'in', ['draft', 'active'])
                 .get();
-            if (eventsSnap.empty)
+            if (eventsSnap.empty) {
+                guildIdsCacheByDb.set(db, {
+                    expiresAt: now + GUILD_IDS_CACHE_TTL_MS,
+                    guildIds: [],
+                });
                 return [];
+            }
             const configRefs = eventsSnap.docs.map((evDoc) => db.collection('events').doc(evDoc.id).collection('config').doc('main'));
             const configSnaps = await getAllBatched(db, configRefs);
             const guildIds = new Set();
@@ -118,7 +139,12 @@ function createFirebaseAdminAuthStore(db = admin.firestore(), auth = admin.auth(
                     guildIds.add(gid);
                 }
             }
-            return Array.from(guildIds);
+            const list = Array.from(guildIds);
+            guildIdsCacheByDb.set(db, {
+                expiresAt: now + GUILD_IDS_CACHE_TTL_MS,
+                guildIds: list,
+            });
+            return [...list];
         },
         async getEventMember(eventId, uid) {
             const snap = await db.collection('events').doc(eventId).collection('members').doc(uid).get();
@@ -258,5 +284,8 @@ function createProductionAuthIdentity() {
         discord: (0, discordOAuth_1.createFetchDiscordOAuthAdapter)(),
         store: createFirebaseAdminAuthStore(),
     });
+}
+function createProductionProgressionSync(db = admin.firestore()) {
+    return (0, progressionSync_1.createProgressionSyncModule)((0, progressionAdmin_1.createFirebaseAdminProgressionStore)(db));
 }
 //# sourceMappingURL=firebaseAdmin.js.map

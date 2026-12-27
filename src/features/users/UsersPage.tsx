@@ -16,12 +16,15 @@ import {
 import { useEventStore } from '../../stores/eventStore';
 import { useTeamStore } from '../../stores/teamStore';
 import { useUIStore } from '../../stores/uiStore';
+import { useUsersStore } from '../../stores/usersStore';
 import { useEventAccessPolicy } from '../../hooks/useEventAccessPolicy';
 import { ModalDialog } from '../../components/ui/ModalDialog';
 import {
+  buildFallbackUserForEventMember,
   classifyDiscordMemberAddInput,
   extractEventIdentityConfig,
   filterAddableDiscordUsers,
+  getDiscordIdentityDisplay,
 } from '../../domain/roster';
 import {
   isValidDiscordSnowflake,
@@ -31,7 +34,6 @@ import {
   type UserProfile,
 } from '../../types/user';
 import {
-  subscribeUsers,
   subscribeEventMembers,
   preRegisterAndAssignMember,
   removeMemberFromEvent,
@@ -42,74 +44,16 @@ import {
 
 type SortCol = 'displayName' | 'status' | 'discord' | 'team' | 'role';
 
-interface DiscordIdentityDisplay {
-  guildNick: string | null;
-  globalDisplay: string | null;
-  username: string | null;
-  primaryName: string | null;
-  showHandle: string | null;
-  isGuildNick: boolean;
-}
-
 interface JoinedMemberRow {
   member: EventMember;
   user: UserProfile;
-}
-
-function getDiscordIdentityDisplay(
-  user: UserProfile,
-  eventGuildId?: string | null
-): DiscordIdentityDisplay {
-  const clean = (val?: string | null): string | null => {
-    if (typeof val !== 'string') return null;
-    const trimmed = val.trim();
-    return trimmed.length > 0 ? trimmed : null;
-  };
-
-  const guildId = clean(eventGuildId);
-  const guildNick = guildId ? clean(user.discordGuildProfiles?.[guildId]?.nickname) : null;
-  const globalDisplay = clean(user.discordDisplayName);
-  const username = clean(user.discordUsername) || clean(user.username);
-  const primaryName = guildNick || globalDisplay || username || null;
-  const showHandle =
-    username && username.toLowerCase() !== (primaryName ?? '').toLowerCase()
-      ? username
-      : null;
-
-  return {
-    guildNick,
-    globalDisplay,
-    username,
-    primaryName,
-    showHandle,
-    isGuildNick: Boolean(guildNick),
-  };
+  cachedUser: UserProfile | null;
 }
 
 function formatEventRoleLabel(role: EventRole): string {
   if (role === 'event_admin') return 'Event Admin';
   if (role === 'event_mod') return 'Event Mod';
   return 'None';
-}
-
-function buildFallbackUserFromMember(member: EventMember): UserProfile {
-  return {
-    uid: member.uid,
-    discordId: member.discordId,
-    isLegacyAccount: member.uid.startsWith('legacy_'),
-    hasLoggedIn: false,
-    isSiteAdmin: false,
-    discordUsername: null,
-    discordDisplayName: null,
-    discordGuildProfiles: {},
-    username: '',
-    displayName: member.displayName || member.discordId,
-    avatarUrl: member.avatarUrl ?? null,
-    privilegedViewMode: 'competitor',
-    createdForEventId: member.eventId,
-    createdAt: member.updatedAt || 0,
-    updatedAt: member.updatedAt || 0,
-  };
 }
 
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
@@ -125,7 +69,9 @@ export const UsersPage: React.FC = () => {
   const isOffline = policy.isOffline;
   const identityConfig = useMemo(() => extractEventIdentityConfig(config), [config]);
 
-  const [users, setUsers] = useState<UserProfile[]>([]);
+  const users = useUsersStore((s) => s.users);
+  const ensureUsersLoaded = useUsersStore((s) => s.ensureUsersLoaded);
+  const upsertUser = useUsersStore((s) => s.upsertUser);
   const [members, setMembers] = useState<EventMember[]>([]);
   const [searchTerm, setSearchTerm] = useState('');
   const [teamFilter, setTeamFilter] = useState('all');
@@ -142,22 +88,49 @@ export const UsersPage: React.FC = () => {
   const [preCaptain, setPreCaptain] = useState(false);
   const [isPreRegistering, setIsPreRegistering] = useState(false);
 
-  // Per-event Admin Name Inline Edit State
+  // Per-event Admin Name Inline Edit State & per-row busy guards
   const [adminNameDrafts, setAdminNameDrafts] = useState<Record<string, string>>({});
+  const [busyRowUids, setBusyRowUids] = useState<Record<string, boolean>>({});
 
   // Remove member confirmation modal state
   const [memberToRemove, setMemberToRemove] = useState<JoinedMemberRow | null>(null);
   const [isRemoving, setIsRemoving] = useState(false);
 
   useEffect(() => {
+    setAdminNameDrafts({});
+    setMemberToRemove(null);
+    setBusyRowUids({});
+  }, [eventId]);
+
+  const runRowMutation = async (uid: string, action: () => Promise<void>, errorTitle: string) => {
+    if (busyRowUids[uid]) return;
+    setBusyRowUids((prev) => ({ ...prev, [uid]: true }));
+    try {
+      await action();
+    } catch (err: unknown) {
+      addToast({
+        type: 'error',
+        title: errorTitle,
+        message: err instanceof Error ? err.message : 'Unable to save change.',
+      });
+    } finally {
+      setBusyRowUids((prev) => {
+        if (!prev[uid]) return prev;
+        const next = { ...prev };
+        delete next[uid];
+        return next;
+      });
+    }
+  };
+
+  useEffect(() => {
     if (!hasAccess) return;
-    const unsubUsers = subscribeUsers((list) => setUsers(list));
+    void ensureUsersLoaded().catch(() => {});
     const unsubMembers = subscribeEventMembers(eventId, (list) => setMembers(list));
     return () => {
-      unsubUsers();
       unsubMembers();
     };
-  }, [hasAccess, eventId]);
+  }, [hasAccess, eventId, ensureUsersLoaded]);
 
   const userByUid = useMemo(() => {
     const map: Record<string, UserProfile> = {};
@@ -211,10 +184,14 @@ export const UsersPage: React.FC = () => {
 
   const joinedMembers = useMemo<JoinedMemberRow[]>(
     () =>
-      members.map((m) => ({
-        member: m,
-        user: userByUid[m.uid] ?? buildFallbackUserFromMember(m),
-      })),
+      members.map((m) => {
+        const cachedUser = userByUid[m.uid] ?? null;
+        return {
+          member: m,
+          user: cachedUser ?? buildFallbackUserForEventMember(m),
+          cachedUser,
+        };
+      }),
     [members, userByUid]
   );
 
@@ -309,6 +286,7 @@ export const UsersPage: React.FC = () => {
         isCaptain: Boolean(preTeamId && preCaptain),
         eventConfig: identityConfig,
       });
+      upsertUser(createdUser);
 
       setAddInput('');
       setIsAddDropdownOpen(false);
@@ -334,27 +312,31 @@ export const UsersPage: React.FC = () => {
   const handleSaveAdminName = async (u: UserProfile, m: EventMember) => {
     if (!policy.usersHub.canEditMemberAdminName(u)) return;
     const draft = (adminNameDrafts[u.uid] ?? m.adminName ?? '').trim() || null;
-    try {
-      await updateEventMemberIdentity({
-        eventId,
-        uid: u.uid,
-        adminName: draft,
-        eventConfig: identityConfig,
-      });
-      addToast({
-        type: 'success',
-        title: 'Admin Name Saved',
-        message: draft
-          ? `Set event Admin Name for ${u.discordId} to "${draft}".`
-          : `Cleared event Admin Name for ${u.discordId}.`,
-      });
-    } catch (err: unknown) {
-      addToast({
-        type: 'error',
-        title: 'Error',
-        message: err instanceof Error ? err.message : 'Unable to save Admin Name.',
-      });
-    }
+    await runRowMutation(
+      u.uid,
+      async () => {
+        await updateEventMemberIdentity({
+          eventId,
+          uid: u.uid,
+          adminName: draft,
+          eventConfig: identityConfig,
+        });
+        setAdminNameDrafts((prev) => {
+          if (!(u.uid in prev)) return prev;
+          const next = { ...prev };
+          delete next[u.uid];
+          return next;
+        });
+        addToast({
+          type: 'success',
+          title: 'Admin Name Saved',
+          message: draft
+            ? `Set event Admin Name for ${u.discordId} to "${draft}".`
+            : `Cleared event Admin Name for ${u.discordId}.`,
+        });
+      },
+      'Error'
+    );
   };
 
   const handleToggleForceAdminName = async (u: UserProfile, m: EventMember) => {
@@ -369,28 +351,26 @@ export const UsersPage: React.FC = () => {
       });
       return;
     }
-    try {
-      await updateEventMemberIdentity({
-        eventId,
-        uid: u.uid,
-        adminName: currentAdminName,
-        forceAdminName: nextForce,
-        eventConfig: identityConfig,
-      });
-      addToast({
-        type: 'info',
-        title: nextForce ? 'Admin Name Forced' : 'Admin Name Unforced',
-        message: nextForce
-          ? `Event will always display "${currentAdminName}" for this player.`
-          : 'Event now follows the global Display Name Priority setting.',
-      });
-    } catch (err: unknown) {
-      addToast({
-        type: 'error',
-        title: 'Error',
-        message: err instanceof Error ? err.message : 'Unable to update Force Admin Name.',
-      });
-    }
+    await runRowMutation(
+      u.uid,
+      async () => {
+        await updateEventMemberIdentity({
+          eventId,
+          uid: u.uid,
+          adminName: currentAdminName,
+          forceAdminName: nextForce,
+          eventConfig: identityConfig,
+        });
+        addToast({
+          type: 'info',
+          title: nextForce ? 'Admin Name Forced' : 'Admin Name Unforced',
+          message: nextForce
+            ? `Event will always display "${currentAdminName}" for this player.`
+            : 'Event now follows the global Display Name Priority setting.',
+        });
+      },
+      'Error'
+    );
   };
 
   const handleConfirmRemove = async () => {
@@ -816,7 +796,7 @@ export const UsersPage: React.FC = () => {
                   </td>
                 </tr>
               ) : (
-                rows.map(({ member: m, user: u }) => {
+                rows.map(({ member: m, user: u, cachedUser }) => {
                   const nameMeta = u.isLegacyAccount
                     ? { name: m.displayName || u.displayName, source: 'admin_name' as const }
                     : resolveEventDisplayNameWithSource({
@@ -833,8 +813,9 @@ export const UsersPage: React.FC = () => {
                       });
 
                   const discordInfo = getDiscordIdentityDisplay(u, config.discordGuildId);
-                  const canEditName = policy.usersHub.canEditMemberAdminName(u);
-                  const canRemove = policy.usersHub.canRemoveEventMember(m, eventAdminCount);
+                  const isRowBusy = Boolean(busyRowUids[m.uid]);
+                  const canEditName = policy.usersHub.canEditMemberAdminName(u) && !isRowBusy;
+                  const canRemove = policy.usersHub.canRemoveEventMember(m, eventAdminCount) && !isRowBusy;
                   const removeDisabledReason = getRemoveDisabledReason(m);
                   const displayAvatar = m.avatarUrl || u.avatarUrl;
 
@@ -912,21 +893,27 @@ export const UsersPage: React.FC = () => {
                         <select
                           className="input"
                           style={{ width: 'auto', padding: '4px 8px', fontSize: '0.8rem' }}
-                          disabled={!policy.usersHub.canEditEventRole(u)}
+                          disabled={!policy.usersHub.canEditEventRole(u) || isRowBusy}
                           value={m.role}
-                          onChange={async (e) => {
+                          onChange={(e) => {
                             const nextRole = e.target.value as EventRole;
-                            await updateEventMemberRole({
-                              eventId,
-                              user: u,
-                              role: nextRole,
-                              eventConfig: identityConfig,
-                            });
-                            addToast({
-                              type: 'success',
-                              title: 'Role Updated',
-                              message: `${m.displayName || u.displayName} → ${formatEventRoleLabel(nextRole)}`,
-                            });
+                            void runRowMutation(
+                              m.uid,
+                              async () => {
+                                await updateEventMemberRole({
+                                  eventId,
+                                  ...(cachedUser ? { user: cachedUser } : { uid: m.uid, fallbackMember: m }),
+                                  role: nextRole,
+                                  eventConfig: identityConfig,
+                                });
+                                addToast({
+                                  type: 'success',
+                                  title: 'Role Updated',
+                                  message: `${m.displayName || u.displayName} → ${formatEventRoleLabel(nextRole)}`,
+                                });
+                              },
+                              'Role Update Failed'
+                            );
                           }}
                         >
                           <option value="player">None</option>
@@ -938,24 +925,30 @@ export const UsersPage: React.FC = () => {
                         <select
                           className="input"
                           style={{ width: 'auto', padding: '4px 8px', fontSize: '0.8rem' }}
-                          disabled={!policy.usersHub.canEditTeamAssignment(u)}
+                          disabled={!policy.usersHub.canEditTeamAssignment(u) || isRowBusy}
                           value={m.teamId || ''}
-                          onChange={async (e) => {
+                          onChange={(e) => {
                             const targetTeam = e.target.value || null;
-                            await assignUserToTeam({
-                              eventId,
-                              user: u,
-                              teamId: targetTeam,
-                              isCaptain: false,
-                              eventConfig: identityConfig,
-                            });
-                            addToast({
-                              type: 'success',
-                              title: 'Team Updated',
-                              message: targetTeam
-                                ? `${m.displayName || u.displayName} assigned to ${teams[targetTeam]?.name || targetTeam}.`
-                                : `${m.displayName || u.displayName} set to Spectator (No Team).`,
-                            });
+                            void runRowMutation(
+                              m.uid,
+                              async () => {
+                                await assignUserToTeam({
+                                  eventId,
+                                  ...(cachedUser ? { user: cachedUser } : { uid: m.uid, fallbackMember: m }),
+                                  teamId: targetTeam,
+                                  isCaptain: false,
+                                  eventConfig: identityConfig,
+                                });
+                                addToast({
+                                  type: 'success',
+                                  title: 'Team Updated',
+                                  message: targetTeam
+                                    ? `${m.displayName || u.displayName} assigned to ${teams[targetTeam]?.name || targetTeam}.`
+                                    : `${m.displayName || u.displayName} set to Spectator (No Team).`,
+                                });
+                              },
+                              'Team Update Failed'
+                            );
                           }}
                         >
                           <option value="">Spectator (No Team)</option>
@@ -970,16 +963,31 @@ export const UsersPage: React.FC = () => {
                         <input
                           type="checkbox"
                           checked={Boolean(m.isCaptain)}
-                          disabled={!policy.usersHub.canToggleCaptain(u, m)}
-                          onChange={async (e) => {
+                          disabled={!policy.usersHub.canToggleCaptain(u, m) || isRowBusy}
+                          onChange={(e) => {
                             if (!m.teamId) return;
-                            await assignUserToTeam({
-                              eventId,
-                              user: u,
-                              teamId: m.teamId,
-                              isCaptain: e.target.checked,
-                              eventConfig: identityConfig,
-                            });
+                            const nextCaptain = e.target.checked;
+                            const teamId = m.teamId;
+                            void runRowMutation(
+                              m.uid,
+                              async () => {
+                                await assignUserToTeam({
+                                  eventId,
+                                  ...(cachedUser ? { user: cachedUser } : { uid: m.uid, fallbackMember: m }),
+                                  teamId,
+                                  isCaptain: nextCaptain,
+                                  eventConfig: identityConfig,
+                                });
+                                addToast({
+                                  type: 'success',
+                                  title: 'Captain Updated',
+                                  message: nextCaptain
+                                    ? `${m.displayName || u.displayName} is now Captain.`
+                                    : `${m.displayName || u.displayName} is no longer Captain.`,
+                                });
+                              },
+                              'Captain Update Failed'
+                            );
                           }}
                         />
                       </td>
@@ -1033,7 +1041,7 @@ export const UsersPage: React.FC = () => {
                           disabled={!canRemove}
                           title={removeDisabledReason || 'Remove from event'}
                           aria-label={`Remove ${m.displayName || u.displayName} from event`}
-                          onClick={() => setMemberToRemove({ member: m, user: u })}
+                          onClick={() => setMemberToRemove({ member: m, user: u, cachedUser })}
                         >
                           <Trash2 size={14} />
                         </button>

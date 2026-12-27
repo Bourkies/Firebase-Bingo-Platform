@@ -1,7 +1,8 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { createAuthStore } from '../src/stores/authStore';
 import {
   createInMemoryAuthGateway,
+  resolveActiveEventMember,
   type InMemoryAuthGateway,
 } from '../src/domain/authSession';
 import {
@@ -72,15 +73,22 @@ describe('AuthStore via AuthSessionGateway Seam', () => {
     expect(state.isInitialized).toBe(true);
     expect(state.isLoading).toBe(false);
     expect(state.userProfile).toBeNull();
-    expect(state.eventMember).toBeNull();
+    expect(state.userMemberships).toEqual({});
+    expect('eventMember' in state).toBe(false);
+    expect('subscribeEventMembership' in state).toBe(false);
+    const active = resolveActiveEventMember({
+      currentRoute: 'board',
+      eventId: 'ev_test',
+      userProfile: state.userProfile,
+      userMemberships: state.userMemberships,
+    });
+    expect(active).toBeNull();
     expect(isSiteAdmin(state.userProfile)).toBe(false);
-    expect(isEventMod(state.userProfile, state.eventMember)).toBe(false);
-    expect(isEventCaptain(state.userProfile, state.eventMember)).toBe(false);
+    expect(isEventMod(state.userProfile, active)).toBe(false);
+    expect(isEventCaptain(state.userProfile, active)).toBe(false);
   });
 
-  it('subscribes to auth -> profile -> member snapshots and uses fallback profile when doc missing', () => {
-    const unsubMember = store.getState().subscribeEventMembership('ev_test', 'discord_999');
-
+  it('subscribes to auth -> profile -> userMemberships snapshots and uses fallback profile when doc missing', () => {
     gateway.emitAuthState({ uid: 'discord_999', displayName: 'Newcomer', photoURL: null });
     gateway.emitProfile('discord_999', null);
 
@@ -103,19 +111,15 @@ describe('AuthStore via AuthSessionGateway Seam', () => {
     state = store.getState();
     expect(state.userProfile?.displayName).toBe('LoadedName');
     expect(state.privilegedViewMode).toBe('god_view');
-    expect(state.eventMember?.teamId).toBe('team_zamorak');
     expect(state.userMemberships['ev_test']?.teamId).toBe('team_zamorak');
-
-    unsubMember();
-    // Only the userMemberships listener remains active until logout/teardown
     expect(gateway.getListenerCounts().member).toBe(1);
+
     unsubInit();
     expect(gateway.getListenerCounts().member).toBe(0);
   });
 
   it('ignores stale profile and member snapshots after logout or rapid account switch', async () => {
     gateway.emitAuthState({ uid: 'discord_a', displayName: 'Alpha', photoURL: null });
-    const unsubMember = store.getState().subscribeEventMembership('ev_test', 'discord_a');
 
     // Switch to user B before user A emits a late snapshot
     gateway.emitAuthState({ uid: 'discord_b', displayName: 'Beta', photoURL: null });
@@ -129,30 +133,128 @@ describe('AuthStore via AuthSessionGateway Seam', () => {
     await store.getState().logout();
     gateway.emitEventMember('ev_test', 'discord_a', makeMember({ uid: 'discord_a' }));
     expect(store.getState().userProfile).toBeNull();
-    expect(store.getState().eventMember).toBeNull();
+    expect(store.getState().userMemberships).toEqual({});
     expect(gateway.getListenerCounts().profile).toBe(0);
     expect(gateway.getListenerCounts().member).toBe(0);
-
-    unsubMember();
   });
 
-  it('cleans up all auth, profile, member, and userMemberships listeners on initialize teardown', () => {
+  it('cleans up all auth, profile, and single userMemberships listeners on initialize teardown', () => {
     gateway.emitAuthState({ uid: 'discord_12345', displayName: 'Tester', photoURL: null });
-    store.getState().subscribeEventMembership('ev_test', 'discord_12345');
 
-    // 1 single-event member listener + 1 userMemberships collection-group listener
-    expect(gateway.getListenerCounts()).toEqual({ auth: 1, profile: 1, member: 2 });
+    // Only 1 userMemberships collection-group listener (no redundant per-event member listener)
+    expect(gateway.getListenerCounts()).toEqual({ auth: 1, profile: 1, member: 1 });
+    expect(store.getState().isMembershipsSettled).toBe(true);
     unsubInit();
     expect(gateway.getListenerCounts()).toEqual({ auth: 0, profile: 0, member: 0 });
   });
 
+  it('derives active event membership synchronously across routes, pendingBareRoute, and event switches', () => {
+    gateway.emitAuthState({ uid: 'discord_12345', displayName: 'Tester', photoURL: null });
+    gateway.emitProfile('discord_12345', makeProfile({ uid: 'discord_12345', displayName: 'GlobalName' }));
+    gateway.emitEventMember(
+      'ev_one',
+      'discord_12345',
+      makeMember({ eventId: 'ev_one', teamId: 'team_a', role: 'player', displayName: 'EventOneAdminName' })
+    );
+    gateway.emitEventMember(
+      'ev_two',
+      'discord_12345',
+      makeMember({ eventId: 'ev_two', teamId: 'team_b', role: 'event_admin', displayName: 'EventTwoAdminName' })
+    );
+
+    const { userProfile, userMemberships } = store.getState();
+
+    // Non-event routes always return null so prior event Admin Name/role never leaks
+    for (const route of ['home', 'site-admin', 'sandbox'] as const) {
+      expect(
+        resolveActiveEventMember({
+          currentRoute: route,
+          eventId: 'ev_one',
+          userProfile,
+          userMemberships,
+        })
+      ).toBeNull();
+    }
+
+    // Deferred bare route also returns null
+    expect(
+      resolveActiveEventMember({
+        currentRoute: 'board',
+        pendingBareRoute: 'board',
+        eventId: 'ev_one',
+        userProfile,
+        userMemberships,
+      })
+    ).toBeNull();
+
+    // Null userProfile or empty eventId returns null
+    expect(
+      resolveActiveEventMember({
+        currentRoute: 'board',
+        eventId: 'ev_one',
+        userProfile: null,
+        userMemberships,
+      })
+    ).toBeNull();
+    expect(
+      resolveActiveEventMember({
+        currentRoute: 'board',
+        eventId: '',
+        userProfile,
+        userMemberships,
+      })
+    ).toBeNull();
+
+    // All event routes synchronously reflect userMemberships[eventId]
+    for (const route of ['board', 'overview', 'admin', 'teams', 'users', 'setup'] as const) {
+      expect(
+        resolveActiveEventMember({
+          currentRoute: route,
+          pendingBareRoute: null,
+          eventId: 'ev_one',
+          userProfile,
+          userMemberships,
+        })?.displayName
+      ).toBe('EventOneAdminName');
+    }
+
+    // Switching eventId switches instantaneously with zero effect lag
+    const activeTwo = resolveActiveEventMember({
+      currentRoute: 'board',
+      eventId: 'ev_two',
+      userProfile,
+      userMemberships,
+    });
+    expect(activeTwo?.teamId).toBe('team_b');
+    expect(activeTwo?.role).toBe('event_admin');
+
+    expect(
+      resolveActiveEventMember({
+        currentRoute: 'board',
+        eventId: 'ev_missing',
+        userProfile,
+        userMemberships,
+      })
+    ).toBeNull();
+  });
+
   it('signs in preset dev personas through signInAsDevUser and enforces decoupled RBAC helpers', async () => {
+    const activeForCurrent = () => {
+      const s = store.getState();
+      return resolveActiveEventMember({
+        currentRoute: 'board',
+        eventId: 'ev_test',
+        userProfile: s.userProfile,
+        userMemberships: s.userMemberships,
+      });
+    };
+
     await store
       .getState()
       .signInAsDevUser(buildDevPersonaSignInPayload('site_admin', 'ev_test'), 'site_admin');
-    store.getState().subscribeEventMembership('ev_test', DEV_PERSONAS.site_admin.profile!.uid);
 
     let state = store.getState();
+    let member = activeForCurrent();
     expect(state.userProfile?.displayName).toBe('Zezima');
     expect(state.privilegedViewMode).toBe('competitor');
     expect(state.isMockAuth).toBe(true);
@@ -160,41 +262,41 @@ describe('AuthStore via AuthSessionGateway Seam', () => {
     expect(findDevPersonaByUid(state.userProfile?.uid)?.key).toBe('site_admin');
     expect(isSiteAdmin(state.userProfile)).toBe(true);
     // Pure Site Admin is NOT automatically Event Admin / Captain
-    expect(isEventAdmin(state.userProfile, state.eventMember)).toBe(false);
-    expect(isEventCaptain(state.userProfile, state.eventMember, 'team_saradomin')).toBe(false);
+    expect(isEventAdmin(state.userProfile, member)).toBe(false);
+    expect(isEventCaptain(state.userProfile, member, 'team_saradomin')).toBe(false);
 
     await store
       .getState()
       .signInAsDevUser(buildDevPersonaSignInPayload('event_admin', 'ev_test'), 'event_admin');
-    store.getState().subscribeEventMembership('ev_test', DEV_PERSONAS.event_admin.profile!.uid);
     state = store.getState();
+    member = activeForCurrent();
     expect(isSiteAdmin(state.userProfile)).toBe(false);
-    expect(isEventAdmin(state.userProfile, state.eventMember)).toBe(true);
+    expect(isEventAdmin(state.userProfile, member)).toBe(true);
     expect(state.privilegedViewMode).toBe('god_view');
 
     await store
       .getState()
       .signInAsDevUser(buildDevPersonaSignInPayload('event_mod', 'ev_test'), 'event_mod');
-    store.getState().subscribeEventMembership('ev_test', DEV_PERSONAS.event_mod.profile!.uid);
     state = store.getState();
-    expect(isEventAdmin(state.userProfile, state.eventMember)).toBe(false);
-    expect(isEventMod(state.userProfile, state.eventMember)).toBe(true);
+    member = activeForCurrent();
+    expect(isEventAdmin(state.userProfile, member)).toBe(false);
+    expect(isEventMod(state.userProfile, member)).toBe(true);
 
     await store
       .getState()
       .signInAsDevUser(buildDevPersonaSignInPayload('captain_zamorak', 'ev_test'), 'captain_zamorak');
-    store.getState().subscribeEventMembership('ev_test', DEV_PERSONAS.captain_zamorak.profile!.uid);
     state = store.getState();
-    expect(isEventCaptain(state.userProfile, state.eventMember, 'team_zamorak')).toBe(true);
-    expect(isEventCaptain(state.userProfile, state.eventMember, 'team_saradomin')).toBe(false);
+    member = activeForCurrent();
+    expect(isEventCaptain(state.userProfile, member, 'team_zamorak')).toBe(true);
+    expect(isEventCaptain(state.userProfile, member, 'team_saradomin')).toBe(false);
 
     await store
       .getState()
       .signInAsDevUser(buildDevPersonaSignInPayload('player_zamorak', 'ev_test'), 'player_zamorak');
-    store.getState().subscribeEventMembership('ev_test', DEV_PERSONAS.player_zamorak.profile!.uid);
     state = store.getState();
-    expect(isEventMod(state.userProfile, state.eventMember)).toBe(false);
-    expect(isEventCaptain(state.userProfile, state.eventMember, 'team_zamorak')).toBe(false);
+    member = activeForCurrent();
+    expect(isEventMod(state.userProfile, member)).toBe(false);
+    expect(isEventCaptain(state.userProfile, member, 'team_zamorak')).toBe(false);
 
     await store.getState().logout();
     expect(store.getState().userProfile).toBeNull();
@@ -277,5 +379,99 @@ describe('AuthStore via AuthSessionGateway Seam', () => {
     otherUnsub();
     expect(gateway.getListenerCounts()).toEqual({ auth: 1, profile: 1, member: 1 });
     expect(otherGateway.getListenerCounts()).toEqual({ auth: 0, profile: 0, member: 0 });
+  });
+
+  it('resets isMembershipsSettled on OAuth sign-in until subscribeUserMemberships emits', async () => {
+    let emitMemberships: ((members: EventMember[]) => void) | null = null;
+    const oauthProfile = makeProfile({ uid: 'discord_oauth_race', discordId: 'oauth_race' });
+    const delayedGateway = createInMemoryAuthGateway({ supportsEmulatorDevAuth: false });
+    const raceGateway = {
+      ...delayedGateway,
+      async exchangeDiscordCode() {
+        return oauthProfile;
+      },
+      subscribeUserMemberships(_uid: string, onUpdate: (members: EventMember[]) => void) {
+        emitMemberships = onUpdate;
+        return () => {
+          emitMemberships = null;
+        };
+      },
+    };
+    const raceStore = createAuthStore(raceGateway);
+    const unsubRace = raceStore.getState().initialize();
+    try {
+      expect(raceStore.getState().userProfile).toBeNull();
+      expect(raceStore.getState().isMembershipsSettled).toBe(true);
+
+      const profile = await raceStore.getState().handleOAuthCode('fresh_user');
+      expect(raceStore.getState().userProfile?.uid).toBe(profile.uid);
+      expect(raceStore.getState().isMembershipsSettled).toBe(false);
+
+      // Next onAuthStateChanged for the same uid must NOT mistake logged-out state for settled memberships
+      delayedGateway.emitAuthState({ uid: profile.uid, displayName: profile.displayName, photoURL: null });
+      expect(raceStore.getState().isMembershipsSettled).toBe(false);
+
+      emitMemberships?.([
+        makeMember({ uid: profile.uid, discordId: profile.discordId, eventId: 'ev_live', teamId: 'team_alpha' }),
+      ]);
+      expect(raceStore.getState().isMembershipsSettled).toBe(true);
+      expect(raceStore.getState().userMemberships.ev_live?.teamId).toBe('team_alpha');
+    } finally {
+      unsubRace();
+    }
+  });
+
+  it('retries subscribeUserMemberships after a transient error so later team assignments arrive live, and cancels retries on logout', () => {
+    vi.useFakeTimers();
+    try {
+      const retryGateway = createInMemoryAuthGateway({ supportsEmulatorDevAuth: true });
+      const retryStore = createAuthStore(retryGateway, { retryDelaysMs: [100, 250] });
+      const unsub = retryStore.getState().initialize();
+
+      retryGateway.emitAuthState({ uid: 'discord_retry', displayName: 'RetryUser', photoURL: null });
+      expect(retryGateway.getListenerCounts().member).toBe(1);
+
+      // Simulate transient Firestore error on initial login (kills the onSnapshot listener)
+      retryGateway.emitUserMembershipsError('discord_retry', new Error('unavailable'));
+      expect(retryStore.getState().isMembershipsSettled).toBe(true);
+      expect(retryGateway.getListenerCounts().member).toBe(0);
+
+      // Retry attaches after 100ms and delivers subsequent team assignment live
+      vi.advanceTimersByTime(100);
+      expect(retryGateway.getListenerCounts().member).toBe(1);
+
+      retryGateway.emitEventMember(
+        'ev_test',
+        'discord_retry',
+        makeMember({ uid: 'discord_retry', discordId: 'retry', eventId: 'ev_test', teamId: 'team_alpha' })
+      );
+      expect(retryStore.getState().userMemberships.ev_test?.teamId).toBe('team_alpha');
+
+      // Pending retry timer must be cancelled on logout / teardown
+      retryGateway.emitUserMembershipsError('discord_retry', new Error('transient'));
+      expect(retryGateway.getListenerCounts().member).toBe(0);
+      unsub();
+      vi.advanceTimersByTime(500);
+      expect(retryGateway.getListenerCounts().member).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('preserves an already hydrated userProfile when subscribeUserProfile emits a transient null snapshot', async () => {
+    const profile = await store
+      .getState()
+      .signInAsDevUser(buildDevPersonaSignInPayload('event_admin', 'ev_test'), 'event_admin');
+    expect(store.getState().userProfile?.displayName).toBe('Wise Old Man');
+
+    // Simulate IndexedDB cache miss firing null before server snapshot arrives
+    gateway.emitProfile(profile.uid, null);
+    expect(store.getState().userProfile?.displayName).toBe('Wise Old Man');
+    expect(store.getState().userProfile?.username).toBe('wiseoldman');
+    expect(store.getState().userProfile?.privilegedViewMode).toBe('god_view');
+    expect(store.getState().privilegedViewMode).toBe('god_view');
+    expect(store.getState().userProfile?.uid).toBe(profile.uid);
+    expect(store.getState().isInitialized).toBe(true);
+    expect(store.getState().isLoading).toBe(false);
   });
 });

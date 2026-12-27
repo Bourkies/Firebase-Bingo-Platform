@@ -21,15 +21,18 @@ import {
 import { useAuthStore } from '../../stores/authStore';
 import { useConnectionStore } from '../../stores/connectionStore';
 import { useEventStore } from '../../stores/eventStore';
-import { useTeamStore } from '../../stores/teamStore';
 import { useUIStore } from '../../stores/uiStore';
-import { navigate } from '../../stores/navigation';
+import { useActiveEventMember } from '../../hooks/useActiveEventMember';
 import { useEventAccessPolicy } from '../../hooks/useEventAccessPolicy';
+import { useViewAsSession } from '../../hooks/useViewAsSession';
 import { VirtualCanvas, type BoardImageStatus } from '../../components/board/VirtualCanvas';
 import { SvgTile, type TileLabelMode } from '../../components/board/SvgTile';
 import { updateEventLifecycle } from '../../services/firestore/eventLifecycle';
+import { resetEventProgress } from '../../services/firestore/progressReset';
+import type { ResetCleanupMode } from '../../domain/progressReset';
 import {
   computePrereqLines,
+  estimatePackedBoardSize,
   filterBoardTiles,
   getBoardCanvasMeta,
 } from '../../domain/boardEditor';
@@ -53,6 +56,7 @@ import type { EventStatus, TileProgressStatus, TileShape } from '../../types';
 
 const log = createLogger('Setup');
 import { useBoardEditor } from './useBoardEditor';
+import { useCheckpointWorkflow } from './useCheckpointWorkflow';
 import { EventRulesTab } from './EventRulesTab';
 import { ScoringTab } from './ScoringTab';
 import { TileEditorTab } from './TileEditorTab';
@@ -74,12 +78,12 @@ export const SetupPage: React.FC = () => {
     isLoaded,
   } = useEventStore();
   const userProfile = useAuthStore((s) => s.userProfile);
+  const eventMember = useActiveEventMember();
   const isDbConnected = useConnectionStore((s) => s.isDbConnected);
   const addToast = useUIStore((s) => s.addToast);
   const theme = useUIStore((s) => s.theme);
   const preferLowResBoardImages = useUIStore((s) => s.preferLowResBoardImages);
-  const startViewAs = useUIStore((s) => s.startViewAs);
-  const teams = useTeamStore((s) => s.teams);
+  const viewAsSession = useViewAsSession();
   const policy = useEventAccessPolicy();
 
   const siteAdmin = policy.isSiteAdmin;
@@ -143,7 +147,6 @@ export const SetupPage: React.FC = () => {
 
   const editor = useBoardEditor({
     eventId,
-    eventStatus,
     events,
     config: effectiveConfig,
     tiles,
@@ -151,7 +154,6 @@ export const SetupPage: React.FC = () => {
     isLoaded,
     isReadOnly,
     siteAdmin,
-    actor: checkpointActor,
     onSavedPrivateConfig: (savedEventId, privateConfig) =>
       useEventStore.getState().applySavedPrivateConfig(savedEventId, privateConfig),
   });
@@ -161,20 +163,37 @@ export const SetupPage: React.FC = () => {
     syncStatus,
     saveError,
     clearSaveError,
-    isExporting,
-    isImporting,
     dispatch,
     saveNow,
     acceptRemote,
     dismissRemote,
-    exportCheckpoint,
-    prepareCheckpointPreview,
-    importCheckpoint,
+    clearAutoSaveTimer,
+    getEnsureMetaOption,
+    getCurrentDocument,
+    applyCheckpointBoardUpdate,
     startTileDrag,
     startTileResize,
     handleCanvasPointerMove,
     handleCanvasPointerUp,
   } = editor;
+
+  const {
+    isExporting,
+    isImporting,
+    exportCheckpoint,
+    prepareCheckpointPreview,
+    importCheckpoint,
+  } = useCheckpointWorkflow({
+    eventId,
+    eventStatus,
+    isReadOnly,
+    siteAdmin,
+    actor: checkpointActor,
+    getCurrentDocument,
+    getEnsureMetaOption,
+    clearAutoSaveTimer,
+    applyCheckpointBoardUpdate,
+  });
 
   const draftConfig = editorState.document.config;
   const draftTiles = editorState.document.tiles;
@@ -250,6 +269,11 @@ export const SetupPage: React.FC = () => {
     [prereqVisMode, selectedTileId, activeBoardSlice.tiles]
   );
 
+  const boardSizeEstimate = useMemo(
+    () => estimatePackedBoardSize(editorState.document),
+    [editorState.document]
+  );
+
   if (!adminAccess) {
     return (
       <div style={{ padding: '3rem 1.5rem', maxWidth: '800px', margin: '0 auto', textAlign: 'center' }}>
@@ -263,6 +287,34 @@ export const SetupPage: React.FC = () => {
       </div>
     );
   }
+
+  const handleResetEventProgress = async (mode: ResetCleanupMode) => {
+    const actor = {
+      uid: userProfile?.uid || 'system',
+      discordId: userProfile?.discordId || 'system',
+      displayName: eventMember?.displayName || userProfile?.displayName || 'Event Admin',
+    };
+    try {
+      const summary = await resetEventProgress({
+        eventId,
+        mode,
+        actor,
+        reason: `Draft event "${eventId}" progress reset by ${actor.displayName}.`,
+      });
+      addToast({
+        type: 'success',
+        title: 'Event Progress Reset',
+        message: `Cleared ${summary.submissionsAffected} submission(s), ${summary.adjustmentsDeleted + summary.adjustmentsRevoked} adjustment(s), and ${summary.progressCleared} team progress record(s).`,
+      });
+    } catch (err: unknown) {
+      addToast({
+        type: 'error',
+        title: 'Reset Failed',
+        message: err instanceof Error ? err.message : 'Unable to reset event progress.',
+      });
+      throw err;
+    }
+  };
 
   const handleLifecycleChange = async (nextStatus: EventStatus, nextHidden?: boolean) => {
     if (!policy.designer.canManageLifecycle) return;
@@ -383,21 +435,13 @@ export const SetupPage: React.FC = () => {
             <button
               type="button"
               className="btn btn-secondary"
-              onClick={() => {
-                const firstTeamId = Object.keys(teams)[0] ?? null;
-                const defaultEventState =
-                  eventMeta?.status === 'draft' || draftConfig.setupModeEnabled
-                    ? 'simulate_live'
-                    : 'current';
-                startViewAs({
-                  eventId,
+              onClick={() =>
+                viewAsSession.start(undefined, {
                   returnRoute: 'setup',
-                  role: 'player',
-                  teamId: firstTeamId,
-                  eventState: defaultEventState,
-                });
-                navigate('board');
-              }}
+                  navigateTo: 'board',
+                  setupModeEnabled: draftConfig.setupModeEnabled,
+                })
+              }
               title="Preview this event as a Player, Captain, Spectator, or Mod (read-only)"
             >
               <Eye size={14} color="#f59e0b" />
@@ -416,6 +460,51 @@ export const SetupPage: React.FC = () => {
           </button>
         </div>
       </div>
+
+      {/* Board document 1 MiB size guardrail warning */}
+      {boardSizeEstimate.status !== 'ok' && (
+        <div
+          className="card"
+          role="alert"
+          style={{
+            marginBottom: '1rem',
+            padding: '0.75rem 1rem',
+            borderColor:
+              boardSizeEstimate.status === 'critical'
+                ? 'var(--danger)'
+                : 'rgba(245, 158, 11, 0.5)',
+            backgroundColor:
+              boardSizeEstimate.status === 'critical'
+                ? 'rgba(239, 68, 68, 0.12)'
+                : 'rgba(245, 158, 11, 0.1)',
+            display: 'flex',
+            alignItems: 'center',
+            gap: '0.6rem',
+            fontSize: '0.84rem',
+          }}
+        >
+          <AlertCircle
+            size={16}
+            color={boardSizeEstimate.status === 'critical' ? 'var(--danger)' : '#f59e0b'}
+          />
+          <span>
+            <strong>
+              {boardSizeEstimate.status === 'critical'
+                ? 'Board nearing Firestore 1 MiB limit:'
+                : 'Large board document size:'}
+            </strong>{' '}
+            Estimated packed size is{' '}
+            <strong>
+              {Math.round(Math.max(boardSizeEstimate.legacyBytes, boardSizeEstimate.maxBoardBytes) / 1024)} KiB
+            </strong>{' '}
+            / 1,024 KiB
+            {isMultiBoard
+              ? ` (largest board "${boardSizeEstimate.maxBoardId}": ${Math.round(boardSizeEstimate.maxBoardBytes / 1024)} KiB; combined legacy doc: ${Math.round(boardSizeEstimate.legacyBytes / 1024)} KiB).`
+              : '.'}{' '}
+            Trim long descriptions/icon layers or split tiles across multiple boards to avoid save failures.
+          </span>
+        </div>
+      )}
 
       {/* Persistent save error banner (quota exceeded, permission denied, network error) */}
       {saveError && (
@@ -492,6 +581,7 @@ export const SetupPage: React.FC = () => {
       {/* Multi-Board Switcher Strip (progressive disclosure: only when > 1 board) */}
       {isMultiBoard && (
         <MultiBoardStrip
+          eventId={eventId}
           boards={boards}
           activeBoardId={activeBoardId}
           activeBoardMeta={activeBoardMeta}
@@ -523,6 +613,7 @@ export const SetupPage: React.FC = () => {
               onResolvingChange={setIsResolvingBoardArt}
               onDispatch={dispatch}
               onLifecycleChange={handleLifecycleChange}
+              onResetEventProgress={handleResetEventProgress}
             />
           )}
 
@@ -539,6 +630,7 @@ export const SetupPage: React.FC = () => {
           {activeTab === 'tiles' && (
             <TileEditorTab
               config={draftConfig}
+              activeBoardMeta={activeBoardMeta}
               tiles={activeBoardSlice.tiles}
               tileOrder={activeBoardSlice.tileOrder}
               allTiles={draftTiles}

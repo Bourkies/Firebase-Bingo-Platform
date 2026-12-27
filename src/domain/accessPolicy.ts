@@ -16,50 +16,33 @@ import {
   type UserProfile,
 } from '../types/user';
 
-import type { AppRoute } from '../types/ui';
 import {
   canAccessEventDirectly,
   canViewEventOnHome,
   isEventRecapProtected,
 } from './eventLifecycle';
 import {
+  resolveScoreboardVisibility,
   resolveVisibilityConfig,
   type VisibilityConfigLike,
 } from './conditions';
 
-export type ViewAsRole = 'spectator' | 'player' | 'captain' | 'event_mod';
-export type ViewAsEventState = 'current' | 'simulate_live' | 'simulate_censored';
+import {
+  normalizeViewAsSelection,
+  type ViewAsEventState,
+  type ViewAsRole,
+  type ViewAsSelection,
+  type ViewAsSession,
+} from './viewAs';
 
-export interface ViewAsSelection {
-  role: ViewAsRole;
-  teamId: string | null;
-  eventState: ViewAsEventState;
-}
-
-export interface ViewAsSession extends ViewAsSelection {
-  eventId: string;
-  returnRoute: AppRoute | null;
-}
-
-export function normalizeViewAsSelection(
-  selection: ViewAsSelection,
-  availableTeamIds: string[]
-): ViewAsSelection {
-  if (selection.role === 'spectator') {
-    return { ...selection, teamId: null };
-  }
-
-  let teamId = selection.teamId;
-  if (teamId !== null && availableTeamIds.length > 0 && !availableTeamIds.includes(teamId)) {
-    teamId = null;
-  }
-
-  if (selection.role === 'captain' && teamId === null && availableTeamIds.length > 0) {
-    teamId = availableTeamIds[0];
-  }
-
-  return { ...selection, teamId };
-}
+export {
+  normalizeViewAsSelection,
+  resolveScoreboardVisibility,
+  type ViewAsEventState,
+  type ViewAsRole,
+  type ViewAsSelection,
+  type ViewAsSession,
+};
 
 export type ScoreboardBlockedReason =
   | 'setup_mode'
@@ -67,34 +50,6 @@ export type ScoreboardBlockedReason =
   | 'disabled'
   | 'auth_required'
   | null;
-
-export function resolveScoreboardVisibility(
-  config: Pick<
-    EventConfig,
-    'boardVisibility' | 'enableOverviewPage' | 'scoreboardVisibility'
-  >
-): ScoreboardVisibility {
-  if (config.scoreboardVisibility) {
-    if (
-      config.boardVisibility === 'public' &&
-      config.scoreboardVisibility === 'own_team_only'
-    ) {
-      return 'public';
-    }
-    if (
-      config.boardVisibility === 'members_only' &&
-      config.scoreboardVisibility === 'own_team_only'
-    ) {
-      return 'members_only';
-    }
-    return config.scoreboardVisibility;
-  }
-  if (config.enableOverviewPage === false) {
-    return 'disabled';
-  }
-  if (config.boardVisibility === 'members_only') return 'members_only';
-  return config.boardVisibility === 'private' ? 'own_team_only' : 'public';
-}
 
 export type RoleBadgeLabel =
   | 'Event Admin'
@@ -174,6 +129,8 @@ export interface EventAccessPolicy {
     teams: boolean;
     users: boolean;
     designer: boolean;
+    canUsePrivateRules: boolean;
+    canUsePrivateRecap: boolean;
     getVisibleEvents: (events: EventMeta[], currentEventId: string) => EventMeta[];
   };
 
@@ -184,6 +141,8 @@ export interface EventAccessPolicy {
     showSetupModeWarning: boolean;
     isCensored: boolean;
     canBypassGatesWithGodView: boolean;
+    canBypassBoardLocks: boolean;
+    canUsePrivateArt: boolean;
     canViewAllTeams: boolean;
     isTeamLockedToOwn: boolean;
     canClickLockedTiles: boolean;
@@ -492,10 +451,19 @@ export function resolveEventAccessPolicy(input: EventAccessPolicyInput): EventAc
     censorTilesBeforeEvent: config.censorTilesBeforeEvent,
     recapVisibility: config.recapVisibility,
   });
+  const isRecapStaffOnly = (config.recapVisibility ?? 'archived_only') === 'staff_only';
   const recapNavVisible =
     !eventAccess.isBlocked &&
     !isBlockedBySetupMode &&
-    (!isRecapProtectedForEffective || isEffectiveGodView || isEventMod);
+    (!isRecapProtectedForEffective ||
+      isEffectiveGodView ||
+      (isRecapStaffOnly && isEventMod));
+
+  const canBypassBoardLocks = isEffectiveGodView;
+  const canUsePrivateBoardArt =
+    realIsEventMod && !eventAccess.isBlocked && !isBlockedBySetupMode && !isCensored;
+  const canUsePrivateRules = realIsEventMod && rulesNavVisible;
+  const canUsePrivateRecap = realIsEventMod && recapNavVisible;
 
   const scoreboardVisibility = resolveScoreboardVisibility(config);
   const effectiveVisibilityConfig: Required<VisibilityConfigLike> = isEffectiveGodView
@@ -563,6 +531,8 @@ export function resolveEventAccessPolicy(input: EventAccessPolicyInput): EventAc
       teams: canAccessTeamsHub,
       users: canAccessUsersHub,
       designer: isEventAdmin,
+      canUsePrivateRules,
+      canUsePrivateRecap,
       getVisibleEvents: (events: EventMeta[], _currentEventId: string) =>
         events.filter((ev) => {
           const memberForEvent =
@@ -578,6 +548,8 @@ export function resolveEventAccessPolicy(input: EventAccessPolicyInput): EventAc
       showSetupModeWarning,
       isCensored,
       canBypassGatesWithGodView,
+      canBypassBoardLocks,
+      canUsePrivateArt: canUsePrivateBoardArt,
       canViewAllTeams,
       isTeamLockedToOwn,
       canClickLockedTiles,
@@ -685,10 +657,9 @@ export function resolveEventAccessPolicy(input: EventAccessPolicyInput): EventAc
       role: activeViewAs?.role ?? null,
       teamId: activeViewAs?.teamId ?? null,
       eventState: activeViewAs?.eventState ?? null,
-      canUsePrivateBoardArt:
-        realIsEventMod && !eventAccess.isBlocked && !isBlockedBySetupMode && !isCensored,
-      canUsePrivateRules: realIsEventMod && rulesNavVisible,
-      canUsePrivateRecap: realIsEventMod && recapNavVisible,
+      canUsePrivateBoardArt,
+      canUsePrivateRules,
+      canUsePrivateRecap,
     },
   };
 }

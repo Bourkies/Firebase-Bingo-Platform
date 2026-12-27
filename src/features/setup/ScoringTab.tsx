@@ -16,7 +16,6 @@ import {
 } from 'lucide-react';
 import { HelpTip } from '../../components/ui/HelpTip';
 import {
-  buildRankingConfigFromPreset,
   getDefaultTieBreakers,
   rankingConfigUsesMetric,
   resolveEffectiveRankingConfig,
@@ -25,16 +24,17 @@ import {
   resolveShowTotalPoints,
   resolveUseTilePoints,
 } from '../../domain/conditions';
+import {
+  diagnoseRankingHiddenMetricConflicts,
+  type RankingEditorAction,
+} from '../../domain/rankingEditor';
 import type { BoardEditorCommand } from '../../domain/boardEditor';
 import type {
   EventConfig,
-  ProgressionTier,
-  RankingConfig,
   RankingMetric,
   RankingPreset,
   RankingSlot,
   RankingTieBreaker,
-  ScoringMode,
   TileDefinition,
 } from '../../types';
 import { ConditionBuilder } from './ConditionBuilder';
@@ -86,24 +86,6 @@ const ALL_TIE_BREAKERS: RankingTieBreaker[] = [
   'last_completion_time',
 ];
 
-function deriveLegacyScoringMode(
-  ranking: RankingConfig,
-  useTilePoints: boolean
-): ScoringMode {
-  if (rankingConfigUsesMetric(ranking, 'board_progression')) return 'board_race';
-  if (!useTilePoints && !rankingConfigUsesMetric(ranking, 'tile_progression')) {
-    return 'tile_count';
-  }
-  return 'total_points';
-}
-
-function makeUniqueTierId(existing: ProgressionTier[]): string {
-  const used = new Set(existing.map((t) => t.id));
-  let idx = existing.length + 1;
-  while (used.has(`tier_${idx}`)) idx += 1;
-  return `tier_${idx}`;
-}
-
 export const ScoringTab: React.FC<ScoringTabProps> = ({
   config,
   tiles,
@@ -133,164 +115,17 @@ export const ScoringTab: React.FC<ScoringTabProps> = ({
     'board_progression'
   );
 
-  const allSlots = useMemo(
-    () => [...effectiveRanking.slots, effectiveRanking.remainingRule],
-    [effectiveRanking.slots, effectiveRanking.remainingRule]
+  const hiddenMetricConflicts = useMemo(
+    () => diagnoseRankingHiddenMetricConflicts(config, isMultiBoard),
+    [config, isMultiBoard]
   );
-  const hiddenMetricConflicts = useMemo(() => {
-    const warnings: string[] = [];
-    if (useTilePoints && isMultiBoard && !showTotalPoints) {
-      const usesTotalSlot = allSlots.some((s) => s.metric === 'total_points');
-      const usesTotalTieBreaker = allSlots.some((s) =>
-        s.tieBreakers?.includes('total_points')
-      );
-      if (usesTotalSlot || usesTotalTieBreaker) {
-        warnings.push(
-          'Show Total Points is off, but at least one rank slot or custom tie-breaker still references Total Points.'
-        );
-      }
-    }
-    if (useTilePoints && isMultiBoard && !showBoardPoints) {
-      const usesBoardPtsTieBreaker = allSlots.some((s) =>
-        s.tieBreakers?.includes('furthest_board_points')
-      );
-      if (usesBoardPtsTieBreaker) {
-        warnings.push(
-          'Show Board Points is off, but a custom tie-breaker still references Furthest Board Points.'
-        );
-      }
-    }
-    return warnings;
-  }, [useTilePoints, isMultiBoard, showTotalPoints, showBoardPoints, allSlots]);
 
   const [expandedTieBreakers, setExpandedTieBreakers] = useState<Record<string, boolean>>({});
   const [showLadderManual, setShowLadderManual] = useState(false);
   const [tierAddSelection, setTierAddSelection] = useState<Record<string, string>>({});
 
-  const preservePointDisplayFlags = (ranking: RankingConfig): RankingConfig => {
-    const next: RankingConfig = { ...ranking };
-    if (effectiveRanking.showBoardPoints !== undefined && next.showBoardPoints === undefined) {
-      next.showBoardPoints = effectiveRanking.showBoardPoints;
-    }
-    if (effectiveRanking.showTotalPoints !== undefined && next.showTotalPoints === undefined) {
-      next.showTotalPoints = effectiveRanking.showTotalPoints;
-    }
-    return next;
-  };
-
-  const commitRanking = (
-    nextRanking: RankingConfig,
-    nextUseTilePoints: boolean = useTilePoints
-  ) => {
-    onDispatch({
-      type: 'update_config',
-      partial: {
-        useTilePoints: nextUseTilePoints,
-        rankingConfig: nextRanking,
-        scoringMode: deriveLegacyScoringMode(nextRanking, nextUseTilePoints),
-      },
-    });
-  };
-
-  const handleTogglePointDisplay = (
-    field: 'showBoardPoints' | 'showTotalPoints',
-    nextVal: boolean
-  ) => {
-    commitRanking({
-      ...effectiveRanking,
-      [field]: nextVal,
-    });
-  };
-
-  const handleToggleUseTilePoints = (nextEnabled: boolean) => {
-    const normalizeMetric = (m: RankingMetric): RankingMetric =>
-      !nextEnabled && m === 'total_points' ? 'tile_count' : m;
-
-    const nextRanking: RankingConfig =
-      activePreset !== 'custom'
-        ? preservePointDisplayFlags(
-            buildRankingConfigFromPreset(
-              activePreset === 'tile_count' && nextEnabled
-                ? 'total_points'
-                : activePreset === 'total_points' && !nextEnabled
-                  ? 'tile_count'
-                  : activePreset,
-              nextEnabled,
-              effectiveRanking.progressionTiers
-            )
-          )
-        : {
-            ...effectiveRanking,
-            slots: effectiveRanking.slots.map((s) => ({
-              ...s,
-              metric: normalizeMetric(s.metric),
-            })),
-            remainingRule: {
-              ...effectiveRanking.remainingRule,
-              metric: normalizeMetric(effectiveRanking.remainingRule.metric),
-            },
-          };
-
-    commitRanking(nextRanking, nextEnabled);
-  };
-
-  const handlePresetChange = (preset: RankingPreset) => {
-    if (preset === 'custom') {
-      commitRanking({ ...effectiveRanking, preset: 'custom' });
-      return;
-    }
-    const nextUsePoints =
-      preset === 'tile_count'
-        ? false
-        : preset === 'total_points'
-          ? true
-          : useTilePoints;
-    const nextRanking = preservePointDisplayFlags(
-      buildRankingConfigFromPreset(
-        preset,
-        nextUsePoints,
-        effectiveRanking.progressionTiers
-      )
-    );
-    commitRanking(nextRanking, nextUsePoints);
-  };
-
-  const updateSlot = (index: number | 'remaining', patch: Partial<RankingSlot>) => {
-    if (index === 'remaining') {
-      commitRanking({
-        ...effectiveRanking,
-        preset: 'custom',
-        remainingRule: { ...effectiveRanking.remainingRule, ...patch },
-      });
-      return;
-    }
-    const nextSlots = effectiveRanking.slots.map((s, i) =>
-      i === index ? { ...s, ...patch } : s
-    );
-    commitRanking({ ...effectiveRanking, preset: 'custom', slots: nextSlots });
-  };
-
-  const addRankSlot = () => {
-    const defaultMetric: RankingMetric = usesTileProgression
-      ? 'tile_progression'
-      : usesBoardProgression
-        ? 'board_progression'
-        : useTilePoints
-          ? 'total_points'
-          : 'tile_count';
-    commitRanking({
-      ...effectiveRanking,
-      preset: 'custom',
-      slots: [...effectiveRanking.slots, { metric: defaultMetric }],
-    });
-  };
-
-  const removeRankSlot = (index: number) => {
-    commitRanking({
-      ...effectiveRanking,
-      preset: 'custom',
-      slots: effectiveRanking.slots.filter((_, i) => i !== index),
-    });
+  const dispatchRanking = (action: RankingEditorAction) => {
+    onDispatch({ type: 'update_ranking', action });
   };
 
   const tieBreakerGuide = useMemo(
@@ -376,10 +211,6 @@ export const ScoringTab: React.FC<ScoringTabProps> = ({
         (tb !== 'furthest_board_points' || (useTilePoints && showBoardPoints))
     );
 
-    const setTieBreakers = (next: RankingTieBreaker[] | undefined) => {
-      updateSlot(slotIndex, { tieBreakers: next });
-    };
-
     return (
       <div style={{ marginTop: '4px' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
@@ -424,7 +255,13 @@ export const ScoringTab: React.FC<ScoringTabProps> = ({
                   className="btn btn-ghost"
                   disabled={isReadOnly}
                   style={{ padding: '2px 6px', fontSize: '0.7rem' }}
-                  onClick={() => setTieBreakers(undefined)}
+                  onClick={() =>
+                    dispatchRanking({
+                      type: 'set_slot_tie_breakers',
+                      index: slotIndex,
+                      tieBreakers: undefined,
+                    })
+                  }
                 >
                   <RotateCcw size={11} />
                   <span>Use Defaults</span>
@@ -457,11 +294,15 @@ export const ScoringTab: React.FC<ScoringTabProps> = ({
                     disabled={isReadOnly || idx === 0}
                     style={{ padding: '2px' }}
                     title="Move tie-breaker up"
-                    onClick={() => {
-                      const next = [...activeList];
-                      [next[idx - 1], next[idx]] = [next[idx], next[idx - 1]];
-                      setTieBreakers(next);
-                    }}
+                    onClick={() =>
+                      dispatchRanking({
+                        type: 'move_slot_tie_breaker',
+                        index: slotIndex,
+                        fromIndex: idx,
+                        toIndex: idx - 1,
+                        isMultiBoard,
+                      })
+                    }
                   >
                     <ArrowUp size={12} />
                   </button>
@@ -471,11 +312,15 @@ export const ScoringTab: React.FC<ScoringTabProps> = ({
                     disabled={isReadOnly || idx >= activeList.length - 1}
                     style={{ padding: '2px' }}
                     title="Move tie-breaker down"
-                    onClick={() => {
-                      const next = [...activeList];
-                      [next[idx], next[idx + 1]] = [next[idx + 1], next[idx]];
-                      setTieBreakers(next);
-                    }}
+                    onClick={() =>
+                      dispatchRanking({
+                        type: 'move_slot_tie_breaker',
+                        index: slotIndex,
+                        fromIndex: idx,
+                        toIndex: idx + 1,
+                        isMultiBoard,
+                      })
+                    }
                   >
                     <ArrowDown size={12} />
                   </button>
@@ -485,7 +330,14 @@ export const ScoringTab: React.FC<ScoringTabProps> = ({
                     disabled={isReadOnly || activeList.length <= 1}
                     style={{ padding: '2px', color: 'var(--danger)' }}
                     title="Remove tie-breaker"
-                    onClick={() => setTieBreakers(activeList.filter((item) => item !== tb))}
+                    onClick={() =>
+                      dispatchRanking({
+                        type: 'remove_slot_tie_breaker',
+                        index: slotIndex,
+                        tieBreaker: tb,
+                        isMultiBoard,
+                      })
+                    }
                   >
                     <X size={12} />
                   </button>
@@ -502,7 +354,12 @@ export const ScoringTab: React.FC<ScoringTabProps> = ({
                 onChange={(e) => {
                   const chosen = e.target.value as RankingTieBreaker;
                   if (!chosen) return;
-                  setTieBreakers([...activeList, chosen]);
+                  dispatchRanking({
+                    type: 'add_slot_tie_breaker',
+                    index: slotIndex,
+                    tieBreaker: chosen,
+                    isMultiBoard,
+                  });
                 }}
               >
                 <option value="">+ Add tie-breaker...</option>
@@ -543,17 +400,6 @@ export const ScoringTab: React.FC<ScoringTabProps> = ({
     }
     return set;
   }, [tiers]);
-
-  const updateTiers = (nextTiers: ProgressionTier[]) => {
-    commitRanking({ ...effectiveRanking, progressionTiers: nextTiers });
-  };
-
-  const addTier = () => {
-    updateTiers([
-      ...tiers,
-      { id: makeUniqueTierId(tiers), label: null, tileIds: [] },
-    ]);
-  };
 
   const showLadderCard =
     usesTileProgression || tiers.length > 0 || showLadderManual;
@@ -598,7 +444,12 @@ export const ScoringTab: React.FC<ScoringTabProps> = ({
             type="checkbox"
             disabled={isReadOnly}
             checked={useTilePoints}
-            onChange={(e) => handleToggleUseTilePoints(e.target.checked)}
+            onChange={(e) =>
+              dispatchRanking({
+                type: 'toggle_use_tile_points',
+                enabled: e.target.checked,
+              })
+            }
             style={{ width: '18px', height: '18px' }}
           />
         </label>
@@ -644,7 +495,11 @@ export const ScoringTab: React.FC<ScoringTabProps> = ({
                 disabled={isReadOnly}
                 checked={showBoardPoints}
                 onChange={(e) =>
-                  handleTogglePointDisplay('showBoardPoints', e.target.checked)
+                  dispatchRanking({
+                    type: 'toggle_point_display',
+                    field: 'showBoardPoints',
+                    enabled: e.target.checked,
+                  })
                 }
                 style={{ width: '17px', height: '17px' }}
               />
@@ -680,7 +535,11 @@ export const ScoringTab: React.FC<ScoringTabProps> = ({
                 disabled={isReadOnly}
                 checked={showTotalPoints}
                 onChange={(e) =>
-                  handleTogglePointDisplay('showTotalPoints', e.target.checked)
+                  dispatchRanking({
+                    type: 'toggle_point_display',
+                    field: 'showTotalPoints',
+                    enabled: e.target.checked,
+                  })
                 }
                 style={{ width: '17px', height: '17px' }}
               />
@@ -812,7 +671,12 @@ export const ScoringTab: React.FC<ScoringTabProps> = ({
             className="input"
             disabled={isReadOnly}
             value={activePreset}
-            onChange={(e) => handlePresetChange(e.target.value as RankingPreset)}
+            onChange={(e) =>
+              dispatchRanking({
+                type: 'set_preset',
+                preset: e.target.value as RankingPreset,
+              })
+            }
           >
             <option value="total_points">Standard Total Points</option>
             <option value="tile_count">Tile Count Only</option>
@@ -851,7 +715,7 @@ export const ScoringTab: React.FC<ScoringTabProps> = ({
                   disabled={isReadOnly}
                   title={`Remove Rank #${idx + 1} slot`}
                   style={{ padding: '2px', color: 'var(--danger)' }}
-                  onClick={() => removeRankSlot(idx)}
+                  onClick={() => dispatchRanking({ type: 'remove_slot', index: idx })}
                 >
                   <Trash2 size={13} />
                 </button>
@@ -865,9 +729,13 @@ export const ScoringTab: React.FC<ScoringTabProps> = ({
                   style={{ fontSize: '0.8rem' }}
                   value={slot.metric}
                   onChange={(e) =>
-                    updateSlot(idx, {
-                      metric: e.target.value as RankingMetric,
-                      tieBreakers: undefined,
+                    dispatchRanking({
+                      type: 'update_slot',
+                      index: idx,
+                      patch: {
+                        metric: e.target.value as RankingMetric,
+                        tieBreakers: undefined,
+                      },
                     })
                   }
                 >
@@ -881,7 +749,11 @@ export const ScoringTab: React.FC<ScoringTabProps> = ({
                   placeholder="Badge label (auto)"
                   value={slot.label || ''}
                   onChange={(e) =>
-                    updateSlot(idx, { label: e.target.value || null })
+                    dispatchRanking({
+                      type: 'update_slot',
+                      index: idx,
+                      patch: { label: e.target.value || null },
+                    })
                   }
                 />
               </div>
@@ -895,7 +767,7 @@ export const ScoringTab: React.FC<ScoringTabProps> = ({
             className="btn btn-secondary"
             disabled={isReadOnly}
             style={{ fontSize: '0.78rem', padding: '5px 10px', alignSelf: 'flex-start' }}
-            onClick={addRankSlot}
+            onClick={() => dispatchRanking({ type: 'add_slot' })}
           >
             <Plus size={14} />
             <span>Add Rank Slot (#{effectiveRanking.slots.length + 1})</span>
@@ -925,9 +797,13 @@ export const ScoringTab: React.FC<ScoringTabProps> = ({
               style={{ fontSize: '0.8rem' }}
               value={effectiveRanking.remainingRule.metric}
               onChange={(e) =>
-                updateSlot('remaining', {
-                  metric: e.target.value as RankingMetric,
-                  tieBreakers: undefined,
+                dispatchRanking({
+                  type: 'update_slot',
+                  index: 'remaining',
+                  patch: {
+                    metric: e.target.value as RankingMetric,
+                    tieBreakers: undefined,
+                  },
                 })
               }
             >
@@ -941,7 +817,11 @@ export const ScoringTab: React.FC<ScoringTabProps> = ({
               placeholder="Badge label (auto)"
               value={effectiveRanking.remainingRule.label || ''}
               onChange={(e) =>
-                updateSlot('remaining', { label: e.target.value || null })
+                dispatchRanking({
+                  type: 'update_slot',
+                  index: 'remaining',
+                  patch: { label: e.target.value || null },
+                })
               }
             />
           </div>
@@ -966,7 +846,7 @@ export const ScoringTab: React.FC<ScoringTabProps> = ({
               className="btn btn-secondary"
               disabled={isReadOnly}
               style={{ padding: '4px 9px', fontSize: '0.75rem' }}
-              onClick={addTier}
+              onClick={() => dispatchRanking({ type: 'add_tier' })}
             >
               <Plus size={13} />
               <span>Add Tier</span>
@@ -1015,12 +895,13 @@ export const ScoringTab: React.FC<ScoringTabProps> = ({
                         style={{ fontSize: '0.78rem', padding: '4px 8px' }}
                         placeholder={`Tier ${idx + 1}`}
                         value={tier.label || ''}
-                        onChange={(e) => {
-                          const next = tiers.map((t, i) =>
-                            i === idx ? { ...t, label: e.target.value || null } : t
-                          );
-                          updateTiers(next);
-                        }}
+                        onChange={(e) =>
+                          dispatchRanking({
+                            type: 'update_tier_label',
+                            tierIndex: idx,
+                            label: e.target.value || null,
+                          })
+                        }
                       />
                       <button
                         type="button"
@@ -1028,11 +909,13 @@ export const ScoringTab: React.FC<ScoringTabProps> = ({
                         disabled={isReadOnly || idx === 0}
                         style={{ padding: '3px' }}
                         title="Move tier higher"
-                        onClick={() => {
-                          const next = [...tiers];
-                          [next[idx - 1], next[idx]] = [next[idx], next[idx - 1]];
-                          updateTiers(next);
-                        }}
+                        onClick={() =>
+                          dispatchRanking({
+                            type: 'move_tier',
+                            fromIndex: idx,
+                            toIndex: idx - 1,
+                          })
+                        }
                       >
                         <ArrowUp size={13} />
                       </button>
@@ -1042,11 +925,13 @@ export const ScoringTab: React.FC<ScoringTabProps> = ({
                         disabled={isReadOnly || idx >= tiers.length - 1}
                         style={{ padding: '3px' }}
                         title="Move tier lower"
-                        onClick={() => {
-                          const next = [...tiers];
-                          [next[idx], next[idx + 1]] = [next[idx + 1], next[idx]];
-                          updateTiers(next);
-                        }}
+                        onClick={() =>
+                          dispatchRanking({
+                            type: 'move_tier',
+                            fromIndex: idx,
+                            toIndex: idx + 1,
+                          })
+                        }
                       >
                         <ArrowDown size={13} />
                       </button>
@@ -1056,7 +941,9 @@ export const ScoringTab: React.FC<ScoringTabProps> = ({
                         disabled={isReadOnly}
                         style={{ padding: '3px', color: 'var(--danger)' }}
                         title="Delete tier"
-                        onClick={() => updateTiers(tiers.filter((_, i) => i !== idx))}
+                        onClick={() =>
+                          dispatchRanking({ type: 'delete_tier', tierIndex: idx })
+                        }
                       >
                         <Trash2 size={13} />
                       </button>
@@ -1087,14 +974,13 @@ export const ScoringTab: React.FC<ScoringTabProps> = ({
                             <button
                               type="button"
                               aria-label={`Remove ${tid} from tier`}
-                              onClick={() => {
-                                const next = tiers.map((t, i) =>
-                                  i === idx
-                                    ? { ...t, tileIds: t.tileIds.filter((id) => id !== tid) }
-                                    : t
-                                );
-                                updateTiers(next);
-                              }}
+                              onClick={() =>
+                                dispatchRanking({
+                                  type: 'remove_tile_from_tier',
+                                  tierIndex: idx,
+                                  tileId: tid,
+                                })
+                              }
                               style={{
                                 background: 'transparent',
                                 border: 'none',
@@ -1140,12 +1026,11 @@ export const ScoringTab: React.FC<ScoringTabProps> = ({
                         style={{ padding: '4px 10px', fontSize: '0.74rem' }}
                         onClick={() => {
                           if (!selectedToAdd) return;
-                          const next = tiers.map((t, i) =>
-                            i === idx
-                              ? { ...t, tileIds: [...t.tileIds, selectedToAdd] }
-                              : t
-                          );
-                          updateTiers(next);
+                          dispatchRanking({
+                            type: 'add_tile_to_tier',
+                            tierIndex: idx,
+                            tileId: selectedToAdd,
+                          });
                           setTierAddSelection((prev) => ({ ...prev, [tier.id]: '' }));
                         }}
                       >

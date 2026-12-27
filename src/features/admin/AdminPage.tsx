@@ -6,7 +6,6 @@ import {
   ExternalLink,
   History,
   ZoomIn,
-  ZoomOut,
   RotateCcw,
   Send,
   Clock,
@@ -24,7 +23,9 @@ import { useEventStore } from '../../stores/eventStore';
 import { useTeamStore } from '../../stores/teamStore';
 import { useUIStore } from '../../stores/uiStore';
 import { useEventAccessPolicy } from '../../hooks/useEventAccessPolicy';
+import { usePreviewMutationGuard } from '../../hooks/usePreviewMutationGuard';
 import { useLiveSubmissionGuard } from '../../hooks/useLiveSubmissionGuard';
+import { PreviewReadOnlyBanner } from '../../components/layout/ViewAsControls';
 import {
   subscribeReviewQueue,
   subscribeArchivedSubmissions,
@@ -33,19 +34,26 @@ import {
 import {
   MODERATION_FEEDBACK_PRESETS,
   filterAndSortReviewQueue,
+  formatModerationFeedback,
   formatTimestampForDateTimeInput,
   getSubmissionLastEditedAt,
   isSelfTeamReview,
   parseDateTimeInputToTimestamp,
   resolveContributors,
+  resolveModerationCompletedAtOverride,
   SubmissionConflictError,
   type CompletionTimePolicy,
   type ReviewSortColumn,
   type ReviewSortDirection,
 } from '../../domain/submission';
+import {
+  resolveContributorNames,
+  resolveRosterMemberDisplayName,
+} from '../../domain/roster';
 import { REVIEW_QUEUE_STATUS_ORDER, TILE_STATUS_META } from '../../domain/tileStyle';
 import { HelpTip } from '../../components/ui/HelpTip';
 import { ModalDialog } from '../../components/ui/ModalDialog';
+import { ImageLightboxModal } from '../../components/ui/ImageLightboxModal';
 import { ScoreAdjustmentsTab } from './ScoreAdjustmentsTab';
 import type { Submission, SubmissionStatus } from '../../types';
 import { createLogger } from '../../utils/logger';
@@ -68,6 +76,7 @@ export const AdminPage: React.FC = () => {
   const { teams } = useTeamStore();
   const addToast = useUIStore((s) => s.addToast);
   const policy = useEventAccessPolicy();
+  const { isPreviewReadOnly, blockIfPreview } = usePreviewMutationGuard();
 
   const modAccess = policy.reviewQueue.canAccess;
   const canModerate = policy.reviewQueue.canModerate;
@@ -109,7 +118,6 @@ export const AdminPage: React.FC = () => {
 
   // Lightbox State
   const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
-  const [lightboxZoom, setLightboxZoom] = useState<number>(1);
 
   useEffect(() => {
     if (!modAccess) return;
@@ -259,8 +267,6 @@ export const AdminPage: React.FC = () => {
   const isViewingArchivedSub = Boolean(displayReviewSub?.isArchived);
   const canActOnReview = canModerate && !isRemotelyRemoved && !isViewingArchivedSub;
   const activeTeamRoster = displayReviewSub ? teams[displayReviewSub.teamId]?.roster || [] : [];
-  const selectedPreset =
-    MODERATION_FEEDBACK_PRESETS.find((p) => p.id === feedbackPresetId) || DEFAULT_PRESET;
   const selfTeamWarning = isSelfTeamReview({ teamId: policy.userTeamId }, displayReviewSub);
 
   const handleCloseReview = () => {
@@ -278,14 +284,7 @@ export const AdminPage: React.FC = () => {
     }
   ) => {
     if (!displayReviewSub || !userProfile || !canActOnReview) return;
-    if (policy.preview.isReadOnly) {
-      addToast({
-        type: 'info',
-        title: 'Preview Mode',
-        message: 'No changes were saved while in View As preview mode.',
-      });
-      return;
-    }
+    if (blockIfPreview()) return;
     setActionInProgress(true);
     if (options?.archive) {
       selfArchivingRef.current = true;
@@ -295,14 +294,12 @@ export const AdminPage: React.FC = () => {
         existing: displayReviewSub,
       });
 
-      const originalCompletedAt = displayReviewSub.completedAt ?? null;
-      const hasCompletedAtEdit =
-        displayReviewSub.status !== 'partially_complete' &&
-        editedCompletedAtMs !== originalCompletedAt;
-      const shouldApplyOverride =
-        hasCompletedAtEdit &&
-        targetStatus !== 'partially_complete' &&
-        !(targetStatus === 'needs_action' && options?.completionTimePolicy === 'reset');
+      const completedAtOverride = resolveModerationCompletedAtOverride({
+        existing: displayReviewSub,
+        editedCompletedAtMs,
+        targetStatus,
+        completionTimePolicy: options?.completionTimePolicy,
+      });
 
       await moderateSubmission({
         submissionId: displayReviewSub.id,
@@ -315,7 +312,7 @@ export const AdminPage: React.FC = () => {
         newStatus: targetStatus,
         feedback: options?.feedback,
         completionTimePolicy: options?.completionTimePolicy,
-        completedAtOverride: shouldApplyOverride ? editedCompletedAtMs : undefined,
+        completedAtOverride,
         contributingPlayerIds: ids,
         contributingPlayers: names,
         archive: options?.archive,
@@ -389,26 +386,14 @@ export const AdminPage: React.FC = () => {
       </div>
 
       {/* Tab Bar */}
-      {policy.preview.isReadOnly && (
-        <div
-          style={{
-            marginBottom: '1rem',
-            padding: '0.7rem 1rem',
-            borderRadius: 'var(--radius-sm)',
-            backgroundColor: 'rgba(245, 158, 11, 0.14)',
-            border: '1px solid rgba(245, 158, 11, 0.45)',
-            color: '#fbbf24',
-            fontSize: '0.86rem',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '8px',
-          }}
-        >
-          <AlertTriangle size={16} />
-          <span>
-            <strong>Preview Mode:</strong> Moderation &amp; score adjustment controls are interactive for testing, but actions will not be saved.
-          </span>
-        </div>
+      {isPreviewReadOnly && (
+        <PreviewReadOnlyBanner
+          message={
+            <>
+              <strong>Preview Mode:</strong> Moderation &amp; score adjustment controls are interactive for testing, but actions will not be saved.
+            </>
+          }
+        />
       )}
 
       <div style={{ display: 'flex', gap: '0.5rem', marginBottom: '1.25rem', flexWrap: 'wrap' }}>
@@ -440,7 +425,6 @@ export const AdminPage: React.FC = () => {
           isEventAdmin={policy.isEventAdmin}
           isArchived={isArchived}
           isOffline={isOffline}
-          isPreviewReadOnly={policy.preview.isReadOnly}
           onActiveCountChange={setActiveAdjustmentsCount}
         />
       ) : (
@@ -647,14 +631,11 @@ export const AdminPage: React.FC = () => {
                       </td>
                       <td style={{ fontSize: '0.82rem' }}>
                         {(() => {
-                          const roster = teamObj?.roster || [];
-                          const byUid = new Map(roster.map((m) => [m.uid, m.displayName]));
-                          const ids = sub.contributingPlayerIds || [];
-                          const fallbackNames = sub.contributingPlayers || [];
-                          const names =
-                            ids.length > 0
-                              ? ids.map((id, idx) => byUid.get(id) || fallbackNames[idx] || id)
-                              : fallbackNames;
+                          const names = resolveContributorNames({
+                            playerIds: sub.contributingPlayerIds,
+                            fallbackNames: sub.contributingPlayers,
+                            roster: teamObj?.roster,
+                          });
                           return names.length ? names.join(', ') : '—';
                         })()}
                       </td>
@@ -705,16 +686,10 @@ export const AdminPage: React.FC = () => {
               </strong>{' '}
               • Submitted by{' '}
               <strong>
-                {(() => {
-                  const roster = teams[displayReviewSub.teamId]?.roster || [];
-                  const match = roster.find(
-                    (m) =>
-                      (displayReviewSub.submittedBy.uid &&
-                        m.uid === displayReviewSub.submittedBy.uid) ||
-                      m.discordId === displayReviewSub.submittedBy.discordId
-                  );
-                  return match?.displayName || displayReviewSub.submittedBy.displayName;
-                })()}
+                {resolveRosterMemberDisplayName(
+                  displayReviewSub.submittedBy,
+                  teams[displayReviewSub.teamId]?.roster
+                )}
               </strong>
               {displayReviewSub.completedAt && (
                 <>
@@ -859,10 +834,7 @@ export const AdminPage: React.FC = () => {
                             type="button"
                             className="btn btn-secondary"
                             style={{ padding: '4px 8px', fontSize: '0.76rem' }}
-                            onClick={() => {
-                              setLightboxUrl(ev.url);
-                              setLightboxZoom(1);
-                            }}
+                            onClick={() => setLightboxUrl(ev.url)}
                           >
                             <ZoomIn size={14} />
                             <span>Zoom</span>
@@ -1103,11 +1075,9 @@ export const AdminPage: React.FC = () => {
                     disabled={actionInProgress}
                     style={{ background: '#f59e0b', color: '#0f172a' }}
                     onClick={() => {
-                      const full = feedbackNotes.trim()
-                        ? `${selectedPreset.label}: ${feedbackNotes.trim()}`
-                        : selectedPreset.label;
+                      const { feedback } = formatModerationFeedback(feedbackPresetId, feedbackNotes);
                       handleModerate('needs_action', {
-                        feedback: full,
+                        feedback,
                         completionTimePolicy,
                       });
                     }}
@@ -1235,54 +1205,12 @@ export const AdminPage: React.FC = () => {
       )}
 
       {/* Evidence Lightbox */}
-      <ModalDialog
-        isOpen={Boolean(lightboxUrl)}
-        onClose={() => setLightboxUrl(null)}
-        maxWidth="900px"
+      <ImageLightboxModal
+        imageUrl={lightboxUrl}
         title="Evidence Preview"
-      >
-        {lightboxUrl && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem', alignItems: 'center' }}>
-            <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-              <button
-                type="button"
-                className="btn btn-secondary"
-                onClick={() => setLightboxZoom((z) => Math.min(3, z + 0.25))}
-              >
-                <ZoomIn size={15} />
-              </button>
-              <button
-                type="button"
-                className="btn btn-secondary"
-                onClick={() => setLightboxZoom((z) => Math.max(0.5, z - 0.25))}
-              >
-                <ZoomOut size={15} />
-              </button>
-              <button type="button" className="btn btn-secondary" onClick={() => setLightboxZoom(1)}>
-                <RotateCcw size={15} />
-              </button>
-              <span style={{ fontSize: '0.85rem' }}>{Math.round(lightboxZoom * 100)}%</span>
-              <a href={lightboxUrl} target="_blank" rel="noreferrer" className="btn btn-secondary">
-                <ExternalLink size={14} />
-                <span>Open Original</span>
-              </a>
-            </div>
-            <div style={{ overflow: 'auto', maxHeight: '70vh', maxWidth: '100%' }}>
-              <img
-                src={lightboxUrl}
-                alt="Evidence Full View"
-                style={{
-                  transform: `scale(${lightboxZoom})`,
-                  transformOrigin: 'top center',
-                  maxWidth: '100%',
-                  maxHeight: '65vh',
-                  borderRadius: '8px',
-                }}
-              />
-            </div>
-          </div>
-        )}
-      </ModalDialog>
+        alt="Evidence Full View"
+        onClose={() => setLightboxUrl(null)}
+      />
         </>
       )}
     </div>

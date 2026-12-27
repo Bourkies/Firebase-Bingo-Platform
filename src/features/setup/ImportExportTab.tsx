@@ -17,19 +17,21 @@ import type { BoardImportWarning } from '../../domain/boardEditor';
 import {
   CHECKPOINT_SECTIONS,
   parseEventCheckpoint,
+  resolveCheckpointReadRequirements,
   sectionsRequireOnline,
   type CheckpointImportMode,
   type CheckpointSectionKey,
+  type CheckpointTargetState,
+  type CompletedImportSummary,
   type ParsedEventCheckpoint,
   type SectionDiff,
 } from '../../domain/eventCheckpoint';
 import type { EventStatus } from '../../types';
 import type {
-  CompletedImportSummary,
   ImportCheckpointParams,
   PrepareCheckpointPreviewParams,
   PreparedCheckpointPreview,
-} from './useBoardEditor';
+} from './useCheckpointWorkflow';
 
 interface ImportExportTabProps {
   eventId: string;
@@ -165,10 +167,19 @@ export const ImportExportTab: React.FC<ImportExportTabProps> = ({
 
   const previewRequestIdRef = useRef(0);
   const lastParsedKeyRef = useRef<string>('');
+  const cachedTargetRef = useRef<{
+    cacheKey: string;
+    fetchedTeams: boolean;
+    fetchedMembers: boolean;
+    fetchedProgress: boolean;
+    fetchedCandidateUids: boolean;
+    state: CheckpointTargetState;
+  } | null>(null);
 
-  // Clear last import banner when switching events
+  // Clear last import banner & cached target state when switching events
   useEffect(() => {
     setLastCompletedImport(null);
+    cachedTargetRef.current = null;
   }, [eventId]);
 
   const parsedResult = useMemo<{
@@ -211,6 +222,7 @@ export const ImportExportTab: React.FC<ImportExportTabProps> = ({
 
     if (lastParsedKeyRef.current !== key) {
       lastParsedKeyRef.current = key;
+      cachedTargetRef.current = null;
       setImportSections([...parsedCheckpoint.availableSections]);
       setImportMode('merge');
       setIncludeStaffRoles(
@@ -243,6 +255,46 @@ export const ImportExportTab: React.FC<ImportExportTabProps> = ({
     }
 
     const reqId = ++previewRequestIdRef.current;
+    const cacheKey = `${eventId}::${lastParsedKeyRef.current}`;
+    const existingCache =
+      cachedTargetRef.current && cachedTargetRef.current.cacheKey === cacheKey
+        ? cachedTargetRef.current
+        : null;
+
+    const { needTeams, needMembers, needProgress, needCandidateUids } =
+      resolveCheckpointReadRequirements(importSections);
+
+    const cacheCoversSelection =
+      Boolean(existingCache) &&
+      (!needTeams || existingCache!.fetchedTeams) &&
+      (!needMembers || existingCache!.fetchedMembers) &&
+      (!needProgress || existingCache!.fetchedProgress) &&
+      (!needCandidateUids || existingCache!.fetchedCandidateUids);
+
+    if (cacheCoversSelection) {
+      setPreviewError(null);
+      setIsLoadingPreview(false);
+      void onPreparePreview({
+        checkpoint: parsedCheckpoint,
+        sections: importSections,
+        mode: importMode,
+        includeStaffRoles,
+        prefetchedTargetState: existingCache!.state,
+      })
+        .then((res) => {
+          if (previewRequestIdRef.current !== reqId) return;
+          setPreview(res);
+        })
+        .catch((err) => {
+          if (previewRequestIdRef.current !== reqId) return;
+          setPreview(null);
+          setPreviewError(
+            err instanceof Error ? err.message : 'Could not compute import preview.'
+          );
+        });
+      return;
+    }
+
     setIsLoadingPreview(true);
     setPreviewError(null);
 
@@ -254,6 +306,16 @@ export const ImportExportTab: React.FC<ImportExportTabProps> = ({
     })
       .then((res) => {
         if (previewRequestIdRef.current !== reqId) return;
+        if (res && hasCollectionImportSelected) {
+          cachedTargetRef.current = {
+            cacheKey,
+            fetchedTeams: needTeams,
+            fetchedMembers: needMembers,
+            fetchedProgress: needProgress,
+            fetchedCandidateUids: needCandidateUids,
+            state: res.targetState,
+          };
+        }
         setPreview(res);
         setIsLoadingPreview(false);
       })
@@ -266,6 +328,7 @@ export const ImportExportTab: React.FC<ImportExportTabProps> = ({
         setIsLoadingPreview(false);
       });
   }, [
+    eventId,
     isReadOnly,
     parsedCheckpoint,
     importSections,
@@ -303,6 +366,7 @@ export const ImportExportTab: React.FC<ImportExportTabProps> = ({
   };
 
   const clearImport = () => {
+    cachedTargetRef.current = null;
     setFileName(null);
     setRawText('');
     setPreview(null);

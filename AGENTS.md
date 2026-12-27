@@ -68,7 +68,7 @@ Firebase-Bingo-Platform/
 │   │   ├── imageResolver.ts    # Client wrapper & pure parser for Postimg URLs
 │   │   ├── wikiLookup.ts       # Cached OSRS Wiki icon lookup & Postimg low-res icon resolver
 │   │   └── firebase.ts         # Firebase app, Auth, Firestore (offline cache + auto-detect long-polling), Functions init
-│   ├── stores/                 # Zustand stores (authStore, connectionStore, eventStore, teamStore, uiStore)
+│   ├── stores/                 # Zustand stores (authStore, connectionStore, eventStore, teamStore, uiStore, usersStore)
 │   ├── types/                  # TypeScript interfaces & Zod validation schemas
 │   ├── utils/                  # Prerequisite graph math, SVG geometry, safe tile Markdown, tileIconStamp, Rules embed resolver, mobileNavbar helpers, board image LRU cache, auto-versioning & dev log capture
 │   ├── App.tsx                 # Client-side router & provider shell

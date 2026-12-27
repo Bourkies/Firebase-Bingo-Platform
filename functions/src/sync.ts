@@ -1,6 +1,8 @@
 import { onDocumentUpdated } from 'firebase-functions/v2/firestore';
-import { createProductionAuthIdentity } from './adapters/firebaseAdmin';
-import { createProductionProgressionSync } from './adapters/progressionAdmin';
+import {
+  createProductionAuthIdentity,
+  createProductionProgressionSync,
+} from './adapters/firebaseAdmin';
 import { hasProgressionConfigChanged } from './core/progressionSync';
 
 /**

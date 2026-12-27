@@ -20,6 +20,8 @@ import { useAuthStore } from '../../stores/authStore';
 import { useUIStore } from '../../stores/uiStore';
 import { navigate } from '../../stores/navigation';
 import { useEventAccessPolicy } from '../../hooks/useEventAccessPolicy';
+import { useActiveEventMember } from '../../hooks/useActiveEventMember';
+import { useEventSubscriptionScope } from '../../hooks/useEventSubscriptionScope';
 import { VirtualCanvas } from '../../components/board/VirtualCanvas';
 import {
   SvgTile,
@@ -27,13 +29,12 @@ import {
   resolveShowTilePointsBadge,
   type TileLabelMode,
 } from '../../components/board/SvgTile';
-import {
-  BoardTileTooltip,
-  computeTooltipCoords,
-} from '../../components/board/BoardTileTooltip';
+import { BoardTileTooltip } from '../../components/board/BoardTileTooltip';
+import { computeTooltipCoords } from '../../components/ui/FloatingPopoverTooltip';
 import { BoardStatusLegend } from '../../components/board/BoardStatusLegend';
 import { TeamIcon } from '../../components/ui/TeamSwatch';
 import { TeamBanner } from '../../components/teams/TeamBanner';
+import { getTeamCaptainNames, resolveContributorNames } from '../../domain/roster';
 import { resolveTeamColors } from '../../domain/teamColors';
 import {
   resolveBoardBackgroundImageUrl,
@@ -50,9 +51,10 @@ import {
   resolveTeamProgression,
   resolveUseTilePoints,
 } from '../../domain/conditions';
-import { subscribeAdjustments } from '../../services/firestore/adjustments';
-import { subscribeTeamAccessDoc } from '../../services/firestore/board';
-import { firestoreEventSessionGateway } from '../../services/firestore/eventSession';
+import {
+  formatVisibleBoardTitle,
+  resolveBoardUnlockedSet,
+} from '../../domain/visibilityProjection';
 import { SubmissionModal } from './SubmissionModal';
 import { LockedBoardView } from './LockedBoardView';
 import { computeTileStatus, getDirectPrerequisiteIds } from '../../utils/prerequisites';
@@ -61,7 +63,6 @@ import {
   TILE_STATUS_META,
 } from '../../domain/tileStyle';
 import type {
-  BoardDoc,
   ScoreAdjustment,
   TeamAccessDoc,
   TileDefinition,
@@ -82,18 +83,29 @@ export const BoardPage: React.FC = () => {
   const {
     eventId,
     config,
-    isLoaded: isEventLoaded,
     privateBoardImageUrl,
     privateBoardImageLowResUrl,
     tiles,
     tileOrder,
+    boardDocsById,
+    ensureBoardDocSubscription,
     selectedTileId,
     setSelectedTileId,
   } = useEventStore();
-  const { teams, teamProgress, selectedTeamId, setSelectedTeamId } = useTeamStore();
+  const {
+    teams,
+    teamProgress,
+    adjustments: storeAdjustments,
+    teamAccessByTeam,
+    ensureTeamAccessSubscription,
+    selectedTeamId,
+    setSelectedTeamId,
+  } = useTeamStore();
   const togglePrivilegedViewMode = useAuthStore((s) => s.togglePrivilegedViewMode);
   const preferLowResBoardImages = useUIStore((s) => s.preferLowResBoardImages);
   const policy = useEventAccessPolicy();
+  const activeEventMember = useActiveEventMember();
+  const subscriptionScope = useEventSubscriptionScope();
 
   const isArchived = policy.isArchived;
   const isAdminGodView = policy.godView.isActive;
@@ -113,9 +125,6 @@ export const BoardPage: React.FC = () => {
   const defaultBoardId = boards[0]?.id || 'board_1';
 
   const [activeBoardId, setActiveBoardId] = useState<string>(defaultBoardId);
-  const [activeBoardDoc, setActiveBoardDoc] = useState<BoardDoc | null>(null);
-  const [teamAccess, setTeamAccess] = useState<TeamAccessDoc | null>(null);
-  const [adjustments, setAdjustments] = useState<ScoreAdjustment[]>([]);
   const [showBreakdown, setShowBreakdown] = useState<boolean>(false);
 
   const [activeFilter, setActiveFilter] = useState<string>('all');
@@ -247,7 +256,6 @@ export const BoardPage: React.FC = () => {
 
   const userTeamId = policy.userTeamId;
   const isTeamLockedToOwn = policy.board.isTeamLockedToOwn;
-  const hasStaffFirestoreAccess = policy.isEventMod || policy.preview.realIsEventMod;
 
   const lastAutoTeamKeyRef = useRef<string | null>(null);
   const lastPreviewTeamKeyRef = useRef<string | null>(null);
@@ -315,64 +323,41 @@ export const BoardPage: React.FC = () => {
     setShowBreakdown(false);
   }, [activeTeam?.id, activeTeam?.bannerUrl]);
 
-  // Only subscribe to rules-protected collections once event config is loaded and caller is allowed.
-  const canSubscribeProtectedBoardData =
-    isEventLoaded &&
-    !policy.eventAccess.isBlocked &&
-    (!policy.board.isBlockedBySetupMode || hasStaffFirestoreAccess);
+  // Centralized firestore.rules read-scope guard for protected board data
+  const canSubscribeProtectedBoardData = subscriptionScope.canReadProtectedBoardData;
+  const canSubscribeActiveTeamAccess =
+    isMultiBoard && subscriptionScope.canSubscribeTeamAccess(effectiveTeamId);
 
-  // Subscribe to trusted `teamAccess/{teamId}` for multi-board unlock state
+  // Ensure trusted `teamAccess/{teamId}` is cached for both the viewed team and caller's own team
+  const callerTeamId = activeEventMember?.teamId ?? null;
+  const canSubscribeCallerTeamAccess =
+    isMultiBoard && Boolean(callerTeamId) && subscriptionScope.canSubscribeTeamAccess(callerTeamId);
   useEffect(() => {
-    if (!canSubscribeProtectedBoardData || !isMultiBoard || !effectiveTeamId) {
-      setTeamAccess(null);
-      return;
+    if (canSubscribeActiveTeamAccess && effectiveTeamId) {
+      ensureTeamAccessSubscription(eventId, effectiveTeamId, subscriptionScope.listenerScopeKey);
     }
-    if (policy.isPrivateBoard && !hasStaffFirestoreAccess && effectiveTeamId !== userTeamId) {
-      setTeamAccess(null);
-      return;
+    if (canSubscribeCallerTeamAccess && callerTeamId && callerTeamId !== effectiveTeamId) {
+      ensureTeamAccessSubscription(eventId, callerTeamId, subscriptionScope.listenerScopeKey);
     }
-    const unsub = subscribeTeamAccessDoc(
-      eventId,
-      effectiveTeamId,
-      (doc) => setTeamAccess(doc),
-      () => setTeamAccess(null)
-    );
-    return () => unsub();
   }, [
-    canSubscribeProtectedBoardData,
-    isMultiBoard,
+    canSubscribeActiveTeamAccess,
+    canSubscribeCallerTeamAccess,
     eventId,
     effectiveTeamId,
-    policy.isPrivateBoard,
-    hasStaffFirestoreAccess,
-    userTeamId,
+    callerTeamId,
+    subscriptionScope.listenerScopeKey,
+    ensureTeamAccessSubscription,
   ]);
 
-  // Subscribe to active team/event adjustments (team-scoped on private boards for non-staff)
-  useEffect(() => {
-    if (!canSubscribeProtectedBoardData) {
-      setAdjustments([]);
-      return;
-    }
-    const isPrivateNonStaff = policy.isPrivateBoard && !hasStaffFirestoreAccess;
-    if (isPrivateNonStaff && !userTeamId) {
-      setAdjustments([]);
-      return;
-    }
-    const unsub = subscribeAdjustments(
-      eventId,
-      isPrivateNonStaff ? userTeamId : null,
-      (items) => setAdjustments(items),
-      () => setAdjustments([])
-    );
-    return () => unsub();
-  }, [
-    canSubscribeProtectedBoardData,
-    eventId,
-    policy.isPrivateBoard,
-    hasStaffFirestoreAccess,
-    userTeamId,
-  ]);
+  const teamAccess: TeamAccessDoc | null =
+    canSubscribeActiveTeamAccess && effectiveTeamId
+      ? (teamAccessByTeam[effectiveTeamId] ?? null)
+      : null;
+
+  // Read lifted adjustments from teamStore (subscribed once in App.tsx)
+  const adjustments: ScoreAdjustment[] = canSubscribeProtectedBoardData
+    ? storeAdjustments
+    : [];
 
   const currentProgress = effectiveTeamId ? teamProgress[effectiveTeamId] : null;
   const teamTileStates = currentProgress?.tileStates || {};
@@ -386,6 +371,7 @@ export const BoardPage: React.FC = () => {
   );
 
   // Merge loaded per-board tiles with bundled tiles when evaluating conditions
+  const activeBoardDoc = isMultiBoard ? (boardDocsById[activeBoardId] ?? null) : null;
   const matchedBoardDoc =
     isMultiBoard && activeBoardDoc && activeBoardDoc.id === activeBoardId
       ? activeBoardDoc
@@ -425,52 +411,59 @@ export const BoardPage: React.FC = () => {
     ]
   );
 
-  const unlockedBoardIdsSet = useMemo(() => {
-    const set = new Set<string>();
-    const manualLocked = new Set(teamAccess?.manualLockedBoardIds || []);
-    if (boards[0] && boards[0].unlockConditions.length === 0 && !manualLocked.has(boards[0].id)) {
-      set.add(boards[0].id);
-    }
-    const trusted = teamAccess?.unlockedBoardIds ?? currentProgress?.unlockedBoardIds;
-    if (trusted && trusted.length > 0) {
-      for (const bid of trusted) set.add(bid);
-    } else {
-      for (const bid of progression.unlockedBoardIds) set.add(bid);
-    }
-    return set;
-  }, [boards, teamAccess, currentProgress?.unlockedBoardIds, progression.unlockedBoardIds]);
+  const unlockedBoardIdsSet = useMemo(
+    () =>
+      resolveBoardUnlockedSet({
+        boards,
+        canBypassAll: policy.board.canBypassBoardLocks,
+        teamAccess,
+        progressUnlockedBoardIds: currentProgress?.unlockedBoardIds,
+        fallbackUnlockedBoardIds: progression.unlockedBoardIds,
+      }),
+    [
+      boards,
+      policy.board.canBypassBoardLocks,
+      teamAccess,
+      currentProgress?.unlockedBoardIds,
+      progression.unlockedBoardIds,
+    ]
+  );
 
   const activeBoard = boards.find((b) => b.id === activeBoardId) || boards[0];
   const isActiveBoardUnlocked =
-    !isMultiBoard ||
-    isAdminGodView ||
-    policy.isEventMod ||
-    unlockedBoardIdsSet.has(activeBoard.id);
+    !isMultiBoard || unlockedBoardIdsSet.has(activeBoard.id);
 
-  // Rules-safe per-board subscription: ONLY subscribe when the caller can actually read it
+  // Mirror firestore.rules `match /boards/{boardId}`: non-staff callers may only subscribe to
+  // the public starter board or boards unlocked by THEIR OWN team (not a viewed rival team).
+  const isPublicStarterBoard =
+    activeBoard.order === 0 &&
+    (!activeBoard.unlockConditions || activeBoard.unlockConditions.length === 0);
+  const callerUnlockedBoardIds = callerTeamId
+    ? teamAccessByTeam[callerTeamId]?.unlockedBoardIds ??
+      teamProgress[callerTeamId]?.unlockedBoardIds ??
+      []
+    : [];
+  const isActiveBoardReadableByCaller =
+    subscriptionScope.isStaff ||
+    isPublicStarterBoard ||
+    callerUnlockedBoardIds.includes(activeBoard.id);
+
+  const canSubscribeActiveBoardDoc =
+    isMultiBoard &&
+    subscriptionScope.canSubscribeBoardDoc(activeBoard.id, isActiveBoardReadableByCaller);
+
+  // Rules-safe cached per-board subscription: ONLY subscribe when the caller can actually read it
   useEffect(() => {
-    setActiveBoardDoc(null);
-    if (
-      !canSubscribeProtectedBoardData ||
-      !isMultiBoard ||
-      !isActiveBoardUnlocked ||
-      !firestoreEventSessionGateway.subscribeBoardDoc
-    ) {
+    if (!canSubscribeActiveBoardDoc) {
       return;
     }
-    const unsub = firestoreEventSessionGateway.subscribeBoardDoc(
-      eventId,
-      activeBoard.id,
-      (doc) => setActiveBoardDoc(doc),
-      () => setActiveBoardDoc(null)
-    );
-    return () => unsub();
+    ensureBoardDocSubscription(eventId, activeBoard.id, subscriptionScope.listenerScopeKey);
   }, [
-    canSubscribeProtectedBoardData,
-    isMultiBoard,
-    isActiveBoardUnlocked,
+    canSubscribeActiveBoardDoc,
     eventId,
     activeBoard.id,
+    subscriptionScope.listenerScopeKey,
+    ensureBoardDocSubscription,
   ]);
 
   const isCensored = policy.board.isCensored;
@@ -781,12 +774,9 @@ export const BoardPage: React.FC = () => {
     };
   }
 
-  const activeBoardTitle =
-    isMultiBoard && !isActiveBoardUnlocked && activeBoard.hideTitleUntilUnlocked
-      ? `Board ${activeBoard.order + 1}`
-      : isMultiBoard
-        ? activeBoard.title
-        : config.boardTitle || config.pageTitle;
+  const activeBoardTitle = isMultiBoard
+    ? formatVisibleBoardTitle(activeBoard, isActiveBoardUnlocked)
+    : config.boardTitle || config.pageTitle;
 
   const activeBoardScore = progression.boardScores[activeBoard.id] ?? 0;
   const activeBoardTilesDone = progression.boardTileCounts[activeBoard.id] ?? 0;
@@ -811,16 +801,14 @@ export const BoardPage: React.FC = () => {
               config,
               privateBoardImageUrl,
               isCensored,
-              canUsePrivateBoardImage:
-                policy.isEventMod || policy.preview.canUsePrivateBoardArt,
+              canUsePrivateBoardImage: policy.board.canUsePrivateArt,
             })
           : null
       : resolveBoardBackgroundImageUrl({
           config,
           privateBoardImageUrl,
           isCensored,
-          canUsePrivateBoardImage:
-            policy.isEventMod || policy.preview.canUsePrivateBoardArt,
+          canUsePrivateBoardImage: policy.board.canUsePrivateArt,
         });
 
   const canvasLowResBackgroundUrl = isCensored
@@ -833,16 +821,14 @@ export const BoardPage: React.FC = () => {
               config,
               privateBoardImageLowResUrl,
               isCensored,
-              canUsePrivateBoardImage:
-                policy.isEventMod || policy.preview.canUsePrivateBoardArt,
+              canUsePrivateBoardImage: policy.board.canUsePrivateArt,
             })
           : null
       : resolveBoardLowResImageUrl({
           config,
           privateBoardImageLowResUrl,
           isCensored,
-          canUsePrivateBoardImage:
-            policy.isEventMod || policy.preview.canUsePrivateBoardArt,
+          canUsePrivateBoardImage: policy.board.canUsePrivateArt,
         });
 
   const canvasBackdropColor = resolveCanvasBackdropColor({
@@ -952,9 +938,15 @@ export const BoardPage: React.FC = () => {
           <TeamIcon team={activeTeam} size={32} />
           <div style={{ minWidth: 0 }}>
             <div className="team-banner-title">{activeTeam.name}</div>
-            {activeTeam.captainName && (
-              <div className="team-banner-subtitle">Captain: {activeTeam.captainName}</div>
-            )}
+            {(() => {
+              const captainNames = getTeamCaptainNames(activeTeam);
+              if (captainNames.length === 0) return null;
+              return (
+                <div className="team-banner-subtitle">
+                  {captainNames.length > 1 ? 'Captains' : 'Captain'}: {captainNames.join(', ')}
+                </div>
+              );
+            })()}
           </div>
         </TeamBanner>
       )}
@@ -988,13 +980,9 @@ export const BoardPage: React.FC = () => {
           </span>
 
           {boards.map((b) => {
-            const isUnlocked =
-              isAdminGodView || policy.isEventMod || unlockedBoardIdsSet.has(b.id);
+            const isUnlocked = unlockedBoardIdsSet.has(b.id);
             const isCurrent = b.id === activeBoard.id;
-            const label =
-              !isUnlocked && b.hideTitleUntilUnlocked
-                ? `Board ${b.order + 1}`
-                : b.title;
+            const label = formatVisibleBoardTitle(b, isUnlocked);
             const bScore = progression.boardScores[b.id] ?? 0;
             const bTiles = progression.boardTileCounts[b.id] ?? 0;
             const bTarget = boardTargetsById.get(b.id) ?? null;
@@ -1230,9 +1218,18 @@ export const BoardPage: React.FC = () => {
           {breakdownAdjustments.length > 0 && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', marginTop: '4px' }}>
               {breakdownAdjustments.map((adj) => {
+                const foundBoard =
+                  adj.scope === 'board' && adj.boardId
+                    ? boards.find((b) => b.id === adj.boardId)
+                    : undefined;
                 const boardName =
                   adj.scope === 'board' && adj.boardId
-                    ? boards.find((b) => b.id === adj.boardId)?.title || adj.boardId
+                    ? foundBoard
+                      ? formatVisibleBoardTitle(
+                          foundBoard,
+                          unlockedBoardIdsSet.has(foundBoard.id)
+                        )
+                      : adj.boardId
                     : 'Overall';
                 return (
                   <div key={adj.id} style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap', color: 'var(--text-secondary)' }}>
@@ -1419,18 +1416,12 @@ export const BoardPage: React.FC = () => {
         }
         tileState={hoveredTile ? progression.tileStates[hoveredTile.id] ?? null : null}
         completedByNames={
-          hoveredTile
-            ? (() => {
-                const st = progression.tileStates[hoveredTile.id];
-                if (!st) return [];
-                const roster = activeTeam?.roster || [];
-                const byUid = new Map(roster.map((m) => [m.uid, m.displayName]));
-                const ids = st.playerIds || [];
-                const fallback = st.players || [];
-                return ids.length > 0
-                  ? ids.map((id, idx) => byUid.get(id) || fallback[idx] || id)
-                  : fallback;
-              })()
+          hoveredTile && progression.tileStates[hoveredTile.id]
+            ? resolveContributorNames({
+                playerIds: progression.tileStates[hoveredTile.id].playerIds,
+                fallbackNames: progression.tileStates[hoveredTile.id].players,
+                roster: activeTeam?.roster,
+              })
             : []
         }
         isCensored={isCensored}

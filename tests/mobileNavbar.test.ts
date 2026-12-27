@@ -5,6 +5,7 @@ import {
   MOBILE_NAV_SCROLL_DELTA_PX,
   NAVBAR_MOBILE_BREAKPOINT_PX,
   computeClampedPopoverPosition,
+  computeDesktopNavbarNeededWidth,
   computeDesktopNavbarTwoRow,
   computeMobileNavbarHidden,
 } from '../src/utils/mobileNavbar';
@@ -177,5 +178,42 @@ describe('computeDesktopNavbarTwoRow', () => {
         isMobile: false,
       })
     ).toBe(false);
+  });
+});
+
+describe('computeDesktopNavbarNeededWidth', () => {
+  it('sums 3 groups with 2 gaps plus safety buffer when admin cluster is absent', () => {
+    expect(
+      computeDesktopNavbarNeededWidth({
+        brandWidth: 300,
+        navWidth: 400,
+        adminWidth: 0,
+        accountWidth: 250,
+      })
+    ).toBe(300 + 400 + 0 + 250 + 2 * 12 + 24);
+  });
+
+  it('sums 4 groups with 3 gaps plus safety buffer when admin cluster is present', () => {
+    expect(
+      computeDesktopNavbarNeededWidth({
+        brandWidth: 300,
+        navWidth: 400,
+        adminWidth: 180,
+        accountWidth: 250,
+      })
+    ).toBe(300 + 400 + 180 + 250 + 3 * 12 + 24);
+  });
+
+  it('supports custom groupGapPx and safetyBufferPx overrides and handles zero widths', () => {
+    expect(
+      computeDesktopNavbarNeededWidth({
+        brandWidth: 0,
+        navWidth: 0,
+        adminWidth: 0,
+        accountWidth: 0,
+        groupGapPx: 10,
+        safetyBufferPx: 16,
+      })
+    ).toBe(2 * 10 + 16);
   });
 });

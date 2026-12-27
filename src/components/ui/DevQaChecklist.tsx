@@ -43,6 +43,7 @@ import {
   type CapturedLogEntry,
 } from '@/utils/devConsoleCapture';
 import { useAuthStore } from '@/stores/authStore';
+import { useActiveEventMember } from '@/hooks/useActiveEventMember';
 import { useConnectionStore } from '@/stores/connectionStore';
 import { useEventStore } from '@/stores/eventStore';
 import { navigate } from '@/stores/navigation';
@@ -130,7 +131,7 @@ export const DevQaChecklist: React.FC<DevQaChecklistProps> = ({ mode, onClose })
   const isEventLoaded = useEventStore((s) => s.isLoaded);
 
   const userProfile = useAuthStore((s) => s.userProfile);
-  const eventMember = useAuthStore((s) => s.eventMember);
+  const eventMember = useActiveEventMember();
   const signInAsDevUser = useAuthStore((s) => s.signInAsDevUser);
   const logout = useAuthStore((s) => s.logout);
 

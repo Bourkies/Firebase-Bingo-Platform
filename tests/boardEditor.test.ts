@@ -9,6 +9,9 @@ import {
   markBoardSaved,
   applyBoardCommand,
   computeBoardSavePlan,
+  diagnoseBoardPrerequisites,
+  estimatePackedBoardSize,
+  BOARD_SIZE_WARNING_BYTES,
   computePrereqLines,
   createInMemoryBoardPersistence,
   filterBoardTiles,
@@ -256,43 +259,113 @@ describe('Board Editor Engine', () => {
       expect(after.document.tiles.C.prerequisites).toEqual([]);
     });
 
-    it('blocks self-references and multi-hop circular prerequisites', () => {
+    it('blocks self-references, missing tiles, and multi-hop circular dependencies across mixed unlockConditions', () => {
       let state = createBoardEditorState(
         'event_a',
         makeDoc({
           A: makeTile('A'),
           B: makeTile('B', { prerequisites: [['A']] }),
-          C: makeTile('C', { prerequisites: [['B']] }),
+          C: makeTile('C', {
+            unlockConditions: [
+              {
+                allOf: [
+                  { type: 'tile', tileId: 'B' },
+                  { type: 'board_points', boardIds: ['board_1'], minPoints: 5 },
+                ],
+              },
+            ],
+          }),
         })
       );
 
       const selfRes = applyBoardCommand(state, {
-        type: 'add_prereq',
+        type: 'set_tile_conditions',
         tileId: 'A',
-        groupIndex: 0,
-        prereqId: 'A',
+        unlockConditions: [{ allOf: [{ type: 'tile', tileId: 'A' }] }],
       });
       expect(selfRes.ok).toBe(false);
 
-      const cycleRes = applyBoardCommand(state, {
-        type: 'add_prereq',
+      const missingRes = applyBoardCommand(state, {
+        type: 'set_tile_conditions',
         tileId: 'A',
-        groupIndex: 0,
-        prereqId: 'C',
+        unlockConditions: [{ allOf: [{ type: 'tile', tileId: 'MISSING' }] }],
+      });
+      expect(missingRes.ok).toBe(false);
+
+      const cycleRes = applyBoardCommand(state, {
+        type: 'set_tile_conditions',
+        tileId: 'A',
+        unlockConditions: [{ allOf: [{ type: 'tile', tileId: 'C' }] }],
       });
       expect(cycleRes.ok).toBe(false);
       if (!cycleRes.ok) {
         expect(cycleRes.error).toContain('circular');
       }
 
-      // Valid non-cyclic OR branch succeeds and creates a new group
+      // Defense in depth: update_tile also rejects cyclic unlockConditions or prerequisites
+      const updateCycleRes = applyBoardCommand(state, {
+        type: 'update_tile',
+        tileId: 'A',
+        updates: {
+          unlockConditions: [{ allOf: [{ type: 'tile', tileId: 'C' }] }],
+        },
+      });
+      expect(updateCycleRes.ok).toBe(false);
+
+      const updatePrereqCycleRes = applyBoardCommand(state, {
+        type: 'update_tile',
+        tileId: 'A',
+        updates: { prerequisites: [['B']] },
+      });
+      expect(updatePrereqCycleRes.ok).toBe(false);
+
+      // Pure-tile unlockConditions mirror into legacy prerequisites automatically
       state = mustApply(state, {
-        type: 'add_prereq',
+        type: 'set_tile_conditions',
         tileId: 'C',
-        groupIndex: 1,
-        prereqId: 'A',
+        unlockConditions: [
+          { allOf: [{ type: 'tile', tileId: 'B' }] },
+          { allOf: [{ type: 'tile', tileId: 'A' }] },
+        ],
       });
       expect(state.document.tiles.C.prerequisites).toEqual([['B'], ['A']]);
+
+      // Mixed unlockConditions clear legacy prerequisites mirror
+      state = mustApply(state, {
+        type: 'set_tile_conditions',
+        tileId: 'C',
+        unlockConditions: [
+          {
+            allOf: [
+              { type: 'tile', tileId: 'B' },
+              { type: 'board_points', boardIds: ['board_1'], minPoints: 10 },
+            ],
+          },
+        ],
+      });
+      expect(state.document.tiles.C.prerequisites).toEqual([]);
+    });
+
+    it('diagnoseBoardPrerequisites detects dangling refs and cycles in mixed unlockConditions without duplicates', () => {
+      const warnings = diagnoseBoardPrerequisites({
+        A: makeTile('A', {
+          prerequisites: [['B']],
+          unlockConditions: [{ allOf: [{ type: 'tile', tileId: 'B' }] }],
+        }),
+        B: makeTile('B', {
+          unlockConditions: [
+            {
+              allOf: [
+                { type: 'tile', tileId: 'A' },
+                { type: 'tile', tileId: 'NOPE' },
+                { type: 'board_points', boardIds: ['board_1'], minPoints: 5 },
+              ],
+            },
+          ],
+        }),
+      });
+      expect(warnings.filter((w) => w.code === 'dangling_prerequisite')).toHaveLength(1);
+      expect(warnings.filter((w) => w.code === 'prerequisite_cycle')).toHaveLength(1);
     });
 
     it('renames tile IDs across prerequisites and rejects duplicate/blank IDs', () => {
@@ -695,6 +768,333 @@ describe('Board Editor Engine', () => {
       expect(deletePlan.pruneRemovedBoards).toBe(true);
       expect(deletePlan.changedBoardIds).toEqual([]);
       expect(deletePlan.writeLegacyTiles).toBe(true);
+    });
+
+    it('marks writePrivateConfig when only recapUrl changes and flags oversized packed boards', () => {
+      const base = makeDoc({ T1: makeTile('T1') });
+      const recapNext = {
+        ...base,
+        config: {
+          ...base.config,
+          recapUrl: 'https://docs.google.com/document/d/recap-123/edit',
+        },
+      };
+      const plan = computeBoardSavePlan(base, recapNext, { existingMetaExists: true });
+      expect(plan.writePrivateConfig).toBe(true);
+
+      const smallEstimate = estimatePackedBoardSize(base);
+      expect(smallEstimate.status).toBe('ok');
+      expect(smallEstimate.legacyBytes).toBeLessThan(BOARD_SIZE_WARNING_BYTES);
+
+      const bigDesc = 'x'.repeat(25_000);
+      const hugeTiles = { ...base.tiles };
+      const hugeOrder = [...base.tileOrder];
+      for (let i = 0; i < 25; i++) {
+        const id = `BIG_${i}`;
+        hugeOrder.push(id);
+        hugeTiles[id] = {
+          ...base.tiles[base.tileOrder[0]],
+          id,
+          name: `Big Tile ${i}`,
+          description: bigDesc,
+        };
+      }
+      const largeEstimate = estimatePackedBoardSize({
+        ...base,
+        tiles: hugeTiles,
+        tileOrder: hugeOrder,
+      });
+      expect(['warning', 'critical']).toContain(largeEstimate.status);
+    });
+
+    it('sets writePrivateConfig when spoiler protection flags flip false -> true without URL changes', () => {
+      const base = makeDoc(
+        { T1: makeTile('T1') },
+        {
+          boardImageUrl: 'https://example.com/board.png',
+          rulesUrl: 'https://docs.google.com/document/d/rules',
+          recapUrl: 'https://docs.google.com/presentation/d/recap',
+          setupModeEnabled: false,
+          censorTilesBeforeEvent: false,
+          showRulesWhenCensored: true,
+          recapVisibility: 'always',
+        }
+      );
+
+      const setupFlip = { ...base, config: { ...base.config, setupModeEnabled: true } };
+      expect(computeBoardSavePlan(base, setupFlip, { existingMetaExists: true, eventStatus: 'active' }).writePrivateConfig).toBe(true);
+
+      const censorFlip = { ...base, config: { ...base.config, censorTilesBeforeEvent: true } };
+      expect(computeBoardSavePlan(base, censorFlip, { existingMetaExists: true, eventStatus: 'active' }).writePrivateConfig).toBe(true);
+
+      const rulesFlip = {
+        ...base,
+        config: { ...base.config, censorTilesBeforeEvent: true, showRulesWhenCensored: false },
+      };
+      const prevCensored = {
+        ...base,
+        config: { ...base.config, censorTilesBeforeEvent: true, showRulesWhenCensored: true },
+      };
+      expect(
+        computeBoardSavePlan(prevCensored, rulesFlip, { existingMetaExists: true, eventStatus: 'active' })
+          .writePrivateConfig
+      ).toBe(true);
+
+      const recapFlip = { ...base, config: { ...base.config, recapVisibility: 'staff_only' as const } };
+      expect(computeBoardSavePlan(base, recapFlip, { existingMetaExists: true, eventStatus: 'active' }).writePrivateConfig).toBe(true);
+    });
+  });
+
+  describe('Pass 3 Candidate #3: per-Board bounds, pruning, coupled config & adapter parity', () => {
+    it('clamps all 6 geometry commands against the tile own board dimensions on Board 2+', () => {
+      const doc: BoardDocument = {
+        config: buildDefaultEventConfig({
+          id: 'ev_bounds',
+          virtualWidth: 3000,
+          virtualHeight: 2000,
+          boards: [
+            {
+              id: 'board_1',
+              order: 0,
+              title: 'Board 1',
+              hideTitleUntilUnlocked: false,
+              coverImageUrl: null,
+              censoredBoardImageUrl: null,
+              unlockConditions: [],
+            },
+            {
+              id: 'board_2',
+              order: 1,
+              title: 'Board 2',
+              hideTitleUntilUnlocked: false,
+              coverImageUrl: null,
+              censoredBoardImageUrl: null,
+              unlockConditions: [],
+            },
+          ],
+        }),
+        tiles: {
+          B2: makeTile('B2', {
+            boardId: 'board_2',
+            bounds: { x: 4000, y: 3000, width: 200, height: 180 },
+          }),
+        },
+        tileOrder: ['B2'],
+        boardMetaById: {
+          board_1: {
+            boardImageUrl: null,
+            virtualWidth: 3000,
+            virtualHeight: 2000,
+          },
+          board_2: {
+            boardImageUrl: null,
+            virtualWidth: 5000,
+            virtualHeight: 4000,
+          },
+        },
+      };
+
+      let state = createBoardEditorState('ev_bounds', doc);
+
+      // update_tile preserves coords > Board 1 (3000x2000) within Board 2 (5000x4000)
+      state = mustApply(state, {
+        type: 'update_tile',
+        tileId: 'B2',
+        updates: { bounds: { x: 4200, y: 3500, width: 200, height: 180 } },
+      });
+      expect(state.document.tiles.B2.bounds.x).toBe(4200);
+      expect(state.document.tiles.B2.bounds.y).toBe(3500);
+
+      // nudge_tile stays in Board 2 range
+      state = mustApply(state, { type: 'nudge_tile', tileId: 'B2', axis: 'x', delta: 100 });
+      expect(state.document.tiles.B2.bounds.x).toBe(4300);
+
+      // snap_tile_to_grid stays in Board 2 range
+      state = mustApply(state, { type: 'snap_tile_to_grid', tileId: 'B2', gridSize: 20 });
+      expect(state.document.tiles.B2.bounds.x).toBe(4300);
+
+      // duplicate_tile stays in Board 2 range
+      state = mustApply(state, { type: 'duplicate_tile', tileId: 'B2' });
+      const dupId = state.selectedTileId;
+      expect(state.document.tiles[dupId].bounds.x).toBe(4340);
+      expect(state.document.tiles[dupId].bounds.y).toBe(3540);
+
+      // apply_drag_gesture clamps to Board 2 max (5000 - 200 = 4800, 4000 - 180 = 3820)
+      state = mustApply(state, {
+        type: 'apply_drag_gesture',
+        tileId: 'B2',
+        mode: 'move',
+        origBounds: { x: 4300, y: 3500, width: 200, height: 180 },
+        dx: 2000,
+        dy: 2000,
+      });
+      expect(state.document.tiles.B2.bounds.x).toBe(4800);
+      expect(state.document.tiles.B2.bounds.y).toBe(3820);
+
+      // center_tile centers on Board 2 (5000x4000)
+      state = mustApply(state, { type: 'center_tile', tileId: 'B2' });
+      expect(state.document.tiles.B2.bounds.x).toBe(2400);
+      expect(state.document.tiles.B2.bounds.y).toBe(1910);
+    });
+
+    it('delete_board prunes removed tileIds from config.rankingConfig.progressionTiers', () => {
+      const initial = createBoardEditorState(
+        'ev_prune',
+        makeDoc(
+          {
+            T1: makeTile('T1', { boardId: 'board_1' }),
+            T2: makeTile('T2', { boardId: 'board_2' }),
+          },
+          {
+            boards: [
+              {
+                id: 'board_1',
+                order: 0,
+                title: 'Board 1',
+                hideTitleUntilUnlocked: false,
+                coverImageUrl: null,
+                censoredBoardImageUrl: null,
+                unlockConditions: [],
+              },
+              {
+                id: 'board_2',
+                order: 1,
+                title: 'Board 2',
+                hideTitleUntilUnlocked: false,
+                coverImageUrl: null,
+                censoredBoardImageUrl: null,
+                unlockConditions: [],
+              },
+            ],
+            rankingConfig: {
+              preset: 'tile_progression_race',
+              slots: [{ metric: 'tile_progression' }],
+              remainingRule: { metric: 'tile_count' },
+              progressionTiers: [
+                { id: 'tier_1', label: 'Finals', tileIds: ['T2', 'T1'] },
+              ],
+            },
+          }
+        )
+      );
+
+      const after = mustApply(initial, { type: 'delete_board', boardId: 'board_2' });
+      expect(after.document.config.rankingConfig?.progressionTiers?.[0].tileIds).toEqual(['T1']);
+    });
+
+    it('update_config enforces coupled invariants and syncs single-board primary boardMetaById', () => {
+      const doc: BoardDocument = {
+        ...makeDoc(
+          { T1: makeTile('T1') },
+          {
+            boardVisibility: 'private',
+            scoreboardVisibility: 'own_team_only',
+            enableOverviewPage: false,
+            defaultTileLabelMode: 'both',
+            showTileNames: true,
+            boardImageUrl: 'https://img/old.png',
+            boardImageLowResUrl: 'https://img/old-low.png',
+            virtualWidth: 3000,
+            virtualHeight: 2000,
+          }
+        ),
+        boardMetaById: {
+          board_1: {
+            boardImageUrl: 'https://img/old.png',
+            boardImageLowResUrl: 'https://img/old-low.png',
+            canvasBackgroundColor: '#112233',
+            virtualWidth: 3000,
+            virtualHeight: 2000,
+          },
+        },
+      };
+      let state = createBoardEditorState('event_a', doc);
+
+      // Leaving private while own_team_only coerces scoreboardVisibility + enableOverviewPage
+      state = mustApply(state, {
+        type: 'update_config',
+        partial: { boardVisibility: 'public' },
+      });
+      expect(state.document.config.scoreboardVisibility).toBe('public');
+      expect(state.document.config.enableOverviewPage).toBe(true);
+
+      // scoreboardVisibility syncs enableOverviewPage
+      state = mustApply(state, {
+        type: 'update_config',
+        partial: { scoreboardVisibility: 'disabled' },
+      });
+      expect(state.document.config.enableOverviewPage).toBe(false);
+
+      // defaultTileLabelMode syncs showTileNames
+      state = mustApply(state, {
+        type: 'update_config',
+        partial: { defaultTileLabelMode: 'none' },
+      });
+      expect(state.document.config.showTileNames).toBe(false);
+
+      // Single-board artwork/dimension changes sync boardMetaById.board_1
+      state = mustApply(state, {
+        type: 'update_config',
+        partial: { boardImageUrl: 'https://img/new.png', virtualWidth: 3600 },
+      });
+      expect(state.document.boardMetaById?.board_1).toEqual({
+        boardImageUrl: 'https://img/new.png',
+        boardImageLowResUrl: null,
+        canvasBackgroundColor: '#112233',
+        virtualWidth: 3600,
+        virtualHeight: 2000,
+      });
+    });
+
+    it('update_ranking applies RankingEditorAction as one undoable snapshot', () => {
+      const initial = createBoardEditorState(
+        'event_a',
+        makeDoc({ T1: makeTile('T1') }, { useTilePoints: true })
+      );
+      const next = mustApply(initial, {
+        type: 'update_ranking',
+        action: { type: 'set_preset', preset: 'tile_count' },
+      });
+      expect(next.document.config.useTilePoints).toBe(false);
+      expect(next.document.config.scoringMode).toBe('tile_count');
+      expect(next.past).toHaveLength(1);
+
+      const undone = mustApply(next, { type: 'undo' });
+      expect(undone.document.config.useTilePoints).toBe(true);
+    });
+
+    it('in-memory BoardPersistenceAdapter implements listBoardDocs sorted by order', async () => {
+      const adapter = createInMemoryBoardPersistence();
+      const doc = makeDoc(
+        { T1: makeTile('T1', { boardId: 'board_1' }), T2: makeTile('T2', { boardId: 'board_2' }) },
+        {
+          boards: [
+            {
+              id: 'board_1',
+              order: 0,
+              title: 'Stage 1',
+              hideTitleUntilUnlocked: false,
+              coverImageUrl: null,
+              censoredBoardImageUrl: null,
+              unlockConditions: [],
+            },
+            {
+              id: 'board_2',
+              order: 1,
+              title: 'Stage 2',
+              hideTitleUntilUnlocked: false,
+              coverImageUrl: null,
+              censoredBoardImageUrl: null,
+              unlockConditions: [],
+            },
+          ],
+        }
+      );
+      await adapter.saveBoard({ eventId: 'ev_list', document: doc, updatedAt: 500 });
+      const listed = await adapter.listBoardDocs('ev_list');
+      expect(listed.map((d) => d.id)).toEqual(['board_1', 'board_2']);
+      expect(listed[0].tileOrder).toEqual(['T1']);
+      expect(listed[1].tileOrder).toEqual(['T2']);
     });
   });
 });

@@ -1,6 +1,9 @@
-import * as admin from 'firebase-admin';
+// Keep `firebase-admin` type-only so root Vitest suites can test this adapter without `functions/node_modules`.
+import type * as admin from 'firebase-admin';
 import {
-  createProgressionSyncModule,
+  restorePrerequisites,
+  toMillisLike,
+  toOptionalMillisLike,
   type ProgressionStore,
   type StoredBoardEntry,
   type StoredProgressionConfig,
@@ -16,46 +19,10 @@ import type {
   StandingsSummaryDocLike,
   StandingsSummaryEntryLike,
   TileDefinitionLike,
+  VisibilityConfigLike,
 } from '../shared/progression';
 
 const FIRESTORE_BATCH_LIMIT = 450;
-
-function toMillis(val: unknown): number {
-  if (typeof val === 'number' && Number.isFinite(val)) return val;
-  if (
-    typeof val === 'object' &&
-    val !== null &&
-    'toMillis' in val &&
-    typeof (val as { toMillis: unknown }).toMillis === 'function'
-  ) {
-    return (val as { toMillis: () => number }).toMillis();
-  }
-  return 0;
-}
-
-function toOptionalMillis(val: unknown): number | null {
-  if (val === null || val === undefined) return null;
-  const ms = toMillis(val);
-  return ms > 0 ? ms : null;
-}
-
-function restorePrerequisites(raw: unknown): string[][] {
-  if (!Array.isArray(raw)) return [];
-  return raw.map((item) => {
-    if (
-      typeof item === 'object' &&
-      item !== null &&
-      'reqs' in item &&
-      Array.isArray((item as { reqs: unknown }).reqs)
-    ) {
-      return (item as { reqs: unknown[] }).reqs.map(String);
-    }
-    if (Array.isArray(item)) {
-      return item.map(String);
-    }
-    return [String(item)];
-  });
-}
 
 function restoreTilesMap(raw: unknown): Record<string, TileDefinitionLike> {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
@@ -105,9 +72,9 @@ function mapSubmissionDoc(docSnap: admin.firestore.QueryDocumentSnapshot): Store
     teamId: typeof d.teamId === 'string' ? d.teamId : '',
     tileId: typeof d.tileId === 'string' ? d.tileId : '',
     status: typeof d.status === 'string' ? d.status : 'submitted',
-    submittedAt: toMillis(d.submittedAt),
-    completedAt: toOptionalMillis(d.completedAt),
-    reviewedAt: toOptionalMillis(d.reviewedAt),
+    submittedAt: toMillisLike(d.submittedAt),
+    completedAt: toOptionalMillisLike(d.completedAt),
+    reviewedAt: toOptionalMillisLike(d.reviewedAt),
     isArchived: Boolean(d.isArchived),
     contributingPlayerIds: Array.isArray(d.contributingPlayerIds)
       ? d.contributingPlayerIds.map(String)
@@ -128,7 +95,7 @@ function mapAdjustmentDoc(docSnap: admin.firestore.QueryDocumentSnapshot): Score
     scope: d.scope === 'board' ? 'board' : 'event',
     boardId: typeof d.boardId === 'string' ? d.boardId : null,
     delta: d.delta,
-    createdAt: toMillis(d.createdAt),
+    createdAt: toMillisLike(d.createdAt),
     isRevoked: false,
   };
 }
@@ -143,12 +110,12 @@ function mapTeamAccessDoc(docId: string, d: Record<string, unknown>): StoredTeam
     manualLockedBoardIds: Array.isArray(d.manualLockedBoardIds)
       ? d.manualLockedBoardIds.map(String)
       : [],
-    updatedAt: toMillis(d.updatedAt),
+    updatedAt: toMillisLike(d.updatedAt),
   };
 }
 
 export function createFirebaseAdminProgressionStore(
-  db: admin.firestore.Firestore = admin.firestore()
+  db: admin.firestore.Firestore
 ): ProgressionStore {
   return {
     async getEventStatus(eventId) {
@@ -174,10 +141,33 @@ export function createFirebaseAdminProgressionStore(
         data.scoreboardVisibility === 'disabled'
           ? data.scoreboardVisibility
           : undefined;
+      const rawVis = data.visibilityConfig;
+      let visibilityConfig: VisibilityConfigLike | null = null;
+      if (rawVis && typeof rawVis === 'object' && !Array.isArray(rawVis)) {
+        const v = rawVis as Record<string, unknown>;
+        visibilityConfig = {
+          showRivalStage:
+            typeof v.showRivalStage === 'boolean' ? v.showRivalStage : undefined,
+          showRivalScores:
+            typeof v.showRivalScores === 'boolean' ? v.showRivalScores : undefined,
+          showProgressChart:
+            typeof v.showProgressChart === 'boolean' ? v.showProgressChart : undefined,
+          showActivityFeed:
+            typeof v.showActivityFeed === 'boolean' ? v.showActivityFeed : undefined,
+          standingsScope:
+            v.standingsScope === 'top_3' || v.standingsScope === 'all'
+              ? v.standingsScope
+              : undefined,
+        };
+      }
       const config: StoredProgressionConfig = {
         boardTitle: typeof data.boardTitle === 'string' ? data.boardTitle : undefined,
-        boardVisibility: data.boardVisibility === 'private' ? 'private' : 'public',
+        boardVisibility:
+          data.boardVisibility === 'private' || data.boardVisibility === 'members_only'
+            ? data.boardVisibility
+            : 'public',
         scoreboardVisibility,
+        visibilityConfig,
         enableOverviewPage:
           typeof data.enableOverviewPage === 'boolean' ? data.enableOverviewPage : undefined,
         scoringMode:
@@ -228,7 +218,7 @@ export function createFirebaseAdminProgressionStore(
         eventId: typeof d.eventId === 'string' ? d.eventId : eventId,
         scoringMode,
         entries,
-        updatedAt: toMillis(d.updatedAt),
+        updatedAt: toMillisLike(d.updatedAt),
       };
       return summary;
     },
@@ -307,6 +297,7 @@ export function createFirebaseAdminProgressionStore(
         .collection('events')
         .doc(eventId)
         .collection('adjustments')
+        .where('isRevoked', '==', false)
         .get();
       const adjs: ScoreAdjustmentLike[] = [];
       for (const docSnap of snap.docs) {
@@ -353,16 +344,14 @@ export function createFirebaseAdminProgressionStore(
         ops.push((batch) => batch.set(ref, accessDoc));
       }
 
-      const summaryRef = eventRef.collection('standings').doc('summary');
-      ops.push((batch) => batch.set(summaryRef, payload.standingsSummary));
+      if (payload.standingsSummary != null) {
+        const summaryRef = eventRef.collection('standings').doc('summary');
+        const summaryDoc = payload.standingsSummary;
+        ops.push((batch) => batch.set(summaryRef, summaryDoc));
+      }
 
+      if (ops.length === 0) return;
       await commitInChunks(db, ops);
     },
   };
-}
-
-export function createProductionProgressionSync(
-  db: admin.firestore.Firestore = admin.firestore()
-) {
-  return createProgressionSyncModule(createFirebaseAdminProgressionStore(db));
 }

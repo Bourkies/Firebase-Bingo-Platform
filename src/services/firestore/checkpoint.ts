@@ -1,4 +1,10 @@
-import { getDoc, getDocs, type WriteBatch } from 'firebase/firestore';
+import {
+  documentId,
+  getDocs,
+  query,
+  where,
+  type WriteBatch,
+} from 'firebase/firestore';
 import {
   adjustmentDocRef,
   adjustmentsCollectionRef,
@@ -13,22 +19,54 @@ import {
   teamProgressDocRef,
   teamsCollectionRef,
   userDocRef,
+  usersCollectionRef,
 } from '../converters';
-import type {
-  CheckpointImportPlan,
-  CheckpointLegacyUser,
-  CheckpointPersistenceAdapter,
-  CheckpointSectionKey,
-  CheckpointTargetState,
-  EventExportSnapshot,
+import type { UserProfile } from '../../types';
+import {
+  resolveCheckpointReadRequirements,
+  type CheckpointImportPlan,
+  type CheckpointLegacyUser,
+  type CheckpointPersistenceAdapter,
+  type CheckpointSectionKey,
+  type CheckpointTargetState,
+  type EventExportSnapshot,
 } from '../../domain/eventCheckpoint';
 import type { BoardCanvasMeta } from '../../domain/boardEditor';
 import { firestoreBoardPersistence } from './board';
+import { buildAdjustmentRevokeBatchOp } from './progressReset';
 import { recalculateAllEventProgress } from './submission';
 import { commitInChunks, log } from './shared';
 
+const FIRESTORE_IN_QUERY_LIMIT = 30;
+
 function isLegacyUid(uid: string | null | undefined): uid is string {
   return Boolean(uid && uid.startsWith('legacy_'));
+}
+
+async function fetchUsersByUidsChunked(uids: string[]): Promise<UserProfile[]> {
+  const uniqueUids = Array.from(new Set(uids.filter(Boolean)));
+  if (uniqueUids.length === 0) return [];
+
+  const chunks: string[][] = [];
+  for (let i = 0; i < uniqueUids.length; i += FIRESTORE_IN_QUERY_LIMIT) {
+    chunks.push(uniqueUids.slice(i, i + FIRESTORE_IN_QUERY_LIMIT));
+  }
+
+  const results = await Promise.all(
+    chunks.map(async (chunk) => {
+      try {
+        const snap = await getDocs(
+          query(usersCollectionRef(), where(documentId(), 'in', chunk))
+        );
+        return snap.docs.map((d) => d.data());
+      } catch (err) {
+        log.debug(`Chunked user lookup failed for ${chunk.length} uid(s):`, err);
+        return [] as UserProfile[];
+      }
+    })
+  );
+
+  return results.flat();
 }
 
 async function readEventSnapshot(
@@ -112,27 +150,18 @@ async function readEventSnapshot(
     }
 
     if (legacyUids.size > 0) {
+      const fetchedUsers = await fetchUsersByUidsChunked(Array.from(legacyUids));
       const legacyUsers: CheckpointLegacyUser[] = [];
-      await Promise.all(
-        Array.from(legacyUids).map(async (uid) => {
-          try {
-            const snap = await getDoc(userDocRef(uid));
-            if (snap.exists()) {
-              const u = snap.data();
-              if (u.isLegacyAccount) {
-                legacyUsers.push({
-                  uid: u.uid,
-                  discordId: u.discordId,
-                  displayName: u.displayName,
-                  isLegacyAccount: true,
-                });
-              }
-            }
-          } catch (err) {
-            log.debug(`Could not fetch legacy user [${uid}] during export:`, err);
-          }
-        })
-      );
+      for (const u of fetchedUsers) {
+        if (u.isLegacyAccount) {
+          legacyUsers.push({
+            uid: u.uid,
+            discordId: u.discordId,
+            displayName: u.displayName,
+            isLegacyAccount: true,
+          });
+        }
+      }
       if (legacyUsers.length > 0) {
         snapshot.legacyUsers = legacyUsers;
       }
@@ -149,10 +178,13 @@ async function readTargetState(
     candidateUserUids: string[];
   }
 ): Promise<CheckpointTargetState> {
-  const set = new Set(params.sections);
-  const needTeams = set.has('teams') || set.has('members') || set.has('progress');
-  const needMembers = set.has('teams') || set.has('members');
-  const needProgress = set.has('progress');
+  const { needTeams, needMembers, needProgress, needCandidateUids } =
+    resolveCheckpointReadRequirements(params.sections);
+
+  const existingUsersByUid = new Map<
+    string,
+    Pick<UserProfile, 'uid' | 'hasLoggedIn' | 'isLegacyAccount'>
+  >();
 
   const state: CheckpointTargetState = {
     teams: [],
@@ -161,6 +193,7 @@ async function readTargetState(
     adjustments: [],
     teamAccessDocs: [],
     existingUserUids: new Set<string>(),
+    existingUsersByUid,
   };
 
   const tasks: Promise<void>[] = [];
@@ -199,25 +232,28 @@ async function readTargetState(
     );
   }
 
-  if (params.candidateUserUids.length > 0) {
-    const uniqueUids = Array.from(new Set(params.candidateUserUids));
-    tasks.push(
-      Promise.all(
-        uniqueUids.map(async (uid) => {
-          try {
-            const snap = await getDoc(userDocRef(uid));
-            if (snap.exists()) {
-              state.existingUserUids.add(uid);
-            }
-          } catch (err) {
-            log.debug(`Could not check user existence for [${uid}]:`, err);
-          }
-        })
-      ).then(() => undefined)
-    );
+  await Promise.all(tasks);
+
+  if (needCandidateUids) {
+    const uidsToFetch = new Set<string>(params.candidateUserUids);
+    if (needMembers) {
+      for (const m of state.members) {
+        if (m.uid) uidsToFetch.add(m.uid);
+      }
+    }
+    if (uidsToFetch.size > 0) {
+      const users = await fetchUsersByUidsChunked(Array.from(uidsToFetch));
+      for (const u of users) {
+        state.existingUserUids.add(u.uid);
+        existingUsersByUid.set(u.uid, {
+          uid: u.uid,
+          hasLoggedIn: u.hasLoggedIn,
+          isLegacyAccount: u.isLegacyAccount,
+        });
+      }
+    }
   }
 
-  await Promise.all(tasks);
   return state;
 }
 
@@ -255,15 +291,8 @@ async function applyCheckpointPlan(
   // Phase 2: revoke patches for adjustments (must run AFTER Phase 1 create so
   // firestore.rules sees isRevoked: false on create and immutable core fields on update).
   if (plan.adjustmentsToRevoke.length > 0) {
-    const phase2Ops: Array<(batch: WriteBatch) => void> = plan.adjustmentsToRevoke.map(
-      (patch) => (batch: WriteBatch) =>
-        batch.update(adjustmentDocRef(eventId, patch.id), {
-          isRevoked: true,
-          revokedAt: patch.revokedAt,
-          revokedByUid: patch.revokedByUid,
-          revokedByName: patch.revokedByName,
-          revokeReason: patch.revokeReason,
-        })
+    const phase2Ops = plan.adjustmentsToRevoke.map((patch) =>
+      buildAdjustmentRevokeBatchOp(eventId, patch)
     );
     await commitInChunks(phase2Ops);
   }

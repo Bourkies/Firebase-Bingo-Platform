@@ -9,7 +9,7 @@ import {
 import { useEventStore } from '@/stores/eventStore';
 import { useTeamStore } from '@/stores/teamStore';
 import { useUIStore } from '@/stores/uiStore';
-import { subscribeUsers } from '@/services/firestore/roster';
+import { useUsersStore } from '@/stores/usersStore';
 import { ModalDialog } from '@/components/ui/ModalDialog';
 import type { EventRole, UserProfile } from '@/types/user';
 import { Check, ShieldAlert, Sparkles, UserPlus, LogIn } from 'lucide-react';
@@ -31,7 +31,12 @@ export const MockUserSwitcher: React.FC<MockUserSwitcherProps> = ({ isOpen, onCl
   const teams = useTeamStore((state) => state.teams);
   const addToast = useUIStore((state) => state.addToast);
 
-  const [dbUsers, setDbUsers] = useState<UserProfile[]>([]);
+  const cachedUsers = useUsersStore((s) => s.users);
+  const ensureUsersLoaded = useUsersStore((s) => s.ensureUsersLoaded);
+  const dbUsers =
+    isOpen && import.meta.env.DEV && activeProfile
+      ? cachedUsers.filter((u) => !u.isLegacyAccount)
+      : [];
   const [busyUid, setBusyUid] = useState<string | null>(null);
 
   // Create Custom Test Account
@@ -44,15 +49,10 @@ export const MockUserSwitcher: React.FC<MockUserSwitcherProps> = ({ isOpen, onCl
 
   useEffect(() => {
     if (!isOpen || !import.meta.env.DEV || !activeProfile) {
-      setDbUsers([]);
       return;
     }
-    const unsub = subscribeUsers(
-      (list) => setDbUsers(list.filter((u) => !u.isLegacyAccount)),
-      () => {}
-    );
-    return () => unsub();
-  }, [isOpen, activeProfile?.uid]);
+    void ensureUsersLoaded().catch(() => {});
+  }, [isOpen, activeProfile?.uid, ensureUsersLoaded]);
 
   if (!import.meta.env.DEV) return null;
 

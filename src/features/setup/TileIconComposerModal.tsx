@@ -93,8 +93,20 @@ export const TileIconComposerModal: React.FC<TileIconComposerModalProps> = ({
 
   const canvasRef = useRef<HTMLDivElement | null>(null);
   const sourcePanelRef = useRef<HTMLDivElement | null>(null);
+  const sessionIdRef = useRef(0);
+  const searchReqIdRef = useRef(0);
+  const fileReqIdRef = useRef(0);
+  const directReqIdRef = useRef(0);
 
   useEffect(() => {
+    sessionIdRef.current += 1;
+    searchReqIdRef.current += 1;
+    fileReqIdRef.current += 1;
+    directReqIdRef.current += 1;
+    setSearchLoading(false);
+    setFileLoading(false);
+    setDirectLoading(false);
+
     if (!isOpen) return;
     const normalized = normalizeTileIconStamp(initialStamp);
     if (normalized) {
@@ -111,7 +123,16 @@ export const TileIconComposerModal: React.FC<TileIconComposerModalProps> = ({
     }
     setSearchResults([]);
     setFileResult(null);
-  }, [isOpen, initialStamp]);
+  }, [isOpen, initialStamp, tileLabel]);
+
+  useEffect(() => {
+    return () => {
+      sessionIdRef.current += 1;
+      searchReqIdRef.current += 1;
+      fileReqIdRef.current += 1;
+      directReqIdRef.current += 1;
+    };
+  }, []);
 
   const addLayer = (params: { url: string; label?: string }) => {
     setLayers((prev) => {
@@ -136,10 +157,13 @@ export const TileIconComposerModal: React.FC<TileIconComposerModalProps> = ({
       setSearchStatus('Type at least 2 characters and press Search.');
       return;
     }
+    const sessionId = sessionIdRef.current;
+    const reqId = ++searchReqIdRef.current;
     setSearchLoading(true);
     setSearchStatus('Searching OSRS Wiki...');
     try {
       const res = await searchOsrsWikiIcons(searchQuery);
+      if (sessionIdRef.current !== sessionId || searchReqIdRef.current !== reqId) return;
       if (res.error) {
         setSearchStatus(res.error);
         setSearchResults([]);
@@ -150,15 +174,20 @@ export const TileIconComposerModal: React.FC<TileIconComposerModalProps> = ({
         );
       }
     } finally {
-      setSearchLoading(false);
+      if (sessionIdRef.current === sessionId && searchReqIdRef.current === reqId) {
+        setSearchLoading(false);
+      }
     }
   };
 
   const handleResolveFile = async () => {
+    const sessionId = sessionIdRef.current;
+    const reqId = ++fileReqIdRef.current;
     setFileLoading(true);
     setFileStatus('Resolving scaled thumbnail...');
     try {
       const res = await resolveOsrsWikiFileIcon(fileInput, fileWidth);
+      if (sessionIdRef.current !== sessionId || fileReqIdRef.current !== reqId) return;
       if (res.error || !res.file) {
         setFileStatus(res.error || 'Could not resolve Wiki file.');
         setFileResult(null);
@@ -173,15 +202,20 @@ export const TileIconComposerModal: React.FC<TileIconComposerModalProps> = ({
         }
       }
     } finally {
-      setFileLoading(false);
+      if (sessionIdRef.current === sessionId && fileReqIdRef.current === reqId) {
+        setFileLoading(false);
+      }
     }
   };
 
   const handleAddDirect = async () => {
+    const sessionId = sessionIdRef.current;
+    const reqId = ++directReqIdRef.current;
     setDirectLoading(true);
     setDirectStatus('Validating image URL...');
     try {
       const res = await resolveDirectIconImageUrl(directUrl);
+      if (sessionIdRef.current !== sessionId || directReqIdRef.current !== reqId) return;
       if (!res.url) {
         setDirectStatus(res.error || 'Invalid image URL.');
         return;
@@ -195,7 +229,9 @@ export const TileIconComposerModal: React.FC<TileIconComposerModalProps> = ({
           : 'Added custom layer!'
       );
     } finally {
-      setDirectLoading(false);
+      if (sessionIdRef.current === sessionId && directReqIdRef.current === reqId) {
+        setDirectLoading(false);
+      }
     }
   };
 

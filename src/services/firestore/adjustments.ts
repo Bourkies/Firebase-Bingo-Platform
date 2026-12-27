@@ -17,6 +17,7 @@ import {
   type AdjustmentStore,
 } from '../../domain/adjustments';
 import type { ScoreAdjustment } from '../../types';
+import { recalculateTeamProgress } from './submission';
 import { log, observeQuery } from './shared';
 
 const firestoreAdjustmentStore: AdjustmentStore = {
@@ -56,11 +57,12 @@ const firestoreAdjustmentStore: AdjustmentStore = {
   },
 };
 
-const adjustmentService = createAdjustmentService(firestoreAdjustmentStore);
+const adjustmentService = createAdjustmentService(firestoreAdjustmentStore, {
+  recalculateTeamProgress,
+});
 
 export const createScoreAdjustment = adjustmentService.create;
 export const revokeScoreAdjustment = adjustmentService.revoke;
-export const listEventAdjustments = adjustmentService.list;
 
 /**
  * Subscribes to score adjustments. Pass `teamIdFilter` when on private boards as a non-staff

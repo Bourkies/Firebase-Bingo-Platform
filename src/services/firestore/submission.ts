@@ -24,7 +24,7 @@ import {
   createSubmissionService,
   type SubmissionStore,
 } from '../../domain/submission';
-import type { Submission } from '../../types';
+import type { Submission, TeamProgress } from '../../types';
 import { commitInChunks, log, observeQuery } from './shared';
 
 export function subscribeTeamTileSubmission(
@@ -213,6 +213,15 @@ export async function moderateSubmission(
     `Moderated submission [${params.submissionId}] -> ${updated.status} (archived=${updated.isArchived})`
   );
   return updated;
+}
+
+export async function recalculateTeamProgress(
+  eventId: string,
+  teamId: string
+): Promise<TeamProgress> {
+  const progress = await submissionService.recalculateTeamProgress(eventId, teamId);
+  log.info(`Recalculated progress for team [${teamId}] in event [${eventId}]`);
+  return progress;
 }
 
 export async function recalculateAllEventProgress(eventId: string): Promise<void> {

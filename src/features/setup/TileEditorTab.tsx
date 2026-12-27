@@ -13,23 +13,20 @@ import {
   Link2,
   ImagePlus,
   Loader2,
-  ZoomIn,
-  ZoomOut,
-  RotateCcw,
-  ExternalLink,
 } from 'lucide-react';
 import { HelpTip } from '../../components/ui/HelpTip';
 import { BufferedNumberInput } from '../../components/ui/BufferedNumberInput';
 import { AutoGrowTextarea } from '../../components/ui/AutoGrowTextarea';
-import { ModalDialog } from '../../components/ui/ModalDialog';
+import { ImageLightboxModal } from '../../components/ui/ImageLightboxModal';
 import { TileDescriptionMarkdown } from '../../components/board/TileDescriptionMarkdown';
 import { TileIdentityEmblem } from '../../components/board/TileIdentityEmblem';
 import { resolveTileIdentityStamp } from '../../utils/tileIconStamp';
 import { TileIconComposerModal } from './TileIconComposerModal';
 import { sanitizeMarkdownUrl } from '../../utils/tileMarkdown';
-import { inspectPostimgUrl, resolveBoardImageUrl } from '../../services/imageResolver';
+import { usePostimgResolver } from './usePostimgResolver';
 import {
   MIN_TILE_SIZE,
+  type BoardCanvasMeta,
   type BoardCommandResult,
   type BoardEditorCommand,
 } from '../../domain/boardEditor';
@@ -55,6 +52,7 @@ import { ConditionBuilder } from './ConditionBuilder';
 
 interface TileEditorTabProps {
   config: EventConfig;
+  activeBoardMeta?: BoardCanvasMeta;
   tiles: Record<string, TileDefinition>;
   tileOrder: string[];
   allTiles?: Record<string, TileDefinition>;
@@ -68,6 +66,7 @@ interface TileEditorTabProps {
 
 export const TileEditorTab: React.FC<TileEditorTabProps> = ({
   config,
+  activeBoardMeta,
   tiles,
   tileOrder,
   allTiles,
@@ -103,20 +102,32 @@ export const TileEditorTab: React.FC<TileEditorTabProps> = ({
   const [insertError, setInsertError] = useState<string | null>(null);
   const [isResolvingInsertImage, setIsResolvingInsertImage] = useState(false);
   const [previewLightbox, setPreviewLightbox] = useState<{ url: string; alt: string } | null>(null);
-  const [previewLightboxZoom, setPreviewLightboxZoom] = useState(1);
   const [isIconComposerOpen, setIsIconComposerOpen] = useState(false);
   const descSelectionRef = useRef<{ start: number; end: number } | null>(null);
+
+  const insertImageResolver = usePostimgResolver(
+    `${config.id}:${activeTile?.boardId ?? 'board_1'}:${selectedTileId}`
+  );
+  const activeTileRef = useRef<TileDefinition | null>(activeTile);
+  activeTileRef.current = activeTile;
+  const isReadOnlyRef = useRef(isReadOnly);
+  isReadOnlyRef.current = isReadOnly;
+  const descInsertPanelRef = useRef(descInsertPanel);
+  descInsertPanelRef.current = descInsertPanel;
 
   useEffect(() => {
     setRenameIdInput(selectedTileId || '');
     setDescInsertPanel('none');
     setInsertError(null);
+    setIsResolvingInsertImage(false);
+    insertImageResolver.cancelField('descImage');
     descSelectionRef.current = null;
-  }, [selectedTileId]);
+  }, [config.id, activeTile?.boardId, selectedTileId, insertImageResolver.cancelField]);
 
   const insertIntoDescription = (snippet: string, prependNewline = false) => {
-    if (!activeTile || isReadOnly) return;
-    const current = activeTile.description || '';
+    const targetTile = activeTileRef.current;
+    if (!targetTile || isReadOnlyRef.current) return;
+    const current = targetTile.description || '';
     const sel = descSelectionRef.current;
     let next: string;
     if (sel && sel.start >= 0 && sel.end <= current.length) {
@@ -132,7 +143,7 @@ export const TileEditorTab: React.FC<TileEditorTabProps> = ({
     }
     onDispatch({
       type: 'update_tile',
-      tileId: activeTile.id,
+      tileId: targetTile.id,
       updates: { description: next },
     });
     descSelectionRef.current = null;
@@ -153,8 +164,11 @@ export const TileEditorTab: React.FC<TileEditorTabProps> = ({
     setDescMode('edit');
   };
 
-  const handleInsertImage = async () => {
+  const handleInsertImage = () => {
     setInsertError(null);
+    const targetTile = activeTileRef.current;
+    if (!targetTile || isReadOnlyRef.current) return;
+
     const rawUrl = imageUrlInput.trim();
     const initialSanitized = sanitizeMarkdownUrl(rawUrl);
     if (!initialSanitized) {
@@ -162,48 +176,42 @@ export const TileEditorTab: React.FC<TileEditorTabProps> = ({
       return;
     }
 
-    let finalUrl = initialSanitized;
-    const postimgInfo = inspectPostimgUrl(initialSanitized);
-    if (postimgInfo.isPostimg) {
-      setIsResolvingInsertImage(true);
-      try {
-        const res = await resolveBoardImageUrl(initialSanitized);
+    const targetTileId = targetTile.id;
+    const alt = imageAltInput.trim() || 'Reference image';
+
+    insertImageResolver.resolveOneShot('descImage', initialSanitized, {
+      onStart: () => setIsResolvingInsertImage(true),
+      onResolved: (res) => {
+        if (
+          activeTileRef.current?.id !== targetTileId ||
+          isReadOnlyRef.current ||
+          descInsertPanelRef.current !== 'image'
+        ) {
+          return;
+        }
+        let finalUrl = initialSanitized;
         if (res.resolvedUrl) {
           finalUrl = sanitizeMarkdownUrl(res.resolvedUrl) ?? initialSanitized;
         } else if (res.error) {
           setInsertError(res.error);
           return;
         }
-      } finally {
-        setIsResolvingInsertImage(false);
-      }
-    }
-
-    const alt = imageAltInput.trim() || 'Reference image';
-    insertIntoDescription(`![${alt}](${finalUrl})`, true);
-    setImageAltInput('');
-    setImageUrlInput('');
-    setDescInsertPanel('none');
-    setDescMode('edit');
+        insertIntoDescription(`![${alt}](${finalUrl})`, true);
+        setImageAltInput('');
+        setImageUrlInput('');
+        setDescInsertPanel('none');
+        setDescMode('edit');
+      },
+      onSettled: () => setIsResolvingInsertImage(false),
+    });
   };
 
   const handleConditionsChange = (next: ConditionExpression) => {
     if (!activeTile || isReadOnly) return;
-    const onlyTileClauses = next.every((g) =>
-      (g.allOf || []).every((c) => c.type === 'tile')
-    );
-    const legacyPrereqs = onlyTileClauses
-      ? next.map((g) =>
-          (g.allOf || []).map((c) => (c.type === 'tile' ? c.tileId : '')).filter(Boolean)
-        )
-      : [];
     onDispatch({
-      type: 'update_tile',
+      type: 'set_tile_conditions',
       tileId: activeTile.id,
-      updates: {
-        unlockConditions: next,
-        prerequisites: legacyPrereqs,
-      },
+      unlockConditions: next,
     });
   };
 
@@ -501,6 +509,8 @@ export const TileEditorTab: React.FC<TileEditorTabProps> = ({
                       style={{ padding: '2px 7px', fontSize: '0.7rem' }}
                       onClick={() => {
                         setInsertError(null);
+                        setIsResolvingInsertImage(false);
+                        insertImageResolver.cancelField('descImage');
                         setDescInsertPanel((p) => (p === 'link' ? 'none' : 'link'));
                       }}
                     >
@@ -513,6 +523,8 @@ export const TileEditorTab: React.FC<TileEditorTabProps> = ({
                       style={{ padding: '2px 7px', fontSize: '0.7rem' }}
                       onClick={() => {
                         setInsertError(null);
+                        setIsResolvingInsertImage(false);
+                        insertImageResolver.cancelField('descImage');
                         setDescInsertPanel((p) => (p === 'image' ? 'none' : 'image'));
                       }}
                     >
@@ -601,7 +613,12 @@ export const TileEditorTab: React.FC<TileEditorTabProps> = ({
                   className="input"
                   placeholder="https://... (Postimg links auto-resolve)"
                   value={imageUrlInput}
-                  onChange={(e) => setImageUrlInput(e.target.value)}
+                  onChange={(e) => {
+                    const nextVal = e.target.value;
+                    setImageUrlInput(nextVal);
+                    setIsResolvingInsertImage(false);
+                    insertImageResolver.markFieldInput('descImage', nextVal);
+                  }}
                 />
                 {insertError && (
                   <div style={{ fontSize: '0.72rem', color: 'var(--danger)' }}>{insertError}</div>
@@ -612,6 +629,8 @@ export const TileEditorTab: React.FC<TileEditorTabProps> = ({
                     className="btn btn-secondary"
                     style={{ padding: '3px 8px', fontSize: '0.72rem' }}
                     onClick={() => {
+                      setIsResolvingInsertImage(false);
+                      insertImageResolver.cancelField('descImage');
                       setDescInsertPanel('none');
                       setInsertError(null);
                     }}
@@ -623,7 +642,7 @@ export const TileEditorTab: React.FC<TileEditorTabProps> = ({
                     className="btn btn-primary"
                     disabled={isResolvingInsertImage}
                     style={{ padding: '3px 8px', fontSize: '0.72rem' }}
-                    onClick={() => void handleInsertImage()}
+                    onClick={handleInsertImage}
                   >
                     {isResolvingInsertImage && <Loader2 size={12} className="spin-icon" />}
                     <span>{isResolvingInsertImage ? 'Resolving...' : 'Insert Image'}</span>
@@ -671,10 +690,7 @@ export const TileEditorTab: React.FC<TileEditorTabProps> = ({
                   <TileDescriptionMarkdown
                     content={activeTile.description}
                     variant="preview"
-                    onImageClick={(url, alt) => {
-                      setPreviewLightbox({ url, alt });
-                      setPreviewLightboxZoom(1);
-                    }}
+                    onImageClick={(url, alt) => setPreviewLightbox({ url, alt })}
                   />
                 ) : (
                   <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
@@ -690,69 +706,11 @@ export const TileEditorTab: React.FC<TileEditorTabProps> = ({
             </div>
           </div>
 
-          <ModalDialog
-            isOpen={Boolean(previewLightbox)}
+          <ImageLightboxModal
+            imageUrl={previewLightbox?.url ?? null}
+            alt={previewLightbox?.alt}
             onClose={() => setPreviewLightbox(null)}
-            maxWidth="900px"
-            title={previewLightbox?.alt?.trim() || 'Image Preview'}
-          >
-            {previewLightbox && (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem', alignItems: 'center' }}>
-                <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap', justifyContent: 'center' }}>
-                  <button
-                    type="button"
-                    className="btn btn-secondary"
-                    aria-label="Zoom in"
-                    onClick={() => setPreviewLightboxZoom((z) => Math.min(3, z + 0.25))}
-                  >
-                    <ZoomIn size={15} />
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-secondary"
-                    aria-label="Zoom out"
-                    onClick={() => setPreviewLightboxZoom((z) => Math.max(0.5, z - 0.25))}
-                  >
-                    <ZoomOut size={15} />
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-secondary"
-                    aria-label="Reset zoom"
-                    onClick={() => setPreviewLightboxZoom(1)}
-                  >
-                    <RotateCcw size={15} />
-                  </button>
-                  <span style={{ fontSize: '0.85rem', minWidth: '46px', textAlign: 'center' }}>
-                    {Math.round(previewLightboxZoom * 100)}%
-                  </span>
-                  <a
-                    href={previewLightbox.url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="btn btn-secondary"
-                  >
-                    <ExternalLink size={14} />
-                    <span>Open Original</span>
-                  </a>
-                </div>
-                <div style={{ overflow: 'auto', maxHeight: '70vh', maxWidth: '100%' }}>
-                  <img
-                    src={previewLightbox.url}
-                    alt={previewLightbox.alt || 'Image preview'}
-                    style={{
-                      transform: `scale(${previewLightboxZoom})`,
-                      transformOrigin: 'top center',
-                      maxWidth: '100%',
-                      maxHeight: '65vh',
-                      borderRadius: '8px',
-                      display: 'block',
-                    }}
-                  />
-                </div>
-              </div>
-            )}
-          </ModalDialog>
+          />
 
           {/* Tile Identity Icon (Optional — Modal, Activity Feed & Tooltips) */}
           {(() => {
@@ -905,8 +863,8 @@ export const TileEditorTab: React.FC<TileEditorTabProps> = ({
             </div>
 
             {(() => {
-              const vw = config.virtualWidth || 3000;
-              const vh = config.virtualHeight || 2000;
+              const vw = activeBoardMeta?.virtualWidth || config.virtualWidth || 3000;
+              const vh = activeBoardMeta?.virtualHeight || config.virtualHeight || 2000;
               return (
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
                   <div>

@@ -1,5 +1,10 @@
 import { create } from 'zustand';
-import type { ViewAsSelection, ViewAsSession } from '@/domain/accessPolicy';
+import {
+  applyViewAsUpdate,
+  normalizeViewAsSelection,
+  type ViewAsSelection,
+  type ViewAsSession,
+} from '@/domain/viewAs';
 import type { EventAppRoute } from '@/domain/navigation';
 import type { ThemeMode, AppRoute, ToastMessage } from '@/types/ui';
 import {
@@ -26,8 +31,8 @@ interface UIState {
   setDebugConsoleLogs: (enabled: boolean) => void;
   setCurrentRoute: (route: AppRoute) => void;
   setPendingBareRoute: (route: EventAppRoute | null) => void;
-  startViewAs: (session: ViewAsSession) => void;
-  updateViewAs: (partial: Partial<ViewAsSelection>) => void;
+  startViewAs: (session: ViewAsSession, availableTeamIds?: string[]) => void;
+  updateViewAs: (partial: Partial<ViewAsSelection>, availableTeamIds?: string[]) => void;
   clearViewAs: () => void;
   setLoading: (loading: boolean) => void;
   addToast: (toast: Omit<ToastMessage, 'id'>) => string;
@@ -108,25 +113,18 @@ export const useUIStore = create<UIState>((set, get) => {
 
     setPendingBareRoute: (pendingBareRoute) => set({ pendingBareRoute }),
 
-    startViewAs: (session) =>
+    startViewAs: (session, availableTeamIds) =>
       set({
-        viewAs:
-          session.role === 'spectator'
-            ? { ...session, teamId: null }
-            : session,
+        viewAs: {
+          ...session,
+          ...normalizeViewAsSelection(session, availableTeamIds),
+        },
       }),
 
-    updateViewAs: (partial) =>
+    updateViewAs: (partial, availableTeamIds) =>
       set((state) => {
-        if (!state.viewAs) return state;
-        const next: ViewAsSession = {
-          ...state.viewAs,
-          ...partial,
-        };
-        if (next.role === 'spectator') {
-          next.teamId = null;
-        }
-        return { viewAs: next };
+        const next = applyViewAsUpdate(state.viewAs, partial, availableTeamIds);
+        return next === state.viewAs ? state : { viewAs: next };
       }),
 
     clearViewAs: () => set({ viewAs: null }),

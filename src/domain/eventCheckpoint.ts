@@ -17,12 +17,12 @@ import {
   type TeamAccessDoc,
   type TeamDefinition,
   type TeamProgress,
-  type TeamRosterMember,
   type TileDefinition,
   type UserProfile,
 } from '../types';
 import {
   BoardEditorValidationError,
+  backfillPrimaryBoardCanvasMeta,
   clampVirtualDimension,
   cloneBoardDocument,
   diagnoseBoardPrerequisites,
@@ -34,7 +34,8 @@ import {
   type SaveBoardParams,
 } from './boardEditor';
 import { buildDefaultEventConfig } from './eventLifecycle';
-import { buildPreJoinUserStub } from './roster';
+import type { AdjustmentRevokePatch } from './progressReset';
+import { buildPreJoinUserStub, rebuildTeamRosterFromMembers } from './roster';
 import { buildTeamProgress } from './scoring';
 import { applyConfigShapeBackfill } from './tileStyle';
 import { createLogger } from '../utils/logger';
@@ -178,14 +179,10 @@ export interface CheckpointTargetState {
   adjustments: ScoreAdjustment[];
   teamAccessDocs: TeamAccessDoc[];
   existingUserUids: Set<string>;
-}
-
-export interface CheckpointAdjustmentRevokePatch {
-  id: string;
-  revokedAt: number;
-  revokedByUid: string;
-  revokedByName: string;
-  revokeReason: string;
+  existingUsersByUid?: Map<
+    string,
+    Pick<UserProfile, 'uid' | 'hasLoggedIn' | 'isLegacyAccount'>
+  >;
 }
 
 export interface SectionDiff {
@@ -231,7 +228,7 @@ export interface CheckpointImportPlan {
   submissionsToUpsert: Submission[];
   submissionIdsToDelete: string[];
   adjustmentsToCreate: ScoreAdjustment[];
-  adjustmentsToRevoke: CheckpointAdjustmentRevokePatch[];
+  adjustmentsToRevoke: AdjustmentRevokePatch[];
   adjustmentIdsToDelete: string[];
   teamAccessToUpsert: TeamAccessDoc[];
   deletedTeamProgressAndAccessIds: string[];
@@ -404,57 +401,6 @@ function isScoringOrUnlockConfigChanged(prev: EventConfig, next: EventConfig): b
   );
 }
 
-function buildRosterForTeam(
-  teamId: string,
-  membersMap: Map<string, EventMember>,
-  existingVotedMvpIds: string[]
-): {
-  roster: TeamRosterMember[];
-  members: string[];
-  captainId: string | null;
-  captainName: string | null;
-  votedMvpIds: string[];
-} {
-  const teamMembers = Array.from(membersMap.values())
-    .filter((m) => m.teamId === teamId)
-    .sort((a, b) => {
-      if (a.isCaptain !== b.isCaptain) return a.isCaptain ? -1 : 1;
-      const nameA = a.displayName || a.adminName || a.discordId || a.uid;
-      const nameB = b.displayName || b.adminName || b.discordId || b.uid;
-      return nameA.localeCompare(nameB, undefined, { sensitivity: 'base' });
-    });
-
-  const roster: TeamRosterMember[] = teamMembers.map((m) => {
-    const isLegacy = m.uid.startsWith('legacy_');
-    const displayName = m.displayName || m.adminName || m.discordId || m.uid;
-    return {
-      uid: m.uid,
-      discordId: m.discordId,
-      displayName,
-      avatarUrl: m.avatarUrl ?? null,
-      isCaptain: Boolean(m.isCaptain),
-      isLegacyAccount: isLegacy,
-      hasLoggedIn: !isLegacy,
-    };
-  });
-
-  const memberNames = roster
-    .map((r) => r.displayName.trim())
-    .filter(Boolean);
-
-  const firstCaptain = roster.find((r) => r.isCaptain) ?? null;
-  const rosterUidSet = new Set(roster.map((r) => r.uid));
-  const votedMvpIds = existingVotedMvpIds.filter((uid) => rosterUidSet.has(uid));
-
-  return {
-    roster,
-    members: memberNames,
-    captainId: firstCaptain?.uid ?? null,
-    captainName: firstCaptain?.displayName ?? null,
-    votedMvpIds,
-  };
-}
-
 function resolveCandidateBoardCount(
   config: EventConfig | undefined,
   boardMetaById: Record<string, BoardCanvasMeta> | undefined,
@@ -567,6 +513,134 @@ function sectionRequiresFirestore(section: CheckpointSectionKey): boolean {
 
 export function sectionsRequireOnline(sections: CheckpointSectionKey[]): boolean {
   return sections.some(sectionRequiresFirestore);
+}
+
+export interface CheckpointReadRequirements {
+  needTeams: boolean;
+  needMembers: boolean;
+  needProgress: boolean;
+  needCandidateUids: boolean;
+}
+
+export function resolveCheckpointReadRequirements(
+  sections: CheckpointSectionKey[]
+): CheckpointReadRequirements {
+  const set = new Set(sections);
+  const needTeams = set.has('teams') || set.has('members') || set.has('progress');
+  const needMembers = set.has('teams') || set.has('members');
+  const needProgress = set.has('progress');
+  return {
+    needTeams,
+    needMembers,
+    needProgress,
+    needCandidateUids: sectionsRequireOnline(sections),
+  };
+}
+
+export interface CompletedImportSummary {
+  completedAt: number;
+  sourceLabel: string;
+  eventId: string;
+  mode: CheckpointImportMode;
+  boardSaved: boolean;
+  recalculated: boolean;
+  items: string[];
+  warningCount: number;
+}
+
+export function formatCheckpointExportSummary(payload: EventCheckpointPayload): string {
+  const parts: string[] = [];
+  if (payload.config) parts.push('config');
+  if (payload.tiles) parts.push(`${Object.keys(payload.tiles).length} tiles`);
+  if (payload.teams) parts.push(`${payload.teams.length} teams`);
+  if (payload.members) parts.push(`${payload.members.length} members`);
+  if (payload.submissions) parts.push(`${payload.submissions.length} submissions`);
+  if (payload.adjustments && payload.adjustments.length > 0) {
+    parts.push(`${payload.adjustments.length} adjustments`);
+  }
+  return parts.join(', ');
+}
+
+export function buildCheckpointImportSummary(params: {
+  plan: CheckpointImportPlan;
+  eventId: string;
+  sourceLabel: string;
+  mode: CheckpointImportMode;
+  boardSaved: boolean;
+  recalculated: boolean;
+  warningCount: number;
+  completedAt?: number;
+}): CompletedImportSummary {
+  const { plan, eventId, sourceLabel, mode, boardSaved, recalculated, warningCount } = params;
+  const completedAt = params.completedAt ?? Date.now();
+
+  if (!boardSaved && plan.nextBoardDocument) {
+    const offlineItems: string[] = [];
+    if (plan.hasConfigChange) {
+      offlineItems.push(`Config "${plan.nextBoardDocument.config.pageTitle ?? eventId}"`);
+    }
+    if (plan.hasBoardsChange) {
+      offlineItems.push(`${plan.nextBoardDocument.tileOrder.length} tile(s)`);
+    }
+    return {
+      completedAt,
+      sourceLabel,
+      eventId,
+      mode,
+      boardSaved: false,
+      recalculated: false,
+      items: offlineItems,
+      warningCount,
+    };
+  }
+
+  const items: string[] = [];
+  if (plan.hasConfigChange) {
+    items.push(`config "${plan.nextBoardDocument?.config.pageTitle ?? eventId}"`);
+  }
+  if (plan.hasBoardsChange) {
+    items.push(`${plan.nextBoardDocument?.tileOrder.length ?? 0} tiles`);
+  }
+  if (plan.sections.includes('teams')) {
+    items.push(
+      `${plan.diff.teams.add + plan.diff.teams.update} team(s)` +
+        (plan.diff.teams.remove > 0 ? `, -${plan.diff.teams.remove} removed` : '')
+    );
+  }
+  if (plan.sections.includes('members')) {
+    items.push(
+      `${plan.diff.members.add + plan.diff.members.update} member(s)` +
+        (plan.diff.members.remove > 0 ? `, -${plan.diff.members.remove} removed` : '')
+    );
+  }
+  if (plan.sections.includes('progress')) {
+    items.push(
+      `${plan.submissionsToUpsert.length} submission(s)` +
+        (plan.adjustmentsToCreate.length > 0
+          ? `, ${plan.adjustmentsToCreate.length} new adjustment(s)`
+          : '') +
+        (plan.diff.progress.remove > 0
+          ? `, -${plan.diff.progress.remove} removed`
+          : '') +
+        (plan.diff.progress.revoke > 0
+          ? `, ${plan.diff.progress.revoke} revoked`
+          : '')
+    );
+  }
+  if (recalculated) {
+    items.push('scores recalculated');
+  }
+
+  return {
+    completedAt,
+    sourceLabel,
+    eventId,
+    mode,
+    boardSaved,
+    recalculated,
+    items,
+    warningCount,
+  };
 }
 
 export function collectCandidateUserUids(
@@ -686,29 +760,12 @@ export function buildEventCheckpoint(params: {
         virtualWidth: document.config.virtualWidth || 3000,
         virtualHeight: document.config.virtualHeight || 2000,
       });
-    } else if (
-      (!existingPrimary.boardImageUrl?.trim() && document.config.boardImageUrl?.trim()) ||
-      (!existingPrimary.boardImageLowResUrl?.trim() &&
-        document.config.boardImageLowResUrl?.trim()) ||
-      isSingleBoard
-    ) {
-      mergedMeta[primaryBoardId] = BoardCanvasMetaSchema.parse({
-        ...existingPrimary,
-        boardImageUrl:
-          existingPrimary.boardImageUrl?.trim() ||
-          document.config.boardImageUrl?.trim() ||
-          null,
-        boardImageLowResUrl:
-          existingPrimary.boardImageLowResUrl?.trim() ||
-          document.config.boardImageLowResUrl?.trim() ||
-          null,
-        virtualWidth: isSingleBoard
-          ? document.config.virtualWidth || existingPrimary.virtualWidth || 3000
-          : existingPrimary.virtualWidth,
-        virtualHeight: isSingleBoard
-          ? document.config.virtualHeight || existingPrimary.virtualHeight || 2000
-          : existingPrimary.virtualHeight,
-      });
+    } else {
+      mergedMeta[primaryBoardId] = BoardCanvasMetaSchema.parse(
+        backfillPrimaryBoardCanvasMeta(document.config, existingPrimary, {
+          syncDimensions: isSingleBoard,
+        })
+      );
     }
     payload.boardMetaById = mergedMeta;
   }
@@ -1079,21 +1136,11 @@ export function planCheckpointImport(params: {
     // stored null on boardMetaById[primaryBoardId] while config holds the real URL.
     const primaryBoardIdForMeta = nextConfig.boards?.[0]?.id || DEFAULT_BOARD_ID;
     const primaryMeta = nextBoardMeta?.[primaryBoardIdForMeta];
-    if (
-      nextBoardMeta &&
-      primaryMeta &&
-      (!primaryMeta.boardImageUrl?.trim() && nextConfig.boardImageUrl?.trim() ||
-        !primaryMeta.boardImageLowResUrl?.trim() && nextConfig.boardImageLowResUrl?.trim())
-    ) {
-      nextBoardMeta[primaryBoardIdForMeta] = {
-        ...primaryMeta,
-        boardImageUrl:
-          primaryMeta.boardImageUrl?.trim() || nextConfig.boardImageUrl?.trim() || null,
-        boardImageLowResUrl:
-          primaryMeta.boardImageLowResUrl?.trim() ||
-          nextConfig.boardImageLowResUrl?.trim() ||
-          null,
-      };
+    if (nextBoardMeta && primaryMeta) {
+      nextBoardMeta[primaryBoardIdForMeta] = backfillPrimaryBoardCanvasMeta(
+        nextConfig,
+        primaryMeta
+      );
     }
 
     // Config-only shape backfill matches prior v2.0 behavior
@@ -1321,11 +1368,31 @@ export function planCheckpointImport(params: {
       const team = finalTeamsMap.get(teamId);
       if (!team) continue;
       const existing = existingTeamsById.get(teamId);
-      const rebuilt = buildRosterForTeam(
+      const previousRosterByUid = new Map<
+        string,
+        { uid: string; hasLoggedIn: boolean }
+      >();
+      // Incoming team roster as baseline, then prefer existing target roster entry if present.
+      for (const entry of team.roster ?? []) {
+        previousRosterByUid.set(entry.uid, {
+          uid: entry.uid,
+          hasLoggedIn: Boolean(entry.hasLoggedIn),
+        });
+      }
+      for (const entry of existing?.roster ?? []) {
+        previousRosterByUid.set(entry.uid, {
+          uid: entry.uid,
+          hasLoggedIn: Boolean(entry.hasLoggedIn),
+        });
+      }
+
+      const rebuilt = rebuildTeamRosterFromMembers({
         teamId,
-        finalMembersMap,
-        team.votedMvpIds ?? []
-      );
+        members: finalMembersMap.values(),
+        existingVotedMvpIds: team.votedMvpIds ?? [],
+        usersByUid: existingTarget.existingUsersByUid,
+        previousRosterByUid,
+      });
       const updatedTeam: TeamDefinition = {
         ...team,
         roster: rebuilt.roster,
@@ -1428,7 +1495,7 @@ export function planCheckpointImport(params: {
   const submissionsToUpsert: Submission[] = [];
   const submissionIdsToDelete: string[] = [];
   const adjustmentsToCreate: ScoreAdjustment[] = [];
-  const adjustmentsToRevoke: CheckpointAdjustmentRevokePatch[] = [];
+  const adjustmentsToRevoke: AdjustmentRevokePatch[] = [];
   const adjustmentIdsToDelete: string[] = [];
   const teamAccessToUpsert: TeamAccessDoc[] = [];
 
@@ -2003,18 +2070,46 @@ export function createInMemoryCheckpointPersistence(
       eventId: string,
       params: { sections: CheckpointSectionKey[]; candidateUserUids: string[] }
     ): Promise<CheckpointTargetState> {
+      const req = resolveCheckpointReadRequirements(params.sections);
       const existingUserUids = new Set<string>();
-      for (const uid of params.candidateUserUids) {
-        if (store.users[uid]) existingUserUids.add(uid);
+      const existingUsersByUid = new Map<
+        string,
+        Pick<UserProfile, 'uid' | 'hasLoggedIn' | 'isLegacyAccount'>
+      >();
+      if (req.needCandidateUids) {
+        const uids = new Set<string>(params.candidateUserUids);
+        if (req.needMembers) {
+          for (const uid of Object.keys(store.members[eventId] ?? {})) {
+            uids.add(uid);
+          }
+        }
+        for (const uid of uids) {
+          const user = store.users[uid];
+          if (user) {
+            existingUserUids.add(uid);
+            existingUsersByUid.set(uid, {
+              uid: user.uid,
+              hasLoggedIn: user.hasLoggedIn,
+              isLegacyAccount: user.isLegacyAccount,
+            });
+          }
+        }
       }
 
       return {
-        teams: Object.values(store.teams[eventId] ?? {}),
-        members: Object.values(store.members[eventId] ?? {}),
-        submissions: Object.values(store.submissions[eventId] ?? {}),
-        adjustments: Object.values(store.adjustments[eventId] ?? {}),
-        teamAccessDocs: Object.values(store.teamAccess[eventId] ?? {}),
+        teams: req.needTeams ? Object.values(store.teams[eventId] ?? {}) : [],
+        members: req.needMembers ? Object.values(store.members[eventId] ?? {}) : [],
+        submissions: req.needProgress
+          ? Object.values(store.submissions[eventId] ?? {})
+          : [],
+        adjustments: req.needProgress
+          ? Object.values(store.adjustments[eventId] ?? {})
+          : [],
+        teamAccessDocs: req.needProgress
+          ? Object.values(store.teamAccess[eventId] ?? {})
+          : [],
         existingUserUids,
+        existingUsersByUid,
       };
     },
 

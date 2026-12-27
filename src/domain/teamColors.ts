@@ -281,6 +281,256 @@ export function clampBannerInnerCrop(
   return next;
 }
 
+export type BannerDragMode =
+  | 'both'
+  | 'wide-inner'
+  | 'narrow-inner'
+  | 'narrow-only'
+  | 'wide-only'
+  | 'cross-both';
+
+export type BannerHoverTarget = 'narrow' | 'wide' | 'both';
+
+export interface BannerHitTestResult {
+  mode: BannerDragMode;
+  geomCase: BannerGeomCase;
+  narrowRect: BannerVisibleRect;
+  wideRect: BannerVisibleRect;
+  cursor: string;
+  hoverTarget: BannerHoverTarget;
+}
+
+function insideRect(u: number, v: number, r: BannerVisibleRect): boolean {
+  return u >= r.x && u <= r.x + r.w && v >= r.y && v <= r.y + r.h;
+}
+
+function hoverTargetForMode(mode: BannerDragMode): BannerHoverTarget {
+  if (mode === 'wide-inner' || mode === 'wide-only') return 'wide';
+  if (mode === 'narrow-inner' || mode === 'narrow-only') return 'narrow';
+  return 'both';
+}
+
+export function toFullBannerCrop(
+  crop?: Partial<TeamImageCropValue> | null
+): FullBannerCropValue {
+  const resolved = resolveTeamImageCrop(crop);
+  return {
+    x: resolved.x,
+    y: resolved.y,
+    wideX: resolved.wideX ?? resolved.x,
+    wideY: resolved.wideY ?? resolved.y,
+    zoom: resolved.zoom,
+  };
+}
+
+export function toTeamImageCrop(full: FullBannerCropValue): TeamImageCropValue {
+  const next: TeamImageCropValue = {
+    x: roundTo(clampNumber(full.x, 0, 100, DEFAULT_TEAM_IMAGE_CROP.x), 1),
+    y: roundTo(clampNumber(full.y, 0, 100, DEFAULT_TEAM_IMAGE_CROP.y), 1),
+    zoom: roundTo(clampNumber(full.zoom, 1, 3, DEFAULT_TEAM_IMAGE_CROP.zoom), 2),
+  };
+  const wx = roundTo(clampNumber(full.wideX, 0, 100, next.x), 1);
+  const wy = roundTo(clampNumber(full.wideY, 0, 100, next.y), 1);
+  if (wx !== next.x) next.wideX = wx;
+  if (wy !== next.y) next.wideY = wy;
+  return next;
+}
+
+export function hitTestBannerFrame(params: {
+  u: number;
+  v: number;
+  pillRole?: 'narrow' | 'wide' | null;
+  crop: FullBannerCropValue;
+  imgAr: number;
+  narrowAr: number;
+  wideAr: number;
+}): BannerHitTestResult {
+  const { u, v, pillRole = null, crop, imgAr, narrowAr, wideAr } = params;
+  const geomCase = getBannerGeomCase(imgAr, narrowAr, wideAr);
+  const narrowRect = computeBannerVisibleRect(imgAr, narrowAr, crop.x, crop.y, crop.zoom);
+  const wideRect = computeBannerVisibleRect(imgAr, wideAr, crop.wideX, crop.wideY, crop.zoom);
+
+  const makeResult = (mode: BannerDragMode, cursor: string): BannerHitTestResult => ({
+    mode,
+    geomCase,
+    narrowRect,
+    wideRect,
+    cursor,
+    hoverTarget: hoverTargetForMode(mode),
+  });
+
+  if (pillRole === 'wide') {
+    if (geomCase === 'wide_in_narrow') {
+      return makeResult('wide-inner', crop.zoom > 1.01 ? 'move' : 'ns-resize');
+    }
+    if (geomCase === 'narrow_in_wide') {
+      return makeResult('both', 'grab');
+    }
+    return makeResult('wide-only', 'grab');
+  }
+  if (pillRole === 'narrow') {
+    if (geomCase === 'narrow_in_wide') {
+      return makeResult('narrow-inner', crop.zoom > 1.01 ? 'move' : 'ew-resize');
+    }
+    if (geomCase === 'wide_in_narrow') {
+      return makeResult('both', 'grab');
+    }
+    return makeResult('narrow-only', 'grab');
+  }
+
+  const inNarrow = insideRect(u, v, narrowRect);
+  const inWide = insideRect(u, v, wideRect);
+
+  if (geomCase === 'wide_in_narrow') {
+    if (inWide) {
+      return makeResult('wide-inner', crop.zoom > 1.01 ? 'move' : 'ns-resize');
+    }
+    return makeResult('both', 'grab');
+  }
+  if (geomCase === 'narrow_in_wide') {
+    if (inNarrow) {
+      return makeResult('narrow-inner', crop.zoom > 1.01 ? 'move' : 'ew-resize');
+    }
+    return makeResult('both', 'grab');
+  }
+  if (inNarrow && inWide) return makeResult('cross-both', 'move');
+  if (inNarrow) return makeResult('narrow-only', 'grab');
+  if (inWide) return makeResult('wide-only', 'grab');
+  return makeResult('both', 'grab');
+}
+
+export function applyBannerFrameDrag(params: {
+  mode: BannerDragMode;
+  dxNorm: number;
+  dyNorm: number;
+  origNarrow: BannerVisibleRect;
+  origWide: BannerVisibleRect;
+  currentCrop: FullBannerCropValue;
+  imgAr?: number | null;
+  narrowAr: number;
+  wideAr: number;
+}): FullBannerCropValue {
+  const {
+    mode,
+    dxNorm,
+    dyNorm,
+    origNarrow: n0,
+    origWide: w0,
+    currentCrop,
+    imgAr,
+    narrowAr,
+    wideAr,
+  } = params;
+
+  let nextX = currentCrop.x;
+  let nextY = currentCrop.y;
+  let nextWideX = currentCrop.wideX;
+  let nextWideY = currentCrop.wideY;
+
+  if (mode === 'both') {
+    const uLeft = Math.min(n0.x, w0.x);
+    const uTop = Math.min(n0.y, w0.y);
+    const uRight = Math.max(n0.x + n0.w, w0.x + w0.w);
+    const uBottom = Math.max(n0.y + n0.h, w0.y + w0.h);
+    const shiftX = clampNumber(dxNorm, -uLeft, 1 - uRight, 0);
+    const shiftY = clampNumber(dyNorm, -uTop, 1 - uBottom, 0);
+
+    nextX = bannerRectTopToPct(n0.x + shiftX, n0.w);
+    nextY = bannerRectTopToPct(n0.y + shiftY, n0.h);
+    nextWideX = bannerRectTopToPct(w0.x + shiftX, w0.w);
+    nextWideY = bannerRectTopToPct(w0.y + shiftY, w0.h);
+  } else if (mode === 'wide-inner') {
+    const maxWideTop = Math.max(n0.y, n0.y + (n0.h - w0.h));
+    const nextWideTop = clampNumber(w0.y + dyNorm, n0.y, maxWideTop, n0.y);
+    nextWideY = bannerRectTopToPct(nextWideTop, w0.h);
+    if (1 - n0.w > 1e-4) {
+      const nextLeft = clampNumber(n0.x + dxNorm, 0, 1 - n0.w, 0);
+      nextX = bannerRectTopToPct(nextLeft, n0.w);
+      nextWideX = nextX;
+    }
+  } else if (mode === 'narrow-inner') {
+    const maxNarrowLeft = Math.max(w0.x, w0.x + (w0.w - n0.w));
+    const nextNarrowLeft = clampNumber(n0.x + dxNorm, w0.x, maxNarrowLeft, w0.x);
+    nextX = bannerRectTopToPct(nextNarrowLeft, n0.w);
+    if (1 - w0.h > 1e-4) {
+      const nextTop = clampNumber(w0.y + dyNorm, 0, 1 - w0.h, 0);
+      nextWideY = bannerRectTopToPct(nextTop, w0.h);
+      nextY = nextWideY;
+    }
+  } else if (mode === 'narrow-only') {
+    nextX = bannerRectTopToPct(n0.x + dxNorm, n0.w);
+    nextY = bannerRectTopToPct(n0.y + dyNorm, n0.h);
+  } else if (mode === 'wide-only') {
+    nextWideX = bannerRectTopToPct(w0.x + dxNorm, w0.w);
+    nextWideY = bannerRectTopToPct(w0.y + dyNorm, w0.h);
+  } else {
+    nextX = bannerRectTopToPct(n0.x + dxNorm, n0.w);
+    nextY = bannerRectTopToPct(n0.y + dyNorm, n0.h);
+    nextWideX = bannerRectTopToPct(w0.x + dxNorm, w0.w);
+    nextWideY = bannerRectTopToPct(w0.y + dyNorm, w0.h);
+  }
+
+  const next: FullBannerCropValue = {
+    x: nextX,
+    y: nextY,
+    wideX: nextWideX,
+    wideY: nextWideY,
+    zoom: currentCrop.zoom,
+  };
+  return typeof imgAr === 'number' && imgAr > 0
+    ? clampBannerInnerCrop(next, imgAr, narrowAr, wideAr)
+    : next;
+}
+
+export function applyBannerPreviewPan(params: {
+  mode: 'narrow' | 'medium' | 'wide';
+  deltaX: number;
+  deltaY: number;
+  originCrop: FullBannerCropValue;
+  imgAr?: number | null;
+  narrowAr: number;
+  wideAr: number;
+}): FullBannerCropValue {
+  const { mode, deltaX, deltaY, originCrop, imgAr, narrowAr, wideAr } = params;
+  const next: FullBannerCropValue =
+    mode === 'narrow'
+      ? {
+          ...originCrop,
+          x: roundTo(clampNumber(originCrop.x - deltaX, 0, 100, originCrop.x), 1),
+          y: roundTo(clampNumber(originCrop.y - deltaY, 0, 100, originCrop.y), 1),
+        }
+      : mode === 'wide'
+        ? {
+            ...originCrop,
+            wideX: roundTo(clampNumber(originCrop.wideX - deltaX, 0, 100, originCrop.wideX), 1),
+            wideY: roundTo(clampNumber(originCrop.wideY - deltaY, 0, 100, originCrop.wideY), 1),
+          }
+        : {
+            x: roundTo(clampNumber(originCrop.x - deltaX, 0, 100, originCrop.x), 1),
+            y: roundTo(clampNumber(originCrop.y - deltaY, 0, 100, originCrop.y), 1),
+            wideX: roundTo(clampNumber(originCrop.wideX - deltaX, 0, 100, originCrop.wideX), 1),
+            wideY: roundTo(clampNumber(originCrop.wideY - deltaY, 0, 100, originCrop.wideY), 1),
+            zoom: originCrop.zoom,
+          };
+
+  return typeof imgAr === 'number' && imgAr > 0
+    ? clampBannerInnerCrop(next, imgAr, narrowAr, wideAr)
+    : next;
+}
+
+export function applyIconCropDrag(params: {
+  originCrop: Pick<TeamImageCropValue, 'x' | 'y' | 'zoom'>;
+  deltaX: number;
+  deltaY: number;
+}): TeamImageCropValue {
+  const { originCrop, deltaX, deltaY } = params;
+  return {
+    x: roundTo(clampNumber(originCrop.x - deltaX, 0, 100, originCrop.x), 1),
+    y: roundTo(clampNumber(originCrop.y - deltaY, 0, 100, originCrop.y), 1),
+    zoom: originCrop.zoom,
+  };
+}
+
 export interface TeamImageCropValue {
   x: number;
   y: number;

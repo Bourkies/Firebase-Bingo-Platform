@@ -14,8 +14,6 @@ import {
   WifiOff,
   Archive,
   RefreshCw,
-  ZoomIn,
-  ZoomOut,
   Lock,
 } from 'lucide-react';
 import type { EvidenceItem, Submission, TileDefinition, TileProgressStatus } from '../../types';
@@ -24,7 +22,9 @@ import { useTeamStore } from '../../stores/teamStore';
 import { useEventStore } from '../../stores/eventStore';
 import { useUIStore } from '../../stores/uiStore';
 import { useEventAccessPolicy } from '../../hooks/useEventAccessPolicy';
+import { usePreviewMutationGuard } from '../../hooks/usePreviewMutationGuard';
 import { useLiveSubmissionGuard } from '../../hooks/useLiveSubmissionGuard';
+import { PreviewReadOnlyBanner } from '../../components/layout/ViewAsControls';
 import { subscribeTeamTileSubmission, saveTeamSubmission } from '../../services/firestore/submission';
 import { resolveUseTilePoints } from '../../domain/conditions';
 import {
@@ -34,9 +34,11 @@ import {
   SubmissionConflictError,
   validateSubmissionEvidence,
 } from '../../domain/submission';
+import { resolveContributorDisplays } from '../../domain/roster';
 import { resolveTeamColors } from '../../domain/teamColors';
 import { TeamColorSwatch } from '../../components/ui/TeamSwatch';
 import { ModalDialog } from '../../components/ui/ModalDialog';
+import { ImageLightboxModal } from '../../components/ui/ImageLightboxModal';
 import { TileDescriptionMarkdown } from '../../components/board/TileDescriptionMarkdown';
 import { TileIdentityEmblem } from '../../components/board/TileIdentityEmblem';
 import { resolveTileIdentityStamp } from '../../utils/tileIconStamp';
@@ -70,6 +72,7 @@ export const SubmissionModal: React.FC<SubmissionModalProps> = ({
   const { teams, teamProgress } = useTeamStore();
   const addToast = useUIStore((s) => s.addToast);
   const policy = useEventAccessPolicy();
+  const { isPreviewReadOnly, blockIfPreview } = usePreviewMutationGuard();
 
   const isArchived = policy.isArchived;
   const isOffline = policy.isOffline;
@@ -88,7 +91,6 @@ export const SubmissionModal: React.FC<SubmissionModalProps> = ({
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [lightbox, setLightbox] = useState<{ url: string; alt: string } | null>(null);
-  const [lightboxZoom, setLightboxZoom] = useState<number>(1);
   const [showNoContributorsConfirm, setShowNoContributorsConfirm] = useState(false);
   const [pendingSubmitActionLabel, setPendingSubmitActionLabel] = useState<string | undefined>(
     undefined
@@ -278,14 +280,7 @@ export const SubmissionModal: React.FC<SubmissionModalProps> = ({
       return;
     }
 
-    if (policy.preview.isReadOnly) {
-      addToast({
-        type: 'info',
-        title: 'Preview Mode',
-        message: 'No changes were saved while in View As preview mode.',
-      });
-      return;
-    }
+    if (blockIfPreview()) return;
 
     setIsSaving(true);
     try {
@@ -348,33 +343,11 @@ export const SubmissionModal: React.FC<SubmissionModalProps> = ({
     existingSub?.contributingPlayers && existingSub.contributingPlayers.length > 0
       ? existingSub.contributingPlayers
       : tileState?.players ?? [];
-  const rosterByUid = new Map(roster.map((m) => [m.uid, m]));
-  const creditedContributors: Array<{ key: string; name: string; avatarUrl: string | null }> =
-    (() => {
-      const ids = tileState?.playerIds || [];
-      const names = tileState?.players || [];
-      if (ids.length > 0) {
-        const seen = new Set<string>();
-        const list: Array<{ key: string; name: string; avatarUrl: string | null }> = [];
-        for (let i = 0; i < ids.length; i += 1) {
-          const id = ids[i];
-          if (!id || seen.has(id)) continue;
-          seen.add(id);
-          const m = rosterByUid.get(id);
-          list.push({
-            key: id,
-            name: m?.displayName || names[i] || id,
-            avatarUrl: m?.avatarUrl ?? null,
-          });
-        }
-        return list;
-      }
-      return names.map((name, idx) => ({
-        key: `${name}_${idx}`,
-        name,
-        avatarUrl: null,
-      }));
-    })();
+  const creditedContributors = resolveContributorDisplays({
+    playerIds: tileState?.playerIds,
+    fallbackNames: tileState?.players,
+    roster,
+  });
   const hasRecordedEvidence = Boolean(
     existingSub || tileState?.evidence?.length || tileState?.evidenceUrl
   );
@@ -386,7 +359,6 @@ export const SubmissionModal: React.FC<SubmissionModalProps> = ({
 
   const openLightbox = (url: string, alt: string) => {
     setLightbox({ url, alt });
-    setLightboxZoom(1);
   };
 
   return (
@@ -501,25 +473,15 @@ export const SubmissionModal: React.FC<SubmissionModalProps> = ({
           </div>
         )}
 
-        {hasTeam && canViewDetails && policy.preview.isReadOnly && allowEdit && (
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: '8px',
-              padding: '10px 12px',
-              borderRadius: '8px',
-              backgroundColor: 'rgba(245, 158, 11, 0.14)',
-              border: '1px solid rgba(245, 158, 11, 0.45)',
-              color: '#fbbf24',
-              fontSize: '0.85rem',
-            }}
-          >
-            <AlertTriangle size={16} />
-            <span>
-              <strong>Preview Mode:</strong> Form is interactive for testing, but submissions will not be saved.
-            </span>
-          </div>
+        {hasTeam && canViewDetails && isPreviewReadOnly && allowEdit && (
+          <PreviewReadOnlyBanner
+            marginBottom="0"
+            message={
+              <>
+                <strong>Preview Mode:</strong> Form is interactive for testing, but submissions will not be saved.
+              </>
+            }
+          />
         )}
 
         {hasTeam && canViewDetails && isOffline && (
@@ -739,7 +701,7 @@ export const SubmissionModal: React.FC<SubmissionModalProps> = ({
                       style={{ width: '18px', height: '18px', borderRadius: '50%' }}
                     />
                   )}
-                  <span>{c.name}</span>
+                  <span>{c.displayName}</span>
                 </span>
               ))}
             </div>
@@ -1082,69 +1044,12 @@ export const SubmissionModal: React.FC<SubmissionModalProps> = ({
       </div>
     </ModalDialog>
 
-    <ModalDialog
-      isOpen={Boolean(lightbox)}
-      onClose={() => setLightbox(null)}
+    <ImageLightboxModal
+      imageUrl={lightbox?.url ?? null}
+      alt={lightbox?.alt}
       maxWidth="920px"
-      title={lightbox?.alt?.trim() || 'Image Preview'}
-    >
-      {lightbox && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem', alignItems: 'center' }}>
-          <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap', justifyContent: 'center' }}>
-            <button
-              type="button"
-              className="btn btn-secondary"
-              aria-label="Zoom in"
-              onClick={() => setLightboxZoom((z) => Math.min(3, z + 0.25))}
-            >
-              <ZoomIn size={15} />
-            </button>
-            <button
-              type="button"
-              className="btn btn-secondary"
-              aria-label="Zoom out"
-              onClick={() => setLightboxZoom((z) => Math.max(0.5, z - 0.25))}
-            >
-              <ZoomOut size={15} />
-            </button>
-            <button
-              type="button"
-              className="btn btn-secondary"
-              aria-label="Reset zoom"
-              onClick={() => setLightboxZoom(1)}
-            >
-              <RotateCcw size={15} />
-            </button>
-            <span style={{ fontSize: '0.85rem', minWidth: '46px', textAlign: 'center' }}>
-              {Math.round(lightboxZoom * 100)}%
-            </span>
-            <a
-              href={lightbox.url}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="btn btn-secondary"
-            >
-              <ExternalLink size={14} />
-              <span>Open Original</span>
-            </a>
-          </div>
-          <div style={{ overflow: 'auto', maxHeight: '70vh', maxWidth: '100%' }}>
-            <img
-              src={lightbox.url}
-              alt={lightbox.alt || 'Image preview'}
-              style={{
-                transform: `scale(${lightboxZoom})`,
-                transformOrigin: 'top center',
-                maxWidth: '100%',
-                maxHeight: '65vh',
-                borderRadius: '8px',
-                display: 'block',
-              }}
-            />
-          </div>
-        </div>
-      )}
-    </ModalDialog>
+      onClose={() => setLightbox(null)}
+    />
     </>
   );
 };

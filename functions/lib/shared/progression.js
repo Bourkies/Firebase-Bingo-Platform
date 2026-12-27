@@ -8,6 +8,11 @@
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.DEFAULT_BOARD_ID = void 0;
 exports.normalizeTileStatusSimple = normalizeTileStatusSimple;
+exports.isTileStatusScored = isTileStatusScored;
+exports.isHardTileTier = isHardTileTier;
+exports.resolveTileCompletionTime = resolveTileCompletionTime;
+exports.selectLatestSubmissionsByTile = selectLatestSubmissionsByTile;
+exports.buildBaseTileStatesFromSubmissions = buildBaseTileStatesFromSubmissions;
 exports.resolveEventBoards = resolveEventBoards;
 exports.getTileBoardId = getTileBoardId;
 exports.legacyPrerequisitesToCondition = legacyPrerequisitesToCondition;
@@ -30,8 +35,9 @@ exports.computeValidlyReachedTileIds = computeValidlyReachedTileIds;
 exports.evaluateTileProgressionLadder = evaluateTileProgressionLadder;
 exports.compareStandingsBySlot = compareStandingsBySlot;
 exports.rankStandingsWithConfig = rankStandingsWithConfig;
-exports.compareStandingsByMode = compareStandingsByMode;
-exports.compareStandingsSummaryEntries = compareStandingsSummaryEntries;
+exports.evaluateTeamStanding = evaluateTeamStanding;
+exports.toSpoilerSafeStandingsEntry = toSpoilerSafeStandingsEntry;
+exports.resolveScoreboardVisibility = resolveScoreboardVisibility;
 exports.resolveVisibilityConfig = resolveVisibilityConfig;
 exports.redactStandingsSummaryForVisibility = redactStandingsSummaryForVisibility;
 exports.DEFAULT_BOARD_ID = 'board_1';
@@ -53,17 +59,91 @@ function normalizeTileStatusSimple(status) {
         return 'unlocked';
     return 'locked';
 }
-function isStateQualifying(state, requireVerified) {
-    if (!state)
-        return false;
-    const canonical = normalizeTileStatusSimple(state.status);
-    return requireVerified
+function isTileStatusScored(status, scoreOnVerifiedOnly) {
+    const canonical = normalizeTileStatusSimple(status);
+    return scoreOnVerifiedOnly
         ? canonical === 'verified'
         : canonical === 'verified' || canonical === 'submitted';
 }
+function isHardTileTier(tier) {
+    return tier === 'hard' || tier === 'elite' || tier === 'master';
+}
+function resolveTileCompletionTime(state) {
+    if (typeof state.completedAt === 'number' && state.completedAt > 0) {
+        return state.completedAt;
+    }
+    if (typeof state.timestamp === 'number' && state.timestamp > 0) {
+        return state.timestamp;
+    }
+    if (typeof state.verifiedAt === 'number' && state.verifiedAt > 0) {
+        return state.verifiedAt;
+    }
+    return 0;
+}
+function isStateQualifying(state, requireVerified) {
+    return Boolean(state && isTileStatusScored(state.status, requireVerified));
+}
 function resolveStateCompletionTime(state) {
-    const ts = state.completedAt ?? state.timestamp ?? state.verifiedAt;
-    return typeof ts === 'number' && ts > 0 ? ts : null;
+    const ts = resolveTileCompletionTime(state);
+    return ts > 0 ? ts : null;
+}
+function selectLatestSubmissionsByTile(submissions, teamId) {
+    const latestByTile = {};
+    for (const sub of submissions) {
+        if (sub.isArchived)
+            continue;
+        if (teamId !== undefined && sub.teamId !== teamId)
+            continue;
+        const prev = latestByTile[sub.tileId];
+        if (!prev || sub.submittedAt >= prev.submittedAt) {
+            latestByTile[sub.tileId] = sub;
+        }
+    }
+    return latestByTile;
+}
+function buildBaseTileStatesFromSubmissions(params) {
+    const { latestByTile, tiles, scoreOnVerifiedOnly, includeDisplayFields = false, } = params;
+    const tileStates = {};
+    let lastSubmissionTime = null;
+    let lastVerificationTime = null;
+    for (const [tileId, sub] of Object.entries(latestByTile)) {
+        const tile = tiles[tileId];
+        const points = tile?.points ?? 1;
+        const canonical = normalizeTileStatusSimple(sub.status);
+        const scored = isTileStatusScored(canonical, scoreOnVerifiedOnly);
+        const completedAt = canonical === 'verified' || canonical === 'submitted'
+            ? sub.completedAt ?? sub.submittedAt
+            : null;
+        const verifiedAt = canonical === 'verified'
+            ? sub.reviewedAt ?? sub.completedAt ?? sub.submittedAt
+            : null;
+        tileStates[tileId] = {
+            status: canonical,
+            timestamp: sub.submittedAt,
+            completedAt,
+            verifiedAt,
+            verifiedBy: includeDisplayFields && canonical === 'verified'
+                ? sub.reviewedBy?.displayName || 'Mod'
+                : null,
+            playerIds: sub.contributingPlayerIds || [],
+            players: sub.contributingPlayers || [],
+            pointsAwarded: scored ? points : 0,
+            evidence: includeDisplayFields ? sub.evidence || [] : [],
+            evidenceUrl: includeDisplayFields
+                ? sub.evidenceUrl || sub.evidence?.[0]?.url || null
+                : null,
+            submissionId: sub.id,
+            adminFeedback: includeDisplayFields ? sub.adminFeedback || null : null,
+        };
+        if (lastSubmissionTime === null || sub.submittedAt > lastSubmissionTime) {
+            lastSubmissionTime = sub.submittedAt;
+        }
+        if (verifiedAt !== null &&
+            (lastVerificationTime === null || verifiedAt > lastVerificationTime)) {
+            lastVerificationTime = verifiedAt;
+        }
+    }
+    return { tileStates, lastSubmissionTime, lastVerificationTime };
 }
 function resolveEventBoards(boards, fallbackTitle = 'Main Board') {
     if (!boards || boards.length === 0) {
@@ -314,17 +394,21 @@ function evaluateCondition(condition, ctx) {
         groups,
     };
 }
-function buildBoardUnlockContext(params) {
+function computeBoardAggregates(params) {
     const rawBoardScores = {};
     const boardTileCounts = {};
+    const boardStandardTileCounts = {};
     const boardScoreEvents = {};
     const boardTileEvents = {};
     for (const board of params.boards) {
         rawBoardScores[board.id] = 0;
         boardTileCounts[board.id] = 0;
+        boardStandardTileCounts[board.id] = 0;
         boardScoreEvents[board.id] = [];
         boardTileEvents[board.id] = [];
     }
+    let rawTotalScore = 0;
+    let bonusTileScore = 0;
     for (const [tileId, state] of Object.entries(params.tileStates)) {
         if (!isStateQualifying(state, params.requireVerified))
             continue;
@@ -332,8 +416,15 @@ function buildBoardUnlockContext(params) {
         const boardId = getTileBoardId(tile || {}, params.defaultBoardId);
         const pts = tile?.points ?? state.pointsAwarded ?? 1;
         const compTs = resolveStateCompletionTime(state);
+        rawTotalScore += pts;
         rawBoardScores[boardId] = (rawBoardScores[boardId] ?? 0) + pts;
         boardTileCounts[boardId] = (boardTileCounts[boardId] ?? 0) + 1;
+        if (tile?.isBonusTile) {
+            bonusTileScore += pts;
+        }
+        else {
+            boardStandardTileCounts[boardId] = (boardStandardTileCounts[boardId] ?? 0) + 1;
+        }
         if (compTs !== null) {
             if (!boardTileEvents[boardId])
                 boardTileEvents[boardId] = [];
@@ -345,28 +436,39 @@ function buildBoardUnlockContext(params) {
             }
         }
     }
+    let adjustmentScore = 0;
     for (const adj of params.adjustments) {
+        adjustmentScore += adj.delta;
+        rawTotalScore += adj.delta;
         if (adj.scope === 'board' && adj.boardId) {
             rawBoardScores[adj.boardId] = (rawBoardScores[adj.boardId] ?? 0) + adj.delta;
             if (!boardScoreEvents[adj.boardId])
                 boardScoreEvents[adj.boardId] = [];
-            boardScoreEvents[adj.boardId].push({ points: adj.delta, timestamp: adj.createdAt });
+            boardScoreEvents[adj.boardId].push({
+                points: adj.delta,
+                timestamp: adj.createdAt,
+            });
         }
     }
     const boardScores = {};
     for (const [bid, score] of Object.entries(rawBoardScores)) {
         boardScores[bid] = Math.max(0, score);
     }
+    for (const evs of Object.values(boardScoreEvents)) {
+        evs.sort((a, b) => a.timestamp - b.timestamp);
+    }
+    for (const evs of Object.values(boardTileEvents)) {
+        evs.sort((a, b) => a - b);
+    }
     return {
-        tileStates: params.tileStates,
-        tiles: params.tiles,
-        boards: params.boards,
         boardScores,
         boardTileCounts,
+        boardStandardTileCounts,
         boardScoreEvents,
         boardTileEvents,
-        requireVerified: params.requireVerified,
-        defaultBoardId: params.defaultBoardId,
+        bonusTileScore,
+        adjustmentScore,
+        totalScore: Math.max(0, rawTotalScore),
     };
 }
 /**
@@ -401,84 +503,15 @@ function resolveTeamProgression(input) {
         Boolean(input.raceFinishConditions && input.raceFinishConditions.length > 0);
     const tileStates = { ...input.baseTileStates };
     const autoCompletedSet = new Set();
-    const computeAggregates = () => {
-        const rawBoardScores = {};
-        const boardTileCounts = {};
-        const boardStandardTileCounts = {};
-        const boardScoreEvents = {};
-        const boardTileEvents = {};
-        for (const board of boards) {
-            rawBoardScores[board.id] = 0;
-            boardTileCounts[board.id] = 0;
-            boardStandardTileCounts[board.id] = 0;
-            boardScoreEvents[board.id] = [];
-            boardTileEvents[board.id] = [];
-        }
-        let rawTotalScore = 0;
-        let bonusTileScore = 0;
-        for (const [tileId, state] of Object.entries(tileStates)) {
-            if (!isStateQualifying(state, input.scoreOnVerifiedOnly))
-                continue;
-            const tile = input.tiles[tileId];
-            const boardId = getTileBoardId(tile || {}, defaultBoardId);
-            const pts = tile?.points ?? state.pointsAwarded ?? 1;
-            const compTs = resolveStateCompletionTime(state);
-            rawTotalScore += pts;
-            rawBoardScores[boardId] = (rawBoardScores[boardId] ?? 0) + pts;
-            boardTileCounts[boardId] = (boardTileCounts[boardId] ?? 0) + 1;
-            if (tile?.isBonusTile) {
-                bonusTileScore += pts;
-            }
-            else {
-                boardStandardTileCounts[boardId] = (boardStandardTileCounts[boardId] ?? 0) + 1;
-            }
-            if (compTs !== null) {
-                if (!boardTileEvents[boardId])
-                    boardTileEvents[boardId] = [];
-                boardTileEvents[boardId].push(compTs);
-                if (pts !== 0) {
-                    if (!boardScoreEvents[boardId])
-                        boardScoreEvents[boardId] = [];
-                    boardScoreEvents[boardId].push({ points: pts, timestamp: compTs });
-                }
-            }
-        }
-        let adjustmentScore = 0;
-        for (const adj of activeAdjustments) {
-            adjustmentScore += adj.delta;
-            rawTotalScore += adj.delta;
-            if (adj.scope === 'board' && adj.boardId) {
-                rawBoardScores[adj.boardId] = (rawBoardScores[adj.boardId] ?? 0) + adj.delta;
-                if (!boardScoreEvents[adj.boardId])
-                    boardScoreEvents[adj.boardId] = [];
-                boardScoreEvents[adj.boardId].push({
-                    points: adj.delta,
-                    timestamp: adj.createdAt,
-                });
-            }
-        }
-        const boardScores = {};
-        for (const [bid, score] of Object.entries(rawBoardScores)) {
-            boardScores[bid] = Math.max(0, score);
-        }
-        for (const evs of Object.values(boardScoreEvents)) {
-            evs.sort((a, b) => a.timestamp - b.timestamp);
-        }
-        for (const evs of Object.values(boardTileEvents)) {
-            evs.sort((a, b) => a - b);
-        }
-        return {
-            boardScores,
-            boardTileCounts,
-            boardStandardTileCounts,
-            boardScoreEvents,
-            boardTileEvents,
-            bonusTileScore,
-            adjustmentScore,
-            totalScore: Math.max(0, rawTotalScore),
-        };
-    };
-    let aggregates = computeAggregates();
+    const runAggregates = (requireVerified) => computeBoardAggregates({
+        boards,
+        tiles: input.tiles,
+        tileStates,
+        adjustments: activeAdjustments,
+        requireVerified,
+        defaultBoardId,
+    });
+    let aggregates = runAggregates(input.scoreOnVerifiedOnly);
     const maxIterations = boards.length + autoBonusTiles.length + 2;
     for (let i = 0; i < maxIterations; i++) {
         let changed = false;
@@ -523,7 +556,7 @@ function resolveTeamProgression(input) {
             }
         }
         if (changed) {
-            aggregates = computeAggregates();
+            aggregates = runAggregates(input.scoreOnVerifiedOnly);
         }
         let boardUnlocked = false;
         for (const board of boards) {
@@ -534,27 +567,20 @@ function resolveTeamProgression(input) {
                 boardUnlocked = true;
                 continue;
             }
-            const unlockEvalCtx = boardUnlockOnVerifiedOnly === input.scoreOnVerifiedOnly
-                ? {
-                    tileStates,
-                    tiles: input.tiles,
-                    boards,
-                    boardScores: aggregates.boardScores,
-                    boardTileCounts: aggregates.boardTileCounts,
-                    boardScoreEvents: aggregates.boardScoreEvents,
-                    boardTileEvents: aggregates.boardTileEvents,
-                    requireVerified: boardUnlockOnVerifiedOnly,
-                    defaultBoardId,
-                }
-                : buildBoardUnlockContext({
-                    boards,
-                    tiles: input.tiles,
-                    tileStates,
-                    adjustments: activeAdjustments,
-                    requireVerified: boardUnlockOnVerifiedOnly,
-                    defaultBoardId,
-                });
-            const result = evaluateCondition(board.unlockConditions, unlockEvalCtx);
+            const unlockAgg = boardUnlockOnVerifiedOnly === input.scoreOnVerifiedOnly
+                ? aggregates
+                : runAggregates(boardUnlockOnVerifiedOnly);
+            const result = evaluateCondition(board.unlockConditions, {
+                tileStates,
+                tiles: input.tiles,
+                boards,
+                boardScores: unlockAgg.boardScores,
+                boardTileCounts: unlockAgg.boardTileCounts,
+                boardScoreEvents: unlockAgg.boardScoreEvents,
+                boardTileEvents: unlockAgg.boardTileEvents,
+                requireVerified: boardUnlockOnVerifiedOnly,
+                defaultBoardId,
+            });
             if (result.satisfied) {
                 unlockedSet.add(board.id);
                 boardUnlocked = true;
@@ -1045,53 +1071,151 @@ function rankStandingsWithConfig(items, rankingConfig, useTilePoints) {
     }
     return ranked;
 }
-function compareByEarliestTimeThenCount(a, b) {
-    if (a.lastCompletionTime === 0 && b.lastCompletionTime === 0) {
-        return b.completedCount - a.completedCount;
+function evaluateTeamStanding(input) {
+    const progression = resolveTeamProgression({
+        boards: input.boards,
+        tiles: input.tiles,
+        baseTileStates: input.baseTileStates,
+        adjustments: input.adjustments,
+        scoreOnVerifiedOnly: input.scoreOnVerifiedOnly,
+        boardUnlockOnVerifiedOnly: input.boardUnlockOnVerifiedOnly,
+        raceFinishConditions: input.raceFinishConditions,
+        accessOverride: input.accessOverride,
+    });
+    const boards = progression.boards;
+    const defaultBoardId = boards[0]?.id ?? exports.DEFAULT_BOARD_ID;
+    let completedCount = 0;
+    let lastCompletionTime = 0;
+    let hardTilesCompleted = 0;
+    for (const [tileId, state] of Object.entries(progression.tileStates)) {
+        if (!isTileStatusScored(state.status, input.scoreOnVerifiedOnly))
+            continue;
+        completedCount += 1;
+        const ts = resolveTileCompletionTime(state);
+        if (ts > lastCompletionTime) {
+            lastCompletionTime = ts;
+        }
+        if (isHardTileTier(input.tiles[tileId]?.tier)) {
+            hardTilesCompleted += 1;
+        }
     }
-    if (a.lastCompletionTime === 0)
-        return 1;
-    if (b.lastCompletionTime === 0)
-        return -1;
-    if (a.lastCompletionTime !== b.lastCompletionTime) {
-        return a.lastCompletionTime - b.lastCompletionTime;
+    if (lastCompletionTime === 0) {
+        lastCompletionTime = input.fallbackLastCompletionTime || 0;
     }
-    return b.completedCount - a.completedCount;
+    const furthestBoardId = progression.furthestBoardId ??
+        input.fallbackFurthestBoardId ??
+        boards[0]?.id ??
+        null;
+    const furthestBoardScore = furthestBoardId
+        ? progression.boardScores[furthestBoardId] ?? 0
+        : 0;
+    const furthestBoardTileCount = furthestBoardId
+        ? progression.boardTileCounts[furthestBoardId] ?? 0
+        : 0;
+    let progressionTierIndex = null;
+    let progressionTierLabel = null;
+    let progressionReachedAt = null;
+    let progressionReachedTileId = null;
+    let progressionTierTileCount = 0;
+    const progressionTiers = input.progressionTiers || [];
+    if (progressionTiers.length > 0) {
+        const validIds = computeValidlyReachedTileIds({
+            tileStates: progression.tileStates,
+            tiles: input.tiles,
+            boards,
+            boardScores: progression.boardScores,
+            boardTileCounts: progression.boardTileCounts,
+            boardScoreEvents: progression.boardScoreEvents,
+            boardTileEvents: progression.boardTileEvents,
+            requireVerified: input.scoreOnVerifiedOnly,
+            defaultBoardId,
+        });
+        const ladder = evaluateTileProgressionLadder({
+            progressionTiers,
+            validTileIds: validIds,
+            tileStates: progression.tileStates,
+        });
+        progressionTierIndex = ladder.progressionTierIndex;
+        progressionTierLabel = ladder.progressionTierLabel;
+        progressionReachedAt = ladder.progressionReachedAt;
+        progressionReachedTileId = ladder.progressionReachedTileId;
+        progressionTierTileCount = ladder.progressionTierTileCount;
+    }
+    return {
+        teamId: input.teamId,
+        progression,
+        score: progression.totalScore,
+        completedCount,
+        lastCompletionTime,
+        hardTilesCompleted,
+        furthestBoardId,
+        furthestBoardOrder: progression.furthestBoardOrder,
+        furthestBoardScore,
+        furthestBoardTileCount,
+        finishedAt: progression.finishedAt,
+        boardScores: progression.boardScores,
+        boardTileCounts: progression.boardTileCounts,
+        bonusTileScore: progression.bonusTileScore,
+        adjustmentScore: progression.adjustmentScore,
+        progressionTierIndex,
+        progressionTierLabel,
+        progressionReachedAt,
+        progressionReachedTileId,
+        progressionTierTileCount,
+    };
 }
-function compareStandingsByMode(a, b, scoringMode) {
-    if (scoringMode === 'tile_count') {
-        if (b.completedCount !== a.completedCount) {
-            return b.completedCount - a.completedCount;
-        }
-        return compareByEarliestTimeThenCount(a, b);
+/**
+ * Projects a single evaluated team standing into a spoiler-free `StandingsSummaryEntryLike`.
+ * Explicitly omits `progressionReachedTileId` per ADR-0011.
+ */
+function toSpoilerSafeStandingsEntry(standing, options) {
+    const entry = {
+        teamId: standing.teamId,
+        rank: options.rank,
+        score: standing.score,
+        completedCount: standing.completedCount,
+        furthestBoardId: standing.furthestBoardId,
+        furthestBoardOrder: standing.furthestBoardOrder,
+        furthestBoardScore: standing.furthestBoardScore,
+        furthestBoardTileCount: standing.furthestBoardTileCount,
+        finishedAt: standing.finishedAt,
+        lastCompletionTime: standing.lastCompletionTime,
+        boardScores: { ...standing.boardScores },
+        boardTileCounts: { ...standing.boardTileCounts },
+        bonusTileScore: standing.bonusTileScore,
+        adjustmentScore: standing.adjustmentScore,
+        progressionTierIndex: standing.progressionTierIndex ?? null,
+        progressionTierLabel: standing.progressionTierLabel ?? null,
+        progressionReachedAt: standing.progressionReachedAt ?? null,
+        progressionTierTileCount: standing.progressionTierTileCount ?? 0,
+        hardTilesCompleted: standing.hardTilesCompleted ?? 0,
+    };
+    if (options.rankedByMetric !== undefined) {
+        entry.rankedByMetric = options.rankedByMetric;
     }
-    if (scoringMode === 'board_race') {
-        const aFinished = a.finishedAt !== null;
-        const bFinished = b.finishedAt !== null;
-        if (aFinished !== bFinished)
-            return aFinished ? -1 : 1;
-        if (aFinished && bFinished && a.finishedAt !== b.finishedAt) {
-            return (a.finishedAt ?? 0) - (b.finishedAt ?? 0);
-        }
-        if (b.furthestBoardOrder !== a.furthestBoardOrder) {
-            return b.furthestBoardOrder - a.furthestBoardOrder;
-        }
-        if (b.furthestBoardScore !== a.furthestBoardScore) {
-            return b.furthestBoardScore - a.furthestBoardScore;
-        }
-        if (b.furthestBoardTileCount !== a.furthestBoardTileCount) {
-            return b.furthestBoardTileCount - a.furthestBoardTileCount;
-        }
-        if (b.score !== a.score)
-            return b.score - a.score;
-        return compareByEarliestTimeThenCount(a, b);
+    if (options.rankedByLabel !== undefined) {
+        entry.rankedByLabel = options.rankedByLabel;
     }
-    if (b.score !== a.score)
-        return b.score - a.score;
-    return compareByEarliestTimeThenCount(a, b);
+    return entry;
 }
-function compareStandingsSummaryEntries(a, b, scoringMode) {
-    return compareStandingsByMode(a, b, scoringMode);
+function resolveScoreboardVisibility(config) {
+    const boardVis = config.boardVisibility ?? 'public';
+    if (config.scoreboardVisibility) {
+        if (boardVis === 'public' && config.scoreboardVisibility === 'own_team_only') {
+            return 'public';
+        }
+        if (boardVis === 'members_only' &&
+            config.scoreboardVisibility === 'own_team_only') {
+            return 'members_only';
+        }
+        return config.scoreboardVisibility;
+    }
+    if (config.enableOverviewPage === false) {
+        return 'disabled';
+    }
+    if (boardVis === 'members_only')
+        return 'members_only';
+    return boardVis === 'private' ? 'own_team_only' : 'public';
 }
 function resolveVisibilityConfig(raw) {
     return {

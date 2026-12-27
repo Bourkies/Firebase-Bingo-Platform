@@ -6,6 +6,7 @@ import {
   createInMemorySubmissionStore,
   createSubmissionService,
   filterAndSortReviewQueue,
+  formatModerationFeedback,
   formatTimestampForDateTimeInput,
   getSubmissionLastActorName,
   getSubmissionLastEditedAt,
@@ -17,6 +18,7 @@ import {
   prepareTeamSubmission,
   reduceLiveSubmissionGuard,
   resolveContributors,
+  resolveModerationCompletedAtOverride,
   shouldPromptMissingContributors,
   SubmissionConflictError,
   SubmissionValidationError,
@@ -1300,6 +1302,169 @@ describe('Submission & Moderation Workflow Domain Module', () => {
           existing: null,
         })
       ).toEqual({ ids: [], names: [] });
+    });
+
+    it('recalculateTeamProgress updates only the target team without listing all event teams', async () => {
+      const store = createInMemorySubmissionStore({
+        teamIdsByEvent: { ev_1: ['team_a', 'team_b'] },
+        scoringContextByEvent: {
+          ev_1: {
+            scoreOnVerifiedOnly: true,
+            tiles: {
+              T1: {
+                id: 'T1',
+                docId: '',
+                name: 'Tile 1',
+                description: '',
+                points: 10,
+                shape: 'rectangle',
+                polygonPoints: [],
+                bounds: { x: 0, y: 0, width: 100, height: 100 },
+                rotation: 0,
+                prerequisites: [],
+                isCensored: false,
+              },
+            },
+          },
+        },
+        submissions: [
+          {
+            id: 'sub_1',
+            eventId: 'ev_1',
+            tileId: 'T1',
+            tileName: 'Tile 1',
+            teamId: 'team_a',
+            teamName: 'Team A',
+            submittedBy: { uid: 'discord_1', discordId: '1', displayName: 'Alice' },
+            contributingPlayerIds: ['discord_1'],
+            contributingPlayers: ['Alice'],
+            evidence: [{ id: 'ev1', label: 'Proof', url: 'https://i.imgur.com/test.png' }],
+            evidenceUrl: 'https://i.imgur.com/test.png',
+            notes: null,
+            status: 'verified',
+            adminFeedback: null,
+            reviewedBy: { uid: 'discord_mod', discordId: '2', displayName: 'Mod' },
+            reviewedAt: 200,
+            submittedAt: 100,
+            completedAt: 100,
+            isArchived: false,
+            history: [],
+          },
+        ],
+      });
+      const service = createSubmissionService(store, { now: () => 500 });
+      const progress = await service.recalculateTeamProgress('ev_1', 'team_a');
+      expect(progress.teamId).toBe('team_a');
+      expect(progress.totalScore).toBe(10);
+      expect(store.readCounts.listTeamIds).toBe(0);
+      expect(store.readCounts.progressDocsWritten).toBe(1);
+      expect(store.getProgress('ev_1', 'team_b')).toBeNull();
+    });
+  });
+
+  describe('resolveModerationCompletedAtOverride & formatModerationFeedback', () => {
+    it('suppresses completedAtOverride for drafts, unchanged values, reverts, and needs_action resets', () => {
+      expect(
+        resolveModerationCompletedAtOverride({
+          existing: { status: 'partially_complete', completedAt: null },
+          editedCompletedAtMs: 5000,
+          targetStatus: 'verified',
+        })
+      ).toBeUndefined();
+
+      expect(
+        resolveModerationCompletedAtOverride({
+          existing: { status: 'submitted', completedAt: 1000 },
+          editedCompletedAtMs: 1000,
+          targetStatus: 'verified',
+        })
+      ).toBeUndefined();
+
+      expect(
+        resolveModerationCompletedAtOverride({
+          existing: { status: 'submitted', completedAt: 1000 },
+          editedCompletedAtMs: 2000,
+          targetStatus: 'partially_complete',
+        })
+      ).toBeUndefined();
+
+      expect(
+        resolveModerationCompletedAtOverride({
+          existing: { status: 'submitted', completedAt: 1000 },
+          editedCompletedAtMs: 2000,
+          targetStatus: 'needs_action',
+          completionTimePolicy: 'reset',
+        })
+      ).toBeUndefined();
+
+      expect(
+        resolveModerationCompletedAtOverride({
+          existing: { status: 'submitted', completedAt: 1000 },
+          editedCompletedAtMs: 2500,
+          targetStatus: 'verified',
+        })
+      ).toBe(2500);
+
+      expect(
+        resolveModerationCompletedAtOverride({
+          existing: { status: 'submitted', completedAt: 1000 },
+          editedCompletedAtMs: 2500,
+          targetStatus: 'needs_action',
+          completionTimePolicy: 'keep',
+        })
+      ).toBe(2500);
+
+      expect(
+        resolveModerationCompletedAtOverride({
+          existing: { status: 'verified', completedAt: 1000 },
+          editedCompletedAtMs: 3000,
+          targetStatus: undefined,
+        })
+      ).toBe(3000);
+
+      expect(
+        resolveModerationCompletedAtOverride({
+          existing: { status: 'verified', completedAt: 1000 },
+          editedCompletedAtMs: null,
+          targetStatus: undefined,
+        })
+      ).toBeNull();
+    });
+
+    it('formats moderation feedback idempotently without double-prefixing preset labels', () => {
+      const broken = MODERATION_FEEDBACK_PRESETS[0];
+
+      expect(formatModerationFeedback(broken.id, '')).toEqual({
+        preset: broken,
+        feedback: broken.label,
+      });
+
+      expect(formatModerationFeedback(broken.id, '   ')).toEqual({
+        preset: broken,
+        feedback: broken.label,
+      });
+
+      expect(formatModerationFeedback(broken.id, '  Please re-upload on Imgur  ')).toEqual({
+        preset: broken,
+        feedback: `${broken.label}: Please re-upload on Imgur`,
+      });
+
+      expect(formatModerationFeedback(broken.id, broken.label)).toEqual({
+        preset: broken,
+        feedback: broken.label,
+      });
+
+      expect(
+        formatModerationFeedback(broken.id, `  ${broken.label}: Already prefixed note  `)
+      ).toEqual({
+        preset: broken,
+        feedback: `${broken.label}: Already prefixed note`,
+      });
+
+      expect(formatModerationFeedback('unknown_preset_id', 'Custom note')).toEqual({
+        preset: broken,
+        feedback: `${broken.label}: Custom note`,
+      });
     });
   });
 });

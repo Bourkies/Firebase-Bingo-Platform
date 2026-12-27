@@ -3,7 +3,6 @@ import { query, updateDoc, where } from 'firebase/firestore';
 import { httpsCallable } from 'firebase/functions';
 import { auth, functions, isUsingEmulators } from './firebase';
 import {
-  eventMemberDocRef,
   membersCollectionGroupRef,
   userDocRef,
 } from './converters';
@@ -132,14 +131,6 @@ export const firebaseAuthGateway: AuthSessionGateway = {
 
   subscribeUserProfile(uid, onUpdate, onError) {
     return observeDoc(userDocRef(uid), onUpdate, { onError });
-  },
-
-  subscribeEventMember(eventId, uid, onUpdate, onError) {
-    return observeDoc(eventMemberDocRef(eventId, uid), onUpdate, {
-      onError,
-      errorLevel: 'warn',
-      errorMessage: `Event member listener error [${eventId}/${uid}]:`,
-    });
   },
 
   subscribeUserMemberships(uid, onUpdate, onError) {

@@ -13,6 +13,7 @@ import {
   type UserProfile,
 } from '../types';
 import {
+  buildFallbackUserForEventMember,
   buildPreJoinUserStub,
   extractEventIdentityConfig,
   resolveMemberSnapshot,
@@ -318,6 +319,55 @@ export function projectBoardStorage(params: {
   };
 }
 
+export type EventMetaConfigPatch = Pick<
+  EventMeta,
+  | 'title'
+  | 'organizationName'
+  | 'description'
+  | 'coverImageUrl'
+  | 'previewImageUrl'
+  | 'setupModeEnabled'
+  | 'censorTilesBeforeEvent'
+  | 'enableOverviewPage'
+  | 'startTime'
+  | 'endTime'
+  | 'updatedAt'
+>;
+
+export function buildEventMetaConfigPatch(params: {
+  config: EventConfig;
+  status: EventStatus;
+  existingMeta?: EventMeta | null;
+  realBoardImageUrl?: string | null;
+  now?: number;
+}): EventMetaConfigPatch {
+  const now = params.now ?? Date.now();
+  const existing = params.existingMeta ?? null;
+  const projection = projectBoardStorage({
+    config: params.config,
+    status: params.status,
+    realBoardImageUrl: params.realBoardImageUrl,
+    now,
+  });
+
+  return {
+    title: params.config.pageTitle || existing?.title || params.config.id,
+    organizationName:
+      params.config.organizationName ||
+      existing?.organizationName ||
+      'Community Platform',
+    description: params.config.description ?? null,
+    coverImageUrl: params.config.coverImageUrl ?? null,
+    previewImageUrl: projection.previewImageUrl,
+    setupModeEnabled: Boolean(params.config.setupModeEnabled),
+    censorTilesBeforeEvent: Boolean(params.config.censorTilesBeforeEvent),
+    enableOverviewPage: params.config.enableOverviewPage !== false,
+    startTime: params.config.startTime ?? null,
+    endTime: params.config.endTime ?? null,
+    updatedAt: now,
+  };
+}
+
 export function buildEventMetaFromConfig(params: {
   eventId: string;
   config: EventConfig;
@@ -336,33 +386,22 @@ export function buildEventMetaFromConfig(params: {
       ? Boolean(params.isHiddenFromHome ?? existing?.isHiddenFromHome ?? false)
       : false;
 
-  const projection = projectBoardStorage({
+  const patch = buildEventMetaConfigPatch({
     config: params.config,
     status,
+    existingMeta: existing,
     realBoardImageUrl: params.realBoardImageUrl,
     now,
   });
 
   return {
     id: params.eventId,
+    ...patch,
     title: params.config.pageTitle || existing?.title || params.eventId,
-    organizationName:
-      params.config.organizationName ||
-      existing?.organizationName ||
-      'Community Platform',
-    description: params.config.description ?? null,
-    coverImageUrl: params.config.coverImageUrl ?? null,
-    previewImageUrl: projection.previewImageUrl,
     status,
-    setupModeEnabled: Boolean(params.config.setupModeEnabled),
-    censorTilesBeforeEvent: Boolean(params.config.censorTilesBeforeEvent),
-    enableOverviewPage: params.config.enableOverviewPage !== false,
     isHiddenFromHome,
     isLegacyImport: params.isLegacyImport ?? existing?.isLegacyImport ?? false,
-    startTime: params.config.startTime ?? null,
-    endTime: params.config.endTime ?? null,
     createdAt: existing?.createdAt || params.config.createdAt || now,
-    updatedAt: now,
   };
 }
 
@@ -518,6 +557,8 @@ export interface AssignEventStaffParams {
   eventId: string;
   role: EventRole;
   user?: UserProfile;
+  uid?: string;
+  fallbackMember?: EventMember | null;
   discordId?: string;
 }
 
@@ -784,12 +825,10 @@ export function createEventLifecycleService(
         privateConfig?.boardImageUrl?.trim() ||
         config?.boardImageUrl?.trim() ||
         null;
-      const rawLowRes =
+      const realBoardImageLowResUrl =
         privateConfig?.boardImageLowResUrl?.trim() ||
         config?.boardImageLowResUrl?.trim() ||
         null;
-      const realBoardImageLowResUrl =
-        !realBoardImageUrl || rawLowRes === realBoardImageUrl ? null : rawLowRes;
       const realRulesUrl =
         privateConfig?.rulesUrl?.trim() ||
         config?.rulesUrl?.trim() ||
@@ -798,29 +837,33 @@ export function createEventLifecycleService(
         privateConfig?.recapUrl?.trim() ||
         config?.recapUrl?.trim() ||
         null;
-      const coverImageUrl = config?.coverImageUrl ?? meta.coverImageUrl ?? null;
-      const censoredBoardImageUrl = config?.censoredBoardImageUrl ?? null;
+
+      const baseConfig =
+        config ??
+        buildDefaultEventConfig({
+          id: eventId,
+          setupModeEnabled: meta.setupModeEnabled ?? false,
+          censorTilesBeforeEvent: meta.censorTilesBeforeEvent ?? false,
+          coverImageUrl: meta.coverImageUrl ?? null,
+        });
       const wasArchived = meta.status === 'archived';
       const nextHidden = status === 'archived' ? Boolean(isHiddenFromHome) : false;
 
       if (wasArchived && status === 'archived') {
         // Only the 4 allowed keys may be updated on an archived EventMeta doc.
-        const setupModeEnabled =
-          config?.setupModeEnabled ?? meta.setupModeEnabled ?? false;
-        const censorTilesBeforeEvent =
-          config?.censorTilesBeforeEvent ?? meta.censorTilesBeforeEvent ?? false;
-        const previewImageUrl = resolveEventPreviewImage({
-          coverImageUrl,
-          censoredBoardImageUrl,
-          boardImageUrl: realBoardImageUrl,
+        const projection = projectBoardStorage({
+          config: baseConfig,
           status: 'archived',
-          setupModeEnabled,
-          censorTilesBeforeEvent,
+          realBoardImageUrl,
+          realBoardImageLowResUrl,
+          realRulesUrl,
+          realRecapUrl,
+          now,
         });
         await store.updateEventMeta(eventId, {
           status: 'archived',
           isHiddenFromHome: nextHidden,
-          previewImageUrl,
+          previewImageUrl: projection.previewImageUrl,
           updatedAt: now,
         });
         return;
@@ -828,153 +871,143 @@ export function createEventLifecycleService(
 
       if (!wasArchived && status === 'archived') {
         // Clear setup/censor flags and restore boardImageUrl, rulesUrl, and non-staff-only recapUrl BEFORE locking archived.
-        const protectedRecapWhenArchived = isEventRecapProtected({
-          status: 'archived',
+        const archivedConfig: EventConfig = {
+          ...baseConfig,
           setupModeEnabled: false,
           censorTilesBeforeEvent: false,
-          recapVisibility: config?.recapVisibility,
+        };
+        const projection = projectBoardStorage({
+          config: archivedConfig,
+          status: 'archived',
+          realBoardImageUrl,
+          realBoardImageLowResUrl,
+          realRulesUrl,
+          realRecapUrl,
+          now,
         });
         if (config) {
           await store.updateEventConfig(eventId, {
             setupModeEnabled: false,
             censorTilesBeforeEvent: false,
-            boardImageUrl: realBoardImageUrl,
-            boardImageLowResUrl: realBoardImageLowResUrl,
-            rulesUrl: realRulesUrl,
-            recapUrl: protectedRecapWhenArchived ? null : realRecapUrl,
+            boardImageUrl: projection.publicConfig.boardImageUrl,
+            boardImageLowResUrl: projection.publicConfig.boardImageLowResUrl,
+            rulesUrl: projection.publicConfig.rulesUrl,
+            recapUrl: projection.publicConfig.recapUrl,
             updatedAt: now,
           });
         }
-        const previewImageUrl = resolveEventPreviewImage({
-          coverImageUrl,
-          censoredBoardImageUrl,
-          boardImageUrl: realBoardImageUrl,
-          status: 'archived',
-          setupModeEnabled: false,
-          censorTilesBeforeEvent: false,
-        });
         await store.updateEventMeta(eventId, {
           status: 'archived',
           isHiddenFromHome: nextHidden,
           setupModeEnabled: false,
           censorTilesBeforeEvent: false,
-          previewImageUrl,
+          previewImageUrl: projection.previewImageUrl,
           updatedAt: now,
         });
         return;
       }
 
-      const setupModeEnabled =
-        config?.setupModeEnabled ?? meta.setupModeEnabled ?? false;
-      const censorTilesBeforeEvent =
-        config?.censorTilesBeforeEvent ?? meta.censorTilesBeforeEvent ?? false;
-      const protectedBoard = isEventBoardProtected({
+      const projection = projectBoardStorage({
+        config: baseConfig,
         status,
-        setupModeEnabled,
-        censorTilesBeforeEvent,
-      });
-      const protectedRules = isEventRulesProtected({
-        status,
-        setupModeEnabled,
-        censorTilesBeforeEvent,
-        showRulesWhenCensored: config?.showRulesWhenCensored,
-      });
-      const protectedRecap = isEventRecapProtected({
-        status,
-        setupModeEnabled,
-        censorTilesBeforeEvent,
-        recapVisibility: config?.recapVisibility,
-      });
-      const previewImageUrl = resolveEventPreviewImage({
-        coverImageUrl,
-        censoredBoardImageUrl,
-        boardImageUrl: realBoardImageUrl,
-        status,
-        setupModeEnabled,
-        censorTilesBeforeEvent,
+        realBoardImageUrl,
+        realBoardImageLowResUrl,
+        realRulesUrl,
+        realRecapUrl,
+        now,
       });
 
-      const protectedRecapToBackfill = protectedRecap && Boolean(realRecapUrl);
+      const needsPrivateBackfill =
+        projection.isProtected ||
+        projection.isRulesProtected ||
+        (projection.isRecapProtected && Boolean(projection.realRecapUrl));
+
+      const publicConfigPatch = {
+        boardImageUrl: projection.publicConfig.boardImageUrl,
+        boardImageLowResUrl: projection.publicConfig.boardImageLowResUrl,
+        rulesUrl: projection.publicConfig.rulesUrl,
+        recapUrl: projection.publicConfig.recapUrl,
+        updatedAt: now,
+      };
 
       if (wasArchived) {
         // Step 1: Unarchive EventMeta FIRST (only the 4 allowed keys).
         await store.updateEventMeta(eventId, {
           status,
           isHiddenFromHome: false,
-          previewImageUrl,
+          previewImageUrl: projection.previewImageUrl,
           updatedAt: now,
         });
         // Step 2: Backfill config/private BEFORE stripping config/main.
-        if (protectedBoard || protectedRules || protectedRecapToBackfill) {
-          await store.saveEventPrivateConfig(eventId, {
-            boardImageUrl: realBoardImageUrl,
-            boardImageLowResUrl: realBoardImageLowResUrl,
-            rulesUrl: realRulesUrl,
-            recapUrl: realRecapUrl,
-            updatedAt: now,
-          });
+        if (needsPrivateBackfill) {
+          await store.saveEventPrivateConfig(eventId, projection.privateConfig);
         }
         // Step 3: Update config/main projection.
         if (config) {
-          await store.updateEventConfig(eventId, {
-            boardImageUrl: protectedBoard ? null : realBoardImageUrl,
-            boardImageLowResUrl: protectedBoard ? null : realBoardImageLowResUrl,
-            rulesUrl: protectedRules ? null : realRulesUrl,
-            recapUrl: protectedRecap ? null : realRecapUrl,
-            updatedAt: now,
-          });
+          await store.updateEventConfig(eventId, publicConfigPatch);
         }
         return;
       }
 
       // Non-archived -> Non-archived: backfill config/private BEFORE stripping config/main.
-      if (protectedBoard || protectedRules || protectedRecapToBackfill) {
-        await store.saveEventPrivateConfig(eventId, {
-          boardImageUrl: realBoardImageUrl,
-          boardImageLowResUrl: realBoardImageLowResUrl,
-          rulesUrl: realRulesUrl,
-          recapUrl: realRecapUrl,
-          updatedAt: now,
-        });
+      if (needsPrivateBackfill) {
+        await store.saveEventPrivateConfig(eventId, projection.privateConfig);
       }
       await store.updateEventMeta(eventId, {
         status,
         isHiddenFromHome: false,
-        previewImageUrl,
+        previewImageUrl: projection.previewImageUrl,
         updatedAt: now,
       });
       if (config) {
-        await store.updateEventConfig(eventId, {
-          boardImageUrl: protectedBoard ? null : realBoardImageUrl,
-          boardImageLowResUrl: protectedBoard ? null : realBoardImageLowResUrl,
-          rulesUrl: protectedRules ? null : realRulesUrl,
-          recapUrl: protectedRecap ? null : realRecapUrl,
-          updatedAt: now,
-        });
+        await store.updateEventConfig(eventId, publicConfigPatch);
       }
     },
 
     async assignEventStaff(params) {
       let targetUser: UserProfile;
+      let eventConfig: EventConfig | null;
+      let existingMember: EventMember | null;
+
       if (params.user) {
         targetUser = params.user;
+        [eventConfig, existingMember] = await Promise.all([
+          store.getEventConfig(params.eventId),
+          store.getEventMember(params.eventId, targetUser.uid),
+        ]);
+      } else if (params.uid) {
+        const [fetchedConfig, fetchedMember, fetchedUser] = await Promise.all([
+          store.getEventConfig(params.eventId),
+          store.getEventMember(params.eventId, params.uid),
+          store.getUserProfile(params.uid),
+        ]);
+        eventConfig = fetchedConfig;
+        existingMember = fetchedMember;
+        if (fetchedUser) {
+          targetUser = fetchedUser;
+        } else {
+          const fallbackSource = params.fallbackMember ?? existingMember;
+          if (!fallbackSource) {
+            throw new Error(`User "${params.uid}" not found.`);
+          }
+          targetUser = buildFallbackUserForEventMember(fallbackSource);
+        }
       } else if (params.discordId) {
         targetUser = await preRegisterUser({
           discordId: params.discordId,
           createdForEventId: params.eventId,
         });
+        [eventConfig, existingMember] = await Promise.all([
+          store.getEventConfig(params.eventId),
+          store.getEventMember(params.eventId, targetUser.uid),
+        ]);
       } else {
-        throw new Error('Either an existing user or a Discord ID is required.');
+        throw new Error('Either an existing user, a uid, or a Discord ID is required.');
       }
 
       if (targetUser.isLegacyAccount) {
         throw new Error('Legacy accounts cannot be assigned event staff roles.');
       }
-
-      const [eventConfig, existingMember] = await Promise.all([
-        store.getEventConfig(params.eventId),
-        store.getEventMember(params.eventId, targetUser.uid),
-      ]);
 
       const { displayName, avatarUrl } = resolveMemberSnapshot({
         user: targetUser,
@@ -1046,6 +1079,10 @@ export interface InMemoryEventLifecycleState {
   configs: Map<string, EventConfig>;
   privateConfigs: Map<string, EventPrivateConfig>;
   boardTiles: Map<string, PackedTilesDoc>;
+  boards: Map<string, { id: string; eventId: string }>;
+  teamAccess: Map<string, { teamId: string; eventId: string }>;
+  adjustments: Map<string, { id: string; eventId: string }>;
+  standingsSummary: Map<string, { eventId: string }>;
   members: Map<string, EventMember>;
   teams: Map<string, { id: string; eventId: string; name: string }>;
   progress: Map<string, { teamId: string; eventId: string }>;
@@ -1061,6 +1098,10 @@ export function createInMemoryEventLifecycleStore(
     configs: EventConfig[];
     privateConfigs: Array<{ eventId: string; config: EventPrivateConfig }>;
     boardTiles: PackedTilesDoc[];
+    boards: Array<{ id: string; eventId: string }>;
+    teamAccess: Array<{ teamId: string; eventId: string }>;
+    adjustments: Array<{ id: string; eventId: string }>;
+    standingsSummary: Array<{ eventId: string }>;
     members: EventMember[];
     teams: Array<{ id: string; eventId: string; name: string }>;
     progress: Array<{ teamId: string; eventId: string }>;
@@ -1080,6 +1121,24 @@ export function createInMemoryEventLifecycleStore(
     ),
     boardTiles: new Map(
       (initial?.boardTiles || []).map((b) => [b.eventId, { ...b }])
+    ),
+    boards: new Map(
+      (initial?.boards || []).map((b) => [eventSubKey(b.eventId, b.id), { ...b }])
+    ),
+    teamAccess: new Map(
+      (initial?.teamAccess || []).map((ta) => [
+        eventSubKey(ta.eventId, ta.teamId),
+        { ...ta },
+      ])
+    ),
+    adjustments: new Map(
+      (initial?.adjustments || []).map((a) => [
+        eventSubKey(a.eventId, a.id),
+        { ...a },
+      ])
+    ),
+    standingsSummary: new Map(
+      (initial?.standingsSummary || []).map((s) => [s.eventId, { ...s }])
     ),
     members: new Map(
       (initial?.members || []).map((m) => [memberKey(m.eventId, m.uid), { ...m }])
@@ -1233,6 +1292,10 @@ export function createInMemoryEventLifecycleStore(
       deleteByEventPrefix(state.teams, eventId);
       deleteByEventPrefix(state.progress, eventId);
       deleteByEventPrefix(state.submissions, eventId);
+      deleteByEventPrefix(state.boards, eventId);
+      deleteByEventPrefix(state.teamAccess, eventId);
+      deleteByEventPrefix(state.adjustments, eventId);
+      state.standingsSummary.delete(eventId);
       state.configs.delete(eventId);
       state.privateConfigs.delete(eventId);
       state.boardTiles.delete(eventId);

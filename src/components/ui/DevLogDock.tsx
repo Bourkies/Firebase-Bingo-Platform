@@ -28,6 +28,7 @@ import { DevQaChecklist } from './DevQaChecklist';
 import { useUIStore } from '@/stores/uiStore';
 import { useEventStore } from '@/stores/eventStore';
 import { useAuthStore } from '@/stores/authStore';
+import { useActiveEventMember } from '@/hooks/useActiveEventMember';
 import { useConnectionStore } from '@/stores/connectionStore';
 import { isUsingEmulators } from '@/services/firebase';
 
@@ -85,7 +86,7 @@ export const DevLogDock: React.FC = () => {
   const tileCount = useEventStore((s) => s.tileOrder.length);
   const isEventLoaded = useEventStore((s) => s.isLoaded);
   const userProfile = useAuthStore((s) => s.userProfile);
-  const eventMember = useAuthStore((s) => s.eventMember);
+  const eventMember = useActiveEventMember();
   const isOnline = useConnectionStore((s) => s.isOnline);
   const isDbConnected = useConnectionStore((s) => s.isDbConnected);
 

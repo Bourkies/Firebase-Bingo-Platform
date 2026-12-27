@@ -1,16 +1,18 @@
 import { onDocumentWritten } from 'firebase-functions/v2/firestore';
-import { createProductionProgressionSync } from './adapters/progressionAdmin';
+import { createProductionProgressionSync } from './adapters/firebaseAdmin';
 import {
   hasManualAccessOverridesChanged,
   hasProgressionBoardDocChanged,
   shouldRunAdjustmentProgressionSync,
   shouldRunSubmissionProgressionSync,
+  type SubmissionSyncHint,
 } from './core/progressionSync';
 
 async function syncForTeamChange(
   eventId: string,
   before: Record<string, unknown> | undefined,
-  after: Record<string, unknown> | undefined
+  after: Record<string, unknown> | undefined,
+  submissionHint?: SubmissionSyncHint
 ): Promise<void> {
   const beforeTeam =
     typeof before?.teamId === 'string' && before.teamId ? before.teamId : null;
@@ -24,7 +26,7 @@ async function syncForTeamChange(
   }
   const targetTeam = afterTeam || beforeTeam;
   if (targetTeam) {
-    await sync.syncTeamProgression(eventId, targetTeam);
+    await sync.syncTeamProgression(eventId, targetTeam, { submissionHint });
     return;
   }
   await sync.syncEventProgression(eventId);
@@ -42,7 +44,11 @@ export const onSubmissionWritten = onDocumentWritten(
     if (!shouldRunSubmissionProgressionSync(before, after)) {
       return;
     }
-    await syncForTeamChange(event.params.eventId, before, after);
+    const submissionHint: SubmissionSyncHint = {
+      beforeStatus: typeof before?.status === 'string' ? before.status : null,
+      afterStatus: typeof after?.status === 'string' ? after.status : null,
+    };
+    await syncForTeamChange(event.params.eventId, before, after, submissionHint);
   }
 );
 

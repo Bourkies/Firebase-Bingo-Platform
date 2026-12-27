@@ -3,6 +3,7 @@ import { useAuthStore } from '../stores/authStore';
 import { useEventStore } from '../stores/eventStore';
 import { useConnectionStore } from '../stores/connectionStore';
 import { useUIStore } from '../stores/uiStore';
+import { useActiveEventMember } from './useActiveEventMember';
 import {
   resolveEventAccessPolicy,
   type EventAccessPolicy,
@@ -10,9 +11,9 @@ import {
 
 export function useEventAccessPolicy(): EventAccessPolicy {
   const userProfile = useAuthStore((s) => s.userProfile);
-  const eventMember = useAuthStore((s) => s.eventMember);
   const userMemberships = useAuthStore((s) => s.userMemberships);
   const privilegedViewMode = useAuthStore((s) => s.privilegedViewMode);
+  const activeEventMember = useActiveEventMember();
 
   const eventId = useEventStore((s) => s.eventId);
   const events = useEventStore((s) => s.events);
@@ -30,7 +31,7 @@ export function useEventAccessPolicy(): EventAccessPolicy {
     () =>
       resolveEventAccessPolicy({
         userProfile,
-        eventMember,
+        eventMember: activeEventMember,
         userMemberships,
         privilegedViewMode,
         viewAs: activeViewAs,
@@ -41,7 +42,7 @@ export function useEventAccessPolicy(): EventAccessPolicy {
       }),
     [
       userProfile,
-      eventMember,
+      activeEventMember,
       userMemberships,
       privilegedViewMode,
       activeViewAs,

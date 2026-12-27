@@ -1,0 +1,845 @@
+import { describe, it, expect } from 'vitest';
+import { resolveEventAccessPolicy } from '../src/domain/accessPolicy';
+import { buildDefaultEventConfig } from '../src/domain/eventLifecycle';
+import {
+  formatVisibleBoardTitle,
+  projectScoreboardView,
+  resolveBoardUnlockedSet,
+  resolveViewerUnlockedBoardIds,
+} from '../src/domain/visibilityProjection';
+import type {
+  BoardIndexEntry,
+  EventConfig,
+  EventMember,
+  ScoreAdjustment,
+  StandingsSummaryDoc,
+  TeamDefinition,
+  TeamProgress,
+  TileDefinition,
+  UserProfile,
+} from '../src/types';
+
+function makeBoards(): BoardIndexEntry[] {
+  return [
+    {
+      id: 'board_1',
+      order: 0,
+      title: 'Foothills',
+      hideTitleUntilUnlocked: false,
+      coverImageUrl: null,
+      censoredBoardImageUrl: null,
+      unlockConditions: [],
+    },
+    {
+      id: 'board_2',
+      order: 1,
+      title: 'Secret Depths',
+      hideTitleUntilUnlocked: true,
+      coverImageUrl: null,
+      censoredBoardImageUrl: null,
+      unlockConditions: [
+        { allOf: [{ type: 'board_points', boardIds: ['board_1'], minPoints: 10 }] },
+      ],
+    },
+  ];
+}
+
+function makeTiles(): Record<string, TileDefinition> {
+  return {
+    t1: {
+      id: 't1',
+      docId: 't1',
+      boardId: 'board_1',
+      name: 'Tile 1',
+      description: '',
+      points: 5,
+      shape: 'rectangle',
+      polygonPoints: [],
+      bounds: { x: 0, y: 0, width: 100, height: 100 },
+      rotation: 0,
+      prerequisites: [],
+      isCensored: false,
+    },
+    t2: {
+      id: 't2',
+      docId: 't2',
+      boardId: 'board_1',
+      name: 'Tile 2',
+      description: '',
+      points: 5,
+      shape: 'rectangle',
+      polygonPoints: [],
+      bounds: { x: 100, y: 0, width: 100, height: 100 },
+      rotation: 0,
+      prerequisites: [],
+      isCensored: false,
+    },
+    t3: {
+      id: 't3',
+      docId: 't3',
+      boardId: 'board_2',
+      name: 'Deep Boss',
+      description: '',
+      points: 15,
+      shape: 'rectangle',
+      polygonPoints: [],
+      bounds: { x: 0, y: 0, width: 100, height: 100 },
+      rotation: 0,
+      prerequisites: [],
+      isCensored: false,
+    },
+  };
+}
+
+function makeTeam(id: string, name: string, memberName: string): TeamDefinition {
+  const uid = `discord_${id}`;
+  return {
+    id,
+    name,
+    primaryColor: '#e11d48',
+    secondaryColor: '#f59e0b',
+    color: '#e11d48',
+    captainId: uid,
+    captainName: memberName,
+    iconUrl: null,
+    bannerUrl: null,
+    members: [memberName],
+    roster: [
+      {
+        uid,
+        discordId: id,
+        displayName: memberName,
+        avatarUrl: null,
+        isCaptain: true,
+        isLegacyAccount: false,
+        hasLoggedIn: true,
+      },
+    ],
+    votedMvpIds: [uid],
+    createdAt: 1,
+    updatedAt: 1,
+  };
+}
+
+function makeProgress(teamId: string, tileIds: string[], pts: number, ts: number): TeamProgress {
+  const tileStates: TeamProgress['tileStates'] = {};
+  tileIds.forEach((tid, idx) => {
+    tileStates[tid] = {
+      status: 'verified',
+      timestamp: ts + idx * 100,
+      completedAt: ts + idx * 100,
+      verifiedAt: ts + idx * 100,
+      playerIds: [`discord_${teamId}`],
+      players: [`Leader ${teamId}`],
+      pointsAwarded: tid === 't3' ? 15 : 5,
+      evidence: [],
+    };
+  });
+  return {
+    teamId,
+    tileStates,
+    totalScore: pts,
+    completedTileCount: tileIds.length,
+    lastSubmissionTime: ts,
+    lastVerificationTime: ts,
+    lastCompletionTime: ts,
+    tieBreakers: {
+      totalCompletionTimeMs: 0,
+      hardTilesCompleted: 0,
+      mvpPlayerId: null,
+      firstToFinalTileTime: null,
+    },
+    updatedAt: ts,
+  };
+}
+
+function makeProfile(overrides: Partial<UserProfile> = {}): UserProfile {
+  return {
+    uid: 'discord_team_a',
+    discordId: 'team_a',
+    isLegacyAccount: false,
+    hasLoggedIn: true,
+    isSiteAdmin: false,
+    displayName: 'Alpha Cap',
+    avatarUrl: null,
+    privilegedViewMode: 'competitor',
+    createdAt: 1,
+    updatedAt: 1,
+    ...overrides,
+  };
+}
+
+function makeMember(overrides: Partial<EventMember> = {}): EventMember {
+  return {
+    uid: 'discord_team_a',
+    discordId: 'team_a',
+    eventId: 'ev_1',
+    role: 'player',
+    teamId: 'team_a',
+    isCaptain: true,
+    adminName: null,
+    forceAdminName: false,
+    displayName: 'Alpha Cap',
+    avatarUrl: null,
+    updatedAt: 1,
+    ...overrides,
+  };
+}
+
+function makeBaseAdjustments(): ScoreAdjustment[] {
+  return [
+    {
+      id: 'adj_a',
+      eventId: 'ev_1',
+      teamId: 'team_a',
+      scope: 'overall',
+      boardId: null,
+      delta: 3,
+      reason: 'Own team bonus',
+      actorUid: 'discord_admin',
+      actorName: 'Admin',
+      createdAt: 5000,
+      isRevoked: false,
+    },
+    {
+      id: 'adj_b',
+      eventId: 'ev_1',
+      teamId: 'team_b',
+      scope: 'board',
+      boardId: 'board_2',
+      delta: 4,
+      reason: 'Rival secret bonus',
+      actorUid: 'discord_admin',
+      actorName: 'Admin',
+      createdAt: 6000,
+      isRevoked: false,
+    },
+  ];
+}
+
+describe('visibilityProjection', () => {
+  it('masks hidden board titles until unlocked and honors manual locks and bypass flags', () => {
+    const boards = makeBoards();
+    expect(formatVisibleBoardTitle(boards[1], false)).toBe('Board 2');
+    expect(formatVisibleBoardTitle(boards[1], true)).toBe('Secret Depths');
+    expect(formatVisibleBoardTitle(boards[0], false)).toBe('Foothills');
+
+    // Manual lock overrides unconstrained starter board
+    const manuallyLocked = resolveBoardUnlockedSet({
+      boards,
+      canBypassAll: false,
+      teamAccess: { unlockedBoardIds: [], manualLockedBoardIds: ['board_1'] },
+      fallbackUnlockedBoardIds: ['board_1'],
+    });
+    expect(manuallyLocked.has('board_1')).toBe(false);
+
+    // God View bypasses all board locks
+    const bypassed = resolveBoardUnlockedSet({
+      boards,
+      canBypassAll: true,
+      teamAccess: { unlockedBoardIds: [], manualLockedBoardIds: ['board_1'] },
+    });
+    expect(bypassed.has('board_1')).toBe(true);
+    expect(bypassed.has('board_2')).toBe(true);
+
+    // Viewer unlocked board IDs unmask on archived or God View
+    const viewerLocked = resolveViewerUnlockedBoardIds({
+      boards,
+      unmaskAll: false,
+      ownTeamAccess: { unlockedBoardIds: ['board_1'] },
+    });
+    expect(viewerLocked.has('board_1')).toBe(true);
+    expect(viewerLocked.has('board_2')).toBe(false);
+
+    const viewerUnmasked = resolveViewerUnlockedBoardIds({
+      boards,
+      unmaskAll: true,
+      ownTeamAccess: null,
+    });
+    expect(viewerUnmasked.has('board_2')).toBe(true);
+  });
+
+  it('masks rival MVP credits, scores, adjustments, and excl-top-2 leader on open boards when showRivalScores is false', () => {
+    const boards = makeBoards();
+    const tiles = makeTiles();
+    const teams: Record<string, TeamDefinition> = {
+      team_a: makeTeam('team_a', 'Alpha', 'Alpha Cap'),
+      team_b: makeTeam('team_b', 'Bravo', 'Bravo Cap'),
+      team_c: makeTeam('team_c', 'Charlie', 'Charlie Cap'),
+    };
+    const teamProgress: Record<string, TeamProgress> = {
+      team_a: makeProgress('team_a', ['t1'], 5, 1000),
+      team_b: makeProgress('team_b', ['t1', 't2', 't3'], 25, 2000),
+      team_c: makeProgress('team_c', ['t1', 't2'], 10, 3000),
+    };
+    const config: EventConfig = buildDefaultEventConfig({
+      boards,
+      boardVisibility: 'public',
+      scoreboardVisibility: 'public',
+      scoringMode: 'board_race',
+      visibilityConfig: {
+        showRivalStage: true,
+        showRivalScores: false,
+        showProgressChart: true,
+        showActivityFeed: true,
+        standingsScope: 'all',
+      },
+    });
+    const playerPolicy = resolveEventAccessPolicy({
+      userProfile: makeProfile(),
+      eventMember: makeMember(),
+      privilegedViewMode: 'competitor',
+      config,
+      eventStatus: 'active',
+      isOnline: true,
+      isDbConnected: true,
+    });
+
+    const projection = projectScoreboardView({
+      eventId: 'ev_1',
+      policy: playerPolicy,
+      config,
+      boards,
+      teams,
+      teamProgress,
+      tiles,
+      adjustments: makeBaseAdjustments(),
+      standingsSummary: null,
+      viewerUnlockedBoardIds: new Set(['board_1']),
+      selectedFilterTeam: 'all',
+    });
+
+    expect(projection.mode).toBe('full');
+    // Own team sees its own score (5 + 3 adj = 8) & column stays visible
+    const ownRow = projection.tableRows.find((r) => r.teamId === 'team_a')!;
+    const rivalRow = projection.tableRows.find((r) => r.teamId === 'team_b')!;
+    expect(projection.columns.showScore).toBe(true);
+    expect(projection.columns.showTiles).toBe(true);
+    expect(ownRow.score).toBe(8);
+    expect(ownRow.completedCount).toBe(1);
+    expect(rivalRow.score).toBeNull();
+    expect(rivalRow.completedCount).toBeNull();
+    expect(rivalRow.formattedBoardPoints).toBeNull();
+    expect(rivalRow.heroBadge).toBe(`#${rivalRow.rank}`);
+    // Locked rival board title masked as "Board 2"
+    expect(rivalRow.stageLabel).toBe('Board 2');
+
+    // Rival scorecard restricted to roster-only with rival_scores_hidden reason
+    const rivalCard = projection.resolveTeamScorecard('team_b')!;
+    expect(rivalCard.isSpoilerRestricted).toBe(true);
+    expect(rivalCard.restrictionReason).toBe('rival_scores_hidden');
+    expect(rivalCard.teamScore).toBeNull();
+    expect(rivalCard.teamTilesCompleted).toBeNull();
+    expect(rivalCard.scorecard.pointsMvpLeaders).toEqual([]);
+    expect(rivalCard.scorecard.tilesMvpLeaders).toEqual([]);
+    expect(rivalCard.scorecard.members.every((m) => m.splitPoints === 0)).toBe(true);
+
+    // Own team scorecard retains full MVP credits and real totals
+    const ownCard = projection.resolveTeamScorecard('team_a')!;
+    expect(ownCard.isSpoilerRestricted).toBe(false);
+    expect(ownCard.restrictionReason).toBeNull();
+    expect(ownCard.teamScore).toBe(8);
+    expect(ownCard.teamTilesCompleted).toBe(1);
+    expect(ownCard.scorecard.pointsMvpLeaders).toHaveLength(1);
+
+    // Adjustments & excl-top-2 leader masked
+    expect(projection.visibleAdjustments.map((a) => a.adjustment.id)).toEqual(['adj_a']);
+    expect(projection.exclTop2Leader).toBeNull();
+
+    // Logged-out spectator sees zero score columns
+    const spectatorPolicy = resolveEventAccessPolicy({
+      userProfile: null,
+      eventMember: null,
+      privilegedViewMode: 'competitor',
+      config,
+      eventStatus: 'active',
+      isOnline: true,
+      isDbConnected: true,
+    });
+    const specProj = projectScoreboardView({
+      eventId: 'ev_1',
+      policy: spectatorPolicy,
+      config,
+      boards,
+      teams,
+      teamProgress,
+      tiles,
+      adjustments: makeBaseAdjustments(),
+      standingsSummary: null,
+      viewerUnlockedBoardIds: new Set(['board_1']),
+      selectedFilterTeam: 'all',
+    });
+    expect(specProj.columns.showScore).toBe(false);
+    expect(specProj.columns.showTiles).toBe(false);
+    expect(specProj.columns.showTieBreaker).toBe(false);
+    expect(specProj.visibleAdjustments).toEqual([]);
+  });
+
+  it('overlays real own-team score instead of redacted 0 in Standings-Only mode with showRivalScores false', () => {
+    const boards = makeBoards();
+    const tiles = makeTiles();
+    const teams: Record<string, TeamDefinition> = {
+      team_a: makeTeam('team_a', 'Alpha', 'Alpha Cap'),
+      team_b: makeTeam('team_b', 'Bravo', 'Bravo Cap'),
+      team_c: makeTeam('team_c', 'Charlie', 'Charlie Cap'),
+      team_d: makeTeam('team_d', 'Delta', 'Delta Cap'),
+    };
+    const teamProgress: Record<string, TeamProgress> = {
+      team_d: makeProgress('team_d', ['t1'], 5, 4000),
+    };
+    const standingsSummary: StandingsSummaryDoc = {
+      eventId: 'ev_1',
+      scoringMode: 'board_race',
+      updatedAt: 9000,
+      entries: [
+        {
+          teamId: 'team_b',
+          rank: 1,
+          score: 0,
+          completedCount: 0,
+          furthestBoardId: null,
+          furthestBoardOrder: 0,
+          furthestBoardScore: 0,
+          furthestBoardTileCount: 0,
+          finishedAt: null,
+          lastCompletionTime: 0,
+          boardScores: {},
+          boardTileCounts: {},
+          bonusTileScore: 0,
+          adjustmentScore: 0,
+        },
+        {
+          teamId: 'team_c',
+          rank: 2,
+          score: 0,
+          completedCount: 0,
+          furthestBoardId: null,
+          furthestBoardOrder: 0,
+          furthestBoardScore: 0,
+          furthestBoardTileCount: 0,
+          finishedAt: null,
+          lastCompletionTime: 0,
+          boardScores: {},
+          boardTileCounts: {},
+          bonusTileScore: 0,
+          adjustmentScore: 0,
+        },
+        {
+          teamId: 'team_a',
+          rank: 3,
+          score: 0,
+          completedCount: 0,
+          furthestBoardId: null,
+          furthestBoardOrder: 0,
+          furthestBoardScore: 0,
+          furthestBoardTileCount: 0,
+          finishedAt: null,
+          lastCompletionTime: 0,
+          boardScores: {},
+          boardTileCounts: {},
+          bonusTileScore: 0,
+          adjustmentScore: 0,
+        },
+      ],
+    };
+
+    const config: EventConfig = buildDefaultEventConfig({
+      boards,
+      boardVisibility: 'private',
+      scoreboardVisibility: 'public',
+      scoringMode: 'board_race',
+      visibilityConfig: {
+        showRivalStage: false,
+        showRivalScores: false,
+        showProgressChart: false,
+        showActivityFeed: false,
+        standingsScope: 'top_3',
+      },
+    });
+
+    // Own team inside top 3 (team_a) must NOT show 0
+    const teamAProgress: Record<string, TeamProgress> = {
+      team_a: makeProgress('team_a', ['t1', 't2'], 10, 2000),
+    };
+    const policyA = resolveEventAccessPolicy({
+      userProfile: makeProfile({ uid: 'discord_team_a', discordId: 'team_a' }),
+      eventMember: makeMember({ uid: 'discord_team_a', discordId: 'team_a', teamId: 'team_a' }),
+      privilegedViewMode: 'competitor',
+      config,
+      eventStatus: 'active',
+      isOnline: true,
+      isDbConnected: true,
+    });
+    const projA = projectScoreboardView({
+      eventId: 'ev_1',
+      policy: policyA,
+      config,
+      boards,
+      teams,
+      teamProgress: teamAProgress,
+      tiles,
+      adjustments: makeBaseAdjustments(),
+      standingsSummary,
+      viewerUnlockedBoardIds: new Set(['board_1', 'board_2']),
+      selectedFilterTeam: 'all',
+    });
+
+    expect(projA.mode).toBe('standings_only');
+    const ownRow = projA.tableRows.find((r) => r.teamId === 'team_a')!;
+    expect(ownRow.score).toBe(13); // 10 tiles + 3 adj_a
+    expect(ownRow.completedCount).toBe(2);
+    expect(ownRow.stageLabel).toBe('Secret Depths');
+    expect(ownRow.heroBadge).toBe('13 PTS');
+
+    const ownCard = projA.resolveTeamScorecard('team_a')!;
+    expect(ownCard.isSpoilerRestricted).toBe(false);
+    expect(ownCard.teamScore).toBe(13);
+    expect(ownCard.teamTilesCompleted).toBe(2);
+
+    const rivalCard = projA.resolveTeamScorecard('team_b')!;
+    expect(rivalCard.isSpoilerRestricted).toBe(true);
+    expect(rivalCard.restrictionReason).toBe('standings_only');
+    expect(rivalCard.teamScore).toBeNull();
+    expect(rivalCard.teamTilesCompleted).toBeNull();
+
+    // Own team outside top 3 (team_d) gets ownTeamExtraCard
+    const policyD = resolveEventAccessPolicy({
+      userProfile: makeProfile({ uid: 'discord_team_d', discordId: 'team_d' }),
+      eventMember: makeMember({ uid: 'discord_team_d', discordId: 'team_d', teamId: 'team_d' }),
+      privilegedViewMode: 'competitor',
+      config,
+      eventStatus: 'active',
+      isOnline: true,
+      isDbConnected: true,
+    });
+    const projD = projectScoreboardView({
+      eventId: 'ev_1',
+      policy: policyD,
+      config,
+      boards,
+      teams,
+      teamProgress,
+      tiles,
+      adjustments: [],
+      standingsSummary,
+      viewerUnlockedBoardIds: new Set(['board_1']),
+      selectedFilterTeam: 'all',
+    });
+    expect(projD.ownTeamExtraCard).toEqual({
+      teamId: 'team_d',
+      team: teams.team_d,
+      stageLabel: 'Foothills',
+      completedCount: 1,
+      score: 5,
+    });
+  });
+
+  it('masks board-scoped adjustment labels and omits board point targets when locked, and God View overrides restrictions', () => {
+    const boards = makeBoards();
+    const tiles = makeTiles();
+    const teams: Record<string, TeamDefinition> = {
+      team_a: makeTeam('team_a', 'Alpha', 'Alpha Cap'),
+      team_b: makeTeam('team_b', 'Bravo', 'Bravo Cap'),
+    };
+    const teamProgress: Record<string, TeamProgress> = {
+      team_a: makeProgress('team_a', ['t1'], 5, 1000),
+      team_b: makeProgress('team_b', ['t1', 't2', 't3'], 25, 2000),
+    };
+    const config: EventConfig = buildDefaultEventConfig({
+      boards,
+      boardVisibility: 'public',
+      scoreboardVisibility: 'public',
+      scoringMode: 'board_race',
+      visibilityConfig: {
+        showRivalStage: false,
+        showRivalScores: false,
+        showProgressChart: false,
+        showActivityFeed: false,
+        standingsScope: 'top_3',
+      },
+    });
+
+    // Player with showRivalStage: false cannot see rival stage
+    const playerPolicy = resolveEventAccessPolicy({
+      userProfile: makeProfile(),
+      eventMember: makeMember(),
+      privilegedViewMode: 'competitor',
+      config,
+      eventStatus: 'active',
+      isOnline: true,
+      isDbConnected: true,
+    });
+    const playerProj = projectScoreboardView({
+      eventId: 'ev_1',
+      policy: playerPolicy,
+      config,
+      boards,
+      teams,
+      teamProgress,
+      tiles,
+      adjustments: makeBaseAdjustments(),
+      standingsSummary: null,
+      viewerUnlockedBoardIds: new Set(['board_1']),
+      selectedFilterTeam: 'all',
+    });
+    expect(playerProj.tableRows.find((r) => r.teamId === 'team_b')!.stageLabel).toBeNull();
+    expect(playerProj.tableRows.find((r) => r.teamId === 'team_a')!.stageLabel).toBe('Foothills');
+
+    // Public showRivalScores: true masks locked board title in adjustments and omits "/ target" on locked board
+    const openConfig: EventConfig = {
+      ...config,
+      visibilityConfig: {
+        showRivalStage: true,
+        showRivalScores: true,
+        showProgressChart: true,
+        showActivityFeed: true,
+        standingsScope: 'all',
+      },
+    };
+    const openPolicy = resolveEventAccessPolicy({
+      userProfile: makeProfile(),
+      eventMember: makeMember(),
+      privilegedViewMode: 'competitor',
+      config: openConfig,
+      eventStatus: 'active',
+      isOnline: true,
+      isDbConnected: true,
+    });
+    const openProj = projectScoreboardView({
+      eventId: 'ev_1',
+      policy: openPolicy,
+      config: openConfig,
+      boards,
+      teams,
+      teamProgress,
+      tiles,
+      adjustments: makeBaseAdjustments(),
+      standingsSummary: null,
+      viewerUnlockedBoardIds: new Set(['board_1']),
+      selectedFilterTeam: 'all',
+    });
+    expect(
+      openProj.visibleAdjustments.find((a) => a.adjustment.id === 'adj_b')?.scopeLabel
+    ).toBe('Board 2');
+    // Board 1 IS unlocked so it shows "/ 10", Board 2 is locked so no "/ target"
+    expect(
+      openProj.tableRows.find((r) => r.teamId === 'team_a')?.formattedBoardPoints
+    ).toBe('5 / 10');
+    expect(
+      openProj.tableRows.find((r) => r.teamId === 'team_b')?.formattedBoardPoints
+    ).toBe('19');
+
+    // God View overrides all visibilityConfig restrictions
+    const godPolicy = resolveEventAccessPolicy({
+      userProfile: makeProfile({ privilegedViewMode: 'god_view' }),
+      eventMember: makeMember({ role: 'event_admin', teamId: null }),
+      privilegedViewMode: 'god_view',
+      config,
+      eventStatus: 'active',
+      isOnline: true,
+      isDbConnected: true,
+    });
+    const godProj = projectScoreboardView({
+      eventId: 'ev_1',
+      policy: godPolicy,
+      config,
+      boards,
+      teams,
+      teamProgress,
+      tiles,
+      adjustments: makeBaseAdjustments(),
+      standingsSummary: null,
+      viewerUnlockedBoardIds: new Set(['board_1', 'board_2']),
+      selectedFilterTeam: 'all',
+    });
+    expect(godProj.tableRows.find((r) => r.teamId === 'team_b')?.score).toBe(29);
+    expect(godProj.tableRows.find((r) => r.teamId === 'team_b')?.stageLabel).toBe('Secret Depths');
+    expect(godProj.resolveTeamScorecard('team_b')?.isSpoilerRestricted).toBe(false);
+    expect(godProj.visibleAdjustments).toHaveLength(2);
+  });
+
+  it('selects the highest-points team outside top 2 as exclTop2Leader in legacy board_race mode', () => {
+    const boards = makeBoards();
+    const tiles: Record<string, TileDefinition> = {
+      ...makeTiles(),
+      farm: {
+        id: 'farm',
+        docId: 'farm',
+        boardId: 'board_1',
+        name: 'Farmable',
+        description: '',
+        points: 50,
+        shape: 'rectangle',
+        polygonPoints: [],
+        bounds: { x: 0, y: 0, width: 100, height: 100 },
+        rotation: 0,
+        prerequisites: [],
+        isCensored: false,
+      },
+    };
+    const teams: Record<string, TeamDefinition> = {
+      fin_1: makeTeam('fin_1', 'Fin 1', 'Cap 1'),
+      fin_2: makeTeam('fin_2', 'Fin 2', 'Cap 2'),
+      b2_mid: makeTeam('b2_mid', 'Stage 2', 'Cap 3'),
+      b1_farmer: makeTeam('b1_farmer', 'Farmer', 'Cap 4'),
+    };
+    const teamProgress: Record<string, TeamProgress> = {
+      fin_1: makeProgress('fin_1', ['t1', 't2', 't3'], 25, 1000),
+      fin_2: makeProgress('fin_2', ['t1', 't2', 't3'], 25, 2000),
+      b2_mid: makeProgress('b2_mid', ['t1', 't2'], 10, 3000),
+      b1_farmer: makeProgress('b1_farmer', ['farm'], 50, 4000),
+    };
+    const config: EventConfig = buildDefaultEventConfig({
+      boards,
+      boardVisibility: 'public',
+      scoreboardVisibility: 'public',
+      scoringMode: 'board_race',
+      rankingConfig: null,
+      raceFinishConditions: [{ allOf: [{ type: 'tile', tileId: 't3' }] }],
+    });
+    const policy = resolveEventAccessPolicy({
+      userProfile: null,
+      eventMember: null,
+      privilegedViewMode: 'competitor',
+      config,
+      eventStatus: 'active',
+      isOnline: true,
+      isDbConnected: true,
+    });
+    const proj = projectScoreboardView({
+      eventId: 'ev_race',
+      policy,
+      config,
+      boards,
+      teams,
+      teamProgress,
+      tiles,
+      adjustments: [],
+      standingsSummary: null,
+      viewerUnlockedBoardIds: new Set(['board_1', 'board_2']),
+      selectedFilterTeam: 'all',
+    });
+
+    expect(proj.tableRows.slice(0, 2).map((r) => r.teamId)).toEqual(['fin_1', 'fin_2']);
+    expect(proj.exclTop2Leader).toEqual({
+      teamId: 'b1_farmer',
+      team: teams.b1_farmer,
+      score: 50,
+    });
+  });
+
+  it('uses TILES (not PTS) for own-team heroBadge in Standings-Only No-Points mode when legacy summary omits rankedByMetric', () => {
+    const boards = makeBoards();
+    const tiles = makeTiles();
+    const teams: Record<string, TeamDefinition> = {
+      team_a: makeTeam('team_a', 'Alpha', 'Cap A'),
+      team_b: makeTeam('team_b', 'Beta', 'Cap B'),
+    };
+    const teamProgress: Record<string, TeamProgress> = {
+      team_a: makeProgress('team_a', ['t1', 't2'], 10, 2000),
+    };
+    const config: EventConfig = buildDefaultEventConfig({
+      boards,
+      boardVisibility: 'private',
+      scoreboardVisibility: 'public',
+      scoringMode: 'tile_count',
+      useTilePoints: false,
+      rankingConfig: null,
+      visibilityConfig: {
+        showRivalStage: true,
+        showRivalScores: false,
+        showProgressChart: true,
+        showActivityFeed: true,
+        standingsScope: 'all',
+      },
+    });
+    const policy = resolveEventAccessPolicy({
+      userProfile: {
+        uid: 'discord_team_a',
+        discordId: 'team_a',
+        isLegacyAccount: false,
+        hasLoggedIn: true,
+        isSiteAdmin: false,
+        discordUsername: 'cap_a',
+        discordDisplayName: 'Cap A',
+        discordGuildProfiles: {},
+        username: 'cap_a',
+        displayName: 'Cap A',
+        avatarUrl: null,
+        privilegedViewMode: 'competitor',
+        createdForEventId: null,
+        createdAt: 1,
+        updatedAt: 1,
+      },
+      eventMember: {
+        uid: 'discord_team_a',
+        discordId: 'team_a',
+        eventId: 'ev_nopoints',
+        role: 'player',
+        teamId: 'team_a',
+        isCaptain: true,
+        adminName: null,
+        forceAdminName: false,
+        displayName: 'Cap A',
+        avatarUrl: null,
+        updatedAt: 1,
+      },
+      privilegedViewMode: 'competitor',
+      config,
+      eventStatus: 'active',
+      isOnline: true,
+      isDbConnected: true,
+    });
+    const standingsSummary: StandingsSummaryDoc = {
+      eventId: 'ev_nopoints',
+      scoringMode: 'tile_count',
+      entries: [
+        {
+          teamId: 'team_a',
+          rank: 1,
+          score: 0,
+          completedCount: 0,
+          furthestBoardId: 'board_1',
+          furthestBoardOrder: 0,
+          furthestBoardScore: 0,
+          bonusTileScore: 0,
+          adjustmentScore: 0,
+          finishedAt: null,
+          lastCompletionTime: 0,
+        },
+        {
+          teamId: 'team_b',
+          rank: 2,
+          score: 0,
+          completedCount: 0,
+          furthestBoardId: 'board_1',
+          furthestBoardOrder: 0,
+          furthestBoardScore: 0,
+          bonusTileScore: 0,
+          adjustmentScore: 0,
+          finishedAt: null,
+          lastCompletionTime: 0,
+        },
+      ],
+      updatedAt: 1000,
+    };
+
+    const proj = projectScoreboardView({
+      eventId: 'ev_nopoints',
+      policy,
+      config,
+      boards,
+      teams,
+      teamProgress,
+      tiles,
+      adjustments: [],
+      standingsSummary,
+      viewerUnlockedBoardIds: new Set(['board_1']),
+      selectedFilterTeam: 'all',
+    });
+
+    expect(proj.hideTotalPoints).toBe(true);
+    expect(proj.tableRows[0].heroBadge).toBe('2 TILES');
+    expect(proj.tableRows[1].heroBadge).toBe('#2');
+  });
+});

@@ -345,13 +345,27 @@ service cloud.firestore {
     }
 
     function resolveScoreboardVisibilityFromConfig(cfg) {
+      let rawBoardVis = cfg.get('boardVisibility', 'public');
+      let boardVis = rawBoardVis == null ? 'public' : rawBoardVis;
       let explicit = cfg.get('scoreboardVisibility', null);
       return explicit != null
-        ? explicit
+        ? (
+            boardVis == 'public' && explicit == 'own_team_only'
+              ? 'public'
+              : (
+                  boardVis == 'members_only' && explicit == 'own_team_only'
+                    ? 'members_only'
+                    : explicit
+                )
+          )
         : (
             cfg.get('enableOverviewPage', true) == false
               ? 'disabled'
-              : (cfg.get('boardVisibility', 'public') == 'private' ? 'own_team_only' : 'public')
+              : (
+                  boardVis == 'members_only'
+                    ? 'members_only'
+                    : (boardVis == 'private' ? 'own_team_only' : 'public')
+                )
           );
     }
 
@@ -695,6 +709,7 @@ service cloud.firestore {
       let targetStatus = data.get('status', 'submitted');
       let completedAt = data.get('completedAt', null);
       return canMemberSubmitForTeam(eventId, data.get('teamId', '')) &&
+        data.submittedBy.get('uid', '') == request.auth.uid &&
         targetStatus in ['partially_complete', 'submitted'] &&
         data.get('isArchived', false) == false &&
         data.get('adminFeedback', null) == null &&
@@ -848,7 +863,12 @@ service cloud.firestore {
 
       // Bundled Board Tiles (`events/{eventId}/board/{docId}`) — legacy single-board doc
       match /board/{docId} {
-        allow read: if isEventMod(eventId) || !isEventRestrictedFromPublic(eventId);
+        allow read: if isEventMod(eventId) ||
+          (isSiteAdmin() && isEventDraft(eventId)) ||
+          (
+            !isEventRestrictedFromPublic(eventId) &&
+            (!isMembersOnlyBoard(eventId) || isEventMember(eventId))
+          );
         allow create: if isValidLegacyBoardDoc(request.resource.data) && (
           isSiteAdmin() ||
           (!isEventArchived(eventId) && isEventAdmin(eventId))
@@ -910,7 +930,9 @@ service cloud.firestore {
           areImmutableFieldsUnchanged([
             'id', 'eventId', 'teamId', 'scope', 'boardId', 'delta',
             'reason', 'actorUid', 'actorName', 'createdAt'
-          ]);
+          ]) &&
+          resource.data.get('isRevoked', false) == false &&
+          request.resource.data.get('isRevoked', false) == true;
         allow delete: if (isSiteAdmin() || isEventAdmin(eventId)) && isEventDraft(eventId);
       }
 

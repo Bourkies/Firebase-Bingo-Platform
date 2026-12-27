@@ -2,10 +2,10 @@ import type {
   TileDefinition,
   TileProgressState,
   TileProgressStatus,
-  TilePrerequisites,
 } from '../types';
 import {
   evaluateCondition,
+  getEffectiveTileConditions,
   getReferencedTileIds,
   type ConditionEvalContext,
 } from '../domain/conditions';
@@ -14,42 +14,12 @@ import { isSubmissionStatus, normalizeTileStatus } from '../domain/tileStyle';
 export interface PrerequisiteContext {
   teamTileStates: Record<string, TileProgressState>;
   unlockOnVerifiedOnly?: boolean;
-  isCensored?: boolean;
-  isAdminGodView?: boolean;
   conditionContext?: ConditionEvalContext;
 }
 
 /**
- * Checks if a tile's prerequisites are satisfied for a specific team.
- * Prerequisites are in Disjunctive Normal Form (DNF): (Group1 AND Group1_2) OR (Group2)
- */
-export function arePrerequisitesMet(
-  prerequisites: TilePrerequisites,
-  teamTileStates: Record<string, TileProgressState>,
-  unlockOnVerifiedOnly: boolean = false
-): boolean {
-  if (!prerequisites || prerequisites.length === 0) {
-    return true;
-  }
-
-  return prerequisites.some((andGroup) => {
-    if (!andGroup || andGroup.length === 0) return true;
-
-    return andGroup.every((prereqId) => {
-      const state = teamTileStates[prereqId];
-      if (!state) return false;
-
-      const canonical = normalizeTileStatus(state.status);
-      if (unlockOnVerifiedOnly) {
-        return canonical === 'verified';
-      }
-      return canonical === 'verified' || canonical === 'submitted';
-    });
-  });
-}
-
-/**
  * Resolves the computed visual and interactive status of a tile for a given team.
+ * Delegates all DNF / unified condition evaluation to `evaluateCondition`.
  */
 export function computeTileStatus(
   tile: TileDefinition,
@@ -58,7 +28,6 @@ export function computeTileStatus(
   const {
     teamTileStates,
     unlockOnVerifiedOnly = false,
-    isAdminGodView = false,
     conditionContext,
   } = context;
 
@@ -71,26 +40,29 @@ export function computeTileStatus(
     }
   }
 
-  if (isAdminGodView) {
+  const effectiveConditions = getEffectiveTileConditions(tile);
+  if (effectiveConditions.length === 0) {
     return 'unlocked';
   }
 
-  if (tile.unlockConditions && tile.unlockConditions.length > 0 && conditionContext) {
-    const evalResult = evaluateCondition(tile.unlockConditions, {
-      ...conditionContext,
-      tileStates: teamTileStates,
-      requireVerified: unlockOnVerifiedOnly,
-    });
-    return evalResult.satisfied ? 'unlocked' : 'locked';
-  }
+  const evalContext: ConditionEvalContext = conditionContext
+    ? {
+        ...conditionContext,
+        tileStates: teamTileStates,
+        requireVerified: unlockOnVerifiedOnly,
+      }
+    : {
+        tileStates: teamTileStates,
+        tiles: {},
+        boards: [],
+        boardScores: {},
+        boardTileCounts: {},
+        requireVerified: unlockOnVerifiedOnly,
+      };
 
-  const isSatisfied = arePrerequisitesMet(
-    tile.prerequisites,
-    teamTileStates,
-    unlockOnVerifiedOnly
-  );
-
-  return isSatisfied ? 'unlocked' : 'locked';
+  return evaluateCondition(effectiveConditions, evalContext).satisfied
+    ? 'unlocked'
+    : 'locked';
 }
 
 /**

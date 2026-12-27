@@ -756,6 +756,19 @@ describe('Event Access Policy', () => {
           scoreboardVisibility: 'own_team_only',
         })
       ).toBe('public');
+      expect(
+        resolveScoreboardVisibility({ boardVisibility: 'members_only', enableOverviewPage: true })
+      ).toBe('members_only');
+      expect(
+        resolveScoreboardVisibility({
+          boardVisibility: 'members_only',
+          enableOverviewPage: true,
+          scoreboardVisibility: 'own_team_only',
+        })
+      ).toBe('members_only');
+      expect(
+        resolveScoreboardVisibility({ boardVisibility: 'members_only', enableOverviewPage: false })
+      ).toBe('disabled');
     });
 
     it('enables standings-only view on private boards with public/members_only scoreboardVisibility', () => {
@@ -1254,6 +1267,179 @@ describe('Event Access Policy', () => {
         })
       );
       expect(modStaffOnly.nav.recap).toBe(true);
+
+      const modArchivedOnly = resolveEventAccessPolicy(
+        baseInput({
+          userProfile: makeProfile(),
+          eventMember: makeMember({ role: 'event_mod', teamId: null }),
+          eventMeta: { status: 'active', isHiddenFromHome: false },
+          config: { ...baseConfig, recapUrl: 'https://docs.google.com/presentation/d/abc/edit', recapVisibility: 'archived_only' },
+        })
+      );
+      expect(modArchivedOnly.nav.recap).toBe(false);
+      expect(modArchivedOnly.nav.canUsePrivateRecap).toBe(false);
+
+      const fairPlayAdminArchivedOnly = resolveEventAccessPolicy(
+        baseInput({
+          userProfile: makeProfile({ privilegedViewMode: 'competitor' }),
+          eventMember: makeMember({ role: 'event_admin', teamId: 'team_a' }),
+          privilegedViewMode: 'competitor',
+          eventMeta: { status: 'active', isHiddenFromHome: false },
+          config: { ...baseConfig, recapUrl: 'https://docs.google.com/presentation/d/abc/edit', recapVisibility: 'archived_only' },
+        })
+      );
+      expect(fairPlayAdminArchivedOnly.nav.recap).toBe(false);
+      expect(fairPlayAdminArchivedOnly.nav.canUsePrivateRecap).toBe(false);
+
+      const godAdminArchivedOnly = resolveEventAccessPolicy(
+        baseInput({
+          userProfile: makeProfile({ privilegedViewMode: 'god_view' }),
+          eventMember: makeMember({ role: 'event_admin', teamId: 'team_a' }),
+          privilegedViewMode: 'god_view',
+          eventMeta: { status: 'active', isHiddenFromHome: false },
+          config: { ...baseConfig, recapUrl: 'https://docs.google.com/presentation/d/abc/edit', recapVisibility: 'archived_only' },
+        })
+      );
+      expect(godAdminArchivedOnly.nav.recap).toBe(true);
+      expect(godAdminArchivedOnly.nav.canUsePrivateRecap).toBe(true);
+
+      expect(modStaffOnly.nav.canUsePrivateRecap).toBe(true);
+    });
+
+    it('restricts board.canBypassBoardLocks strictly to effective God View', () => {
+      const spectator = resolveEventAccessPolicy(baseInput({}));
+      expect(spectator.board.canBypassBoardLocks).toBe(false);
+
+      const player = resolveEventAccessPolicy(
+        baseInput({
+          userProfile: makeProfile(),
+          eventMember: makeMember({ role: 'player', teamId: 'team_a' }),
+        })
+      );
+      expect(player.board.canBypassBoardLocks).toBe(false);
+
+      const mod = resolveEventAccessPolicy(
+        baseInput({
+          userProfile: makeProfile({ privilegedViewMode: 'god_view' }),
+          eventMember: makeMember({ role: 'event_mod', teamId: null }),
+          privilegedViewMode: 'god_view',
+        })
+      );
+      expect(mod.board.canBypassBoardLocks).toBe(false);
+
+      const fairPlayAdmin = resolveEventAccessPolicy(
+        baseInput({
+          userProfile: makeProfile({ privilegedViewMode: 'competitor' }),
+          eventMember: makeMember({ role: 'event_admin', teamId: 'team_a' }),
+          privilegedViewMode: 'competitor',
+        })
+      );
+      expect(fairPlayAdmin.board.canBypassBoardLocks).toBe(false);
+
+      const lockedPlayingAdmin = resolveEventAccessPolicy(
+        baseInput({
+          userProfile: makeProfile({ privilegedViewMode: 'god_view' }),
+          eventMember: makeMember({ role: 'event_admin', teamId: 'team_a' }),
+          privilegedViewMode: 'god_view',
+          config: {
+            ...baseConfig,
+            boardVisibility: 'private',
+            adminPrivateViewPolicy: 'force_own_team_if_player',
+          },
+        })
+      );
+      expect(lockedPlayingAdmin.board.canBypassBoardLocks).toBe(false);
+
+      const viewAsMod = resolveEventAccessPolicy(
+        baseInput({
+          userProfile: makeProfile({ privilegedViewMode: 'god_view' }),
+          eventMember: makeMember({ role: 'event_admin', teamId: null }),
+          privilegedViewMode: 'god_view',
+          viewAs: { role: 'event_mod', teamId: 'team_a', eventState: 'current' },
+        })
+      );
+      expect(viewAsMod.board.canBypassBoardLocks).toBe(false);
+
+      const godAdmin = resolveEventAccessPolicy(
+        baseInput({
+          userProfile: makeProfile({ privilegedViewMode: 'god_view' }),
+          eventMember: makeMember({ role: 'event_admin', teamId: 'team_a' }),
+          privilegedViewMode: 'god_view',
+        })
+      );
+      expect(godAdmin.board.canBypassBoardLocks).toBe(true);
+    });
+
+    it('exposes canonical private-asset flags matching preview flags across states', () => {
+      const player = resolveEventAccessPolicy(
+        baseInput({
+          userProfile: makeProfile(),
+          eventMember: makeMember({ role: 'player', teamId: 'team_a' }),
+          config: { ...baseConfig, setupModeEnabled: false, censorTilesBeforeEvent: false },
+        })
+      );
+      expect(player.board.canUsePrivateArt).toBe(false);
+      expect(player.nav.canUsePrivateRules).toBe(false);
+      expect(player.nav.canUsePrivateRecap).toBe(false);
+
+      const draftFairPlay = resolveEventAccessPolicy(
+        baseInput({
+          userProfile: makeProfile({ privilegedViewMode: 'competitor' }),
+          eventMember: makeMember({ role: 'event_admin', teamId: null }),
+          privilegedViewMode: 'competitor',
+          eventStatus: 'draft',
+          config: {
+            ...baseConfig,
+            setupModeEnabled: true,
+            censorTilesBeforeEvent: true,
+            showRulesWhenCensored: false,
+            recapVisibility: 'staff_only',
+          },
+        })
+      );
+      expect(draftFairPlay.board.canUsePrivateArt).toBe(false);
+      expect(draftFairPlay.nav.canUsePrivateRules).toBe(false);
+      expect(draftFairPlay.nav.canUsePrivateRecap).toBe(false);
+
+      const censoredShowRules = resolveEventAccessPolicy(
+        baseInput({
+          userProfile: makeProfile({ privilegedViewMode: 'competitor' }),
+          eventMember: makeMember({ role: 'event_mod', teamId: null }),
+          privilegedViewMode: 'competitor',
+          eventStatus: 'active',
+          config: {
+            ...baseConfig,
+            setupModeEnabled: false,
+            censorTilesBeforeEvent: true,
+            showRulesWhenCensored: true,
+            recapVisibility: 'staff_only',
+          },
+        })
+      );
+      expect(censoredShowRules.board.canUsePrivateArt).toBe(false);
+      expect(censoredShowRules.nav.canUsePrivateRules).toBe(true);
+      expect(censoredShowRules.nav.canUsePrivateRecap).toBe(true);
+
+      const viewAsLive = resolveEventAccessPolicy(
+        baseInput({
+          userProfile: makeProfile(),
+          eventMember: makeMember({ role: 'event_admin', teamId: null }),
+          eventStatus: 'draft',
+          config: {
+            ...baseConfig,
+            setupModeEnabled: true,
+            censorTilesBeforeEvent: true,
+            showRulesWhenCensored: false,
+            recapVisibility: 'staff_only',
+          },
+          viewAs: { role: 'player', teamId: 'team_a', eventState: 'simulate_live' },
+        })
+      );
+      expect(viewAsLive.board.canUsePrivateArt).toBe(true);
+      expect(viewAsLive.nav.canUsePrivateRules).toBe(true);
+      expect(viewAsLive.board.canUsePrivateArt).toBe(viewAsLive.preview.canUsePrivateBoardArt);
+      expect(viewAsLive.nav.canUsePrivateRules).toBe(viewAsLive.preview.canUsePrivateRules);
+      expect(viewAsLive.nav.canUsePrivateRecap).toBe(viewAsLive.preview.canUsePrivateRecap);
     });
   });
 });
