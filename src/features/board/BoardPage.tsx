@@ -20,6 +20,7 @@ import { useAuthStore } from '../../stores/authStore';
 import { useUIStore } from '../../stores/uiStore';
 import { navigate } from '../../stores/navigation';
 import { useEventAccessPolicy } from '../../hooks/useEventAccessPolicy';
+import { useActiveEventMember } from '../../hooks/useActiveEventMember';
 import { useEventSubscriptionScope } from '../../hooks/useEventSubscriptionScope';
 import { VirtualCanvas } from '../../components/board/VirtualCanvas';
 import {
@@ -33,7 +34,7 @@ import { computeTooltipCoords } from '../../components/ui/FloatingPopoverTooltip
 import { BoardStatusLegend } from '../../components/board/BoardStatusLegend';
 import { TeamIcon } from '../../components/ui/TeamSwatch';
 import { TeamBanner } from '../../components/teams/TeamBanner';
-import { resolveContributorNames } from '../../domain/roster';
+import { getTeamCaptainNames, resolveContributorNames } from '../../domain/roster';
 import { resolveTeamColors } from '../../domain/teamColors';
 import {
   resolveBoardBackgroundImageUrl,
@@ -103,6 +104,7 @@ export const BoardPage: React.FC = () => {
   const togglePrivilegedViewMode = useAuthStore((s) => s.togglePrivilegedViewMode);
   const preferLowResBoardImages = useUIStore((s) => s.preferLowResBoardImages);
   const policy = useEventAccessPolicy();
+  const activeEventMember = useActiveEventMember();
   const subscriptionScope = useEventSubscriptionScope();
 
   const isArchived = policy.isArchived;
@@ -326,16 +328,23 @@ export const BoardPage: React.FC = () => {
   const canSubscribeActiveTeamAccess =
     isMultiBoard && subscriptionScope.canSubscribeTeamAccess(effectiveTeamId);
 
-  // Ensure trusted `teamAccess/{teamId}` is cached in teamStore for multi-board unlock state
+  // Ensure trusted `teamAccess/{teamId}` is cached for both the viewed team and caller's own team
+  const callerTeamId = activeEventMember?.teamId ?? null;
+  const canSubscribeCallerTeamAccess =
+    isMultiBoard && Boolean(callerTeamId) && subscriptionScope.canSubscribeTeamAccess(callerTeamId);
   useEffect(() => {
-    if (!canSubscribeActiveTeamAccess || !effectiveTeamId) {
-      return;
+    if (canSubscribeActiveTeamAccess && effectiveTeamId) {
+      ensureTeamAccessSubscription(eventId, effectiveTeamId);
     }
-    ensureTeamAccessSubscription(eventId, effectiveTeamId);
+    if (canSubscribeCallerTeamAccess && callerTeamId && callerTeamId !== effectiveTeamId) {
+      ensureTeamAccessSubscription(eventId, callerTeamId);
+    }
   }, [
     canSubscribeActiveTeamAccess,
+    canSubscribeCallerTeamAccess,
     eventId,
     effectiveTeamId,
+    callerTeamId,
     ensureTeamAccessSubscription,
   ]);
 
@@ -423,9 +432,24 @@ export const BoardPage: React.FC = () => {
   const isActiveBoardUnlocked =
     !isMultiBoard || unlockedBoardIdsSet.has(activeBoard.id);
 
+  // Mirror firestore.rules `match /boards/{boardId}`: non-staff callers may only subscribe to
+  // the public starter board or boards unlocked by THEIR OWN team (not a viewed rival team).
+  const isPublicStarterBoard =
+    activeBoard.order === 0 &&
+    (!activeBoard.unlockConditions || activeBoard.unlockConditions.length === 0);
+  const callerUnlockedBoardIds = callerTeamId
+    ? teamAccessByTeam[callerTeamId]?.unlockedBoardIds ??
+      teamProgress[callerTeamId]?.unlockedBoardIds ??
+      []
+    : [];
+  const isActiveBoardReadableByCaller =
+    subscriptionScope.isStaff ||
+    isPublicStarterBoard ||
+    callerUnlockedBoardIds.includes(activeBoard.id);
+
   const canSubscribeActiveBoardDoc =
     isMultiBoard &&
-    subscriptionScope.canSubscribeBoardDoc(activeBoard.id, isActiveBoardUnlocked);
+    subscriptionScope.canSubscribeBoardDoc(activeBoard.id, isActiveBoardReadableByCaller);
 
   // Rules-safe cached per-board subscription: ONLY subscribe when the caller can actually read it
   useEffect(() => {
@@ -912,9 +936,15 @@ export const BoardPage: React.FC = () => {
           <TeamIcon team={activeTeam} size={32} />
           <div style={{ minWidth: 0 }}>
             <div className="team-banner-title">{activeTeam.name}</div>
-            {activeTeam.captainName && (
-              <div className="team-banner-subtitle">Captain: {activeTeam.captainName}</div>
-            )}
+            {(() => {
+              const captainNames = getTeamCaptainNames(activeTeam);
+              if (captainNames.length === 0) return null;
+              return (
+                <div className="team-banner-subtitle">
+                  {captainNames.length > 1 ? 'Captains' : 'Captain'}: {captainNames.join(', ')}
+                </div>
+              );
+            })()}
           </div>
         </TeamBanner>
       )}

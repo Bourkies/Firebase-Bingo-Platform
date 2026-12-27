@@ -244,12 +244,13 @@ function useViewAsDraft(isOpen: boolean) {
 
   useEffect(() => {
     if (!isOpen) return;
-    setDraft((prev) =>
-      session.getDefaultSelection({
+    setDraft((prev) => ({
+      ...session.getDefaultSelection({
         role: prev.role,
         preferredTeamId: prev.teamId,
-      })
-    );
+      }),
+      eventState: prev.eventState,
+    }));
   }, [isOpen, session.getDefaultSelection]);
 
   const setRole = (role: ViewAsRole) => {

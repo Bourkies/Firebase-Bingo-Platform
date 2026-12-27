@@ -115,7 +115,7 @@ export const TeamScorecardModal: React.FC<TeamScorecardModalProps> = ({
           >
             <div style={{ display: 'flex', alignItems: 'center', gap: '5px', color: 'var(--text-muted)', fontSize: '0.72rem', marginBottom: '2px' }}>
               <Shield size={12} />
-              <span>Captain(s)</span>
+              <span>{scorecard.captains.length > 1 ? 'Captains' : 'Captain'}</span>
             </div>
             <strong>{captainNames}</strong>
           </div>

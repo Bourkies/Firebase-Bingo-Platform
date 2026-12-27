@@ -232,22 +232,28 @@ async function readTargetState(
     );
   }
 
-  if (needCandidateUids && params.candidateUserUids.length > 0) {
-    tasks.push(
-      fetchUsersByUidsChunked(params.candidateUserUids).then((users) => {
-        for (const u of users) {
-          state.existingUserUids.add(u.uid);
-          existingUsersByUid.set(u.uid, {
-            uid: u.uid,
-            hasLoggedIn: u.hasLoggedIn,
-            isLegacyAccount: u.isLegacyAccount,
-          });
-        }
-      })
-    );
+  await Promise.all(tasks);
+
+  if (needCandidateUids) {
+    const uidsToFetch = new Set<string>(params.candidateUserUids);
+    if (needMembers) {
+      for (const m of state.members) {
+        if (m.uid) uidsToFetch.add(m.uid);
+      }
+    }
+    if (uidsToFetch.size > 0) {
+      const users = await fetchUsersByUidsChunked(Array.from(uidsToFetch));
+      for (const u of users) {
+        state.existingUserUids.add(u.uid);
+        existingUsersByUid.set(u.uid, {
+          uid: u.uid,
+          hasLoggedIn: u.hasLoggedIn,
+          isLegacyAccount: u.isLegacyAccount,
+        });
+      }
+    }
   }
 
-  await Promise.all(tasks);
   return state;
 }
 

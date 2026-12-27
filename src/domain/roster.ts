@@ -110,6 +110,30 @@ function resolveSummaryCaptain(
   };
 }
 
+/**
+ * Returns display names of all captains on a team, honoring multi-captain roster
+ * flags, legacy `captainId` summary matching, and `captainName`-only fallbacks.
+ */
+export function getTeamCaptainNames(
+  team: Pick<TeamDefinition, 'roster' | 'captainId' | 'captainName'>
+): string[] {
+  const seen = new Set<string>();
+  const names: string[] = [];
+  for (const member of team.roster ?? []) {
+    const isCap = Boolean(
+      member.isCaptain || (team.captainId && member.uid === team.captainId)
+    );
+    if (!isCap || seen.has(member.uid)) continue;
+    const label = (member.displayName || '').trim();
+    if (!label) continue;
+    seen.add(member.uid);
+    names.push(label);
+  }
+  if (names.length > 0) return names;
+  const fallback = (team.captainName || '').trim();
+  return fallback ? [fallback] : [];
+}
+
 export interface RebuiltTeamRoster {
   roster: TeamRosterMember[];
   members: string[];
@@ -131,6 +155,7 @@ export function rebuildTeamRosterFromMembers(params: {
   teamId: string;
   members: Iterable<EventMember>;
   existingVotedMvpIds?: string[];
+  preferredCaptainId?: string | null;
   usersByUid?: ReadonlyMap<
     string,
     Pick<UserProfile, 'uid' | 'hasLoggedIn' | 'isLegacyAccount'>
@@ -140,7 +165,13 @@ export function rebuildTeamRosterFromMembers(params: {
     Pick<TeamRosterMember, 'uid' | 'hasLoggedIn'>
   >;
 }): RebuiltTeamRoster {
-  const { teamId, existingVotedMvpIds = [], usersByUid, previousRosterByUid } = params;
+  const {
+    teamId,
+    existingVotedMvpIds = [],
+    preferredCaptainId,
+    usersByUid,
+    previousRosterByUid,
+  } = params;
 
   const entries: TeamRosterMember[] = [];
   for (const m of params.members) {
@@ -169,15 +200,15 @@ export function rebuildTeamRosterFromMembers(params: {
 
   const roster = sortRoster(entries);
   const memberNames = roster.map((r) => r.displayName.trim()).filter(Boolean);
-  const firstCaptain = roster.find((r) => r.isCaptain) ?? null;
+  const summaryCaptain = resolveSummaryCaptain(roster, preferredCaptainId);
   const rosterUidSet = new Set(roster.map((r) => r.uid));
   const votedMvpIds = existingVotedMvpIds.filter((uid) => rosterUidSet.has(uid));
 
   return {
     roster,
     members: memberNames,
-    captainId: firstCaptain?.uid ?? null,
-    captainName: firstCaptain?.displayName ?? null,
+    captainId: summaryCaptain.captainId,
+    captainName: summaryCaptain.captainName,
     votedMvpIds,
   };
 }

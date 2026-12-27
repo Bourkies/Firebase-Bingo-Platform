@@ -107,10 +107,14 @@ export function resolveEventSubscriptionScope(
   const canReadProtectedBoardData =
     isMembershipsReady && isEventLoaded && !isRestrictedForCaller;
 
+  const skipBoardTiles =
+    isRestrictedForCaller ||
+    (!isStaff && (!isConfigLoaded || (boardVis === 'members_only' && !hasMembership)));
+
   return {
     isStaff,
     isRestrictedForCaller,
-    skipBoardTiles: isRestrictedForCaller,
+    skipBoardTiles,
     privateConfig: isStaff,
     progressScope: scopedAccess,
     adjustmentsScope: scopedAccess,

@@ -47,6 +47,7 @@ type SortCol = 'displayName' | 'status' | 'discord' | 'team' | 'role';
 interface JoinedMemberRow {
   member: EventMember;
   user: UserProfile;
+  cachedUser: UserProfile | null;
 }
 
 function formatEventRoleLabel(role: EventRole): string {
@@ -183,10 +184,14 @@ export const UsersPage: React.FC = () => {
 
   const joinedMembers = useMemo<JoinedMemberRow[]>(
     () =>
-      members.map((m) => ({
-        member: m,
-        user: userByUid[m.uid] ?? buildFallbackUserForEventMember(m),
-      })),
+      members.map((m) => {
+        const cachedUser = userByUid[m.uid] ?? null;
+        return {
+          member: m,
+          user: cachedUser ?? buildFallbackUserForEventMember(m),
+          cachedUser,
+        };
+      }),
     [members, userByUid]
   );
 
@@ -791,7 +796,7 @@ export const UsersPage: React.FC = () => {
                   </td>
                 </tr>
               ) : (
-                rows.map(({ member: m, user: u }) => {
+                rows.map(({ member: m, user: u, cachedUser }) => {
                   const nameMeta = u.isLegacyAccount
                     ? { name: m.displayName || u.displayName, source: 'admin_name' as const }
                     : resolveEventDisplayNameWithSource({
@@ -897,7 +902,7 @@ export const UsersPage: React.FC = () => {
                               async () => {
                                 await updateEventMemberRole({
                                   eventId,
-                                  user: u,
+                                  ...(cachedUser ? { user: cachedUser } : { uid: m.uid, fallbackMember: m }),
                                   role: nextRole,
                                   eventConfig: identityConfig,
                                 });
@@ -929,7 +934,7 @@ export const UsersPage: React.FC = () => {
                               async () => {
                                 await assignUserToTeam({
                                   eventId,
-                                  user: u,
+                                  ...(cachedUser ? { user: cachedUser } : { uid: m.uid, fallbackMember: m }),
                                   teamId: targetTeam,
                                   isCaptain: false,
                                   eventConfig: identityConfig,
@@ -968,7 +973,7 @@ export const UsersPage: React.FC = () => {
                               async () => {
                                 await assignUserToTeam({
                                   eventId,
-                                  user: u,
+                                  ...(cachedUser ? { user: cachedUser } : { uid: m.uid, fallbackMember: m }),
                                   teamId,
                                   isCaptain: nextCaptain,
                                   eventConfig: identityConfig,
@@ -1036,7 +1041,7 @@ export const UsersPage: React.FC = () => {
                           disabled={!canRemove}
                           title={removeDisabledReason || 'Remove from event'}
                           aria-label={`Remove ${m.displayName || u.displayName} from event`}
-                          onClick={() => setMemberToRemove({ member: m, user: u })}
+                          onClick={() => setMemberToRemove({ member: m, user: u, cachedUser })}
                         >
                           <Trash2 size={14} />
                         </button>

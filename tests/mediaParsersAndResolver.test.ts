@@ -597,4 +597,45 @@ describe('createPostimgResolutionController', () => {
     );
     expect(onSettled).toHaveBeenCalledTimes(1);
   });
+
+  it('keeps working after a StrictMode-style dispose and fresh controller recreation for both plain and Postimg URLs', async () => {
+    const resolveFn = vi.fn(async (url: string) =>
+      makeUpgradedResult(url.replace('https://postimg.cc/', 'https://i.postimg.cc/') + '/full.png')
+    );
+
+    const first = createPostimgResolutionController({
+      initialContextKey: 'ev1:board_1:tile_1',
+      resolveFn,
+    });
+    first.dispose();
+
+    const disposedResolved = vi.fn();
+    first.resolveOneShot('descImage', 'https://example.com/plain.png', {
+      onResolved: disposedResolved,
+    });
+    expect(disposedResolved).not.toHaveBeenCalled();
+
+    const second = createPostimgResolutionController({
+      initialContextKey: 'ev1:board_1:tile_1',
+      resolveFn,
+    });
+    const plainResolved = vi.fn();
+    second.resolveOneShot('descImage', 'https://example.com/plain.png', {
+      onResolved: plainResolved,
+    });
+    expect(plainResolved).toHaveBeenCalledWith(
+      expect.objectContaining({ resolvedUrl: 'https://example.com/plain.png' })
+    );
+
+    const postimgResolved = vi.fn();
+    second.resolveOneShot('descImage', 'https://postimg.cc/reborn', {
+      onResolved: postimgResolved,
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(postimgResolved).toHaveBeenCalledWith(
+      expect.objectContaining({ resolvedUrl: 'https://i.postimg.cc/reborn/full.png' })
+    );
+    second.dispose();
+  });
 });

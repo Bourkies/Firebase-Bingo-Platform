@@ -900,5 +900,51 @@ describe('resolveEventSubscriptionScope (firestore.rules mirror)', () => {
         isScoreboardUnblocked: true,
       })
     ).toBe(false);
+    expect(notLoadedConfig.skipBoardTiles).toBe(true);
+  });
+
+  it('skips board/tiles for non-staff callers on members_only events until membership is confirmed', () => {
+    const membersOnlyConfig = buildDefaultEventConfig({
+      id: 'ev_members',
+      boardVisibility: 'members_only',
+    });
+
+    const spectator = resolveEventSubscriptionScope({
+      userProfile: null,
+      activeEventMember: null,
+      eventMeta: makeEventMeta({ id: 'ev_members', status: 'active' }),
+      config: membersOnlyConfig,
+      isConfigLoaded: true,
+      isEventLoaded: true,
+      isMembershipsReady: true,
+    });
+    expect(spectator.skipBoardTiles).toBe(true);
+    expect(spectator.canSubscribeBoardDoc('board_1', true)).toBe(false);
+
+    const member = resolveEventSubscriptionScope({
+      userProfile: makeProfile(),
+      activeEventMember: makeMember({ eventId: 'ev_members', teamId: 'team_a' }),
+      eventMeta: makeEventMeta({ id: 'ev_members', status: 'active' }),
+      config: membersOnlyConfig,
+      isConfigLoaded: true,
+      isEventLoaded: true,
+      isMembershipsReady: true,
+    });
+    expect(member.skipBoardTiles).toBe(false);
+    expect(member.canSubscribeBoardDoc('board_1', true)).toBe(true);
+    // Must remain false when the caller's own team has not unlocked board_2
+    expect(member.canSubscribeBoardDoc('board_2', false)).toBe(false);
+
+    const staff = resolveEventSubscriptionScope({
+      userProfile: makeProfile(),
+      activeEventMember: makeMember({ eventId: 'ev_members', role: 'event_mod' }),
+      eventMeta: makeEventMeta({ id: 'ev_members', status: 'active' }),
+      config: membersOnlyConfig,
+      isConfigLoaded: true,
+      isEventLoaded: true,
+      isMembershipsReady: true,
+    });
+    expect(staff.skipBoardTiles).toBe(false);
+    expect(staff.canSubscribeBoardDoc('board_2', true)).toBe(true);
   });
 });

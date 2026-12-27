@@ -33,7 +33,7 @@ Previously, display-name resolution was duplicated across `src/types/user.ts` an
 
 - Display names and avatars are always resolved identically on client and server without relying on stale cached `displayName` fields.
 - Changing Discord nicknames/avatars or flipping an event's `displayNamePreference` propagates cleanly past `firestore.rules` to every non-archived event.
-- Concurrent roster edits and team colorway claims cannot drop teammates, create duplicate captains, or assign colliding colorways.
+- Concurrent roster edits and team colorway claims cannot drop teammates or assign colliding colorways. Teams support multiple co-captains (`eventMember.isCaptain == true`), with summary `captainId`/`captainName` retaining the current captain when present or automatically promoting a remaining co-captain on demotion, team transfer, or removal.
 - Scoreboard charts render solid lines for single-color teams and crisp dashed secondary overlays for two-tone teams, with `TeamIcon` and optional Board team banners.
 
 ## Pass 2 Update (2026-12-25)

@@ -122,7 +122,7 @@ export const TileEditorTab: React.FC<TileEditorTabProps> = ({
     setIsResolvingInsertImage(false);
     insertImageResolver.cancelField('descImage');
     descSelectionRef.current = null;
-  }, [selectedTileId, insertImageResolver.cancelField]);
+  }, [config.id, activeTile?.boardId, selectedTileId, insertImageResolver.cancelField]);
 
   const insertIntoDescription = (snippet: string, prependNewline = false) => {
     const targetTile = activeTileRef.current;

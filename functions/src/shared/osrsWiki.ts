@@ -1,11 +1,11 @@
 export const OSRS_WIKI_API_BASE = 'https://oldschool.runescape.wiki/api.php';
 export const OSRS_WIKI_USER_AGENT = 'AUOSRS-Bingo-Platform/2.0 (https://bingo.auosrs-stats.com)';
-export const OSRS_WIKI_ALLOWED_HOSTS = new Set([
+const OSRS_WIKI_ALLOWED_HOSTS = new Set([
   'oldschool.runescape.wiki',
   'www.oldschool.runescape.wiki',
 ]);
-export const OSRS_WIKI_ALLOWED_THUMB_WIDTHS = new Set([96, 160, 240]);
-export const OSRS_WIKI_MIN_QUERY_LENGTH = 2;
+const OSRS_WIKI_ALLOWED_THUMB_WIDTHS = new Set([96, 160, 240]);
+const OSRS_WIKI_MIN_QUERY_LENGTH = 2;
 export const OSRS_WIKI_MAX_QUERY_LENGTH = 80;
 export const OSRS_WIKI_MAX_FILE_TITLE_LENGTH = 500;
 

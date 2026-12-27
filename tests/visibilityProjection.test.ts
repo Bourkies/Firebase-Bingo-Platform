@@ -727,4 +727,119 @@ describe('visibilityProjection', () => {
       score: 50,
     });
   });
+
+  it('uses TILES (not PTS) for own-team heroBadge in Standings-Only No-Points mode when legacy summary omits rankedByMetric', () => {
+    const boards = makeBoards();
+    const tiles = makeTiles();
+    const teams: Record<string, TeamDefinition> = {
+      team_a: makeTeam('team_a', 'Alpha', 'Cap A'),
+      team_b: makeTeam('team_b', 'Beta', 'Cap B'),
+    };
+    const teamProgress: Record<string, TeamProgress> = {
+      team_a: makeProgress('team_a', ['t1', 't2'], 10, 2000),
+    };
+    const config: EventConfig = buildDefaultEventConfig({
+      boards,
+      boardVisibility: 'private',
+      scoreboardVisibility: 'public',
+      scoringMode: 'tile_count',
+      useTilePoints: false,
+      rankingConfig: null,
+      visibilityConfig: {
+        showRivalStage: true,
+        showRivalScores: false,
+        showProgressChart: true,
+        showActivityFeed: true,
+        standingsScope: 'all',
+      },
+    });
+    const policy = resolveEventAccessPolicy({
+      userProfile: {
+        uid: 'discord_team_a',
+        discordId: 'team_a',
+        isLegacyAccount: false,
+        hasLoggedIn: true,
+        isSiteAdmin: false,
+        discordUsername: 'cap_a',
+        discordDisplayName: 'Cap A',
+        discordGuildProfiles: {},
+        username: 'cap_a',
+        displayName: 'Cap A',
+        avatarUrl: null,
+        privilegedViewMode: 'competitor',
+        createdForEventId: null,
+        createdAt: 1,
+        updatedAt: 1,
+      },
+      eventMember: {
+        uid: 'discord_team_a',
+        discordId: 'team_a',
+        eventId: 'ev_nopoints',
+        role: 'player',
+        teamId: 'team_a',
+        isCaptain: true,
+        adminName: null,
+        forceAdminName: false,
+        displayName: 'Cap A',
+        avatarUrl: null,
+        updatedAt: 1,
+      },
+      privilegedViewMode: 'competitor',
+      config,
+      eventStatus: 'active',
+      isOnline: true,
+      isDbConnected: true,
+    });
+    const standingsSummary: StandingsSummaryDoc = {
+      eventId: 'ev_nopoints',
+      scoringMode: 'tile_count',
+      entries: [
+        {
+          teamId: 'team_a',
+          rank: 1,
+          score: 0,
+          completedCount: 0,
+          furthestBoardId: 'board_1',
+          furthestBoardOrder: 0,
+          furthestBoardScore: 0,
+          bonusTileScore: 0,
+          adjustmentScore: 0,
+          finishedAt: null,
+          lastCompletionTime: 0,
+        },
+        {
+          teamId: 'team_b',
+          rank: 2,
+          score: 0,
+          completedCount: 0,
+          furthestBoardId: 'board_1',
+          furthestBoardOrder: 0,
+          furthestBoardScore: 0,
+          bonusTileScore: 0,
+          adjustmentScore: 0,
+          finishedAt: null,
+          lastCompletionTime: 0,
+        },
+      ],
+      updatedAt: 1000,
+    };
+
+    const proj = projectScoreboardView({
+      eventId: 'ev_nopoints',
+      policy,
+      config,
+      boards,
+      teams,
+      teamProgress,
+      tiles,
+      adjustments: [],
+      standingsSummary,
+      viewerUnlockedBoardIds: new Set(['board_1']),
+      selectedFilterTeam: 'all',
+    });
+
+    expect(proj.hideTotalPoints).toBe(true);
+    expect(proj.tableRows[0].heroBadge).toBe('2 TILES');
+    expect(proj.tableRows[1].heroBadge).toBe('#2');
+  });
 });

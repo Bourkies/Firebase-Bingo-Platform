@@ -89,6 +89,8 @@ export function useCheckpointWorkflow(options: UseCheckpointWorkflowOptions) {
 
   const [isExporting, setIsExporting] = useState(false);
   const [isImporting, setIsImporting] = useState(false);
+  const isExportingRef = useRef(false);
+  const isImportingRef = useRef(false);
 
   const metaRef = useRef({
     eventId,
@@ -144,6 +146,8 @@ export function useCheckpointWorkflow(options: UseCheckpointWorkflowOptions) {
         return false;
       }
 
+      if (isExportingRef.current) return false;
+      isExportingRef.current = true;
       setIsExporting(true);
       try {
         const snapshot =
@@ -190,6 +194,7 @@ export function useCheckpointWorkflow(options: UseCheckpointWorkflowOptions) {
         });
         return false;
       } finally {
+        isExportingRef.current = false;
         setIsExporting(false);
       }
     },
@@ -258,6 +263,8 @@ export function useCheckpointWorkflow(options: UseCheckpointWorkflowOptions) {
         params.checkpoint.sourceEventId ||
         'Checkpoint JSON';
 
+      if (isImportingRef.current) return null;
+      isImportingRef.current = true;
       setIsImporting(true);
       clearAutoSaveTimer();
       try {
@@ -354,6 +361,7 @@ export function useCheckpointWorkflow(options: UseCheckpointWorkflowOptions) {
         });
         return null;
       } finally {
+        isImportingRef.current = false;
         setIsImporting(false);
       }
     },

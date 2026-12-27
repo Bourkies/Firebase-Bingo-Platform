@@ -158,6 +158,17 @@ export const SMOKE_TEST_ITEMS: QaCheckItem[] = [
     rateUx: true,
   },
   {
+    id: 'std_teams_multi_captain',
+    section: 'Standard Board, Teams & Moderation',
+    title: 'Multi-captain teams, plural labels & co-captain permissions work',
+    instructions:
+      'In #teams as Event Admin, toggle the Crown button ON for a second member on a team (and test toggling OFF). Confirm plural "Captains:" lists all co-captains on #teams, #board banner, #overview podium card, hover tooltip, and Team Scorecard modal, and confirm co-captains retain captainOnlySubmissions, branding, and Voted MVP permissions.',
+    preset: 'standard',
+    targetEventId: STANDARD_SEED_EVENT_ID,
+    persona: 'event_admin',
+    route: 'teams',
+  },
+  {
     id: 'std_teams_branding',
     section: 'Standard Board, Teams & Moderation',
     title: 'Captain team colorway, dual-tone accents & icon/banner framing work',

@@ -11,6 +11,7 @@ import {
   filterAddableDiscordUsers,
   filterAssignableStaffUsers,
   getDiscordIdentityDisplay,
+  getTeamCaptainNames,
   planRemoveMemberFromTeam,
   planTeamBrandingUpdate,
   rebuildTeamRosterFromMembers,
@@ -1340,5 +1341,87 @@ describe('Deep Roster & Team Branding Service (In-Memory Adapter)', () => {
         roster
       )
     ).toBe('Guest');
+  });
+
+  it('resolves captain display names for 0, 1, 2+ captains, legacy captainId, and captainName fallback', () => {
+    expect(
+      getTeamCaptainNames({ roster: [], captainId: null, captainName: null })
+    ).toEqual([]);
+    expect(
+      getTeamCaptainNames({ roster: [], captainId: null, captainName: 'LegacyCap' })
+    ).toEqual(['LegacyCap']);
+    expect(
+      getTeamCaptainNames({
+        captainId: 'discord_2',
+        captainName: 'CapTwo',
+        roster: [
+          {
+            uid: 'discord_1',
+            discordId: '1',
+            displayName: 'CapOne',
+            avatarUrl: null,
+            isCaptain: true,
+            isLegacyAccount: false,
+            hasLoggedIn: true,
+          },
+          {
+            uid: 'discord_2',
+            discordId: '2',
+            displayName: 'CapTwo',
+            avatarUrl: null,
+            isCaptain: false,
+            isLegacyAccount: false,
+            hasLoggedIn: true,
+          },
+          {
+            uid: 'discord_3',
+            discordId: '3',
+            displayName: 'Player',
+            avatarUrl: null,
+            isCaptain: false,
+            isLegacyAccount: false,
+            hasLoggedIn: true,
+          },
+        ],
+      })
+    ).toEqual(['CapOne', 'CapTwo']);
+  });
+
+  it('rebuildTeamRosterFromMembers preserves preferredCaptainId when multiple co-captains exist', () => {
+    const members: EventMember[] = [
+      {
+        uid: 'discord_1',
+        discordId: '1',
+        eventId: 'ev1',
+        role: 'player',
+        teamId: 't1',
+        isCaptain: true,
+        adminName: null,
+        forceAdminName: false,
+        displayName: 'AlphaCap',
+        avatarUrl: null,
+        updatedAt: 1,
+      },
+      {
+        uid: 'discord_2',
+        discordId: '2',
+        eventId: 'ev1',
+        role: 'player',
+        teamId: 't1',
+        isCaptain: true,
+        adminName: null,
+        forceAdminName: false,
+        displayName: 'ZetaCap',
+        avatarUrl: null,
+        updatedAt: 1,
+      },
+    ];
+    const rebuilt = rebuildTeamRosterFromMembers({
+      teamId: 't1',
+      members,
+      preferredCaptainId: 'discord_2',
+    });
+    expect(rebuilt.captainId).toBe('discord_2');
+    expect(rebuilt.captainName).toBe('ZetaCap');
   });
 });

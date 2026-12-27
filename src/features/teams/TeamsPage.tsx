@@ -27,6 +27,7 @@ import { PreviewReadOnlyBanner } from '../../components/layout/ViewAsControls';
 import {
   buildTeamAssignableUserGroups,
   extractEventIdentityConfig,
+  getTeamCaptainNames,
   type TeamAssignableUserOption,
 } from '../../domain/roster';
 import {
@@ -837,15 +838,7 @@ export const TeamsPage: React.FC = () => {
             </div>
 
             {(() => {
-              const rosterCaptains = activeTeam.roster
-                .filter((m) => m.isCaptain)
-                .map((m) => m.displayName);
-              const activeTeamCaptains =
-                rosterCaptains.length > 0
-                  ? rosterCaptains
-                  : activeTeam.captainName
-                    ? [activeTeam.captainName]
-                    : [];
+              const activeTeamCaptains = getTeamCaptainNames(activeTeam);
               return (
                 <div
                   style={{
@@ -1306,7 +1299,7 @@ export const TeamsPage: React.FC = () => {
                           <button
                             type="button"
                             className="btn btn-secondary btn-icon"
-                            disabled={busyMemberUid === member.uid}
+                            disabled={Boolean(busyMemberUid)}
                             aria-pressed={member.isCaptain}
                             style={
                               member.isCaptain
@@ -1341,7 +1334,7 @@ export const TeamsPage: React.FC = () => {
                           <button
                             type="button"
                             className="btn btn-secondary btn-icon"
-                            disabled={busyMemberUid === member.uid}
+                            disabled={Boolean(busyMemberUid)}
                             style={{ color: 'var(--danger)' }}
                             title="Remove from team"
                             onClick={() => void handleRemoveFromTeam(member.uid, member.displayName)}

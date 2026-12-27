@@ -521,17 +521,15 @@ export function projectScoreboardView(
           : null;
 
         const heroBadge = canSeeScores
-          ? useOwnOverlayForScores && !entry.rankedByMetric
-            ? `${rawScore} PTS`
-            : formatHeroBadge({
-                rankedByMetric: entry.rankedByMetric ?? null,
-                progressionTierLabel: rawTierLabel,
-                finishedAt: rawFinishedAt,
-                stageLabel,
-                score: rawScore,
-                completedCount: rawCompletedCount,
-                hideTotalPoints,
-              })
+          ? formatHeroBadge({
+              rankedByMetric: entry.rankedByMetric ?? null,
+              progressionTierLabel: rawTierLabel,
+              finishedAt: rawFinishedAt,
+              stageLabel,
+              score: rawScore,
+              completedCount: rawCompletedCount,
+              hideTotalPoints,
+            })
           : `#${entry.rank}`;
 
         return {

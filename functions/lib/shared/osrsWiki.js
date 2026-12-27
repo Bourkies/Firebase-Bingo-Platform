@@ -1,6 +1,6 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.OSRS_WIKI_MAX_FILE_TITLE_LENGTH = exports.OSRS_WIKI_MAX_QUERY_LENGTH = exports.OSRS_WIKI_MIN_QUERY_LENGTH = exports.OSRS_WIKI_ALLOWED_THUMB_WIDTHS = exports.OSRS_WIKI_ALLOWED_HOSTS = exports.OSRS_WIKI_USER_AGENT = exports.OSRS_WIKI_API_BASE = void 0;
+exports.OSRS_WIKI_MAX_FILE_TITLE_LENGTH = exports.OSRS_WIKI_MAX_QUERY_LENGTH = exports.OSRS_WIKI_USER_AGENT = exports.OSRS_WIKI_API_BASE = void 0;
 exports.isSafeHttpsUrl = isSafeHttpsUrl;
 exports.normalizeOsrsWikiThumbWidth = normalizeOsrsWikiThumbWidth;
 exports.validateOsrsWikiSearchQuery = validateOsrsWikiSearchQuery;
@@ -11,29 +11,29 @@ exports.mapMediaWikiSearchResponse = mapMediaWikiSearchResponse;
 exports.mapMediaWikiFileResponse = mapMediaWikiFileResponse;
 exports.OSRS_WIKI_API_BASE = 'https://oldschool.runescape.wiki/api.php';
 exports.OSRS_WIKI_USER_AGENT = 'AUOSRS-Bingo-Platform/2.0 (https://bingo.auosrs-stats.com)';
-exports.OSRS_WIKI_ALLOWED_HOSTS = new Set([
+const OSRS_WIKI_ALLOWED_HOSTS = new Set([
     'oldschool.runescape.wiki',
     'www.oldschool.runescape.wiki',
 ]);
-exports.OSRS_WIKI_ALLOWED_THUMB_WIDTHS = new Set([96, 160, 240]);
-exports.OSRS_WIKI_MIN_QUERY_LENGTH = 2;
+const OSRS_WIKI_ALLOWED_THUMB_WIDTHS = new Set([96, 160, 240]);
+const OSRS_WIKI_MIN_QUERY_LENGTH = 2;
 exports.OSRS_WIKI_MAX_QUERY_LENGTH = 80;
 exports.OSRS_WIKI_MAX_FILE_TITLE_LENGTH = 500;
 function isSafeHttpsUrl(raw) {
     return typeof raw === 'string' && raw.startsWith('https://');
 }
 function normalizeOsrsWikiThumbWidth(raw) {
-    if (typeof raw === 'number' && exports.OSRS_WIKI_ALLOWED_THUMB_WIDTHS.has(raw)) {
+    if (typeof raw === 'number' && OSRS_WIKI_ALLOWED_THUMB_WIDTHS.has(raw)) {
         return raw;
     }
     return 160;
 }
 function validateOsrsWikiSearchQuery(raw) {
     const query = typeof raw === 'string' ? raw.trim() : '';
-    if (query.length < exports.OSRS_WIKI_MIN_QUERY_LENGTH || query.length > exports.OSRS_WIKI_MAX_QUERY_LENGTH) {
+    if (query.length < OSRS_WIKI_MIN_QUERY_LENGTH || query.length > exports.OSRS_WIKI_MAX_QUERY_LENGTH) {
         return {
             query: '',
-            error: `Enter ${exports.OSRS_WIKI_MIN_QUERY_LENGTH} to ${exports.OSRS_WIKI_MAX_QUERY_LENGTH} characters to search the OSRS Wiki.`,
+            error: `Enter ${OSRS_WIKI_MIN_QUERY_LENGTH} to ${exports.OSRS_WIKI_MAX_QUERY_LENGTH} characters to search the OSRS Wiki.`,
         };
     }
     return { query, error: null };
@@ -59,7 +59,7 @@ function parseOsrsWikiFileTitle(raw) {
     }
     if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:')
         return null;
-    if (!exports.OSRS_WIKI_ALLOWED_HOSTS.has(parsed.hostname.toLowerCase()))
+    if (!OSRS_WIKI_ALLOWED_HOSTS.has(parsed.hostname.toLowerCase()))
         return null;
     const match = /^\/w\/(File:[^?#]+)$/i.exec(parsed.pathname);
     if (!match)

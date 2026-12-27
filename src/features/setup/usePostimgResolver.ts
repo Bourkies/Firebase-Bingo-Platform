@@ -50,35 +50,44 @@ export function usePostimgResolver(contextKey: string): PostimgResolverState {
     resolveError: null,
   });
 
+  const contextKeyRef = useRef(contextKey);
+  contextKeyRef.current = contextKey;
+
   const controllerRef = useRef<PostimgResolutionController | null>(null);
-  if (!controllerRef.current) {
-    controllerRef.current = createPostimgResolutionController({
-      initialContextKey: contextKey,
-      resolveFn: resolveBoardImageUrl,
-      onStateChange: setPrimaryState,
-    });
-  }
-
-  useEffect(() => {
-    controllerRef.current?.setContext(contextKey);
-  }, [contextKey]);
-
-  useEffect(() => {
-    const controller = controllerRef.current;
-    return () => {
-      controller?.dispose();
-    };
+  const ensureController = useCallback((): PostimgResolutionController => {
+    if (!controllerRef.current) {
+      controllerRef.current = createPostimgResolutionController({
+        initialContextKey: contextKeyRef.current,
+        resolveFn: resolveBoardImageUrl,
+        onStateChange: setPrimaryState,
+      });
+    }
+    return controllerRef.current;
   }, []);
+
+  useEffect(() => {
+    ensureController().setContext(contextKey);
+  }, [contextKey, ensureController]);
+
+  useEffect(() => {
+    const controller = ensureController();
+    return () => {
+      controller.dispose();
+      if (controllerRef.current === controller) {
+        controllerRef.current = null;
+      }
+    };
+  }, [ensureController]);
 
   const clearNotice = useCallback(() => {
-    controllerRef.current?.clearNotice();
-  }, []);
+    ensureController().clearNotice();
+  }, [ensureController]);
 
   const scheduleResolve = useCallback(
     (rawUrl: string, applyUrl: (resolved: ResolvedPostimgApplyPayload) => void) => {
-      controllerRef.current?.schedulePrimary(rawUrl, applyUrl);
+      ensureController().schedulePrimary(rawUrl, applyUrl);
     },
-    []
+    [ensureController]
   );
 
   const triggerResolve = useCallback(
@@ -87,18 +96,24 @@ export function usePostimgResolver(contextKey: string): PostimgResolverState {
       applyUrl: (resolved: ResolvedPostimgApplyPayload) => void,
       options?: { force?: boolean }
     ) => {
-      controllerRef.current?.triggerPrimary(rawUrl, applyUrl, options);
+      ensureController().triggerPrimary(rawUrl, applyUrl, options);
     },
-    []
+    [ensureController]
   );
 
-  const markFieldInput = useCallback((fieldKey: string, rawUrl: string) => {
-    controllerRef.current?.markFieldInput(fieldKey, rawUrl);
-  }, []);
+  const markFieldInput = useCallback(
+    (fieldKey: string, rawUrl: string) => {
+      ensureController().markFieldInput(fieldKey, rawUrl);
+    },
+    [ensureController]
+  );
 
-  const cancelField = useCallback((fieldKey: string) => {
-    controllerRef.current?.cancelField(fieldKey);
-  }, []);
+  const cancelField = useCallback(
+    (fieldKey: string) => {
+      ensureController().cancelField(fieldKey);
+    },
+    [ensureController]
+  );
 
   const resolveField = useCallback(
     (
@@ -106,16 +121,16 @@ export function usePostimgResolver(contextKey: string): PostimgResolverState {
       rawUrl: string,
       onUpgrade: (resolved: ResolvedPostimgApplyPayload) => void
     ) => {
-      controllerRef.current?.resolveField(fieldKey, rawUrl, onUpgrade);
+      ensureController().resolveField(fieldKey, rawUrl, onUpgrade);
     },
-    []
+    [ensureController]
   );
 
   const resolveOneShot = useCallback(
     (fieldKey: string, rawUrl: string, callbacks: PostimgOneShotCallbacks) => {
-      controllerRef.current?.resolveOneShot(fieldKey, rawUrl, callbacks);
+      ensureController().resolveOneShot(fieldKey, rawUrl, callbacks);
     },
-    []
+    [ensureController]
   );
 
   return {

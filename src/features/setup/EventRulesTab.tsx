@@ -1544,10 +1544,6 @@ export const EventRulesTab: React.FC<EventRulesTabProps> = ({
           </button>
         </div>
 
-        {resetError && (
-          <div style={{ fontSize: '0.76rem', color: 'var(--danger)' }}>{resetError}</div>
-        )}
-
         <TypedConfirmModal
           isOpen={isResetEventModalOpen}
           onClose={() => setIsResetEventModalOpen(false)}
@@ -1565,6 +1561,7 @@ export const EventRulesTab: React.FC<EventRulesTabProps> = ({
           showCleanupModeToggle
           hardDeleteDeletesAdjustments
           isBusy={isResettingEvent}
+          errorMessage={resetError}
           onConfirm={handleConfirmResetEvent}
         />
       </div>

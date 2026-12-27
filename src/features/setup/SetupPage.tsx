@@ -294,17 +294,26 @@ export const SetupPage: React.FC = () => {
       discordId: userProfile?.discordId || 'system',
       displayName: eventMember?.displayName || userProfile?.displayName || 'Event Admin',
     };
-    const summary = await resetEventProgress({
-      eventId,
-      mode,
-      actor,
-      reason: `Draft event "${eventId}" progress reset by ${actor.displayName}.`,
-    });
-    addToast({
-      type: 'success',
-      title: 'Event Progress Reset',
-      message: `Cleared ${summary.submissionsAffected} submission(s), ${summary.adjustmentsDeleted + summary.adjustmentsRevoked} adjustment(s), and ${summary.progressCleared} team progress record(s).`,
-    });
+    try {
+      const summary = await resetEventProgress({
+        eventId,
+        mode,
+        actor,
+        reason: `Draft event "${eventId}" progress reset by ${actor.displayName}.`,
+      });
+      addToast({
+        type: 'success',
+        title: 'Event Progress Reset',
+        message: `Cleared ${summary.submissionsAffected} submission(s), ${summary.adjustmentsDeleted + summary.adjustmentsRevoked} adjustment(s), and ${summary.progressCleared} team progress record(s).`,
+      });
+    } catch (err: unknown) {
+      addToast({
+        type: 'error',
+        title: 'Reset Failed',
+        message: err instanceof Error ? err.message : 'Unable to reset event progress.',
+      });
+      throw err;
+    }
   };
 
   const handleLifecycleChange = async (nextStatus: EventStatus, nextHidden?: boolean) => {

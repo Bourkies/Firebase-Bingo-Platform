@@ -25,6 +25,7 @@ import {
   resolveViewerUnlockedBoardIds,
 } from '../../domain/visibilityProjection';
 import { resolveTeamColors } from '../../domain/teamColors';
+import { getTeamCaptainNames } from '../../domain/roster';
 import { firestoreEventSessionGateway } from '../../services/firestore/eventSession';
 import { TeamIcon } from '../../components/ui/TeamSwatch';
 import { TeamHoverTooltip } from '../../components/scoreboard/TeamHoverTooltip';
@@ -503,11 +504,14 @@ export const ScoreboardPage: React.FC = () => {
                       )}
                     </div>
                   )}
-                  {isFullMode && row.team && (
-                    <div style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', marginBottom: '0.75rem' }}>
-                      Captain: {row.team.captainName || 'None'} • {row.team.roster.length || row.team.members.length} Members
-                    </div>
-                  )}
+                  {isFullMode && row.team && (() => {
+                    const captainNames = getTeamCaptainNames(row.team);
+                    return (
+                      <div style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', marginBottom: '0.75rem' }}>
+                        {captainNames.length > 1 ? 'Captains' : 'Captain'}: {captainNames.length > 0 ? captainNames.join(', ') : 'None'} • {row.team.roster.length || row.team.members.length} Members
+                      </div>
+                    );
+                  })()}
                   {isFullMode && row.canSeeScores && row.completedCount !== null && row.completionPercentage !== null && (
                     <>
                       <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)', display: 'flex', justifyContent: 'space-between', marginBottom: '4px' }}>
