@@ -53,7 +53,7 @@ export function createUsersStore(deps: UsersStoreDeps) {
         return inFlightPromise;
       }
 
-      const gen = cacheGeneration;
+      const gen = ++cacheGeneration;
       set({ isLoading: true, error: null });
 
       const request = deps

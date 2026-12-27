@@ -2,6 +2,7 @@ import type {
   AppRegistryConfig,
   BoardDoc,
   EventConfig,
+  EventMember,
   EventMeta,
   EventPrivateConfig,
   PackedTilesDoc,
@@ -10,7 +11,132 @@ import type {
   TeamAccessDoc,
   TeamDefinition,
   TeamProgress,
+  UserProfile,
 } from '../types';
+import { isEventMod } from '../types/user';
+import { resolveScoreboardVisibility } from './conditions';
+
+export type TeamProgressScope = 'all' | 'own_team' | 'none';
+
+export interface EventSubscriptionScopeInput {
+  userProfile: UserProfile | null | undefined;
+  activeEventMember: EventMember | null | undefined;
+  eventMeta: Pick<EventMeta, 'status' | 'setupModeEnabled' | 'isHiddenFromHome'> | null | undefined;
+  config: Pick<
+    EventConfig,
+    | 'boardVisibility'
+    | 'setupModeEnabled'
+    | 'censorTilesBeforeEvent'
+    | 'enableOverviewPage'
+    | 'scoreboardVisibility'
+  >;
+  isConfigLoaded: boolean;
+  isEventLoaded?: boolean;
+  isMembershipsReady?: boolean;
+}
+
+export interface EventSubscriptionScope {
+  isStaff: boolean;
+  isRestrictedForCaller: boolean;
+  skipBoardTiles: boolean;
+  privateConfig: boolean;
+  progressScope: TeamProgressScope;
+  adjustmentsScope: TeamProgressScope;
+  ownTeamId: string | null;
+  canReadProtectedBoardData: boolean;
+  canSubscribeTeamAccess: (targetTeamId: string | null | undefined) => boolean;
+  canSubscribeBoardDoc: (
+    boardId: string | null | undefined,
+    isUnlockedForViewer: boolean
+  ) => boolean;
+  canSubscribeStandingsSummary: (params: {
+    isStandingsOnly: boolean;
+    isScoreboardUnblocked: boolean;
+  }) => boolean;
+}
+
+/**
+ * Pure mirror of `firestore.rules` read scopes for the real authenticated caller
+ * (never synthesized client-side View As Preview identity/state).
+ */
+export function resolveEventSubscriptionScope(
+  input: EventSubscriptionScopeInput
+): EventSubscriptionScope {
+  const {
+    userProfile,
+    activeEventMember,
+    eventMeta,
+    config,
+    isConfigLoaded,
+    isEventLoaded = isConfigLoaded,
+    isMembershipsReady = true,
+  } = input;
+
+  const isStaff = isEventMod(userProfile, activeEventMember);
+  const isRestrictedForCaller =
+    !isStaff &&
+    Boolean(
+      (eventMeta &&
+        (eventMeta.status === 'draft' ||
+          eventMeta.setupModeEnabled ||
+          (eventMeta.status === 'archived' && eventMeta.isHiddenFromHome))) ||
+        (isConfigLoaded && config.setupModeEnabled)
+    );
+
+  const boardVis = config.boardVisibility ?? 'public';
+  const scoreboardVis = resolveScoreboardVisibility(config);
+  const hasMembership = Boolean(activeEventMember);
+  const memberTeamId = activeEventMember?.teamId ?? null;
+
+  const readyForProtected = isMembershipsReady && isConfigLoaded && !isRestrictedForCaller;
+  const scopedAccess: TeamProgressScope = !readyForProtected
+    ? 'none'
+    : isStaff
+      ? 'all'
+      : boardVis === 'members_only'
+        ? hasMembership
+          ? 'all'
+          : 'none'
+        : boardVis === 'private'
+          ? memberTeamId
+            ? 'own_team'
+            : 'none'
+          : 'all';
+
+  const ownTeamId = scopedAccess === 'own_team' ? memberTeamId : null;
+  const canReadProtectedBoardData =
+    isMembershipsReady && isEventLoaded && !isRestrictedForCaller;
+
+  return {
+    isStaff,
+    isRestrictedForCaller,
+    skipBoardTiles: isRestrictedForCaller,
+    privateConfig: isStaff,
+    progressScope: scopedAccess,
+    adjustmentsScope: scopedAccess,
+    ownTeamId,
+    canReadProtectedBoardData,
+    canSubscribeTeamAccess: (targetTeamId) => {
+      if (!readyForProtected || !targetTeamId) return false;
+      if (isStaff || boardVis === 'public') return true;
+      if (boardVis === 'members_only') return hasMembership;
+      return Boolean(memberTeamId && memberTeamId === targetTeamId);
+    },
+    canSubscribeBoardDoc: (boardId, isUnlockedForViewer) => {
+      if (!canReadProtectedBoardData || !boardId || !isUnlockedForViewer) return false;
+      if (isStaff || boardVis !== 'members_only') return true;
+      return hasMembership;
+    },
+    canSubscribeStandingsSummary: ({ isStandingsOnly, isScoreboardUnblocked }) => {
+      if (!canReadProtectedBoardData || !isStandingsOnly || !isScoreboardUnblocked) {
+        return false;
+      }
+      if (isStaff) return true;
+      if (config.censorTilesBeforeEvent) return false;
+      return scoreboardVis === 'public' || (scoreboardVis === 'members_only' && hasMembership);
+    },
+  };
+}
 
 export type EventSessionUnsubscribe = () => void;
 
@@ -113,6 +239,98 @@ export interface EventSessionListenerCounts {
   adjustments: number;
 }
 
+export interface KeyedListenerEnsureOptions<TValue> {
+  scopeId: string;
+  key: string;
+  subscribe: (
+    onUpdate: (value: TValue | null) => void,
+    onError: (error: Error) => void
+  ) => EventSessionUnsubscribe;
+  onUpdate: (value: TValue | null) => void;
+  onError?: (error: Error) => void;
+  onScopeChange?: () => void;
+}
+
+export interface KeyedListenerCache<TValue> {
+  ensure(options: KeyedListenerEnsureOptions<TValue>): void;
+  clear(): void;
+  getActiveScopeId(): string | null;
+}
+
+/**
+ * Shared generation-guarded listener cache keyed by `(scopeId, key)`.
+ * Tears down all cached listeners when `scopeId` changes and self-evicts
+ * individual keys on either synchronous or asynchronous subscription errors.
+ */
+export function createKeyedListenerCache<TValue>(): KeyedListenerCache<TValue> {
+  let generation = 0;
+  let activeScopeId: string | null = null;
+  const unsubs = new Map<string, EventSessionUnsubscribe>();
+
+  const clear = (): void => {
+    generation += 1;
+    activeScopeId = null;
+    for (const unsub of unsubs.values()) {
+      unsub();
+    }
+    unsubs.clear();
+  };
+
+  return {
+    ensure(options) {
+      const { scopeId, key, subscribe, onUpdate, onError, onScopeChange } = options;
+      if (!scopeId || !key) return;
+
+      if (activeScopeId !== null && activeScopeId !== scopeId) {
+        clear();
+        onScopeChange?.();
+      }
+      activeScopeId = scopeId;
+
+      const cacheKey = `${scopeId}::${key}`;
+      if (unsubs.has(cacheKey)) return;
+
+      const gen = generation;
+      let syncErrored = false;
+      let registered = false;
+
+      const unsub = subscribe(
+        (value) => {
+          if (gen !== generation || activeScopeId !== scopeId) return;
+          onUpdate(value);
+        },
+        (err) => {
+          if (gen !== generation || activeScopeId !== scopeId) return;
+          onError?.(err);
+          if (registered) {
+            const current = unsubs.get(cacheKey);
+            if (current) {
+              unsubs.delete(cacheKey);
+              current();
+            }
+          } else {
+            syncErrored = true;
+          }
+        }
+      );
+
+      if (syncErrored || gen !== generation || activeScopeId !== scopeId) {
+        unsub();
+        return;
+      }
+
+      unsubs.set(cacheKey, unsub);
+      registered = true;
+    },
+
+    clear,
+
+    getActiveScopeId() {
+      return activeScopeId;
+    },
+  };
+}
+
 export interface InMemoryEventSessionGateway extends EventSessionGateway {
   emitAppRegistry(registry: AppRegistryConfig | null): void;
   emitAppRegistryError(error: Error): void;
@@ -128,6 +346,12 @@ export interface InMemoryEventSessionGateway extends EventSessionGateway {
   emitTeamsError(eventId: string, error: Error): void;
   emitTeamProgress(eventId: string, progress: TeamProgress[]): void;
   emitTeamProgressError(eventId: string, error: Error): void;
+  emitBoardDoc(eventId: string, boardId: string, boardDoc: BoardDoc | null): void;
+  emitBoardDocError(eventId: string, boardId: string, error: Error): void;
+  emitTeamAccess(eventId: string, teamId: string, access: TeamAccessDoc | null): void;
+  emitTeamAccessError(eventId: string, teamId: string, error: Error): void;
+  emitAdjustments(eventId: string, adjustments: ScoreAdjustment[]): void;
+  emitAdjustmentsError(eventId: string, error: Error): void;
   getListenerCounts(): EventSessionListenerCounts;
 }
 
@@ -442,6 +666,50 @@ export function createInMemoryEventSessionGateway(
       for (const key of Array.from(teamProgressDocListeners.keys())) {
         if (!key.startsWith(prefix)) continue;
         emitMapError(teamProgressDocListeners, key, error);
+      }
+    },
+
+    emitBoardDoc(eventId, boardId, boardDoc) {
+      const key = `${eventId}::${boardId}`;
+      boardDocsMap.set(key, boardDoc);
+      emitMapValue(boardDocListeners, key, boardDoc);
+    },
+
+    emitBoardDocError(eventId, boardId, error) {
+      emitMapError(boardDocListeners, `${eventId}::${boardId}`, error);
+    },
+
+    emitTeamAccess(eventId, teamId, access) {
+      const key = `${eventId}::${teamId}`;
+      teamAccessMap.set(key, access);
+      emitMapValue(teamAccessListeners, key, access);
+    },
+
+    emitTeamAccessError(eventId, teamId, error) {
+      emitMapError(teamAccessListeners, `${eventId}::${teamId}`, error);
+    },
+
+    emitAdjustments(eventId, adjustments) {
+      adjustmentsMap.set(eventId, [...adjustments]);
+      emitMapValue(adjustmentsListeners, eventId, [...adjustments]);
+      const prefix = `${eventId}::`;
+      for (const key of Array.from(adjustmentsListeners.keys())) {
+        if (!key.startsWith(prefix)) continue;
+        const teamId = key.slice(prefix.length);
+        emitMapValue(
+          adjustmentsListeners,
+          key,
+          adjustments.filter((a) => a.teamId === teamId)
+        );
+      }
+    },
+
+    emitAdjustmentsError(eventId, error) {
+      emitMapError(adjustmentsListeners, eventId, error);
+      const prefix = `${eventId}::`;
+      for (const key of Array.from(adjustmentsListeners.keys())) {
+        if (!key.startsWith(prefix)) continue;
+        emitMapError(adjustmentsListeners, key, error);
       }
     },
 

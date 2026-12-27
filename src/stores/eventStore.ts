@@ -2,7 +2,10 @@ import { create } from 'zustand';
 import type { BoardDoc, EventConfig, EventMeta, PackedTilesDoc, TileDefinition } from '../types';
 import { buildDefaultEventConfig } from '../domain/eventLifecycle';
 import { resolveFallbackEventId } from '../domain/navigation';
-import type { EventSessionGateway } from '../domain/eventSession';
+import {
+  createKeyedListenerCache,
+  type EventSessionGateway,
+} from '../domain/eventSession';
 import { firestoreEventSessionGateway } from '../services/firestore/eventSession';
 import { useConnectionStore } from './connectionStore';
 import { useUIStore } from './uiStore';
@@ -61,7 +64,6 @@ export interface EventState {
     eventId?: string,
     options?: SubscribeToEventOptions
   ) => () => void;
-  subscribeToEvent: (eventId?: string, options?: SubscribeToEventOptions) => () => void;
   subscribePrivateConfig: (eventId: string) => () => void;
   ensureBoardDocSubscription: (eventId: string, boardId: string) => void;
   clearBoardDocSubscriptions: () => void;
@@ -80,6 +82,24 @@ function buildResetConfig(eventId: string, events: EventMeta[]): EventConfig {
   });
 }
 
+function buildEventResetPatch(eventId: string, events: EventMeta[]): Partial<EventState> {
+  return {
+    eventId,
+    config: buildResetConfig(eventId, events),
+    privateBoardImageUrl: null,
+    privateBoardImageLowResUrl: null,
+    privateRulesUrl: null,
+    privateRecapUrl: null,
+    tiles: {},
+    tileOrder: [],
+    boardDocsById: {},
+    isLoaded: false,
+    isConfigLoaded: false,
+    isTilesLoaded: false,
+    isInitialized: false,
+  };
+}
+
 export function createEventStore(
   gateway: EventSessionGateway,
   hooks?: EventStoreHooks
@@ -88,16 +108,7 @@ export function createEventStore(
   let configGeneration = 0;
   let tilesGeneration = 0;
   let privateConfigGeneration = 0;
-  let boardDocsGeneration = 0;
-  const boardDocUnsubs = new Map<string, () => void>();
-
-  const teardownBoardDocListeners = () => {
-    boardDocsGeneration += 1;
-    for (const unsub of boardDocUnsubs.values()) {
-      unsub();
-    }
-    boardDocUnsubs.clear();
-  };
+  const boardDocCache = createKeyedListenerCache<BoardDoc>();
 
   return create<EventState>((set, get) => ({
     eventId: 'default',
@@ -128,22 +139,10 @@ export function createEventStore(
       configGeneration += 1;
       tilesGeneration += 1;
       privateConfigGeneration += 1;
-      teardownBoardDocListeners();
+      boardDocCache.clear();
       set({
-        eventId,
+        ...buildEventResetPatch(eventId, get().events),
         hasUserSelectedEvent: true,
-        config: buildResetConfig(eventId, get().events),
-        privateBoardImageUrl: null,
-        privateBoardImageLowResUrl: null,
-        privateRulesUrl: null,
-        privateRecapUrl: null,
-        tiles: {},
-        tileOrder: [],
-        boardDocsById: {},
-        isLoaded: false,
-        isConfigLoaded: false,
-        isTilesLoaded: false,
-        isInitialized: false,
         selectedTileId: null,
       });
     },
@@ -182,20 +181,8 @@ export function createEventStore(
                 !get().hasUserSelectedEvent &&
                 get().eventId !== reg.activeEventId
               ) {
-                updates.eventId = reg.activeEventId;
-                updates.config = buildResetConfig(reg.activeEventId, get().events);
-                updates.privateBoardImageUrl = null;
-                updates.privateBoardImageLowResUrl = null;
-                updates.privateRulesUrl = null;
-                updates.privateRecapUrl = null;
-                updates.tiles = {};
-                updates.tileOrder = [];
-                updates.boardDocsById = {};
-                updates.isLoaded = false;
-                updates.isConfigLoaded = false;
-                updates.isTilesLoaded = false;
-                updates.isInitialized = false;
-                teardownBoardDocListeners();
+                Object.assign(updates, buildEventResetPatch(reg.activeEventId, get().events));
+                boardDocCache.clear();
               }
             }
             set(updates);
@@ -229,20 +216,8 @@ export function createEventStore(
               defaultSiteEventId: get().defaultSiteEventId,
             });
             if (fallbackId !== 'default') {
-              updates.eventId = fallbackId;
-              updates.config = buildResetConfig(fallbackId, events);
-              updates.privateBoardImageUrl = null;
-              updates.privateBoardImageLowResUrl = null;
-              updates.privateRulesUrl = null;
-              updates.privateRecapUrl = null;
-              updates.tiles = {};
-              updates.tileOrder = [];
-              updates.boardDocsById = {};
-              updates.isLoaded = false;
-              updates.isConfigLoaded = false;
-              updates.isTilesLoaded = false;
-              updates.isInitialized = false;
-              teardownBoardDocListeners();
+              Object.assign(updates, buildEventResetPatch(fallbackId, events));
+              boardDocCache.clear();
             }
           }
           set(updates);
@@ -361,29 +336,22 @@ export function createEventStore(
       };
     },
 
-    subscribeToEvent: (eventId, options) => {
-      const targetId = eventId || get().eventId || 'default';
-      set({ isConfigLoaded: false, isTilesLoaded: false, isLoaded: false });
-      const unsubConfig = get().subscribeEventConfigOnly(targetId);
-      const unsubTiles = get().subscribeBoardTilesOnly(targetId, options);
-      return () => {
-        unsubConfig();
-        unsubTiles();
-      };
-    },
-
     ensureBoardDocSubscription: (eventId, boardId) => {
-      if (!eventId || !boardId || !gateway.subscribeBoardDoc) return;
+      const subscribeBoardDoc = gateway.subscribeBoardDoc;
+      if (!eventId || !boardId || !subscribeBoardDoc) return;
       if (get().eventId !== eventId) return;
-      const cacheKey = `${eventId}::${boardId}`;
-      if (boardDocUnsubs.has(cacheKey)) return;
-      const gen = boardDocsGeneration;
 
-      const unsub = gateway.subscribeBoardDoc(
-        eventId,
-        boardId,
-        (doc) => {
-          if (gen !== boardDocsGeneration || get().eventId !== eventId) return;
+      boardDocCache.ensure({
+        scopeId: eventId,
+        key: boardId,
+        subscribe: (onUpdate, onError) => subscribeBoardDoc(eventId, boardId, onUpdate, onError),
+        onScopeChange: () => {
+          if (Object.keys(get().boardDocsById).length > 0) {
+            set({ boardDocsById: {} });
+          }
+        },
+        onUpdate: (doc) => {
+          if (get().eventId !== eventId) return;
           set((state) => {
             if (doc) {
               return {
@@ -399,22 +367,14 @@ export function createEventStore(
             return { boardDocsById: next };
           });
         },
-        (err) => {
-          if (gen !== boardDocsGeneration || get().eventId !== eventId) return;
+        onError: (err) => {
           log.warn(`Board doc [${eventId}/${boardId}] unavailable:`, err);
-          const unsubCurrent = boardDocUnsubs.get(cacheKey);
-          if (unsubCurrent) {
-            unsubCurrent();
-            boardDocUnsubs.delete(cacheKey);
-          }
-        }
-      );
-
-      boardDocUnsubs.set(cacheKey, unsub);
+        },
+      });
     },
 
     clearBoardDocSubscriptions: () => {
-      teardownBoardDocListeners();
+      boardDocCache.clear();
       if (Object.keys(get().boardDocsById).length > 0) {
         set({ boardDocsById: {} });
       }

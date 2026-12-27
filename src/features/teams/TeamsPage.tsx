@@ -21,6 +21,7 @@ import { useEventStore } from '../../stores/eventStore';
 import { useUIStore } from '../../stores/uiStore';
 import { useUsersStore } from '../../stores/usersStore';
 import { useEventAccessPolicy } from '../../hooks/useEventAccessPolicy';
+import { useActiveEventMember } from '../../hooks/useActiveEventMember';
 import {
   buildTeamAssignableUserGroups,
   extractEventIdentityConfig,
@@ -56,7 +57,8 @@ import {
 } from '../../services/firestore/roster';
 
 export const TeamsPage: React.FC = () => {
-  const { userProfile, eventMember } = useAuthStore();
+  const userProfile = useAuthStore((s) => s.userProfile);
+  const eventMember = useActiveEventMember();
   const { eventId, events, config } = useEventStore();
   const { teams, selectedTeamId, setSelectedTeamId } = useTeamStore();
   const addToast = useUIStore((s) => s.addToast);

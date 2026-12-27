@@ -16,7 +16,6 @@ const getErrorMessage = (err: unknown, fallback: string): string =>
 
 export interface AuthState {
   userProfile: UserProfile | null;
-  eventMember: EventMember | null;
   userMemberships: Record<string, EventMember>;
   isMembershipsSettled: boolean;
   isLoading: boolean;
@@ -27,7 +26,6 @@ export interface AuthState {
   error: string | null;
 
   initialize: () => () => void;
-  subscribeEventMembership: (eventId: string, uid?: string | null) => () => void;
   loginWithDiscord: (redirectUriOverride?: string) => void;
   handleOAuthCode: (code: string, redirectUriOverride?: string) => Promise<UserProfile>;
   logout: () => Promise<void>;
@@ -40,10 +38,7 @@ export interface AuthState {
 export function createAuthStore(gateway: AuthSessionGateway) {
   let profileUnsubscribe: AuthUnsubscribe | null = null;
   let membershipsUnsubscribe: AuthUnsubscribe | null = null;
-  let activeMembershipEventId: string | null = null;
-  let activeMembershipUid: string | null = null;
   let authGeneration = 0;
-  let memberGeneration = 0;
 
   const cleanupProfileListener = () => {
     if (profileUnsubscribe) {
@@ -61,7 +56,6 @@ export function createAuthStore(gateway: AuthSessionGateway) {
 
   return create<AuthState>((set, get) => ({
     userProfile: null,
-    eventMember: null,
     userMemberships: {},
     isMembershipsSettled: false,
     isLoading: true,
@@ -80,13 +74,9 @@ export function createAuthStore(gateway: AuthSessionGateway) {
         cleanupMembershipsListener();
 
         if (!identity) {
-          memberGeneration += 1;
-          activeMembershipEventId = null;
-          activeMembershipUid = null;
           log.debug('Auth session: no active user (logged out / spectator).');
           set({
             userProfile: null,
-            eventMember: null,
             userMemberships: {},
             isMembershipsSettled: true,
             isLoading: false,
@@ -101,13 +91,9 @@ export function createAuthStore(gateway: AuthSessionGateway) {
         log.info(`Auth state changed: UID=${identity.uid}`);
         const prevProfile = get().userProfile;
         const isSameUser = prevProfile?.uid === identity.uid;
-        if (!isSameUser) {
-          activeMembershipUid = activeMembershipEventId ? identity.uid : null;
-        }
         set({
           isLoading: true,
           userMemberships: isSameUser ? get().userMemberships : {},
-          eventMember: isSameUser ? get().eventMember : null,
           isMembershipsSettled: isSameUser ? get().isMembershipsSettled : false,
           isMockAuth: isSameUser ? get().isMockAuth : gateway.supportsEmulatorDevAuth && get().isMockAuth,
           mockPersonaKey: isSameUser ? get().mockPersonaKey : null,
@@ -121,13 +107,8 @@ export function createAuthStore(gateway: AuthSessionGateway) {
             for (const m of members) {
               byEvent[m.eventId] = m;
             }
-            const nextEventMember =
-              activeMembershipEventId && activeMembershipUid === identity.uid
-                ? (byEvent[activeMembershipEventId] ?? null)
-                : get().eventMember;
             set({
               userMemberships: byEvent,
-              eventMember: nextEventMember,
               isMembershipsSettled: true,
             });
           },
@@ -180,37 +161,8 @@ export function createAuthStore(gateway: AuthSessionGateway) {
         authUnsubscribe();
         if (authGeneration >= initGeneration) {
           authGeneration += 1;
-          memberGeneration += 1;
-          activeMembershipEventId = null;
-          activeMembershipUid = null;
           cleanupProfileListener();
           cleanupMembershipsListener();
-        }
-      };
-    },
-
-    subscribeEventMembership: (eventId, uid) => {
-      const currentMemberGen = ++memberGeneration;
-      activeMembershipEventId = eventId || null;
-      activeMembershipUid = uid || null;
-
-      if (!eventId || !uid) {
-        set({ eventMember: null });
-        return () => {
-          if (currentMemberGen === memberGeneration) {
-            activeMembershipEventId = null;
-            activeMembershipUid = null;
-          }
-        };
-      }
-
-      set({ eventMember: get().userMemberships[eventId] ?? null });
-
-      return () => {
-        if (currentMemberGen === memberGeneration) {
-          activeMembershipEventId = null;
-          activeMembershipUid = null;
-          memberGeneration += 1;
         }
       };
     },
@@ -248,9 +200,6 @@ export function createAuthStore(gateway: AuthSessionGateway) {
     logout: async () => {
       log.info('Logging out user...');
       authGeneration += 1;
-      memberGeneration += 1;
-      activeMembershipEventId = null;
-      activeMembershipUid = null;
       cleanupProfileListener();
       cleanupMembershipsListener();
       try {
@@ -260,7 +209,6 @@ export function createAuthStore(gateway: AuthSessionGateway) {
       }
       set({
         userProfile: null,
-        eventMember: null,
         userMemberships: {},
         isMembershipsSettled: true,
         isMockAuth: false,

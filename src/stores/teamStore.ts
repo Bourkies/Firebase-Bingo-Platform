@@ -5,13 +5,17 @@ import type {
   TeamDefinition,
   TeamProgress,
 } from '../types';
-import type { EventSessionGateway } from '../domain/eventSession';
+import {
+  createKeyedListenerCache,
+  type EventSessionGateway,
+  type TeamProgressScope,
+} from '../domain/eventSession';
 import { firestoreEventSessionGateway } from '../services/firestore/eventSession';
 import { createLogger } from '../utils/logger';
 
 const log = createLogger('Teams');
 
-export type TeamProgressScope = 'all' | 'own_team' | 'none';
+export type { TeamProgressScope };
 
 export interface SubscribeTeamsOptions {
   progressScope?: TeamProgressScope;
@@ -44,25 +48,13 @@ export interface TeamState {
   ) => () => void;
   ensureTeamAccessSubscription: (eventId: string, teamId: string) => void;
   clearTeamAccessSubscriptions: () => void;
-  subscribeToTeams: (eventId?: string, options?: SubscribeTeamsOptions) => () => void;
 }
 
 export function createTeamStore(gateway: EventSessionGateway) {
   let teamsListGeneration = 0;
   let progressGeneration = 0;
   let adjustmentsGeneration = 0;
-  let teamAccessGeneration = 0;
-  let activeTeamAccessEventId: string | null = null;
-  const teamAccessUnsubs = new Map<string, () => void>();
-
-  const teardownTeamAccessListeners = () => {
-    teamAccessGeneration += 1;
-    activeTeamAccessEventId = null;
-    for (const unsub of teamAccessUnsubs.values()) {
-      unsub();
-    }
-    teamAccessUnsubs.clear();
-  };
+  const teamAccessCache = createKeyedListenerCache<TeamAccessDoc>();
 
   return create<TeamState>((set, get) => ({
     teams: {},
@@ -77,8 +69,9 @@ export function createTeamStore(gateway: EventSessionGateway) {
 
     subscribeTeamsList: (eventId = 'default') => {
       const gen = ++teamsListGeneration;
+      const activeTeamAccessEventId = teamAccessCache.getActiveScopeId();
       if (activeTeamAccessEventId && activeTeamAccessEventId !== eventId) {
-        teardownTeamAccessListeners();
+        teamAccessCache.clear();
         set({ teamAccessByTeam: {} });
       }
       log.debug(`Subscribing to teams list for [${eventId}]...`);
@@ -222,21 +215,20 @@ export function createTeamStore(gateway: EventSessionGateway) {
     },
 
     ensureTeamAccessSubscription: (eventId, teamId) => {
-      if (!eventId || !teamId || !gateway.subscribeTeamAccess) return;
-      if (activeTeamAccessEventId && activeTeamAccessEventId !== eventId) {
-        teardownTeamAccessListeners();
-        set({ teamAccessByTeam: {} });
-      }
-      activeTeamAccessEventId = eventId;
-      const cacheKey = `${eventId}::${teamId}`;
-      if (teamAccessUnsubs.has(cacheKey)) return;
-      const gen = teamAccessGeneration;
+      const subscribeTeamAccess = gateway.subscribeTeamAccess;
+      if (!eventId || !teamId || !subscribeTeamAccess) return;
 
-      const unsub = gateway.subscribeTeamAccess(
-        eventId,
-        teamId,
-        (doc) => {
-          if (gen !== teamAccessGeneration || activeTeamAccessEventId !== eventId) return;
+      teamAccessCache.ensure({
+        scopeId: eventId,
+        key: teamId,
+        subscribe: (onUpdate, onError) =>
+          subscribeTeamAccess(eventId, teamId, onUpdate, onError),
+        onScopeChange: () => {
+          if (Object.keys(get().teamAccessByTeam).length > 0) {
+            set({ teamAccessByTeam: {} });
+          }
+        },
+        onUpdate: (doc) => {
           set((state) => {
             if (doc) {
               return {
@@ -252,34 +244,17 @@ export function createTeamStore(gateway: EventSessionGateway) {
             return { teamAccessByTeam: next };
           });
         },
-        (err) => {
-          if (gen !== teamAccessGeneration || activeTeamAccessEventId !== eventId) return;
+        onError: (err) => {
           log.warn(`teamAccess [${eventId}/${teamId}] unavailable:`, err);
-          const unsubCurrent = teamAccessUnsubs.get(cacheKey);
-          if (unsubCurrent) {
-            unsubCurrent();
-            teamAccessUnsubs.delete(cacheKey);
-          }
-        }
-      );
-
-      teamAccessUnsubs.set(cacheKey, unsub);
+        },
+      });
     },
 
     clearTeamAccessSubscriptions: () => {
-      teardownTeamAccessListeners();
+      teamAccessCache.clear();
       if (Object.keys(get().teamAccessByTeam).length > 0) {
         set({ teamAccessByTeam: {} });
       }
-    },
-
-    subscribeToTeams: (eventId = 'default', options?: SubscribeTeamsOptions) => {
-      const unsubTeams = get().subscribeTeamsList(eventId);
-      const unsubProgress = get().subscribeTeamProgress(eventId, options);
-      return () => {
-        unsubTeams();
-        unsubProgress();
-      };
     },
   }));
 }

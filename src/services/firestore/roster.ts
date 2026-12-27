@@ -54,21 +54,6 @@ export async function listAllUsers(): Promise<UserProfile[]> {
   return snap.docs.map((d) => d.data());
 }
 
-export function subscribeUsers(
-  onUpdate: (users: UserProfile[]) => void,
-  onError?: (err: Error) => void
-): Unsubscribe {
-  return observeQuery(
-    usersCollectionRef(),
-    (snap) => snap.docs.map((d) => d.data()),
-    onUpdate,
-    {
-      onError,
-      errorMessage: 'Error listening to users:',
-    }
-  );
-}
-
 export function subscribeEventMembers(
   eventId: string,
   onUpdate: (members: EventMember[]) => void,

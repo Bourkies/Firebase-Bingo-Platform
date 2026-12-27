@@ -4,6 +4,7 @@ import { useAuthStore } from '../../stores/authStore';
 import { useEventStore } from '../../stores/eventStore';
 import { useTeamStore } from '../../stores/teamStore';
 import { useUIStore } from '../../stores/uiStore';
+import { useEventSubscriptionScope } from '../../hooks/useEventSubscriptionScope';
 import { HelpTip } from '../../components/ui/HelpTip';
 import { ModalDialog } from '../../components/ui/ModalDialog';
 import { TeamColorSwatch } from '../../components/ui/TeamSwatch';
@@ -55,6 +56,7 @@ export const ScoreAdjustmentsTab: React.FC<ScoreAdjustmentsTabProps> = ({
   const teamAccessByTeam = useTeamStore((s) => s.teamAccessByTeam);
   const ensureTeamAccessSubscription = useTeamStore((s) => s.ensureTeamAccessSubscription);
   const addToast = useUIStore((s) => s.addToast);
+  const subscriptionScope = useEventSubscriptionScope();
 
   const boards = useMemo(
     () => resolveEventBoards(config.boards, config.boardTitle || 'Main Board'),
@@ -112,15 +114,20 @@ export const ScoreAdjustmentsTab: React.FC<ScoreAdjustmentsTabProps> = ({
     }
   }, [isMultiBoard, boards, boardId]);
 
+  const canSubscribeOverrideTeamAccess =
+    isEventAdmin &&
+    isMultiBoard &&
+    subscriptionScope.canSubscribeTeamAccess(overrideTeamId);
+
   useEffect(() => {
-    if (!isEventAdmin || !isMultiBoard || !overrideTeamId) {
+    if (!canSubscribeOverrideTeamAccess || !overrideTeamId) {
       return;
     }
     ensureTeamAccessSubscription(eventId, overrideTeamId);
-  }, [isEventAdmin, isMultiBoard, eventId, overrideTeamId, ensureTeamAccessSubscription]);
+  }, [canSubscribeOverrideTeamAccess, eventId, overrideTeamId, ensureTeamAccessSubscription]);
 
   const teamAccess: TeamAccessDoc | null =
-    isEventAdmin && isMultiBoard && overrideTeamId
+    canSubscribeOverrideTeamAccess && overrideTeamId
       ? (teamAccessByTeam[overrideTeamId] ?? null)
       : null;
 

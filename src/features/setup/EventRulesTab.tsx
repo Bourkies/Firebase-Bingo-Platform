@@ -7,6 +7,7 @@ import { RulesDocModal } from '../../components/ui/RulesDocModal';
 import { TypedConfirmModal } from '../../components/ui/TypedConfirmModal';
 import { resetEventProgress } from '../../services/firestore/progressReset';
 import { useAuthStore } from '../../stores/authStore';
+import { useActiveEventMember } from '../../hooks/useActiveEventMember';
 import { useUIStore } from '../../stores/uiStore';
 import type { ResetCleanupMode } from '../../domain/progressReset';
 import {
@@ -83,7 +84,8 @@ export const EventRulesTab: React.FC<EventRulesTabProps> = ({
   onLifecycleChange,
 }) => {
   const boardArtResolver = usePostimgResolver(`${config.id}:primary`);
-  const { userProfile, eventMember } = useAuthStore();
+  const userProfile = useAuthStore((s) => s.userProfile);
+  const eventMember = useActiveEventMember();
   const addToast = useUIStore((s) => s.addToast);
   const [isRulesPreviewOpen, setIsRulesPreviewOpen] = useState(false);
   const [isRecapPreviewOpen, setIsRecapPreviewOpen] = useState(false);

@@ -23,7 +23,7 @@
 | **Pass 2** | **Architecture Deepening (Pass 2)** | 🟢 **Complete** | 6/6 complete (`#1` Event Lifecycle, `#2` Board Import, `#3` Functions Auth, `#4` Navigation/Session, `#5` Submission Seam, `#6` Firestore Adapters) |
 | **Phase 8** | **GitHub Actions CI/CD Pipeline** | 🟢 **Complete** | `.github/workflows/ci.yml`, `firebase-hosting-pull-request.yml` (PR previews), `firebase-hosting-merge.yml` (full-stack Rules/Indexes + Storage + Functions + Hosting deploy to `fir-bingo-test` on `main` / manual dispatch) |
 | **Phase 9** | **Multi-Board Progression, Unified Conditions, Bonuses & Race Mode (ADR-0010)** | 🟢 **Complete** | Ordered boards, spoiler-protected unlocks, unified AND/OR conditions, bonus tiles, score adjustments, race mode, `<HelpTip>` UX |
-| **Pass 3** | **Architecture Deepening (Pass 3 — Pre-v2.1)** | 🟡 **In Progress** | 2/8 complete (`#1` Visibility/Fair-Play, `#2` Shared Progression done; `#5` Auth/Subscription Pruning, `#6` ViewAs/Navbar, `#3` BoardEditor/Checkpoint, `#4` Roster Seam, `#8` Moderation/Crop/Overlays, `#7` Media Parsers) |
+| **Pass 3** | **Architecture Deepening (Pass 3 — Pre-v2.1)** | 🟡 **In Progress** | 3/8 complete (`#1` Visibility/Fair-Play, `#2` Shared Progression, `#5` Auth/Subscription Pruning done; `#6` ViewAs/Navbar, `#3` BoardEditor/Checkpoint, `#4` Roster Seam, `#8` Moderation/Crop/Overlays, `#7` Media Parsers) |
 
 ---
 
@@ -264,7 +264,7 @@
   * **Deepening Direction:** Move `resolveScoreboardVisibility`, **Scored Tile** / **Completion Time** checks, latest-submission-to-`baseTileStates`, and single-team **Standing** / **Tile Progression Ladder** evaluation into `functions/src/shared/progression.ts`; fix `members_only` in `progressionAdmin.ts` and `firestore.rules` (via `firestore-rules-author`); unify `syncTeamProgression` branches; delete dead comparators and duplicate `teamMvps` loop.
   * **Verification:** Unit tests covering `members_only` in `progressionAdmin` and `progressionSync`, shared client/Functions parity, and unified sync; plus `npm run test`, `npm run typecheck`, `npm --prefix functions run build`, and `npm run build` (Rule 6 safe).
 
-- [ ] **Pass 3 Candidate #5: Eliminate Stale `eventMember` State, Prune Dead Post-Efficiency Seams & Centralize Subscription Scope** (`Strong` · `in-process` + `ports & adapters` · Upholds ADR-0007 & ADR-0009)
+- [x] **Pass 3 Candidate #5: Eliminate Stale `eventMember` State, Prune Dead Post-Efficiency Seams & Centralize Subscription Scope** (`Strong` · `in-process` + `ports & adapters` · Upholds ADR-0007 & ADR-0009)
   * **Files:** `src/stores/authStore.ts`, `src/domain/authSession.ts`, `src/services/auth.ts`, `src/App.tsx`, `src/hooks/useEventAccessPolicy.ts`, `src/stores/eventStore.ts`, `src/stores/teamStore.ts`, `src/stores/usersStore.ts`, `src/services/firestore/board.ts`, `src/services/firestore/adjustments.ts`, `src/services/firestore/roster.ts`, plus raw `eventMember` callers (`Navbar.tsx`, `TeamsPage.tsx`, `DevLogDock.tsx`, `DevQaChecklist.tsx`).
   * **Concrete Friction & Bugs:**
     1. *Stale `eventMember` **Admin Name** leak*: leaving an event (`!inEventView`) does not reset `authStore.eventMember` (`authStore.ts:190–215`, `App.tsx:290–297`), leaking the prior event's **Admin Name** and guild avatar onto `#home` and `#site-admin` via `Navbar.tsx:409–410`. One-render lag forced duplicated fallback expressions in `App.tsx` and `useEventAccessPolicy.ts`.

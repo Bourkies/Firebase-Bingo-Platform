@@ -18,6 +18,7 @@ import { useTeamStore } from '../../stores/teamStore';
 import { useAuthStore } from '../../stores/authStore';
 import { navigate } from '../../stores/navigation';
 import { useEventAccessPolicy } from '../../hooks/useEventAccessPolicy';
+import { useEventSubscriptionScope } from '../../hooks/useEventSubscriptionScope';
 import { resolveEventBoards } from '../../domain/conditions';
 import {
   projectScoreboardView,
@@ -34,7 +35,7 @@ import { computeTooltipCoords } from '../../components/board/BoardTileTooltip';
 import type { StandingsSummaryDoc, TeamAccessDoc } from '../../types';
 
 export const ScoreboardPage: React.FC = () => {
-  const { eventId, config, isLoaded: isEventLoaded, tiles } = useEventStore();
+  const { eventId, config, tiles } = useEventStore();
   const {
     teams,
     teamProgress,
@@ -44,6 +45,7 @@ export const ScoreboardPage: React.FC = () => {
   } = useTeamStore();
   const togglePrivilegedViewMode = useAuthStore((s) => s.togglePrivilegedViewMode);
   const policy = useEventAccessPolicy();
+  const subscriptionScope = useEventSubscriptionScope();
 
   const isTeamLockedToOwn = policy.scoreboard.isTeamLockedToOwn;
   const isStandingsOnly = policy.scoreboard.isStandingsOnly;
@@ -94,14 +96,13 @@ export const ScoreboardPage: React.FC = () => {
   }, [isTeamLockedToOwn, isStandingsOnly, userTeamId]);
 
   const canSubscribeScoreboardData =
-    isEventLoaded &&
-    !policy.eventAccess.isBlocked &&
+    subscriptionScope.canReadProtectedBoardData &&
     policy.scoreboard.blockedReason === null;
 
   const needsOwnTeamAccess =
-    canSubscribeScoreboardData &&
     isMultiBoard &&
-    Boolean(userTeamId) &&
+    policy.scoreboard.blockedReason === null &&
+    subscriptionScope.canSubscribeTeamAccess(userTeamId) &&
     !policy.board.canBypassBoardLocks &&
     !policy.isArchived;
 
@@ -126,13 +127,14 @@ export const ScoreboardPage: React.FC = () => {
     [boards, policy.board.canBypassBoardLocks, policy.isArchived, ownTeamAccess, userTeamId, teamProgress]
   );
 
+  const canSubscribeSummary = subscriptionScope.canSubscribeStandingsSummary({
+    isStandingsOnly,
+    isScoreboardUnblocked: policy.scoreboard.blockedReason === null,
+  });
+
   // Subscribe to 1-read spoiler-free standings summary in Standings Only mode
   useEffect(() => {
-    if (
-      !canSubscribeScoreboardData ||
-      !isStandingsOnly ||
-      !firestoreEventSessionGateway.subscribeStandingsSummary
-    ) {
+    if (!canSubscribeSummary || !firestoreEventSessionGateway.subscribeStandingsSummary) {
       setStandingsSummary(null);
       return;
     }
@@ -142,7 +144,7 @@ export const ScoreboardPage: React.FC = () => {
       () => setStandingsSummary(null)
     );
     return () => unsub();
-  }, [canSubscribeScoreboardData, isStandingsOnly, eventId]);
+  }, [canSubscribeSummary, eventId]);
 
   const projection = useMemo(
     () =>

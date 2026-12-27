@@ -20,6 +20,7 @@ import { useAuthStore } from '../../stores/authStore';
 import { useUIStore } from '../../stores/uiStore';
 import { navigate } from '../../stores/navigation';
 import { useEventAccessPolicy } from '../../hooks/useEventAccessPolicy';
+import { useEventSubscriptionScope } from '../../hooks/useEventSubscriptionScope';
 import { VirtualCanvas } from '../../components/board/VirtualCanvas';
 import {
   SvgTile,
@@ -82,7 +83,6 @@ export const BoardPage: React.FC = () => {
   const {
     eventId,
     config,
-    isLoaded: isEventLoaded,
     privateBoardImageUrl,
     privateBoardImageLowResUrl,
     tiles,
@@ -104,6 +104,7 @@ export const BoardPage: React.FC = () => {
   const togglePrivilegedViewMode = useAuthStore((s) => s.togglePrivilegedViewMode);
   const preferLowResBoardImages = useUIStore((s) => s.preferLowResBoardImages);
   const policy = useEventAccessPolicy();
+  const subscriptionScope = useEventSubscriptionScope();
 
   const isArchived = policy.isArchived;
   const isAdminGodView = policy.godView.isActive;
@@ -254,7 +255,6 @@ export const BoardPage: React.FC = () => {
 
   const userTeamId = policy.userTeamId;
   const isTeamLockedToOwn = policy.board.isTeamLockedToOwn;
-  const hasStaffFirestoreAccess = policy.isEventMod || policy.preview.realIsEventMod;
 
   const lastAutoTeamKeyRef = useRef<string | null>(null);
   const lastPreviewTeamKeyRef = useRef<string | null>(null);
@@ -322,37 +322,26 @@ export const BoardPage: React.FC = () => {
     setShowBreakdown(false);
   }, [activeTeam?.id, activeTeam?.bannerUrl]);
 
-  // Only subscribe to rules-protected collections once event config is loaded and caller is allowed.
-  const canSubscribeProtectedBoardData =
-    isEventLoaded &&
-    !policy.eventAccess.isBlocked &&
-    (!policy.board.isBlockedBySetupMode || hasStaffFirestoreAccess);
+  // Centralized firestore.rules read-scope guard for protected board data
+  const canSubscribeProtectedBoardData = subscriptionScope.canReadProtectedBoardData;
+  const canSubscribeActiveTeamAccess =
+    isMultiBoard && subscriptionScope.canSubscribeTeamAccess(effectiveTeamId);
 
   // Ensure trusted `teamAccess/{teamId}` is cached in teamStore for multi-board unlock state
   useEffect(() => {
-    if (!canSubscribeProtectedBoardData || !isMultiBoard || !effectiveTeamId) {
-      return;
-    }
-    if (policy.isPrivateBoard && !hasStaffFirestoreAccess && effectiveTeamId !== userTeamId) {
+    if (!canSubscribeActiveTeamAccess || !effectiveTeamId) {
       return;
     }
     ensureTeamAccessSubscription(eventId, effectiveTeamId);
   }, [
-    canSubscribeProtectedBoardData,
-    isMultiBoard,
+    canSubscribeActiveTeamAccess,
     eventId,
     effectiveTeamId,
-    policy.isPrivateBoard,
-    hasStaffFirestoreAccess,
-    userTeamId,
     ensureTeamAccessSubscription,
   ]);
 
   const teamAccess: TeamAccessDoc | null =
-    canSubscribeProtectedBoardData &&
-    isMultiBoard &&
-    effectiveTeamId &&
-    !(policy.isPrivateBoard && !hasStaffFirestoreAccess && effectiveTeamId !== userTeamId)
+    canSubscribeActiveTeamAccess && effectiveTeamId
       ? (teamAccessByTeam[effectiveTeamId] ?? null)
       : null;
 
@@ -435,16 +424,18 @@ export const BoardPage: React.FC = () => {
   const isActiveBoardUnlocked =
     !isMultiBoard || unlockedBoardIdsSet.has(activeBoard.id);
 
+  const canSubscribeActiveBoardDoc =
+    isMultiBoard &&
+    subscriptionScope.canSubscribeBoardDoc(activeBoard.id, isActiveBoardUnlocked);
+
   // Rules-safe cached per-board subscription: ONLY subscribe when the caller can actually read it
   useEffect(() => {
-    if (!canSubscribeProtectedBoardData || !isMultiBoard || !isActiveBoardUnlocked) {
+    if (!canSubscribeActiveBoardDoc) {
       return;
     }
     ensureBoardDocSubscription(eventId, activeBoard.id);
   }, [
-    canSubscribeProtectedBoardData,
-    isMultiBoard,
-    isActiveBoardUnlocked,
+    canSubscribeActiveBoardDoc,
     eventId,
     activeBoard.id,
     ensureBoardDocSubscription,

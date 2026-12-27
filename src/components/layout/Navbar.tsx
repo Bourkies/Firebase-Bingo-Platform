@@ -5,6 +5,7 @@ import { useAuthStore } from '@/stores/authStore';
 import { useConnectionStore } from '@/stores/connectionStore';
 import { useEventStore } from '@/stores/eventStore';
 import { useEventAccessPolicy } from '@/hooks/useEventAccessPolicy';
+import { useActiveEventMember } from '@/hooks/useActiveEventMember';
 import { ViewAsDrawerControl, ViewAsNavButton } from '@/components/layout/ViewAsControls';
 import { resolveEventRecapUrl, resolveEventRulesUrl } from '@/domain/eventLifecycle';
 import {
@@ -87,7 +88,7 @@ export const Navbar: React.FC = () => {
   const addToast = useUIStore((state) => state.addToast);
 
   const userProfile = useAuthStore((state) => state.userProfile);
-  const eventMember = useAuthStore((state) => state.eventMember);
+  const eventMember = useActiveEventMember();
   const loginWithDiscord = useAuthStore((state) => state.loginWithDiscord);
   const logout = useAuthStore((state) => state.logout);
   const togglePrivilegedViewMode = useAuthStore((state) => state.togglePrivilegedViewMode);

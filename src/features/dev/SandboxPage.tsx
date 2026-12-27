@@ -21,7 +21,7 @@ export const SandboxPage: React.FC = () => {
   const addToast = useUIStore((state) => state.addToast);
   const currentMockKey = useAuthStore((state) => state.mockPersonaKey);
   const userProfile = useAuthStore((state) => state.userProfile);
-  const eventMember = useAuthStore((state) => state.eventMember);
+  const userMemberships = useAuthStore((state) => state.userMemberships);
   const isMockAuth = useAuthStore((state) => state.isMockAuth);
   const signInAsDevUser = useAuthStore((state) => state.signInAsDevUser);
   const logout = useAuthStore((state) => state.logout);
@@ -29,6 +29,7 @@ export const SandboxPage: React.FC = () => {
   const togglePrivilegedViewMode = useAuthStore((state) => state.togglePrivilegedViewMode);
 
   const eventId = useEventStore((state) => state.eventId);
+  const eventMember = userProfile ? (userMemberships[eventId] ?? null) : null;
   const switchEvent = useEventStore((state) => state.switchEvent);
   const teams = useTeamStore((state) => state.teams);
 

@@ -1,3 +1,4 @@
+import { isEventRoute, type AppRoute } from '../types/ui';
 import type {
   DiscordGuildProfile,
   EventMember,
@@ -5,6 +6,22 @@ import type {
   PrivilegedViewMode,
   UserProfile,
 } from '../types/user';
+
+export interface ActiveEventMemberInput {
+  currentRoute: AppRoute;
+  pendingBareRoute?: AppRoute | null;
+  eventId: string | null | undefined;
+  userProfile: Pick<UserProfile, 'uid'> | null | undefined;
+  userMemberships: Record<string, EventMember | undefined>;
+}
+
+export function resolveActiveEventMember(
+  input: ActiveEventMemberInput
+): EventMember | null {
+  if (!input.userProfile || !input.eventId) return null;
+  if (!isEventRoute(input.currentRoute) || input.pendingBareRoute) return null;
+  return input.userMemberships[input.eventId] ?? null;
+}
 
 export type AuthUnsubscribe = () => void;
 
@@ -38,12 +55,6 @@ export interface AuthSessionGateway {
   subscribeUserProfile(
     uid: string,
     onUpdate: (profile: UserProfile | null) => void,
-    onError: (error: Error) => void
-  ): AuthUnsubscribe;
-  subscribeEventMember(
-    eventId: string,
-    uid: string,
-    onUpdate: (member: EventMember | null) => void,
     onError: (error: Error) => void
   ): AuthUnsubscribe;
   subscribeUserMemberships(
@@ -123,11 +134,6 @@ interface ProfileListenerEntry {
   onError: (error: Error) => void;
 }
 
-interface MemberListenerEntry {
-  onUpdate: (member: EventMember | null) => void;
-  onError: (error: Error) => void;
-}
-
 const memberKey = (eventId: string, uid: string): string => `${eventId}:${uid}`;
 
 export function createInMemoryAuthGateway(
@@ -139,7 +145,6 @@ export function createInMemoryAuthGateway(
 
   const authListeners = new Set<(identity: AuthSessionIdentity | null) => void>();
   const profileListeners = new Map<string, Set<ProfileListenerEntry>>();
-  const memberListeners = new Map<string, Set<MemberListenerEntry>>();
   const userMembershipsListeners = new Map<
     string,
     Set<{
@@ -207,12 +212,6 @@ export function createInMemoryAuthGateway(
   const emitEventMember = (eventId: string, uid: string, member: EventMember | null): void => {
     const key = memberKey(eventId, uid);
     members.set(key, member);
-    const entries = memberListeners.get(key);
-    if (entries) {
-      for (const entry of Array.from(entries)) {
-        entry.onUpdate(member);
-      }
-    }
     const userEntries = userMembershipsListeners.get(uid);
     if (userEntries) {
       const snapshot = collectMembersForUid(uid);
@@ -250,28 +249,6 @@ export function createInMemoryAuthGateway(
         set.delete(entry);
         if (set.size === 0) {
           profileListeners.delete(uid);
-        }
-      };
-    },
-
-    subscribeEventMember(eventId, uid, onUpdate, onError) {
-      const key = memberKey(eventId, uid);
-      const entry: MemberListenerEntry = { onUpdate, onError };
-      let entries = memberListeners.get(key);
-      if (!entries) {
-        entries = new Set();
-        memberListeners.set(key, entries);
-      }
-      entries.add(entry);
-      if (members.has(key)) {
-        onUpdate(members.get(key) ?? null);
-      }
-      return () => {
-        const set = memberListeners.get(key);
-        if (!set) return;
-        set.delete(entry);
-        if (set.size === 0) {
-          memberListeners.delete(key);
         }
       };
     },
@@ -465,9 +442,6 @@ export function createInMemoryAuthGateway(
         profileCount += set.size;
       }
       let memberCount = 0;
-      for (const set of memberListeners.values()) {
-        memberCount += set.size;
-      }
       for (const set of userMembershipsListeners.values()) {
         memberCount += set.size;
       }

@@ -60,7 +60,6 @@ const adjustmentService = createAdjustmentService(firestoreAdjustmentStore);
 
 export const createScoreAdjustment = adjustmentService.create;
 export const revokeScoreAdjustment = adjustmentService.revoke;
-export const listEventAdjustments = adjustmentService.list;
 
 /**
  * Subscribes to score adjustments. Pass `teamIdFilter` when on private boards as a non-staff
