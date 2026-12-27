@@ -25,12 +25,17 @@ export function useEventAccessPolicy(): EventAccessPolicy {
 
   const eventMeta = events.find((e) => e.id === eventId) ?? null;
   const activeViewAs = viewAs && viewAs.eventId === eventId ? viewAs : null;
+  const activeEventMember =
+    userProfile && eventId
+      ? (userMemberships[eventId] ??
+          (eventMember?.eventId === eventId ? eventMember : null))
+      : null;
 
   return useMemo(
     () =>
       resolveEventAccessPolicy({
         userProfile,
-        eventMember,
+        eventMember: activeEventMember,
         userMemberships,
         privilegedViewMode,
         viewAs: activeViewAs,
@@ -41,7 +46,7 @@ export function useEventAccessPolicy(): EventAccessPolicy {
       }),
     [
       userProfile,
-      eventMember,
+      activeEventMember,
       userMemberships,
       privilegedViewMode,
       activeViewAs,

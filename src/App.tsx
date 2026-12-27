@@ -143,6 +143,7 @@ export const App: React.FC = () => {
   const handleOAuthCode = useAuthStore((state) => state.handleOAuthCode);
   const userProfile = useAuthStore((state) => state.userProfile);
   const eventMember = useAuthStore((state) => state.eventMember);
+  const userMemberships = useAuthStore((state) => state.userMemberships);
   const isAuthInitialized = useAuthStore((state) => state.isInitialized);
   const isMembershipsSettled = useAuthStore((state) => state.isMembershipsSettled);
 
@@ -172,7 +173,12 @@ export const App: React.FC = () => {
   const inEventView = isEventRoute(currentRoute);
   const isMembershipsReady =
     isAuthInitialized && (userProfile === null || isMembershipsSettled);
-  const isStaffOfActiveEvent = isEventMod(userProfile, eventMember);
+  const activeEventMember =
+    userProfile && activeEventId
+      ? (userMemberships[activeEventId] ??
+          (eventMember?.eventId === activeEventId ? eventMember : null))
+      : null;
+  const isStaffOfActiveEvent = isEventMod(userProfile, activeEventMember);
   const activeEventMeta = events.find((e) => e.id === activeEventId) ?? null;
   // Mirrors firestore.rules `isEventRestrictedFromPublic`: draft, setupModeEnabled, or hidden archived.
   const isEventRestrictedForCaller =
@@ -336,15 +342,15 @@ export const App: React.FC = () => {
   // Scope progress & adjustments identically (prevents permission-denied list on private/members_only/restricted boards)
   const scopedBoardAccessScope: TeamProgressScope = isEventRestrictedForCaller
     ? 'none'
-    : config.boardVisibility === 'members_only' && !isStaffOfActiveEvent && !eventMember
+    : config.boardVisibility === 'members_only' && !isStaffOfActiveEvent && !activeEventMember
       ? 'none'
       : config.boardVisibility === 'private' && !isStaffOfActiveEvent
-        ? eventMember?.teamId
+        ? activeEventMember?.teamId
           ? 'own_team'
           : 'none'
         : 'all';
   const effectiveOwnTeamId =
-    scopedBoardAccessScope === 'own_team' ? (eventMember?.teamId ?? null) : null;
+    scopedBoardAccessScope === 'own_team' ? (activeEventMember?.teamId ?? null) : null;
 
   // Effect D: Subscribe to team progress once config + memberships are ready
   useEffect(() => {
