@@ -1,4 +1,17 @@
 import { describe, it, expect } from 'vitest';
+import type * as admin from 'firebase-admin';
+import {
+  buildScoreboard,
+  buildStandingsSummary,
+  buildTeamProgress,
+} from '../src/domain/scoring';
+import type {
+  EventConfig,
+  Submission,
+  TeamDefinition,
+  TileDefinition,
+} from '../src/types';
+import { createFirebaseAdminProgressionStore } from '../functions/src/adapters/progressionAdmin';
 import {
   createInMemoryProgressionStore,
   createProgressionSyncModule,
@@ -7,6 +20,7 @@ import {
   hasProgressionConfigChanged,
   isLegacyImportedSubmission,
   needsServerProgressionSync,
+  needsStandingsSummarySync,
   shouldRunAdjustmentProgressionSync,
   shouldRunSubmissionProgressionSync,
 } from '../functions/src/core/progressionSync';
@@ -766,8 +780,9 @@ describe('Cloud Functions Progression Sync Core', () => {
         ],
       },
     });
-    const sync = createProgressionSyncModule(store, () => 999);
+    const sync = createProgressionSyncModule(store, { now: () => 999 });
     await sync.syncEventProgression('ev_red');
+    expect(store.standingsByEvent.get('ev_red')?.updatedAt).toBe(999);
     expect(store.standingsByEvent.get('ev_red')?.entries).toHaveLength(3);
     expect(store.standingsByEvent.get('ev_red')?.entries[0].furthestBoardId).toBeNull();
 
@@ -869,5 +884,524 @@ describe('Cloud Functions Progression Sync Core', () => {
     expect(res).toEqual({ skipped: true, reason: 'not_required' });
     expect(store.fullSubmissionListReads).toBe(0);
     expect(store.commitCount).toBe(0);
+  });
+
+  it('keeps members_only board visibility out of standings/summary and syncs teamAccess only for multi-board', () => {
+    const membersOnlyDefault = {
+      boardTitle: 'Members Single',
+      boardVisibility: 'members_only' as const,
+    };
+    const membersOnlyOwnTeam = {
+      boardTitle: 'Members Own Team',
+      boardVisibility: 'members_only' as const,
+      scoreboardVisibility: 'own_team_only' as const,
+    };
+    const membersOnlyPublic = {
+      boardTitle: 'Members Public Scoreboard',
+      boardVisibility: 'members_only' as const,
+      scoreboardVisibility: 'public' as const,
+    };
+    const membersOnlyExplicit = {
+      boardTitle: 'Members Explicit',
+      boardVisibility: 'members_only' as const,
+      scoreboardVisibility: 'members_only' as const,
+    };
+    const membersOnlyMultiBoard = {
+      boardTitle: 'Members Multi',
+      boardVisibility: 'members_only' as const,
+      boards: makeBoards(),
+    };
+
+    expect(needsStandingsSummarySync(membersOnlyDefault)).toBe(false);
+    expect(needsStandingsSummarySync(membersOnlyOwnTeam)).toBe(false);
+    expect(needsStandingsSummarySync(membersOnlyPublic)).toBe(false);
+    expect(needsStandingsSummarySync(membersOnlyExplicit)).toBe(false);
+    expect(needsStandingsSummarySync(membersOnlyMultiBoard)).toBe(false);
+
+    expect(needsServerProgressionSync(membersOnlyDefault)).toBe(false);
+    expect(needsServerProgressionSync(membersOnlyOwnTeam)).toBe(false);
+    expect(needsServerProgressionSync(membersOnlyPublic)).toBe(false);
+    expect(needsServerProgressionSync(membersOnlyExplicit)).toBe(false);
+    expect(needsServerProgressionSync(membersOnlyMultiBoard)).toBe(true);
+  });
+
+  it('preserves members_only boardVisibility, decodes timestamp shapes, and restores prerequisites in progressionAdmin', async () => {
+    const configData: Record<string, unknown> = {
+      boardTitle: 'Clan Members Board',
+      boardVisibility: 'members_only',
+      scoreboardVisibility: 'members_only',
+      scoringMode: 'total_points',
+      scoreOnVerifiedOnly: true,
+    };
+    const boardDocs = [
+      {
+        id: 'board_1',
+        data: () => ({
+          order: 0,
+          tiles: {
+            T1: {
+              id: 'T1',
+              name: 'Tile 1',
+              points: 5,
+              prerequisites: [{ reqs: ['T0'] }, ['T_ALT']],
+            },
+          },
+        }),
+      },
+    ];
+    const submissionDocs = [
+      {
+        id: 'sub_1',
+        data: () => ({
+          teamId: 'team_a',
+          tileId: 'T1',
+          status: 'verified',
+          submittedAt: { seconds: 100, nanoseconds: 500_000_000 },
+          completedAt: { toMillis: () => 250_000 },
+          reviewedAt: { seconds: 300, nanoseconds: 0 },
+          isArchived: false,
+        }),
+      },
+    ];
+    const teamAccessData: Record<string, unknown> = {
+      unlockedBoardIds: ['board_1'],
+      manualUnlockedBoardIds: [],
+      manualLockedBoardIds: [],
+      updatedAt: { seconds: 42, nanoseconds: 250_000_000 },
+    };
+
+    const fakeDb = {
+      collection: (colName: string) => ({
+        doc: () => ({
+          collection: (subName: string) => {
+            if (subName === 'config') {
+              return {
+                doc: () => ({
+                  get: async () => ({ exists: true, data: () => configData }),
+                }),
+              };
+            }
+            if (subName === 'boards') {
+              return {
+                get: async () => ({ docs: boardDocs }),
+              };
+            }
+            if (subName === 'submissions') {
+              return {
+                where: () => ({
+                  get: async () => ({ docs: submissionDocs }),
+                }),
+              };
+            }
+            if (subName === 'teamAccess') {
+              return {
+                doc: (docId: string) => ({
+                  get: async () => ({ exists: true, id: docId, data: () => teamAccessData }),
+                }),
+              };
+            }
+            throw new Error(`Unexpected subcollection ${colName}/${subName}`);
+          },
+        }),
+      }),
+    } as unknown as admin.firestore.Firestore;
+
+    const store = createFirebaseAdminProgressionStore(fakeDb);
+    const cfg = await store.getEventConfig('ev_members');
+    expect(cfg?.boardVisibility).toBe('members_only');
+    expect(cfg?.scoreboardVisibility).toBe('members_only');
+
+    const boards = await store.listBoards('ev_members');
+    expect(boards[0].tiles.T1.prerequisites).toEqual([['T0'], ['T_ALT']]);
+
+    const subs = await store.listActiveSubmissions('ev_members');
+    expect(subs[0].submittedAt).toBe(100_500);
+    expect(subs[0].completedAt).toBe(250_000);
+    expect(subs[0].reviewedAt).toBe(300_000);
+
+    const access = await store.getTeamAccess('ev_members', 'team_a');
+    expect(access?.updatedAt).toBe(42_250);
+  });
+
+  it('produces identical rankings, progression ladder, and unlocked boards between client scoring and Functions sync', async () => {
+    const boards = makeBoards();
+    const rankingConfig = {
+      preset: 'tile_progression_race' as const,
+      slots: [
+        { metric: 'tile_progression' as const, label: 'Race 1st' },
+        { metric: 'tile_progression' as const, label: 'Race 2nd' },
+      ],
+      remainingRule: { metric: 'total_points' as const, label: 'Most Points' },
+      progressionTiers: [
+        { id: 'tier_finish', label: 'Krillion Finish', tileIds: ['K_FINISH'] },
+        { id: 'tier_descent', label: 'Too Clever Entry', tileIds: ['P_DESCENT'] },
+      ],
+    };
+    const raceFinishConditions = [{ allOf: [{ type: 'tile' as const, tileId: 'K_FINISH' }] }];
+
+    const boardTiles: Record<string, TileDefinition> = {
+      P1: {
+        id: 'P1',
+        docId: 'P1',
+        boardId: 'plankton',
+        name: 'Plankton 1',
+        description: '',
+        points: 6,
+        tier: 'medium',
+        shape: 'rectangle',
+        polygonPoints: [],
+        bounds: { x: 0, y: 0, width: 100, height: 100 },
+        rotation: 0,
+        prerequisites: [],
+        isCensored: false,
+      },
+      P2: {
+        id: 'P2',
+        docId: 'P2',
+        boardId: 'plankton',
+        name: 'Plankton 2',
+        description: '',
+        points: 4,
+        tier: 'hard',
+        shape: 'rectangle',
+        polygonPoints: [],
+        bounds: { x: 0, y: 0, width: 100, height: 100 },
+        rotation: 0,
+        prerequisites: [],
+        isCensored: false,
+      },
+      P_DESCENT: {
+        id: 'P_DESCENT',
+        docId: 'P_DESCENT',
+        boardId: 'plankton',
+        name: 'Begin Descent',
+        description: '',
+        points: 0,
+        tier: 'medium',
+        shape: 'rectangle',
+        polygonPoints: [],
+        bounds: { x: 0, y: 0, width: 100, height: 100 },
+        rotation: 0,
+        prerequisites: [['P1']],
+        isCensored: false,
+      },
+      P_BONUS: {
+        id: 'P_BONUS',
+        docId: 'P_BONUS',
+        boardId: 'plankton',
+        name: 'Plankton Bonus',
+        description: '',
+        points: 5,
+        tier: 'easy',
+        shape: 'rectangle',
+        polygonPoints: [],
+        bounds: { x: 0, y: 0, width: 100, height: 100 },
+        rotation: 0,
+        prerequisites: [],
+        isBonusTile: true,
+        autoCompleteOnUnlock: true,
+        unlockConditions: [{ allOf: [{ type: 'all_standard_tiles', boardId: 'plankton' }] }],
+        isCensored: false,
+      },
+      T1: {
+        id: 'T1',
+        docId: 'T1',
+        boardId: 'too_clever',
+        name: 'Too Clever 1',
+        description: '',
+        points: 15,
+        tier: 'elite',
+        shape: 'rectangle',
+        polygonPoints: [],
+        bounds: { x: 0, y: 0, width: 100, height: 100 },
+        rotation: 0,
+        prerequisites: [],
+        isCensored: false,
+      },
+      K_FINISH: {
+        id: 'K_FINISH',
+        docId: 'K_FINISH',
+        boardId: 'krillion',
+        name: 'Finish',
+        description: '',
+        points: 10,
+        tier: 'master',
+        shape: 'rectangle',
+        polygonPoints: [],
+        bounds: { x: 0, y: 0, width: 100, height: 100 },
+        rotation: 0,
+        prerequisites: [['P_DESCENT']],
+        isCensored: false,
+      },
+    };
+
+    const rawSubmissions: Array<Submission & { status: string }> = [
+      // team_a: uses non-canonical 'approved' status; completes plankton + P_DESCENT (auto-bonus +5)
+      {
+        id: 'sa1',
+        eventId: 'ev_parity',
+        teamId: 'team_a',
+        tileId: 'P1',
+        submittedBy: { uid: 'u1', discordId: '1', displayName: 'Alice' },
+        contributingPlayerIds: ['u1'],
+        contributingPlayers: ['Alice'],
+        evidence: [],
+        status: 'approved' as Submission['status'],
+        submittedAt: 100,
+        completedAt: 100,
+        isArchived: false,
+        history: [],
+      },
+      {
+        id: 'sa2',
+        eventId: 'ev_parity',
+        teamId: 'team_a',
+        tileId: 'P2',
+        submittedBy: { uid: 'u1', discordId: '1', displayName: 'Alice' },
+        contributingPlayerIds: ['u1'],
+        contributingPlayers: ['Alice'],
+        evidence: [],
+        status: 'verified',
+        submittedAt: 200,
+        completedAt: 200,
+        isArchived: false,
+        history: [],
+      },
+      {
+        id: 'sa3',
+        eventId: 'ev_parity',
+        teamId: 'team_a',
+        tileId: 'P_DESCENT',
+        submittedBy: { uid: 'u1', discordId: '1', displayName: 'Alice' },
+        contributingPlayerIds: ['u1'],
+        contributingPlayers: ['Alice'],
+        evidence: [],
+        status: 'verified',
+        submittedAt: 300,
+        completedAt: 250,
+        isArchived: false,
+        history: [],
+      },
+      // team_b: faster P_DESCENT (at 180) with P1 verified
+      {
+        id: 'sb1',
+        eventId: 'ev_parity',
+        teamId: 'team_b',
+        tileId: 'P1',
+        submittedBy: { uid: 'u2', discordId: '2', displayName: 'Bob' },
+        contributingPlayerIds: ['u2'],
+        contributingPlayers: ['Bob'],
+        evidence: [],
+        status: 'verified',
+        submittedAt: 120,
+        completedAt: 120,
+        isArchived: false,
+        history: [],
+      },
+      {
+        id: 'sb2',
+        eventId: 'ev_parity',
+        teamId: 'team_b',
+        tileId: 'P_DESCENT',
+        submittedBy: { uid: 'u2', discordId: '2', displayName: 'Bob' },
+        contributingPlayerIds: ['u2'],
+        contributingPlayers: ['Bob'],
+        evidence: [],
+        status: 'verified',
+        submittedAt: 180,
+        completedAt: 180,
+        isArchived: false,
+        history: [],
+      },
+      // team_c: high points via board adjustment only (no ladder tier)
+      {
+        id: 'sc1',
+        eventId: 'ev_parity',
+        teamId: 'team_c',
+        tileId: 'P2',
+        submittedBy: { uid: 'u3', discordId: '3', displayName: 'Cara' },
+        contributingPlayerIds: ['u3'],
+        contributingPlayers: ['Cara'],
+        evidence: [],
+        status: 'verified',
+        submittedAt: 150,
+        completedAt: 150,
+        isArchived: false,
+        history: [],
+      },
+    ];
+
+    const adjustments = [
+      {
+        id: 'adj_1',
+        eventId: 'ev_parity',
+        teamId: 'team_c',
+        scope: 'board' as const,
+        boardId: 'plankton',
+        delta: 20,
+        reason: 'Bounty',
+        actorUid: 'admin',
+        actorName: 'Admin',
+        createdAt: 400,
+        isRevoked: false,
+      },
+    ];
+
+    const teams: Record<string, TeamDefinition> = {
+      team_a: {
+        id: 'team_a',
+        name: 'Team A',
+        color: '#e11d48',
+        primaryColor: '#e11d48',
+        secondaryColor: '#f59e0b',
+        captainId: 'u1',
+        captainName: 'Alice',
+        members: [],
+        roster: [],
+        createdAt: 1,
+        updatedAt: 1,
+      },
+      team_b: {
+        id: 'team_b',
+        name: 'Team B',
+        color: '#2563eb',
+        primaryColor: '#2563eb',
+        secondaryColor: '#06b6d4',
+        captainId: 'u2',
+        captainName: 'Bob',
+        members: [],
+        roster: [],
+        createdAt: 1,
+        updatedAt: 1,
+      },
+      team_c: {
+        id: 'team_c',
+        name: 'Team C',
+        color: '#16a34a',
+        primaryColor: '#16a34a',
+        secondaryColor: '#84cc16',
+        captainId: 'u3',
+        captainName: 'Cara',
+        members: [],
+        roster: [],
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    };
+
+    const rules = {
+      scoreOnVerifiedOnly: true,
+      boardUnlockOnVerifiedOnly: true,
+      scoringMode: 'total_points' as const,
+      useTilePoints: true,
+      rankingConfig,
+      boards,
+      raceFinishConditions,
+    };
+
+    // Client pipeline
+    const clientProgress = {
+      team_a: buildTeamProgress({
+        teamId: 'team_a',
+        submissions: rawSubmissions,
+        tiles: boardTiles,
+        rules,
+        adjustments,
+        updatedAt: 9999,
+      }),
+      team_b: buildTeamProgress({
+        teamId: 'team_b',
+        submissions: rawSubmissions,
+        tiles: boardTiles,
+        rules,
+        adjustments,
+        updatedAt: 9999,
+      }),
+      team_c: buildTeamProgress({
+        teamId: 'team_c',
+        submissions: rawSubmissions,
+        tiles: boardTiles,
+        rules,
+        adjustments,
+        updatedAt: 9999,
+      }),
+    };
+    const clientSnapshot = buildScoreboard({
+      teams,
+      teamProgress: clientProgress,
+      tiles: boardTiles,
+      rules,
+      adjustments,
+    });
+    const clientSummary = buildStandingsSummary({
+      eventId: 'ev_parity',
+      snapshot: clientSnapshot,
+      scoringMode: 'total_points',
+      updatedAt: 9999,
+    });
+
+    // Cloud Functions pipeline
+    const store = createInMemoryProgressionStore({
+      configs: {
+        ev_parity: {
+          boardVisibility: 'private',
+          scoreboardVisibility: 'public',
+          scoringMode: 'total_points',
+          useTilePoints: true,
+          rankingConfig,
+          scoreOnVerifiedOnly: true,
+          boardUnlockOnVerifiedOnly: true,
+          boards,
+          raceFinishConditions,
+        } satisfies Pick<
+          EventConfig,
+          | 'boardVisibility'
+          | 'scoreboardVisibility'
+          | 'scoringMode'
+          | 'useTilePoints'
+          | 'rankingConfig'
+          | 'scoreOnVerifiedOnly'
+          | 'boardUnlockOnVerifiedOnly'
+          | 'boards'
+          | 'raceFinishConditions'
+        >,
+      },
+      boards: {
+        ev_parity: [
+          {
+            id: 'plankton',
+            order: 0,
+            tiles: {
+              P1: boardTiles.P1,
+              P2: boardTiles.P2,
+              P_DESCENT: boardTiles.P_DESCENT,
+              P_BONUS: boardTiles.P_BONUS,
+            },
+          },
+          { id: 'too_clever', order: 1, tiles: { T1: boardTiles.T1 } },
+          { id: 'krillion', order: 2, tiles: { K_FINISH: boardTiles.K_FINISH } },
+        ],
+      },
+      teamIds: { ev_parity: ['team_a', 'team_b', 'team_c'] },
+      submissions: { ev_parity: rawSubmissions },
+      adjustments: { ev_parity: adjustments },
+    });
+
+    const sync = createProgressionSyncModule(store, { now: () => 9999 });
+    await sync.syncEventProgression('ev_parity');
+
+    const fnSummary = store.standingsByEvent.get('ev_parity')!;
+    expect(fnSummary.entries).toEqual(clientSummary.entries);
+
+    const fnAccess = store.teamAccessByEvent.get('ev_parity')!;
+    expect(fnAccess.team_a.unlockedBoardIds).toEqual(clientProgress.team_a.unlockedBoardIds);
+    expect(fnAccess.team_b.unlockedBoardIds).toEqual(clientProgress.team_b.unlockedBoardIds);
+    expect(fnAccess.team_c.unlockedBoardIds).toEqual(clientProgress.team_c.unlockedBoardIds);
+
+    expect(fnSummary.entries.map((e) => e.teamId)).toEqual(['team_b', 'team_a', 'team_c']);
+    expect(fnSummary.entries[0].rankedByLabel).toBe('Race 1st');
+    expect(fnSummary.entries[1].score).toBe(15);
+    expect('progressionReachedTileId' in fnSummary.entries[0]).toBe(false);
+    expect('progressionReachedTileId' in clientSummary.entries[0]).toBe(false);
   });
 });

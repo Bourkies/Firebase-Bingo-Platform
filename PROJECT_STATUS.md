@@ -23,7 +23,7 @@
 | **Pass 2** | **Architecture Deepening (Pass 2)** | 🟢 **Complete** | 6/6 complete (`#1` Event Lifecycle, `#2` Board Import, `#3` Functions Auth, `#4` Navigation/Session, `#5` Submission Seam, `#6` Firestore Adapters) |
 | **Phase 8** | **GitHub Actions CI/CD Pipeline** | 🟢 **Complete** | `.github/workflows/ci.yml`, `firebase-hosting-pull-request.yml` (PR previews), `firebase-hosting-merge.yml` (full-stack Rules/Indexes + Storage + Functions + Hosting deploy to `fir-bingo-test` on `main` / manual dispatch) |
 | **Phase 9** | **Multi-Board Progression, Unified Conditions, Bonuses & Race Mode (ADR-0010)** | 🟢 **Complete** | Ordered boards, spoiler-protected unlocks, unified AND/OR conditions, bonus tiles, score adjustments, race mode, `<HelpTip>` UX |
-| **Pass 3** | **Architecture Deepening (Pass 3 — Pre-v2.1)** | 🟡 **In Progress** | 1/8 complete (`#1` Visibility/Fair-Play done; `#2` Shared Progression, `#5` Auth/Subscription Pruning, `#6` ViewAs/Navbar, `#3` BoardEditor/Checkpoint, `#4` Roster Seam, `#8` Moderation/Crop/Overlays, `#7` Media Parsers) |
+| **Pass 3** | **Architecture Deepening (Pass 3 — Pre-v2.1)** | 🟡 **In Progress** | 2/8 complete (`#1` Visibility/Fair-Play, `#2` Shared Progression done; `#5` Auth/Subscription Pruning, `#6` ViewAs/Navbar, `#3` BoardEditor/Checkpoint, `#4` Roster Seam, `#8` Moderation/Crop/Overlays, `#7` Media Parsers) |
 
 ---
 
@@ -254,7 +254,7 @@
   * **Deepening Direction:** Move **Board** lock-bypass, private-asset authorization, hidden-**Board** title masking, and unified full/Standings-Only **Standing** & **Team Scorecard** redaction into deep in-process policy and projection modules; collapse `ScoreboardPage`'s dual render branches onto one unified projection; delete dead chart re-exports and duplicate DNF check.
   * **Verification:** Unit tests covering **Fair-Play View** / Event Mod locked-**Board** protection, rival `showRivalScores: false` redaction on hover/click/adjustments, own-team Standings-Only score overlay, and private-asset flags; plus `npm run test`, `npm run typecheck`, and `npm run build` (Rule 6 safe).
 
-- [ ] **Pass 3 Candidate #2: Consolidate Client & Functions Progression Pipeline and Fix 3-Way `members_only` Drift** (`Strong` · `in-process` + `ports & adapters` · Reinforces ADR-0011 & Rule 6)
+- [x] **Pass 3 Candidate #2: Consolidate Client & Functions Progression Pipeline and Fix 3-Way `members_only` Drift** (`Strong` · `in-process` + `ports & adapters` · Reinforces ADR-0011 & Rule 6)
   * **Files:** `functions/src/shared/progression.ts`, `functions/src/core/progressionSync.ts`, `functions/src/adapters/progressionAdmin.ts`, `src/domain/scoring.ts`, `src/domain/conditions.ts`, `src/domain/accessPolicy.ts`, `firestore.rules` *(delegate any rule edit to `firestore-rules-author`)*.
   * **Concrete Friction & Bugs:**
     1. *3-way `members_only` visibility drift*: `functions/src/adapters/progressionAdmin.ts:206` coerces `boardVisibility === 'members_only'` to `'public'`; `functions/src/core/progressionSync.ts` (`needsStandingsSummarySync`, L275–292) and `firestore.rules` (`resolveScoreboardVisibilityFromConfig`, L346–355) omit `members_only` fallbacks.

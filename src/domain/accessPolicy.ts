@@ -23,9 +23,12 @@ import {
   isEventRecapProtected,
 } from './eventLifecycle';
 import {
+  resolveScoreboardVisibility,
   resolveVisibilityConfig,
   type VisibilityConfigLike,
 } from './conditions';
+
+export { resolveScoreboardVisibility };
 
 export type ViewAsRole = 'spectator' | 'player' | 'captain' | 'event_mod';
 export type ViewAsEventState = 'current' | 'simulate_live' | 'simulate_censored';
@@ -67,34 +70,6 @@ export type ScoreboardBlockedReason =
   | 'disabled'
   | 'auth_required'
   | null;
-
-export function resolveScoreboardVisibility(
-  config: Pick<
-    EventConfig,
-    'boardVisibility' | 'enableOverviewPage' | 'scoreboardVisibility'
-  >
-): ScoreboardVisibility {
-  if (config.scoreboardVisibility) {
-    if (
-      config.boardVisibility === 'public' &&
-      config.scoreboardVisibility === 'own_team_only'
-    ) {
-      return 'public';
-    }
-    if (
-      config.boardVisibility === 'members_only' &&
-      config.scoreboardVisibility === 'own_team_only'
-    ) {
-      return 'members_only';
-    }
-    return config.scoreboardVisibility;
-  }
-  if (config.enableOverviewPage === false) {
-    return 'disabled';
-  }
-  if (config.boardVisibility === 'members_only') return 'members_only';
-  return config.boardVisibility === 'private' ? 'own_team_only' : 'public';
-}
 
 export type RoleBadgeLabel =
   | 'Event Admin'

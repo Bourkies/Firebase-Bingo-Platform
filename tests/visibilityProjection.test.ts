@@ -657,4 +657,74 @@ describe('visibilityProjection', () => {
     expect(godProj.resolveTeamScorecard('team_b')?.isSpoilerRestricted).toBe(false);
     expect(godProj.visibleAdjustments).toHaveLength(2);
   });
+
+  it('selects the highest-points team outside top 2 as exclTop2Leader in legacy board_race mode', () => {
+    const boards = makeBoards();
+    const tiles: Record<string, TileDefinition> = {
+      ...makeTiles(),
+      farm: {
+        id: 'farm',
+        docId: 'farm',
+        boardId: 'board_1',
+        name: 'Farmable',
+        description: '',
+        points: 50,
+        shape: 'rectangle',
+        polygonPoints: [],
+        bounds: { x: 0, y: 0, width: 100, height: 100 },
+        rotation: 0,
+        prerequisites: [],
+        isCensored: false,
+      },
+    };
+    const teams: Record<string, TeamDefinition> = {
+      fin_1: makeTeam('fin_1', 'Fin 1', 'Cap 1'),
+      fin_2: makeTeam('fin_2', 'Fin 2', 'Cap 2'),
+      b2_mid: makeTeam('b2_mid', 'Stage 2', 'Cap 3'),
+      b1_farmer: makeTeam('b1_farmer', 'Farmer', 'Cap 4'),
+    };
+    const teamProgress: Record<string, TeamProgress> = {
+      fin_1: makeProgress('fin_1', ['t1', 't2', 't3'], 25, 1000),
+      fin_2: makeProgress('fin_2', ['t1', 't2', 't3'], 25, 2000),
+      b2_mid: makeProgress('b2_mid', ['t1', 't2'], 10, 3000),
+      b1_farmer: makeProgress('b1_farmer', ['farm'], 50, 4000),
+    };
+    const config: EventConfig = buildDefaultEventConfig({
+      boards,
+      boardVisibility: 'public',
+      scoreboardVisibility: 'public',
+      scoringMode: 'board_race',
+      rankingConfig: null,
+      raceFinishConditions: [{ allOf: [{ type: 'tile', tileId: 't3' }] }],
+    });
+    const policy = resolveEventAccessPolicy({
+      userProfile: null,
+      eventMember: null,
+      privilegedViewMode: 'competitor',
+      config,
+      eventStatus: 'active',
+      isOnline: true,
+      isDbConnected: true,
+    });
+    const proj = projectScoreboardView({
+      eventId: 'ev_race',
+      policy,
+      config,
+      boards,
+      teams,
+      teamProgress,
+      tiles,
+      adjustments: [],
+      standingsSummary: null,
+      viewerUnlockedBoardIds: new Set(['board_1', 'board_2']),
+      selectedFilterTeam: 'all',
+    });
+
+    expect(proj.tableRows.slice(0, 2).map((r) => r.teamId)).toEqual(['fin_1', 'fin_2']);
+    expect(proj.exclTop2Leader).toEqual({
+      teamId: 'b1_farmer',
+      team: teams.b1_farmer,
+      score: 50,
+    });
+  });
 });

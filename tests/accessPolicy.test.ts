@@ -756,6 +756,19 @@ describe('Event Access Policy', () => {
           scoreboardVisibility: 'own_team_only',
         })
       ).toBe('public');
+      expect(
+        resolveScoreboardVisibility({ boardVisibility: 'members_only', enableOverviewPage: true })
+      ).toBe('members_only');
+      expect(
+        resolveScoreboardVisibility({
+          boardVisibility: 'members_only',
+          enableOverviewPage: true,
+          scoreboardVisibility: 'own_team_only',
+        })
+      ).toBe('members_only');
+      expect(
+        resolveScoreboardVisibility({ boardVisibility: 'members_only', enableOverviewPage: false })
+      ).toBe('disabled');
     });
 
     it('enables standings-only view on private boards with public/members_only scoreboardVisibility', () => {

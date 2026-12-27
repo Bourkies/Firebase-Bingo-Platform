@@ -345,13 +345,27 @@ service cloud.firestore {
     }
 
     function resolveScoreboardVisibilityFromConfig(cfg) {
+      let rawBoardVis = cfg.get('boardVisibility', 'public');
+      let boardVis = rawBoardVis == null ? 'public' : rawBoardVis;
       let explicit = cfg.get('scoreboardVisibility', null);
       return explicit != null
-        ? explicit
+        ? (
+            boardVis == 'public' && explicit == 'own_team_only'
+              ? 'public'
+              : (
+                  boardVis == 'members_only' && explicit == 'own_team_only'
+                    ? 'members_only'
+                    : explicit
+                )
+          )
         : (
             cfg.get('enableOverviewPage', true) == false
               ? 'disabled'
-              : (cfg.get('boardVisibility', 'public') == 'private' ? 'own_team_only' : 'public')
+              : (
+                  boardVis == 'members_only'
+                    ? 'members_only'
+                    : (boardVis == 'private' ? 'own_team_only' : 'public')
+                )
           );
     }
 

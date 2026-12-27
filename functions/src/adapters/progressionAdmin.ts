@@ -1,6 +1,9 @@
 import * as admin from 'firebase-admin';
 import {
   createProgressionSyncModule,
+  restorePrerequisites,
+  toMillisLike,
+  toOptionalMillisLike,
   type ProgressionStore,
   type StoredBoardEntry,
   type StoredProgressionConfig,
@@ -20,43 +23,6 @@ import type {
 } from '../shared/progression';
 
 const FIRESTORE_BATCH_LIMIT = 450;
-
-function toMillis(val: unknown): number {
-  if (typeof val === 'number' && Number.isFinite(val)) return val;
-  if (
-    typeof val === 'object' &&
-    val !== null &&
-    'toMillis' in val &&
-    typeof (val as { toMillis: unknown }).toMillis === 'function'
-  ) {
-    return (val as { toMillis: () => number }).toMillis();
-  }
-  return 0;
-}
-
-function toOptionalMillis(val: unknown): number | null {
-  if (val === null || val === undefined) return null;
-  const ms = toMillis(val);
-  return ms > 0 ? ms : null;
-}
-
-function restorePrerequisites(raw: unknown): string[][] {
-  if (!Array.isArray(raw)) return [];
-  return raw.map((item) => {
-    if (
-      typeof item === 'object' &&
-      item !== null &&
-      'reqs' in item &&
-      Array.isArray((item as { reqs: unknown }).reqs)
-    ) {
-      return (item as { reqs: unknown[] }).reqs.map(String);
-    }
-    if (Array.isArray(item)) {
-      return item.map(String);
-    }
-    return [String(item)];
-  });
-}
 
 function restoreTilesMap(raw: unknown): Record<string, TileDefinitionLike> {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
@@ -106,9 +72,9 @@ function mapSubmissionDoc(docSnap: admin.firestore.QueryDocumentSnapshot): Store
     teamId: typeof d.teamId === 'string' ? d.teamId : '',
     tileId: typeof d.tileId === 'string' ? d.tileId : '',
     status: typeof d.status === 'string' ? d.status : 'submitted',
-    submittedAt: toMillis(d.submittedAt),
-    completedAt: toOptionalMillis(d.completedAt),
-    reviewedAt: toOptionalMillis(d.reviewedAt),
+    submittedAt: toMillisLike(d.submittedAt),
+    completedAt: toOptionalMillisLike(d.completedAt),
+    reviewedAt: toOptionalMillisLike(d.reviewedAt),
     isArchived: Boolean(d.isArchived),
     contributingPlayerIds: Array.isArray(d.contributingPlayerIds)
       ? d.contributingPlayerIds.map(String)
@@ -129,7 +95,7 @@ function mapAdjustmentDoc(docSnap: admin.firestore.QueryDocumentSnapshot): Score
     scope: d.scope === 'board' ? 'board' : 'event',
     boardId: typeof d.boardId === 'string' ? d.boardId : null,
     delta: d.delta,
-    createdAt: toMillis(d.createdAt),
+    createdAt: toMillisLike(d.createdAt),
     isRevoked: false,
   };
 }
@@ -144,7 +110,7 @@ function mapTeamAccessDoc(docId: string, d: Record<string, unknown>): StoredTeam
     manualLockedBoardIds: Array.isArray(d.manualLockedBoardIds)
       ? d.manualLockedBoardIds.map(String)
       : [],
-    updatedAt: toMillis(d.updatedAt),
+    updatedAt: toMillisLike(d.updatedAt),
   };
 }
 
@@ -196,7 +162,10 @@ export function createFirebaseAdminProgressionStore(
       }
       const config: StoredProgressionConfig = {
         boardTitle: typeof data.boardTitle === 'string' ? data.boardTitle : undefined,
-        boardVisibility: data.boardVisibility === 'private' ? 'private' : 'public',
+        boardVisibility:
+          data.boardVisibility === 'private' || data.boardVisibility === 'members_only'
+            ? data.boardVisibility
+            : 'public',
         scoreboardVisibility,
         visibilityConfig,
         enableOverviewPage:
@@ -249,7 +218,7 @@ export function createFirebaseAdminProgressionStore(
         eventId: typeof d.eventId === 'string' ? d.eventId : eventId,
         scoringMode,
         entries,
-        updatedAt: toMillis(d.updatedAt),
+        updatedAt: toMillisLike(d.updatedAt),
       };
       return summary;
     },

@@ -204,7 +204,7 @@ describe('Scoring & Progress Engine', () => {
     expect(gatedBoard.chartSeries).toHaveLength(1);
     expect(gatedBoard.chartSeries[0].players).toEqual(['Alice']);
     expect(gatedBoard.activityFeed).toHaveLength(1);
-    expect(gatedBoard.teamMvps[0].pointsMvp.value).toBe(4);
+    expect(gatedBoard.teamScorecards.team_a.pointsMvpLeaders[0].value).toBe(4);
 
     const openProgress = buildTeamProgress({
       teamId: 'team_a',
@@ -225,7 +225,7 @@ describe('Scoring & Progress Engine', () => {
     expect(openBoard.standings[0].score).toBe(10);
     expect(openBoard.chartSeries).toHaveLength(2);
     expect(openBoard.activityFeed).toHaveLength(2);
-    expect(openBoard.teamMvps[0].pointsMvp.value).toBe(10);
+    expect(openBoard.teamScorecards.team_a.pointsMvpLeaders[0].value).toBe(10);
   });
 
   it('resolves duplicate unarchived submissions by latest submittedAt and ignores archived ones', () => {
@@ -354,7 +354,7 @@ describe('Scoring & Progress Engine', () => {
     expect(snapshot.standings[0].score).toBe(23);
     expect(snapshot.chartSeries[0].scores.team_a).toBe(20);
     expect(snapshot.chartSeries[1].scores.team_a).toBe(23);
-    expect(snapshot.teamMvps[0].pointsMvp.value).toBe(23);
+    expect(snapshot.teamScorecards.team_a.pointsMvpLeaders[0].value).toBe(23);
   });
 
   it('keys MVP Credit strictly by uid across renames, legacy accounts, duplicates, and departures', () => {
@@ -460,19 +460,19 @@ describe('Scoring & Progress Engine', () => {
     const t1Point = snapshot.chartSeries.find((p) => p.tileId === 'T1');
     expect(t1Point?.tileIconStamp?.frame).toBe('darkcircle');
 
-    expect(snapshot.teamMvps[0].pointsMvp).toEqual({
+    expect(snapshot.teamScorecards.team_a.pointsMvpLeaders[0]).toEqual({
       uid: 'discord_1',
       name: 'AliceNewRSN',
       value: 8,
     });
-    expect(snapshot.teamMvps[0].tilesMvp).toEqual({
+    expect(snapshot.teamScorecards.team_a.tilesMvpLeaders[0]).toEqual({
       uid: 'discord_1',
       name: 'AliceNewRSN',
       value: 2,
     });
   });
 
-  it('filters teamMvps and activityFeed by filterTeamId while preserving standings and chartSeries', () => {
+  it('filters activityFeed by filterTeamId while preserving standings, chartSeries, and teamScorecards', () => {
     const tiles: Record<string, TileDefinition> = {
       T1: makeTile({ id: 'T1', points: 5 }),
       T2: makeTile({ id: 'T2', points: 5 }),
@@ -537,8 +537,7 @@ describe('Scoring & Progress Engine', () => {
 
     expect(snapshot.standings).toHaveLength(2);
     expect(snapshot.chartSeries).toHaveLength(3);
-    expect(snapshot.teamMvps).toHaveLength(1);
-    expect(snapshot.teamMvps[0].teamId).toBe('team_a');
+    expect(Object.keys(snapshot.teamScorecards)).toEqual(['team_a', 'team_b']);
     expect(snapshot.activityFeed).toHaveLength(1);
     expect(snapshot.activityFeed[0].tileId).toBe('T2');
   });
@@ -846,7 +845,6 @@ describe('Scoring & Progress Engine', () => {
         'b2_low',
         'b1_farmer',
       ]);
-      expect(snapshot.overallPointsLeaderExclTop2TeamId).toBe('b1_farmer');
 
       const summary = buildStandingsSummary({
         eventId: 'ev_krillion',
@@ -910,5 +908,62 @@ describe('Scoring & Progress Engine', () => {
     });
     expect(snapshot.activityFeed).toHaveLength(1);
     expect(snapshot.activityFeed[0].players).toEqual(['ChaosLord']);
+  });
+
+  it('normalizes non-canonical submission statuses (approved, pending) identically to Cloud Functions', () => {
+    const tiles: Record<string, TileDefinition> = {
+      T1: makeTile({ id: 'T1', points: 4 }),
+      T2: makeTile({ id: 'T2', points: 6 }),
+    };
+    const teams: Record<string, TeamDefinition> = {
+      team_a: makeTeam({ id: 'team_a', name: 'Team A' }),
+    };
+    const subs: Submission[] = [
+      makeSubmission({
+        id: 's1',
+        teamId: 'team_a',
+        tileId: 'T1',
+        status: 'approved' as Submission['status'],
+        submittedAt: 100,
+        completedAt: 100,
+      }),
+      makeSubmission({
+        id: 's2',
+        teamId: 'team_a',
+        tileId: 'T2',
+        status: 'pending' as Submission['status'],
+        submittedAt: 200,
+        completedAt: 200,
+      }),
+    ];
+
+    const gated = buildTeamProgress({
+      teamId: 'team_a',
+      submissions: subs,
+      tiles,
+      rules: { scoreOnVerifiedOnly: true },
+    });
+    expect(gated.tileStates.T1.status).toBe('verified');
+    expect(gated.tileStates.T2.status).toBe('submitted');
+    expect(gated.totalScore).toBe(4);
+    expect(gated.completedTileCount).toBe(1);
+
+    const open = buildTeamProgress({
+      teamId: 'team_a',
+      submissions: subs,
+      tiles,
+      rules: { scoreOnVerifiedOnly: false },
+    });
+    expect(open.totalScore).toBe(10);
+    expect(open.completedTileCount).toBe(2);
+
+    const snap = buildScoreboard({
+      teams,
+      teamProgress: { team_a: open },
+      tiles,
+      rules: { scoreOnVerifiedOnly: false },
+    });
+    expect(snap.standings[0].score).toBe(10);
+    expect(snap.standings[0].completedCount).toBe(2);
   });
 });

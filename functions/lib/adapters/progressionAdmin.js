@@ -38,39 +38,6 @@ exports.createProductionProgressionSync = createProductionProgressionSync;
 const admin = __importStar(require("firebase-admin"));
 const progressionSync_1 = require("../core/progressionSync");
 const FIRESTORE_BATCH_LIMIT = 450;
-function toMillis(val) {
-    if (typeof val === 'number' && Number.isFinite(val))
-        return val;
-    if (typeof val === 'object' &&
-        val !== null &&
-        'toMillis' in val &&
-        typeof val.toMillis === 'function') {
-        return val.toMillis();
-    }
-    return 0;
-}
-function toOptionalMillis(val) {
-    if (val === null || val === undefined)
-        return null;
-    const ms = toMillis(val);
-    return ms > 0 ? ms : null;
-}
-function restorePrerequisites(raw) {
-    if (!Array.isArray(raw))
-        return [];
-    return raw.map((item) => {
-        if (typeof item === 'object' &&
-            item !== null &&
-            'reqs' in item &&
-            Array.isArray(item.reqs)) {
-            return item.reqs.map(String);
-        }
-        if (Array.isArray(item)) {
-            return item.map(String);
-        }
-        return [String(item)];
-    });
-}
 function restoreTilesMap(raw) {
     if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
         return {};
@@ -87,7 +54,7 @@ function restoreTilesMap(raw) {
             points: typeof tile.points === 'number' ? tile.points : undefined,
             boardId: typeof tile.boardId === 'string' ? tile.boardId : undefined,
             tier: typeof tile.tier === 'string' ? tile.tier : null,
-            prerequisites: restorePrerequisites(tile.prerequisites),
+            prerequisites: (0, progressionSync_1.restorePrerequisites)(tile.prerequisites),
             unlockConditions: Array.isArray(tile.unlockConditions)
                 ? tile.unlockConditions
                 : undefined,
@@ -114,9 +81,9 @@ function mapSubmissionDoc(docSnap) {
         teamId: typeof d.teamId === 'string' ? d.teamId : '',
         tileId: typeof d.tileId === 'string' ? d.tileId : '',
         status: typeof d.status === 'string' ? d.status : 'submitted',
-        submittedAt: toMillis(d.submittedAt),
-        completedAt: toOptionalMillis(d.completedAt),
-        reviewedAt: toOptionalMillis(d.reviewedAt),
+        submittedAt: (0, progressionSync_1.toMillisLike)(d.submittedAt),
+        completedAt: (0, progressionSync_1.toOptionalMillisLike)(d.completedAt),
+        reviewedAt: (0, progressionSync_1.toOptionalMillisLike)(d.reviewedAt),
         isArchived: Boolean(d.isArchived),
         contributingPlayerIds: Array.isArray(d.contributingPlayerIds)
             ? d.contributingPlayerIds.map(String)
@@ -138,7 +105,7 @@ function mapAdjustmentDoc(docSnap) {
         scope: d.scope === 'board' ? 'board' : 'event',
         boardId: typeof d.boardId === 'string' ? d.boardId : null,
         delta: d.delta,
-        createdAt: toMillis(d.createdAt),
+        createdAt: (0, progressionSync_1.toMillisLike)(d.createdAt),
         isRevoked: false,
     };
 }
@@ -152,7 +119,7 @@ function mapTeamAccessDoc(docId, d) {
         manualLockedBoardIds: Array.isArray(d.manualLockedBoardIds)
             ? d.manualLockedBoardIds.map(String)
             : [],
-        updatedAt: toMillis(d.updatedAt),
+        updatedAt: (0, progressionSync_1.toMillisLike)(d.updatedAt),
     };
 }
 function createFirebaseAdminProgressionStore(db = admin.firestore()) {
@@ -196,7 +163,9 @@ function createFirebaseAdminProgressionStore(db = admin.firestore()) {
             }
             const config = {
                 boardTitle: typeof data.boardTitle === 'string' ? data.boardTitle : undefined,
-                boardVisibility: data.boardVisibility === 'private' ? 'private' : 'public',
+                boardVisibility: data.boardVisibility === 'private' || data.boardVisibility === 'members_only'
+                    ? data.boardVisibility
+                    : 'public',
                 scoreboardVisibility,
                 visibilityConfig,
                 enableOverviewPage: typeof data.enableOverviewPage === 'boolean' ? data.enableOverviewPage : undefined,
@@ -242,7 +211,7 @@ function createFirebaseAdminProgressionStore(db = admin.firestore()) {
                 eventId: typeof d.eventId === 'string' ? d.eventId : eventId,
                 scoringMode,
                 entries,
-                updatedAt: toMillis(d.updatedAt),
+                updatedAt: (0, progressionSync_1.toMillisLike)(d.updatedAt),
             };
             return summary;
         },

@@ -1,12 +1,19 @@
 import { describe, it, expect } from 'vitest';
 import {
+  buildBaseTileStatesFromSubmissions,
   evaluateCondition,
+  evaluateTeamStanding,
   getEffectiveTileConditions,
   getReferencedBoardIds,
   getReferencedTileIds,
+  isHardTileTier,
+  isTileStatusScored,
   legacyPrerequisitesToCondition,
   resolveEventBoards,
   resolveTeamProgression,
+  resolveTileCompletionTime,
+  selectLatestSubmissionsByTile,
+  toSpoilerSafeStandingsEntry,
   validateUniqueTileIdsAcrossBoards,
 } from '../src/domain/conditions';
 import { computeTileStatus, getDirectPrerequisiteIds } from '../src/utils/prerequisites';
@@ -479,5 +486,239 @@ describe('Unified Condition & Multi-Board Progression Engine', () => {
     });
     expect(complete.satisfied).toBe(true);
     expect(complete.groups[0].clauses.every((c) => c.satisfied)).toBe(true);
+  });
+
+  it('normalizes tile scoring status, hard tier, and completion time consistently', () => {
+    expect(isTileStatusScored('approved', true)).toBe(true);
+    expect(isTileStatusScored('COMPLETED', true)).toBe(true);
+    expect(isTileStatusScored('pending', true)).toBe(false);
+    expect(isTileStatusScored('pending', false)).toBe(true);
+    expect(isTileStatusScored('pending_review', false)).toBe(true);
+    expect(isTileStatusScored('draft', false)).toBe(false);
+    expect(isTileStatusScored('needs_action', false)).toBe(false);
+    expect(isTileStatusScored(undefined, false)).toBe(false);
+
+    expect(isHardTileTier('hard')).toBe(true);
+    expect(isHardTileTier('elite')).toBe(true);
+    expect(isHardTileTier('master')).toBe(true);
+    expect(isHardTileTier('medium')).toBe(false);
+    expect(isHardTileTier(null)).toBe(false);
+
+    expect(
+      resolveTileCompletionTime({
+        status: 'verified',
+        timestamp: 200,
+        completedAt: 150,
+        verifiedAt: 300,
+        playerIds: [],
+        players: [],
+        pointsAwarded: 1,
+        evidence: [],
+      })
+    ).toBe(150);
+    expect(
+      resolveTileCompletionTime({
+        status: 'verified',
+        timestamp: 200,
+        completedAt: null,
+        verifiedAt: 300,
+        playerIds: [],
+        players: [],
+        pointsAwarded: 1,
+        evidence: [],
+      })
+    ).toBe(200);
+    expect(
+      resolveTileCompletionTime({
+        status: 'verified',
+        timestamp: 0,
+        completedAt: null,
+        verifiedAt: 300,
+        playerIds: [],
+        players: [],
+        pointsAwarded: 1,
+        evidence: [],
+      })
+    ).toBe(300);
+  });
+
+  it('selects latest unarchived submissions and builds canonical base tile states with optional display fields', () => {
+    const submissions = [
+      {
+        id: 'old',
+        teamId: 't1',
+        tileId: 'T1',
+        status: 'needs_action',
+        submittedAt: 100,
+        completedAt: null,
+        reviewedAt: null,
+        isArchived: false,
+        adminFeedback: 'fix screenshot',
+      },
+      {
+        id: 'new_tie_a',
+        teamId: 't1',
+        tileId: 'T1',
+        status: 'approved',
+        submittedAt: 200,
+        completedAt: 180,
+        reviewedAt: 250,
+        isArchived: false,
+        contributingPlayerIds: ['u1'],
+        contributingPlayers: ['Alice'],
+        evidence: [{ id: 'e1', label: 'Proof', url: 'https://example.com/1.png' }],
+        evidenceUrl: null,
+        reviewedBy: { displayName: 'ModBob' },
+        adminFeedback: null,
+      },
+      {
+        id: 'archived',
+        teamId: 't1',
+        tileId: 'T1',
+        status: 'verified',
+        submittedAt: 999,
+        isArchived: true,
+      },
+      {
+        id: 'other_team',
+        teamId: 't2',
+        tileId: 'T1',
+        status: 'verified',
+        submittedAt: 500,
+        isArchived: false,
+      },
+      {
+        id: 't2_pending',
+        teamId: 't1',
+        tileId: 'T2',
+        status: 'pending',
+        submittedAt: 300,
+        completedAt: null,
+        isArchived: false,
+      },
+    ];
+
+    const latest = selectLatestSubmissionsByTile(submissions, 't1');
+    expect(Object.keys(latest).sort()).toEqual(['T1', 'T2']);
+    expect(latest.T1.id).toBe('new_tie_a');
+
+    const tiles: Record<string, TileDefinition> = {
+      T1: makeTile('T1', { points: 5 }),
+      T2: makeTile('T2', { points: 3 }),
+    };
+
+    const clientStates = buildBaseTileStatesFromSubmissions({
+      latestByTile: latest,
+      tiles,
+      scoreOnVerifiedOnly: true,
+      includeDisplayFields: true,
+    });
+    expect(clientStates.lastSubmissionTime).toBe(300);
+    expect(clientStates.lastVerificationTime).toBe(250);
+    expect(clientStates.tileStates.T1).toMatchObject({
+      status: 'verified',
+      completedAt: 180,
+      verifiedAt: 250,
+      verifiedBy: 'ModBob',
+      pointsAwarded: 5,
+      evidenceUrl: 'https://example.com/1.png',
+      submissionId: 'new_tie_a',
+    });
+    expect(clientStates.tileStates.T2).toMatchObject({
+      status: 'submitted',
+      completedAt: 300,
+      verifiedAt: null,
+      verifiedBy: null,
+      pointsAwarded: 0,
+    });
+
+    const fnStates = buildBaseTileStatesFromSubmissions({
+      latestByTile: latest,
+      tiles,
+      scoreOnVerifiedOnly: false,
+      includeDisplayFields: false,
+    });
+    expect(fnStates.tileStates.T1.verifiedBy).toBeNull();
+    expect(fnStates.tileStates.T1.evidence).toEqual([]);
+    expect(fnStates.tileStates.T1.evidenceUrl).toBeNull();
+    expect(fnStates.tileStates.T2.pointsAwarded).toBe(3);
+  });
+
+  it('evaluates single-team standing, ladder, and strips spoiler tileId in toSpoilerSafeStandingsEntry', () => {
+    const boards = [makeBoard('b1', 0, 'Main'), makeBoard('b2', 1, 'Stage 2', [
+      { allOf: [{ type: 'board_points', boardIds: ['b1'], minPoints: 10 }] },
+    ])];
+    const tiles: Record<string, TileDefinition> = {
+      A1: makeTile('A1', { boardId: 'b1', points: 4, tier: 'medium' }),
+      A2: makeTile('A2', { boardId: 'b1', points: 6, tier: 'hard', prerequisites: [['A1']] }),
+      B1: makeTile('B1', { boardId: 'b2', points: 5, tier: 'elite', prerequisites: [['A2']] }),
+    };
+
+    const evaluated = evaluateTeamStanding({
+      teamId: 't1',
+      boards,
+      tiles,
+      baseTileStates: {
+        A1: makeState('verified', 100, 4),
+        A2: makeState('verified', 200, 6),
+        B1: makeState('submitted', 300, 5),
+      },
+      scoreOnVerifiedOnly: true,
+      boardUnlockOnVerifiedOnly: true,
+      progressionTiers: [
+        { id: 't_final', label: 'Final', tileIds: ['B1'] },
+        { id: 't_mid', label: 'Mid', tileIds: ['A2'] },
+      ],
+    });
+
+    expect(evaluated.score).toBe(10);
+    expect(evaluated.completedCount).toBe(2);
+    expect(evaluated.hardTilesCompleted).toBe(1);
+    expect(evaluated.lastCompletionTime).toBe(200);
+    expect(evaluated.furthestBoardId).toBe('b2');
+    expect(evaluated.furthestBoardOrder).toBe(1);
+    expect(evaluated.progressionTierIndex).toBe(1);
+    expect(evaluated.progressionTierLabel).toBe('Mid');
+    expect(evaluated.progressionReachedAt).toBe(200);
+    expect(evaluated.progressionReachedTileId).toBe('A2');
+
+    const spoilerSafe = toSpoilerSafeStandingsEntry(evaluated, {
+      rank: 2,
+      rankedByMetric: 'tile_progression',
+      rankedByLabel: 'Progression',
+    });
+    expect(spoilerSafe.rank).toBe(2);
+    expect(spoilerSafe.rankedByMetric).toBe('tile_progression');
+    expect(spoilerSafe.progressionTierLabel).toBe('Mid');
+    expect('progressionReachedTileId' in spoilerSafe).toBe(false);
+  });
+
+  it('keeps boardUnlockOnVerifiedOnly separate from scoreOnVerifiedOnly in resolveTeamProgression', () => {
+    const boards = [
+      makeBoard('b1', 0, 'Stage 1'),
+      makeBoard('b2', 1, 'Stage 2', [
+        { allOf: [{ type: 'board_points', boardIds: ['b1'], minPoints: 10 }] },
+      ]),
+    ];
+    const tiles: Record<string, TileDefinition> = {
+      P1: makeTile('P1', { boardId: 'b1', points: 6 }),
+      P2: makeTile('P2', { boardId: 'b1', points: 4 }),
+    };
+
+    const res = resolveTeamProgression({
+      boards,
+      tiles,
+      baseTileStates: {
+        P1: makeState('verified', 100, 6),
+        P2: makeState('submitted', 200, 4),
+      },
+      scoreOnVerifiedOnly: false,
+      boardUnlockOnVerifiedOnly: true,
+    });
+
+    // Unverified P2 counts toward score (scoreOnVerifiedOnly=false) but NOT unlocking b2 (boardUnlockOnVerifiedOnly=true)
+    expect(res.totalScore).toBe(10);
+    expect(res.boardScores.b1).toBe(10);
+    expect(res.unlockedBoardIds).toEqual(['b1']);
   });
 });
