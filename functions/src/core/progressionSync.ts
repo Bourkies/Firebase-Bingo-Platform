@@ -10,10 +10,12 @@ import {
   getTileBoardId,
   normalizeTileStatusSimple,
   rankStandingsWithConfig,
+  redactStandingsSummaryForVisibility,
   resolveEffectiveRankingConfig,
   resolveEventBoards,
   resolveTeamProgression,
   resolveUseTilePoints,
+  resolveVisibilityConfig,
   type BoardIndexEntryLike,
   type ConditionExpressionLike,
   type ProgressionTierLike,
@@ -24,12 +26,14 @@ import {
   type StandingsSummaryEntryLike,
   type TileDefinitionLike,
   type TileProgressStateLike,
+  type VisibilityConfigLike,
 } from '../shared/progression';
 
 export interface StoredProgressionConfig {
   boardTitle?: string;
-  boardVisibility?: 'public' | 'private';
+  boardVisibility?: 'public' | 'members_only' | 'private';
   scoreboardVisibility?: 'public' | 'members_only' | 'own_team_only' | 'disabled';
+  visibilityConfig?: VisibilityConfigLike | null;
   enableOverviewPage?: boolean;
   scoringMode?: ScoringModeLike;
   useTilePoints?: boolean;
@@ -150,6 +154,7 @@ export function hasProgressionConfigChanged(
     'boards',
     'boardVisibility',
     'scoreboardVisibility',
+    'visibilityConfig',
     'enableOverviewPage',
     'scoringMode',
     'useTilePoints',
@@ -718,11 +723,15 @@ export function createProgressionSyncModule(
       effectiveRanking,
       useTilePoints
     );
+    const summaryEntries =
+      config.boardVisibility === 'private'
+        ? redactStandingsSummaryForVisibility(rankedEntries, config.visibilityConfig)
+        : rankedEntries;
 
     const standingsSummary: StandingsSummaryDocLike = {
       eventId,
       scoringMode,
-      entries: rankedEntries,
+      entries: summaryEntries,
       updatedAt: now,
     };
 
@@ -734,7 +743,7 @@ export function createProgressionSyncModule(
     return {
       skipped: false,
       teamAccessUpdatedCount: teamAccessUpdates.length,
-      standingsCount: rankedEntries.length,
+      standingsCount: summaryEntries.length,
       scoringMode,
     };
   }
@@ -755,6 +764,16 @@ export function createProgressionSyncModule(
     }
     if (!needsServerProgressionSync(config)) {
       return { skipped: true, reason: 'not_required' };
+    }
+
+    // Redacted or top-3-scoped summaries strip data needed for incremental re-ranking,
+    // so fall back to a clean full recompute.
+    const vis = resolveVisibilityConfig(config.visibilityConfig);
+    if (
+      config.boardVisibility === 'private' &&
+      (!vis.showRivalStage || !vis.showRivalScores || vis.standingsScope === 'top_3')
+    ) {
+      return syncEventProgression(eventId);
     }
 
     const existingSummary = await store.getStandingsSummary(eventId);

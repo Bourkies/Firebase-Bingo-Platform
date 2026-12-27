@@ -25,6 +25,7 @@ import {
 } from '../../domain/eventCheckpoint';
 import type { EventStatus } from '../../types';
 import type {
+  CompletedImportSummary,
   ImportCheckpointParams,
   PrepareCheckpointPreviewParams,
   PreparedCheckpointPreview,
@@ -43,7 +44,9 @@ interface ImportExportTabProps {
   onPreparePreview: (
     params: PrepareCheckpointPreviewParams
   ) => Promise<PreparedCheckpointPreview | null>;
-  onImportCheckpoint: (params: ImportCheckpointParams) => Promise<boolean>;
+  onImportCheckpoint: (
+    params: ImportCheckpointParams
+  ) => Promise<CompletedImportSummary | null>;
   onFileError: (fileName: string) => void;
 }
 
@@ -157,9 +160,16 @@ export const ImportExportTab: React.FC<ImportExportTabProps> = ({
   const [isLoadingPreview, setIsLoadingPreview] = useState(false);
   const [previewError, setPreviewError] = useState<string | null>(null);
   const [confirmOpen, setConfirmOpen] = useState(false);
+  const [lastCompletedImport, setLastCompletedImport] =
+    useState<CompletedImportSummary | null>(null);
 
   const previewRequestIdRef = useRef(0);
   const lastParsedKeyRef = useRef<string>('');
+
+  // Clear last import banner when switching events
+  useEffect(() => {
+    setLastCompletedImport(null);
+  }, [eventId]);
 
   const parsedResult = useMemo<{
     checkpoint: ParsedEventCheckpoint | null;
@@ -284,6 +294,7 @@ export const ImportExportTab: React.FC<ImportExportTabProps> = ({
     if (!file) return;
     try {
       const text = await readFileAsText(file);
+      setLastCompletedImport(null);
       setFileName(file.name);
       setRawText(text);
     } catch {
@@ -300,15 +311,17 @@ export const ImportExportTab: React.FC<ImportExportTabProps> = ({
 
   const runImport = async () => {
     if (!parsedCheckpoint || importSections.length === 0) return;
-    const ok = await onImportCheckpoint({
+    const summary = await onImportCheckpoint({
       checkpoint: parsedCheckpoint,
       sections: importSections,
       mode: importMode,
       includeStaffRoles,
+      sourceLabel: fileName ?? undefined,
       prefetchedTargetState: preview?.targetState,
     });
-    if (ok) {
+    if (summary) {
       setConfirmOpen(false);
+      setLastCompletedImport(summary);
       clearImport();
     }
   };
@@ -557,6 +570,7 @@ export const ImportExportTab: React.FC<ImportExportTabProps> = ({
           placeholder="Or paste a v2.1 Checkpoint JSON or v2.0 Board JSON..."
           value={rawText}
           onChange={(e) => {
+            setLastCompletedImport(null);
             setFileName(null);
             setRawText(e.target.value);
           }}
@@ -870,7 +884,29 @@ export const ImportExportTab: React.FC<ImportExportTabProps> = ({
                 </div>
                 <ul style={{ margin: 0, paddingLeft: '1.15rem', display: 'flex', flexDirection: 'column', gap: '2px' }}>
                   {preview.plan.warnings.map((w, idx) => (
-                    <li key={`${w.code}_${idx}`}>{w.message}</li>
+                    <li key={`${w.code}_${idx}`}>
+                      <div>{w.message}</div>
+                      {w.code === 'board_prerequisite' &&
+                        preview.plan.boardWarnings.length > 0 && (
+                          <ul
+                            style={{
+                              margin: '3px 0 0',
+                              paddingLeft: '1.1rem',
+                              fontSize: '0.71rem',
+                              color: 'var(--text-muted)',
+                            }}
+                          >
+                            {preview.plan.boardWarnings.slice(0, 12).map((bw, bIdx) => (
+                              <li key={`${bw.code}_${bw.tileId}_${bIdx}`}>{bw.message}</li>
+                            ))}
+                            {preview.plan.boardWarnings.length > 12 && (
+                              <li>
+                                …and {preview.plan.boardWarnings.length - 12} more warning(s).
+                              </li>
+                            )}
+                          </ul>
+                        )}
+                    </li>
                   ))}
                 </ul>
               </div>
@@ -916,6 +952,91 @@ export const ImportExportTab: React.FC<ImportExportTabProps> = ({
                     : 'Import & Save'}
               </span>
             </button>
+          </div>
+        )}
+
+        {lastCompletedImport && (
+          <div
+            role="status"
+            style={{
+              marginTop: '0.75rem',
+              padding: '9px 10px',
+              borderRadius: '6px',
+              border: `1px solid ${
+                lastCompletedImport.warningCount > 0 || !lastCompletedImport.boardSaved
+                  ? 'rgba(245, 158, 11, 0.5)'
+                  : 'rgba(16, 185, 129, 0.5)'
+              }`,
+              backgroundColor:
+                lastCompletedImport.warningCount > 0 || !lastCompletedImport.boardSaved
+                  ? 'rgba(245, 158, 11, 0.1)'
+                  : 'rgba(16, 185, 129, 0.1)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '4px',
+            }}
+          >
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: '6px',
+              }}
+            >
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                  fontSize: '0.8rem',
+                  fontWeight: 600,
+                  color:
+                    lastCompletedImport.warningCount > 0 || !lastCompletedImport.boardSaved
+                      ? '#fbbf24'
+                      : '#34d399',
+                }}
+              >
+                <CheckCircle2 size={14} />
+                <span>
+                  {lastCompletedImport.boardSaved
+                    ? 'Import Complete'
+                    : 'Imported to Local Draft (Offline)'}
+                </span>
+              </div>
+              <button
+                type="button"
+                aria-label="Dismiss import summary"
+                className="btn btn-ghost"
+                style={{ padding: '1px 4px', fontSize: '0.7rem' }}
+                onClick={() => setLastCompletedImport(null)}
+              >
+                <X size={12} />
+              </button>
+            </div>
+            <div style={{ fontSize: '0.73rem', color: 'var(--text-secondary)' }}>
+              Imported <strong>{lastCompletedImport.sourceLabel}</strong> into{' '}
+              <strong>{lastCompletedImport.eventId}</strong> ({lastCompletedImport.mode}) at{' '}
+              {new Date(lastCompletedImport.completedAt).toLocaleTimeString()}
+              {lastCompletedImport.warningCount > 0
+                ? ` · ${lastCompletedImport.warningCount} warning(s)`
+                : ''}
+              .
+            </div>
+            {lastCompletedImport.items.length > 0 && (
+              <ul
+                style={{
+                  margin: '2px 0 0',
+                  paddingLeft: '1.15rem',
+                  fontSize: '0.72rem',
+                  color: 'var(--text-secondary)',
+                }}
+              >
+                {lastCompletedImport.items.map((item, idx) => (
+                  <li key={`${item}_${idx}`}>{item}</li>
+                ))}
+              </ul>
+            )}
           </div>
         )}
 

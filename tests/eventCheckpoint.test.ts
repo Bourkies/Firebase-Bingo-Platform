@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   BoardEditorValidationError,
+  getBoardCanvasMeta,
   type BoardDocument,
 } from '../src/domain/boardEditor';
 import {
@@ -215,6 +216,17 @@ describe('v2.1 Event Checkpoint Export & Import', () => {
         rulesUrl: 'https://docs.google.com/document/d/abc/edit',
         rulesLabel: 'Event Rules',
         showRulesWhenCensored: true,
+        recapUrl: 'https://docs.google.com/presentation/d/xyz/edit',
+        recapLabel: 'Recap Deck',
+        recapVisibility: 'always',
+        boardVisibility: 'members_only',
+        visibilityConfig: {
+          showRivalStage: false,
+          showRivalScores: true,
+          showProgressChart: false,
+          showActivityFeed: true,
+          standingsScope: 'top_3',
+        },
         coverImageUrl: 'https://example.com/cover.png',
         censoredBoardImageUrl: 'https://example.com/censored.png',
         boardImageUrl: 'https://example.com/b1.png',
@@ -507,6 +519,17 @@ describe('v2.1 Event Checkpoint Export & Import', () => {
     expect(dstBoard.config.id).toBe(dstEventId);
     expect(dstBoard.config.pageTitle).toBe('Gielinor Grand Race 2026');
     expect(dstBoard.config.rulesUrl).toBe('https://docs.google.com/document/d/abc/edit');
+    expect(dstBoard.config.recapUrl).toBe('https://docs.google.com/presentation/d/xyz/edit');
+    expect(dstBoard.config.recapLabel).toBe('Recap Deck');
+    expect(dstBoard.config.recapVisibility).toBe('always');
+    expect(dstBoard.config.boardVisibility).toBe('members_only');
+    expect(dstBoard.config.visibilityConfig).toEqual({
+      showRivalStage: false,
+      showRivalScores: true,
+      showProgressChart: false,
+      showActivityFeed: true,
+      standingsScope: 'top_3',
+    });
     expect(dstBoard.config.rankingConfig?.showTotalPoints).toBe(false);
     expect(dstBoard.config.themeOverrides?.['--accent-primary']).toBe('#f59e0b');
     expect(dstBoard.boardMetaById?.board_2?.boardImageUrl).toBe('https://example.com/b2.png');
@@ -968,5 +991,111 @@ describe('v2.1 Event Checkpoint Export & Import', () => {
       expect(offlineBoardRes.boardSaved).toBe(false);
       expect(offlineBoardRes.document?.tileOrder).toEqual(['t1']);
     }
+  });
+
+  it('backfills single-board boardImageUrl on export, import, and getBoardCanvasMeta when boardMetaById.board_1 is null', () => {
+    const docWithNullMeta: BoardDocument = {
+      config: buildDefaultEventConfig({
+        id: 'single_evt',
+        boardImageUrl: 'https://i.postimg.cc/real/board.png',
+        boardImageLowResUrl: 'https://i.postimg.cc/real/board_low.png',
+        virtualWidth: 3000,
+        virtualHeight: 2000,
+      }),
+      tiles: { t1: makeTile('t1') },
+      tileOrder: ['t1'],
+      boardMetaById: {
+        board_1: {
+          boardImageUrl: null,
+          boardImageLowResUrl: null,
+          canvasBackgroundColor: null,
+          virtualWidth: 3000,
+          virtualHeight: 2000,
+        },
+      },
+    };
+
+    // Direct canvas meta lookup falls back to config URL
+    expect(getBoardCanvasMeta(docWithNullMeta, 'board_1').boardImageUrl).toBe(
+      'https://i.postimg.cc/real/board.png'
+    );
+    expect(getBoardCanvasMeta(docWithNullMeta, 'board_1').boardImageLowResUrl).toBe(
+      'https://i.postimg.cc/real/board_low.png'
+    );
+
+    // Export backfills boardMetaById.board_1 from config
+    const exported = buildEventCheckpoint({
+      eventId: 'single_evt',
+      document: docWithNullMeta,
+      sections: ['config', 'boards'],
+      snapshot: {
+        boardMetaById: {
+          board_1: {
+            boardImageUrl: null,
+            boardImageLowResUrl: null,
+            canvasBackgroundColor: null,
+            virtualWidth: 3000,
+            virtualHeight: 2000,
+          },
+        },
+      },
+    });
+    expect(exported.boardMetaById?.board_1.boardImageUrl).toBe(
+      'https://i.postimg.cc/real/board.png'
+    );
+    expect(exported.boardMetaById?.board_1.boardImageLowResUrl).toBe(
+      'https://i.postimg.cc/real/board_low.png'
+    );
+
+    // Importing an already-exported JSON with null boardMetaById.board_1 also backfills
+    const olderExport = parseEventCheckpoint(
+      JSON.stringify({
+        format: 'bingo-platform-export',
+        exportVersion: '2.1',
+        sections: ['config', 'boards'],
+        config: {
+          id: 'old_single',
+          pageTitle: 'Legacy Single Board',
+          boardImageUrl: 'https://i.postimg.cc/old/hex-tile-race.png',
+          boardImageLowResUrl: null,
+          virtualWidth: 3000,
+          virtualHeight: 2000,
+        },
+        tiles: { t1: makeTile('t1') },
+        tileOrder: ['t1'],
+        boardMetaById: {
+          board_1: {
+            boardImageUrl: null,
+            boardImageLowResUrl: null,
+            canvasBackgroundColor: null,
+            virtualWidth: 3000,
+            virtualHeight: 2000,
+          },
+        },
+      })
+    );
+    const plan = planCheckpointImport({
+      eventId: 'restored_single',
+      eventStatus: 'draft',
+      currentDocument: buildEmptyDoc('restored_single'),
+      existingTarget: {
+        teams: [],
+        members: [],
+        submissions: [],
+        adjustments: [],
+        teamAccessDocs: [],
+        existingUserUids: new Set(),
+      },
+      checkpoint: olderExport,
+      options: {
+        sections: ['config', 'boards'],
+        mode: 'merge',
+        includeStaffRoles: false,
+        actor: EVENT_ADMIN_ACTOR,
+      },
+    });
+    expect(plan.nextBoardDocument?.boardMetaById?.board_1.boardImageUrl).toBe(
+      'https://i.postimg.cc/old/hex-tile-race.png'
+    );
   });
 });

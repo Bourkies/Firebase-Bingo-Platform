@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Archive, BookOpen, Eye, EyeOff, Layers, Plus, RotateCcw } from 'lucide-react';
+import { Archive, BookOpen, Eye, EyeOff, Layers, Plus, Presentation, RotateCcw } from 'lucide-react';
 import { HelpTip } from '../../components/ui/HelpTip';
 import { BufferedNumberInput } from '../../components/ui/BufferedNumberInput';
 import { AutoGrowTextarea } from '../../components/ui/AutoGrowTextarea';
@@ -11,6 +11,7 @@ import { useUIStore } from '../../stores/uiStore';
 import type { ResetCleanupMode } from '../../domain/progressReset';
 import {
   getRulesProviderLabel,
+  resolveRecapButtonLabel,
   resolveRulesButtonLabel,
   resolveRulesEmbed,
 } from '../../utils/rulesEmbed';
@@ -32,13 +33,17 @@ import {
   type BoardEditorCommand,
 } from '../../domain/boardEditor';
 import { resolveEventBoards, resolveUseTilePoints } from '../../domain/conditions';
+import { resolveVisibilityConfig } from '../../domain/conditions';
 import type {
   AdminPrivateViewPolicy,
+  BoardVisibility,
   DisplayNamePreference,
   EventConfig,
   EventMeta,
   EventStatus,
+  RecapVisibility,
   ScoreboardVisibility,
+  StandingsScope,
   TileLabelMode,
 } from '../../types';
 import { BoardImageStatusBar } from './BoardImageStatusBar';
@@ -81,6 +86,7 @@ export const EventRulesTab: React.FC<EventRulesTabProps> = ({
   const { userProfile, eventMember } = useAuthStore();
   const addToast = useUIStore((s) => s.addToast);
   const [isRulesPreviewOpen, setIsRulesPreviewOpen] = useState(false);
+  const [isRecapPreviewOpen, setIsRecapPreviewOpen] = useState(false);
   const [isResetEventModalOpen, setIsResetEventModalOpen] = useState(false);
   const [isResettingEvent, setIsResettingEvent] = useState(false);
 
@@ -168,6 +174,7 @@ export const EventRulesTab: React.FC<EventRulesTabProps> = ({
   const isMultiBoard = boards.length > 1;
   const useTilePoints = resolveUseTilePoints(config);
   const scoreboardVisibility: ScoreboardVisibility = resolveScoreboardVisibility(config);
+  const visibilityConfig = resolveVisibilityConfig(config.visibilityConfig);
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
@@ -441,6 +448,116 @@ export const EventRulesTab: React.FC<EventRulesTabProps> = ({
             onClose={() => setIsRulesPreviewOpen(false)}
             rulesUrl={config.rulesUrl}
             title={`${config.pageTitle || 'Event'} — ${resolveRulesButtonLabel(config.rulesLabel)}`}
+          />
+        </div>
+
+        {/* Optional Event Presentation / Recap Document */}
+        <div
+          style={{
+            padding: '0.75rem',
+            borderRadius: '8px',
+            border: '1px solid var(--border-subtle)',
+            backgroundColor: 'var(--bg-surface-elevated)',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '0.6rem',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.84rem', fontWeight: 600 }}>
+              <Presentation size={15} color="var(--accent-primary)" />
+              <span>Event Presentation / Recap (Optional)</span>
+              <HelpTip
+                label="About Presentation / Recap"
+                text="Attach a Google Slides deck, doc, or external recap link (e.g. post-event presentation). Stored in staff-only private config whenever hidden."
+              />
+            </div>
+            {config.recapUrl?.trim() && (
+              <button
+                type="button"
+                className="btn btn-secondary"
+                style={{ padding: '4px 10px', fontSize: '0.75rem' }}
+                onClick={() => setIsRecapPreviewOpen(true)}
+              >
+                <Eye size={13} />
+                <span>Preview</span>
+              </button>
+            )}
+          </div>
+
+          <input
+            type="url"
+            className="input"
+            disabled={isReadOnly}
+            value={config.recapUrl || ''}
+            placeholder="https://docs.google.com/presentation/d/..."
+            onChange={(e) =>
+              onDispatch({
+                type: 'update_config',
+                partial: { recapUrl: e.target.value || null },
+              })
+            }
+          />
+          {config.recapUrl?.trim() && (() => {
+            const recapEmbed = resolveRulesEmbed(config.recapUrl);
+            return recapEmbed ? (
+              <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
+                {getRulesProviderLabel(recapEmbed.provider)}
+              </div>
+            ) : (
+              <div style={{ fontSize: '0.72rem', color: '#f59e0b' }}>
+                Enter a valid https:// or http:// URL.
+              </div>
+            );
+          })()}
+
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: '8px' }}>
+            <div>
+              <label style={{ display: 'block', fontSize: '0.75rem', color: 'var(--text-secondary)', marginBottom: '3px' }}>
+                Button Label
+              </label>
+              <input
+                type="text"
+                className="input"
+                maxLength={40}
+                disabled={isReadOnly}
+                value={config.recapLabel || ''}
+                placeholder="Presentation"
+                onChange={(e) =>
+                  onDispatch({
+                    type: 'update_config',
+                    partial: { recapLabel: e.target.value || null },
+                  })
+                }
+              />
+            </div>
+            <div>
+              <label style={{ display: 'block', fontSize: '0.75rem', color: 'var(--text-secondary)', marginBottom: '3px' }}>
+                Visibility
+              </label>
+              <select
+                className="input"
+                disabled={isReadOnly}
+                value={config.recapVisibility || 'archived_only'}
+                onChange={(e) =>
+                  onDispatch({
+                    type: 'update_config',
+                    partial: { recapVisibility: e.target.value as RecapVisibility },
+                  })
+                }
+              >
+                <option value="archived_only">Archived Only (Default)</option>
+                <option value="always">Always Visible (When Live)</option>
+                <option value="staff_only">Staff Only</option>
+              </select>
+            </div>
+          </div>
+
+          <RulesDocModal
+            isOpen={isRecapPreviewOpen}
+            onClose={() => setIsRecapPreviewOpen(false)}
+            rulesUrl={config.recapUrl}
+            title={`${config.pageTitle || 'Event'} — ${resolveRecapButtonLabel(config.recapLabel)}`}
           />
         </div>
 
@@ -870,16 +987,23 @@ export const EventRulesTab: React.FC<EventRulesTabProps> = ({
             disabled={isReadOnly}
             value={config.boardVisibility}
             onChange={(e) => {
-              const nextVis = e.target.value as 'public' | 'private';
+              const nextVis = e.target.value as BoardVisibility;
               const partial: Partial<EventConfig> = { boardVisibility: nextVis };
               if (nextVis === 'public' && scoreboardVisibility === 'own_team_only') {
                 partial.scoreboardVisibility = 'public';
+                partial.enableOverviewPage = true;
+              } else if (
+                nextVis === 'members_only' &&
+                scoreboardVisibility === 'own_team_only'
+              ) {
+                partial.scoreboardVisibility = 'members_only';
                 partial.enableOverviewPage = true;
               }
               onDispatch({ type: 'update_config', partial });
             }}
           >
             <option value="public">Public (All teams visible)</option>
+            <option value="members_only">Members Only (All teams visible to members)</option>
             <option value="private">Private (Teams only see own progress)</option>
           </select>
         </div>
@@ -892,7 +1016,7 @@ export const EventRulesTab: React.FC<EventRulesTabProps> = ({
             Scoreboard Visibility
             <HelpTip
               label="About Scoreboard Visibility"
-              text="On private boards, Public and Members Only automatically serve a spoiler-free standings summary (rank, board, points, finish time — no tile details)."
+              text="On private boards, Public and Members Only automatically serve a spoiler-free standings summary (redacted server-side using the options below)."
             />
           </label>
           <select
@@ -927,6 +1051,141 @@ export const EventRulesTab: React.FC<EventRulesTabProps> = ({
             )}
           </select>
         </div>
+
+        {scoreboardVisibility !== 'disabled' && scoreboardVisibility !== 'own_team_only' && (
+          <div
+            style={{
+              padding: '0.75rem',
+              borderRadius: '8px',
+              border: '1px solid var(--border-subtle)',
+              backgroundColor: 'var(--bg-surface-elevated)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '0.55rem',
+            }}
+          >
+            <div style={{ fontSize: '0.82rem', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '6px' }}>
+              <span>Rival Standings &amp; Feed Visibility</span>
+              <HelpTip
+                label="About Rival Visibility"
+                text="Control how much rival progress appears on the Scoreboard. On private boards, hidden fields are stripped server-side from standings/summary."
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="standings-scope-select"
+                style={{ display: 'block', fontSize: '0.75rem', color: 'var(--text-secondary)', marginBottom: '3px' }}
+              >
+                Standings Scope
+              </label>
+              <select
+                id="standings-scope-select"
+                className="input"
+                disabled={isReadOnly}
+                value={visibilityConfig.standingsScope}
+                onChange={(e) =>
+                  onDispatch({
+                    type: 'update_config',
+                    partial: {
+                      visibilityConfig: {
+                        ...visibilityConfig,
+                        standingsScope: e.target.value as StandingsScope,
+                      },
+                    },
+                  })
+                }
+              >
+                <option value="all">All Teams</option>
+                <option value="top_3">Top 3 Only (+ Own Team)</option>
+              </select>
+            </div>
+
+            <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.78rem', cursor: isReadOnly ? 'not-allowed' : 'pointer' }}>
+              <input
+                type="checkbox"
+                disabled={isReadOnly}
+                checked={visibilityConfig.showRivalStage}
+                onChange={(e) =>
+                  onDispatch({
+                    type: 'update_config',
+                    partial: {
+                      visibilityConfig: {
+                        ...visibilityConfig,
+                        showRivalStage: e.target.checked,
+                      },
+                    },
+                  })
+                }
+              />
+              <span>Show Rival Current Stage / Board</span>
+            </label>
+
+            <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.78rem', cursor: isReadOnly ? 'not-allowed' : 'pointer' }}>
+              <input
+                type="checkbox"
+                disabled={isReadOnly}
+                checked={visibilityConfig.showRivalScores}
+                onChange={(e) =>
+                  onDispatch({
+                    type: 'update_config',
+                    partial: {
+                      visibilityConfig: {
+                        ...visibilityConfig,
+                        showRivalScores: e.target.checked,
+                      },
+                    },
+                  })
+                }
+              />
+              <span>Show Rival Scores &amp; Tile Counts</span>
+            </label>
+
+            {config.boardVisibility !== 'private' && (
+              <>
+                <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.78rem', cursor: isReadOnly ? 'not-allowed' : 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    disabled={isReadOnly}
+                    checked={visibilityConfig.showProgressChart}
+                    onChange={(e) =>
+                      onDispatch({
+                        type: 'update_config',
+                        partial: {
+                          visibilityConfig: {
+                            ...visibilityConfig,
+                            showProgressChart: e.target.checked,
+                          },
+                        },
+                      })
+                    }
+                  />
+                  <span>Show Progress Chart</span>
+                </label>
+
+                <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.78rem', cursor: isReadOnly ? 'not-allowed' : 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    disabled={isReadOnly}
+                    checked={visibilityConfig.showActivityFeed}
+                    onChange={(e) =>
+                      onDispatch({
+                        type: 'update_config',
+                        partial: {
+                          visibilityConfig: {
+                            ...visibilityConfig,
+                            showActivityFeed: e.target.checked,
+                          },
+                        },
+                      })
+                    }
+                  />
+                  <span>Show Recent Activity Feed</span>
+                </label>
+              </>
+            )}
+          </div>
+        )}
 
         {config.boardVisibility === 'private' && (
           <div>

@@ -675,14 +675,39 @@ export function buildEventCheckpoint(params: {
     for (const [bId, meta] of Object.entries(document.boardMetaById ?? {})) {
       mergedMeta[bId] = BoardCanvasMetaSchema.parse(meta);
     }
-    if (Object.keys(mergedMeta).length === 0) {
-      const primaryBoardId = document.config.boards?.[0]?.id || DEFAULT_BOARD_ID;
+    const primaryBoardId = document.config.boards?.[0]?.id || DEFAULT_BOARD_ID;
+    const isSingleBoard = !document.config.boards || document.config.boards.length <= 1;
+    const existingPrimary = mergedMeta[primaryBoardId];
+    if (!existingPrimary) {
       mergedMeta[primaryBoardId] = BoardCanvasMetaSchema.parse({
         boardImageUrl: document.config.boardImageUrl ?? null,
         boardImageLowResUrl: document.config.boardImageLowResUrl ?? null,
         canvasBackgroundColor: null,
         virtualWidth: document.config.virtualWidth || 3000,
         virtualHeight: document.config.virtualHeight || 2000,
+      });
+    } else if (
+      (!existingPrimary.boardImageUrl?.trim() && document.config.boardImageUrl?.trim()) ||
+      (!existingPrimary.boardImageLowResUrl?.trim() &&
+        document.config.boardImageLowResUrl?.trim()) ||
+      isSingleBoard
+    ) {
+      mergedMeta[primaryBoardId] = BoardCanvasMetaSchema.parse({
+        ...existingPrimary,
+        boardImageUrl:
+          existingPrimary.boardImageUrl?.trim() ||
+          document.config.boardImageUrl?.trim() ||
+          null,
+        boardImageLowResUrl:
+          existingPrimary.boardImageLowResUrl?.trim() ||
+          document.config.boardImageLowResUrl?.trim() ||
+          null,
+        virtualWidth: isSingleBoard
+          ? document.config.virtualWidth || existingPrimary.virtualWidth || 3000
+          : existingPrimary.virtualWidth,
+        virtualHeight: isSingleBoard
+          ? document.config.virtualHeight || existingPrimary.virtualHeight || 2000
+          : existingPrimary.virtualHeight,
       });
     }
     payload.boardMetaById = mergedMeta;
@@ -1048,6 +1073,27 @@ export function planCheckpointImport(params: {
         }
       }
       hasBoardsChange = true;
+    }
+
+    // Backfill primary board artwork from config when older single-board exports
+    // stored null on boardMetaById[primaryBoardId] while config holds the real URL.
+    const primaryBoardIdForMeta = nextConfig.boards?.[0]?.id || DEFAULT_BOARD_ID;
+    const primaryMeta = nextBoardMeta?.[primaryBoardIdForMeta];
+    if (
+      nextBoardMeta &&
+      primaryMeta &&
+      (!primaryMeta.boardImageUrl?.trim() && nextConfig.boardImageUrl?.trim() ||
+        !primaryMeta.boardImageLowResUrl?.trim() && nextConfig.boardImageLowResUrl?.trim())
+    ) {
+      nextBoardMeta[primaryBoardIdForMeta] = {
+        ...primaryMeta,
+        boardImageUrl:
+          primaryMeta.boardImageUrl?.trim() || nextConfig.boardImageUrl?.trim() || null,
+        boardImageLowResUrl:
+          primaryMeta.boardImageLowResUrl?.trim() ||
+          nextConfig.boardImageLowResUrl?.trim() ||
+          null,
+      };
     }
 
     // Config-only shape backfill matches prior v2.0 behavior

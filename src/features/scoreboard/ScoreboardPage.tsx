@@ -21,6 +21,7 @@ import { useEventAccessPolicy } from '../../hooks/useEventAccessPolicy';
 import {
   getDefaultSlotLabel,
   rankingConfigUsesMetric,
+  redactStandingsSummaryForVisibility,
   resolveBoardProgressTarget,
   resolveEffectiveRankingConfig,
   resolveEventBoards,
@@ -35,6 +36,7 @@ import {
 } from '../../domain/scoring';
 import { resolveTeamColors } from '../../domain/teamColors';
 import { subscribeAdjustments } from '../../services/firestore/adjustments';
+import { subscribeTeamAccessDoc } from '../../services/firestore/board';
 import { firestoreEventSessionGateway } from '../../services/firestore/eventSession';
 import { TeamIcon } from '../../components/ui/TeamSwatch';
 import { TeamHoverTooltip } from '../../components/scoreboard/TeamHoverTooltip';
@@ -47,7 +49,12 @@ import {
   type ScoreboardChartTick,
 } from '../../components/scoreboard/ScoreboardProgressChart';
 import { computeTooltipCoords } from '../../components/board/BoardTileTooltip';
-import type { ScoreAdjustment, ScoringMode, StandingsSummaryDoc } from '../../types';
+import type {
+  ScoreAdjustment,
+  ScoringMode,
+  StandingsSummaryDoc,
+  TeamAccessDoc,
+} from '../../types';
 
 export { computeScoreboardChartDimensions, buildChartTimeTicks, type ScoreboardChartTick };
 
@@ -120,8 +127,8 @@ export const ScoreboardPage: React.FC = () => {
   const showBoardPoints = resolveShowBoardPoints(config, isMultiBoard);
   const showTotalPoints = resolveShowTotalPoints(config, isMultiBoard);
   const hideTotalPoints = !showTotalPoints;
-  const boardTitleById = useMemo(
-    () => new Map(boards.map((b) => [b.id, b.title || b.id])),
+  const boardById = useMemo(
+    () => new Map(boards.map((b) => [b.id, b])),
     [boards]
   );
   const boardTargetsById = useMemo(() => {
@@ -140,22 +147,11 @@ export const ScoreboardPage: React.FC = () => {
     }
     return map;
   }, [boards, config.raceFinishConditions, tiles, useTilePoints]);
-  const formatBoardPoints = (
-    boardId: string | null | undefined,
-    score: number
-  ): string => {
-    if (boardId) {
-      const target = boardTargetsById.get(boardId);
-      if (target?.kind === 'points') {
-        return `${score} / ${target.target}`;
-      }
-    }
-    return `${score}`;
-  };
 
   const [selectedFilterTeam, setSelectedFilterTeam] = useState<string>('all');
   const [standingsSummary, setStandingsSummary] = useState<StandingsSummaryDoc | null>(null);
   const [adjustments, setAdjustments] = useState<ScoreAdjustment[]>([]);
+  const [ownTeamAccess, setOwnTeamAccess] = useState<TeamAccessDoc | null>(null);
 
   useEffect(() => {
     if (isTeamLockedToOwn && !isStandingsOnly) {
@@ -169,6 +165,82 @@ export const ScoreboardPage: React.FC = () => {
     isEventLoaded &&
     !policy.eventAccess.isBlocked &&
     policy.scoreboard.blockedReason === null;
+
+  // Subscribe to own team's `teamAccess` so Scoreboard masks `hideTitleUntilUnlocked` boards
+  // the viewer's team has not unlocked yet.
+  useEffect(() => {
+    if (
+      !canSubscribeScoreboardData ||
+      !isMultiBoard ||
+      !userTeamId ||
+      policy.isEffectiveGodView ||
+      policy.isArchived
+    ) {
+      setOwnTeamAccess(null);
+      return;
+    }
+    const unsub = subscribeTeamAccessDoc(
+      eventId,
+      userTeamId,
+      (doc) => setOwnTeamAccess(doc),
+      () => setOwnTeamAccess(null)
+    );
+    return () => unsub();
+  }, [
+    canSubscribeScoreboardData,
+    isMultiBoard,
+    userTeamId,
+    policy.isEffectiveGodView,
+    policy.isArchived,
+    eventId,
+  ]);
+
+  const viewerUnlockedBoardIds = useMemo(() => {
+    const ids = new Set<string>();
+    if (policy.isEffectiveGodView || policy.isArchived) {
+      for (const b of boards) ids.add(b.id);
+      return ids;
+    }
+    for (const b of boards) {
+      if (!b.unlockConditions || b.unlockConditions.length === 0) {
+        ids.add(b.id);
+      }
+    }
+    for (const id of ownTeamAccess?.unlockedBoardIds ?? []) {
+      ids.add(id);
+    }
+    if (userTeamId && teamProgress[userTeamId]?.unlockedBoardIds) {
+      for (const id of teamProgress[userTeamId].unlockedBoardIds ?? []) {
+        ids.add(id);
+      }
+    }
+    return ids;
+  }, [policy.isEffectiveGodView, policy.isArchived, boards, ownTeamAccess, userTeamId, teamProgress]);
+
+  const formatSafeBoardLabel = (boardId: string | null | undefined): string | null => {
+    if (!boardId) return null;
+    const b = boardById.get(boardId);
+    if (!b) return boardId;
+    if (b.hideTitleUntilUnlocked && !viewerUnlockedBoardIds.has(boardId)) {
+      return `Board ${b.order + 1}`;
+    }
+    return b.title || b.id;
+  };
+
+  const formatBoardPoints = (
+    boardId: string | null | undefined,
+    score: number
+  ): string => {
+    if (boardId && viewerUnlockedBoardIds.has(boardId)) {
+      const target = boardTargetsById.get(boardId);
+      if (target?.kind === 'points') {
+        return `${score} / ${target.target}`;
+      }
+    }
+    return `${score}`;
+  };
+
+  const vis = policy.scoreboard.visibilityConfig;
 
   // Subscribe to 1-read spoiler-free standings summary in Standings Only mode
   useEffect(() => {
@@ -321,14 +393,23 @@ export const ScoreboardPage: React.FC = () => {
       filterTeamId: null,
       activityLimit: 0,
     });
-    return buildStandingsSummary({
+    const rawSummary = buildStandingsSummary({
       eventId,
       snapshot: fullSnapshot,
       scoringMode,
     });
+    if (policy.isPrivateBoard && !policy.isEffectiveGodView) {
+      return {
+        ...rawSummary,
+        entries: redactStandingsSummaryForVisibility(rawSummary.entries, config.visibilityConfig),
+      };
+    }
+    return rawSummary;
   }, [
     isStandingsOnly,
     policy.preview.isActive,
+    policy.isPrivateBoard,
+    policy.isEffectiveGodView,
     standingsSummary,
     teams,
     teamProgress,
@@ -337,6 +418,7 @@ export const ScoreboardPage: React.FC = () => {
     scoringMode,
     useTilePoints,
     config.rankingConfig,
+    config.visibilityConfig,
     boards,
     config.boardUnlockOnVerifiedOnly,
     config.raceFinishConditions,
@@ -535,9 +617,7 @@ export const ScoreboardPage: React.FC = () => {
     }
     if (metric === 'board_progression') {
       if (entry.finishedAt) return 'FINISHED';
-      return entry.furthestBoardId
-        ? boardTitleById.get(entry.furthestBoardId) || entry.furthestBoardId
-        : 'Stage 1';
+      return formatSafeBoardLabel(entry.furthestBoardId) || 'Stage 1';
     }
     if (metric === 'tile_count' || hideTotalPoints) {
       return `${entry.completedCount} TILES`;
@@ -559,9 +639,17 @@ export const ScoreboardPage: React.FC = () => {
 
   // Spoiler-Free Standings-Only View (backed by 1-read `standings/summary`, with live View As fallback)
   if (isStandingsOnly) {
-    const entries = effectiveStandingsSummary?.entries || [];
     const summaryHidePoints = hideTotalPoints;
     const summaryRace = isRaceMode;
+    const rawEntries = effectiveStandingsSummary?.entries || [];
+    const entries =
+      vis.standingsScope === 'top_3' ? rawEntries.filter((e) => e.rank <= 3) : rawEntries;
+    const showStageCol = summaryRace && vis.showRivalStage;
+    const showScoresCol = vis.showRivalScores;
+    const ownProgress = userTeamId ? teamProgress[userTeamId] : undefined;
+    const ownTeamInEntries = Boolean(userTeamId && entries.some((e) => e.teamId === userTeamId));
+    const showOwnTeamExtraCard =
+      vis.standingsScope === 'top_3' && Boolean(userTeamId && teams[userTeamId] && ownProgress && !ownTeamInEntries);
 
     let exclTop2LeaderId: string | null = null;
     if (!hasCustomRanking && showTotalPoints && summaryRace && entries.length > 2) {
@@ -650,9 +738,20 @@ export const ScoreboardPage: React.FC = () => {
                 const team = teams[entry.teamId];
                 const tc = resolveTeamColors(team);
                 const titles = ['1st Place', '2nd Place', '3rd Place'];
-                const stageLabel = entry.furthestBoardId
-                  ? boardTitleById.get(entry.furthestBoardId) || entry.furthestBoardId
-                  : null;
+                const isOwn = Boolean(userTeamId && entry.teamId === userTeamId);
+                const ownBoardId = isOwn ? ownProgress?.furthestBoardId ?? null : null;
+                const displayBoardId = showStageCol ? entry.furthestBoardId : ownBoardId;
+                const stageLabel = formatSafeBoardLabel(displayBoardId);
+                const displayScore = showScoresCol
+                  ? entry.score
+                  : isOwn && ownProgress
+                    ? ownProgress.totalScore
+                    : null;
+                const displayBoardScore = showScoresCol
+                  ? entry.furthestBoardScore
+                  : isOwn && ownProgress && displayBoardId
+                    ? ownProgress.boardScores?.[displayBoardId] ?? 0
+                    : null;
                 return (
                   <div
                     key={entry.teamId}
@@ -672,13 +771,17 @@ export const ScoreboardPage: React.FC = () => {
                         )}
                       </span>
                       <span className="badge badge-unlocked" style={{ fontSize: '0.92rem', padding: '4px 10px' }}>
-                        {formatMetricHeroBadge(entry)}
+                        {showScoresCol
+                          ? formatMetricHeroBadge(entry)
+                          : displayScore !== null
+                            ? `${displayScore} PTS`
+                            : `#${entry.rank}`}
                       </span>
                     </div>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '0.35rem' }}>
                       {renderTeamTrigger(entry.teamId, team?.name || entry.teamId, team, 26, true)}
                     </div>
-                    {hasTileProgression && (
+                    {hasTileProgression && showStageCol && (
                       <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', marginBottom: '0.25rem' }}>
                         {entry.progressionTierLabel ? (
                           <span>
@@ -692,9 +795,9 @@ export const ScoreboardPage: React.FC = () => {
                         )}
                       </div>
                     )}
-                    {summaryRace && (
+                    {summaryRace && (showStageCol || (isOwn && stageLabel)) && (
                       <div style={{ fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
-                        {entry.finishedAt ? (
+                        {showScoresCol && entry.finishedAt ? (
                           <span style={{ color: '#34d399', fontWeight: 600 }}>
                             <Flag size={13} style={{ verticalAlign: 'middle', marginRight: '4px' }} />
                             Finished {new Date(entry.finishedAt).toLocaleString()}
@@ -702,8 +805,8 @@ export const ScoreboardPage: React.FC = () => {
                         ) : (
                           <span>
                             Stage: <strong>{stageLabel || '—'}</strong>
-                            {showBoardPoints
-                              ? ` (${formatBoardPoints(entry.furthestBoardId, entry.furthestBoardScore)} pts)`
+                            {showBoardPoints && displayBoardScore !== null
+                              ? ` (${formatBoardPoints(displayBoardId, displayBoardScore)} pts)`
                               : ''}
                           </span>
                         )}
@@ -714,7 +817,43 @@ export const ScoreboardPage: React.FC = () => {
               })}
             </div>
 
-            {exclTop2LeaderId && (
+            {showOwnTeamExtraCard && userTeamId && ownProgress && (
+              <div
+                className="card"
+                style={{
+                  marginBottom: '1.25rem',
+                  padding: '0.9rem 1.25rem',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  flexWrap: 'wrap',
+                  gap: '0.75rem',
+                  borderColor: 'var(--accent-primary)',
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <span className="badge badge-unlocked">Your Team</span>
+                  {renderTeamTrigger(userTeamId, teams[userTeamId]?.name || userTeamId, teams[userTeamId], 22)}
+                </div>
+                <div style={{ display: 'flex', gap: '1rem', fontSize: '0.84rem', color: 'var(--text-secondary)', flexWrap: 'wrap' }}>
+                  {summaryRace && ownProgress.furthestBoardId && (
+                    <span>
+                      Stage: <strong>{formatSafeBoardLabel(ownProgress.furthestBoardId) || '—'}</strong>
+                    </span>
+                  )}
+                  <span>
+                    Tiles: <strong>{ownProgress.completedTileCount}</strong>
+                  </span>
+                  {!summaryHidePoints && (
+                    <span>
+                      Score: <strong>{ownProgress.totalScore} pts</strong>
+                    </span>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {showScoresCol && exclTop2LeaderId && (
               <div
                 className="card"
                 style={{
@@ -749,20 +888,23 @@ export const ScoreboardPage: React.FC = () => {
                     <tr>
                       <th scope="col">Rank</th>
                       <th scope="col">Team</th>
-                      {hasTileProgression && <th scope="col">Progression</th>}
-                      {summaryRace && <th scope="col">Stage / Finish</th>}
-                      {summaryRace && isMultiBoard && showBoardPoints && <th scope="col">Board Pts</th>}
-                      <th scope="col">Tiles</th>
-                      {!summaryHidePoints && <th scope="col" style={{ textAlign: 'right' }}>Total Score</th>}
+                      {hasTileProgression && showStageCol && <th scope="col">Progression</th>}
+                      {showStageCol && <th scope="col">Stage / Finish</th>}
+                      {showStageCol && isMultiBoard && showBoardPoints && showScoresCol && (
+                        <th scope="col">Board Pts</th>
+                      )}
+                      {showScoresCol && <th scope="col">Tiles</th>}
+                      {showScoresCol && !summaryHidePoints && (
+                        <th scope="col" style={{ textAlign: 'right' }}>Total Score</th>
+                      )}
                     </tr>
                   </thead>
                   <tbody>
                     {entries.map((entry) => {
                       const team = teams[entry.teamId];
                       const tc = resolveTeamColors(team);
-                      const stageLabel = entry.furthestBoardId
-                        ? boardTitleById.get(entry.furthestBoardId) || entry.furthestBoardId
-                        : '—';
+                      const isOwn = Boolean(userTeamId && entry.teamId === userTeamId);
+                      const stageLabel = formatSafeBoardLabel(entry.furthestBoardId) || '—';
                       return (
                         <tr key={entry.teamId}>
                           <td
@@ -796,9 +938,16 @@ export const ScoreboardPage: React.FC = () => {
                             </div>
                           </td>
                           <td>
-                            {renderTeamTrigger(entry.teamId, team?.name || entry.teamId, team, 22)}
+                            <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                              {renderTeamTrigger(entry.teamId, team?.name || entry.teamId, team, 22)}
+                              {isOwn && (
+                                <span className="badge badge-unlocked" style={{ fontSize: '0.6rem', padding: '1px 5px' }}>
+                                  You
+                                </span>
+                              )}
+                            </div>
                           </td>
-                          {hasTileProgression && (
+                          {hasTileProgression && showStageCol && (
                             <td style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
                               {entry.progressionTierLabel ? (
                                 <div>
@@ -814,20 +963,22 @@ export const ScoreboardPage: React.FC = () => {
                               )}
                             </td>
                           )}
-                          {summaryRace && (
-                            <td style={{ fontSize: '0.82rem', color: entry.finishedAt ? '#34d399' : 'var(--text-secondary)' }}>
-                              {entry.finishedAt
+                          {showStageCol && (
+                            <td style={{ fontSize: '0.82rem', color: showScoresCol && entry.finishedAt ? '#34d399' : 'var(--text-secondary)' }}>
+                              {showScoresCol && entry.finishedAt
                                 ? `Finished (${new Date(entry.finishedAt).toLocaleString()})`
                                 : stageLabel}
                             </td>
                           )}
-                          {summaryRace && isMultiBoard && showBoardPoints && (
+                          {showStageCol && isMultiBoard && showBoardPoints && showScoresCol && (
                             <td style={{ color: 'var(--text-secondary)' }}>
                               {formatBoardPoints(entry.furthestBoardId, entry.furthestBoardScore)}
                             </td>
                           )}
-                          <td style={{ color: 'var(--text-secondary)' }}>{entry.completedCount}</td>
-                          {!summaryHidePoints && (
+                          {showScoresCol && (
+                            <td style={{ color: 'var(--text-secondary)' }}>{entry.completedCount}</td>
+                          )}
+                          {showScoresCol && !summaryHidePoints && (
                             <td style={{ textAlign: 'right', fontWeight: 700, color: 'var(--accent-primary)' }}>
                               <div>{entry.score}</div>
                               {renderPointsBreakdownSub(entry.bonusTileScore, entry.adjustmentScore)}
@@ -956,15 +1107,16 @@ export const ScoreboardPage: React.FC = () => {
           >
             {visibleRankedTeams.slice(0, 3).map((entry, idx) => {
               const tc = resolveTeamColors(entry.team);
+              const isOwn = Boolean(userTeamId && entry.team.id === userTeamId);
+              const canSeeEntryStage = vis.showRivalStage || isOwn;
+              const canSeeEntryScores = vis.showRivalScores || isOwn;
               const icons = [
                 <Trophy key="1" size={22} color="#fbbf24" />,
                 <Medal key="2" size={22} color="#94a3b8" />,
                 <Award key="3" size={22} color="#d97706" />,
               ];
               const titles = ['1st Place', '2nd Place', '3rd Place'];
-              const stageLabel = entry.furthestBoardId
-                ? boardTitleById.get(entry.furthestBoardId) || entry.furthestBoardId
-                : null;
+              const stageLabel = formatSafeBoardLabel(entry.furthestBoardId);
               return (
                 <div
                   key={entry.team.id}
@@ -985,13 +1137,13 @@ export const ScoreboardPage: React.FC = () => {
                       )}
                     </span>
                     <span className="badge badge-unlocked" style={{ fontSize: '0.92rem', padding: '4px 10px' }}>
-                      {formatMetricHeroBadge(entry)}
+                      {canSeeEntryScores ? formatMetricHeroBadge(entry) : `#${entry.rank ?? idx + 1}`}
                     </span>
                   </div>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '0.35rem' }}>
                     {renderTeamTrigger(entry.team.id, entry.team.name, entry.team, 26, true)}
                   </div>
-                  {hasTileProgression && (
+                  {hasTileProgression && canSeeEntryStage && (
                     <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', marginBottom: '0.25rem' }}>
                       {entry.progressionTierLabel ? (
                         <span>
@@ -1006,9 +1158,9 @@ export const ScoreboardPage: React.FC = () => {
                       )}
                     </div>
                   )}
-                  {isRaceMode && (
-                    <div style={{ fontSize: '0.82rem', color: entry.finishedAt ? '#34d399' : 'var(--text-secondary)', marginBottom: '0.35rem' }}>
-                      {entry.finishedAt ? (
+                  {isRaceMode && canSeeEntryStage && (
+                    <div style={{ fontSize: '0.82rem', color: canSeeEntryScores && entry.finishedAt ? '#34d399' : 'var(--text-secondary)', marginBottom: '0.35rem' }}>
+                      {canSeeEntryScores && entry.finishedAt ? (
                         <strong>
                           <Flag size={13} style={{ verticalAlign: 'middle', marginRight: '4px' }} />
                           Finished {new Date(entry.finishedAt).toLocaleString()}
@@ -1016,7 +1168,7 @@ export const ScoreboardPage: React.FC = () => {
                       ) : (
                         <span>
                           Stage: <strong>{stageLabel || '—'}</strong>
-                          {showBoardPoints
+                          {showBoardPoints && canSeeEntryScores
                             ? ` (${formatBoardPoints(entry.furthestBoardId, entry.furthestBoardScore)} pts)`
                             : ''}
                         </span>
@@ -1026,23 +1178,27 @@ export const ScoreboardPage: React.FC = () => {
                   <div style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', marginBottom: '0.75rem' }}>
                     Captain: {entry.team.captainName || 'None'} • {entry.team.roster.length || entry.team.members.length} Members
                   </div>
-                  <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)', display: 'flex', justifyContent: 'space-between', marginBottom: '4px' }}>
-                    <span>
-                      {entry.completedCount} / {totalTilesCount} Tiles
-                    </span>
-                    <span>{entry.completionPercentage}%</span>
-                  </div>
-                  <div style={{ height: '7px', borderRadius: '4px', backgroundColor: 'var(--bg-surface-elevated)', overflow: 'hidden' }}>
-                    <div
-                      style={{
-                        width: `${entry.completionPercentage}%`,
-                        height: '100%',
-                        background: tc.isSolid
-                          ? tc.primary
-                          : `repeating-linear-gradient(135deg, ${tc.primary}, ${tc.primary} 10px, ${tc.secondary} 10px, ${tc.secondary} 16px)`,
-                      }}
-                    />
-                  </div>
+                  {canSeeEntryScores && (
+                    <>
+                      <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)', display: 'flex', justifyContent: 'space-between', marginBottom: '4px' }}>
+                        <span>
+                          {entry.completedCount} / {totalTilesCount} Tiles
+                        </span>
+                        <span>{entry.completionPercentage}%</span>
+                      </div>
+                      <div style={{ height: '7px', borderRadius: '4px', backgroundColor: 'var(--bg-surface-elevated)', overflow: 'hidden' }}>
+                        <div
+                          style={{
+                            width: `${entry.completionPercentage}%`,
+                            height: '100%',
+                            background: tc.isSolid
+                              ? tc.primary
+                              : `repeating-linear-gradient(135deg, ${tc.primary}, ${tc.primary} 10px, ${tc.secondary} 10px, ${tc.secondary} 16px)`,
+                          }}
+                        />
+                      </div>
+                    </>
+                  )}
                 </div>
               );
             })}
@@ -1084,19 +1240,24 @@ export const ScoreboardPage: React.FC = () => {
           )}
 
           {/* Points / Tiles Over Time Stepped Chart */}
-          <ScoreboardProgressChart
-            chartSeries={chartSeries}
-            chartTeamIds={chartTeamIds}
-            teams={teams}
-            hidePoints={hideTotalPoints}
-            canSeeContributors={policy.scoreboard.canSeeContributorNames}
-            showProgressionHint={hasTileProgression || hasBoardProgression}
-            resetKey={`${eventId}:${selectedFilterTeam}`}
-          />
+          {vis.showProgressChart && (
+            <ScoreboardProgressChart
+              chartSeries={chartSeries}
+              chartTeamIds={chartTeamIds}
+              teams={teams}
+              hidePoints={hideTotalPoints}
+              canSeeContributors={policy.scoreboard.canSeeContributorNames}
+              showProgressionHint={hasTileProgression || hasBoardProgression}
+              resetKey={`${eventId}:${selectedFilterTeam}`}
+            />
+          )}
 
           {/* Main Grid: Complete Standings + Activity Feed */}
           <div className="scoreboard-split-wrap">
-            <div className="scoreboard-split-grid">
+            <div
+              className="scoreboard-split-grid"
+              style={vis.showActivityFeed ? undefined : { gridTemplateColumns: '1fr' }}
+            >
               {/* Standings Table */}
               <div className="card scoreboard-standings-card">
                 <h2 style={{ fontSize: '1.15rem', marginBottom: '0.85rem', display: 'flex', alignItems: 'center', gap: '8px' }}>
@@ -1109,20 +1270,30 @@ export const ScoreboardPage: React.FC = () => {
                       <tr>
                         <th scope="col">Rank</th>
                         <th scope="col">Team</th>
-                        {hasTileProgression && <th scope="col">Progression</th>}
-                        {isRaceMode && <th scope="col">Stage / Finish</th>}
-                        {isRaceMode && isMultiBoard && showBoardPoints && <th scope="col">Board Pts</th>}
-                        <th scope="col">Tiles</th>
-                        <th scope="col">Tie-Breaker (Last Scored)</th>
-                        {!hideTotalPoints && <th scope="col" style={{ textAlign: 'right' }}>Score</th>}
+                        {hasTileProgression && vis.showRivalStage && <th scope="col">Progression</th>}
+                        {isRaceMode && vis.showRivalStage && <th scope="col">Stage / Finish</th>}
+                        {isRaceMode && isMultiBoard && showBoardPoints && vis.showRivalStage && vis.showRivalScores && (
+                          <th scope="col">Board Pts</th>
+                        )}
+                        {vis.showRivalScores && <th scope="col">Tiles</th>}
+                        {vis.showRivalScores && <th scope="col">Tie-Breaker (Last Scored)</th>}
+                        {!hideTotalPoints && vis.showRivalScores && (
+                          <th scope="col" style={{ textAlign: 'right' }}>Score</th>
+                        )}
                       </tr>
                     </thead>
                     <tbody>
-                      {visibleRankedTeams.map((entry, idx) => {
+                      {(vis.standingsScope === 'top_3'
+                        ? visibleRankedTeams.filter(
+                            (e, i) => (e.rank ?? i + 1) <= 3 || (userTeamId && e.team.id === userTeamId)
+                          )
+                        : visibleRankedTeams
+                      ).map((entry, idx) => {
                         const tc = resolveTeamColors(entry.team);
-                        const stageLabel = entry.furthestBoardId
-                          ? boardTitleById.get(entry.furthestBoardId) || entry.furthestBoardId
-                          : '—';
+                        const isOwn = Boolean(userTeamId && entry.team.id === userTeamId);
+                        const canSeeEntryStage = vis.showRivalStage || isOwn;
+                        const canSeeEntryScores = vis.showRivalScores || isOwn;
+                        const stageLabel = formatSafeBoardLabel(entry.furthestBoardId) || '—';
                         return (
                           <tr key={entry.team.id}>
                             <td
@@ -1158,9 +1329,9 @@ export const ScoreboardPage: React.FC = () => {
                             <td>
                               {renderTeamTrigger(entry.team.id, entry.team.name, entry.team, 22)}
                             </td>
-                            {hasTileProgression && (
+                            {hasTileProgression && vis.showRivalStage && (
                               <td style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
-                                {entry.progressionTierLabel ? (
+                                {canSeeEntryStage && entry.progressionTierLabel ? (
                                   <div>
                                     <strong>{entry.progressionTierLabel}</strong>
                                     {entry.progressionReachedTileId ? ` (${entry.progressionReachedTileId})` : ''}
@@ -1175,27 +1346,33 @@ export const ScoreboardPage: React.FC = () => {
                                 )}
                               </td>
                             )}
-                            {isRaceMode && (
-                              <td style={{ fontSize: '0.8rem', color: entry.finishedAt ? '#34d399' : 'var(--text-secondary)' }}>
-                                {entry.finishedAt
+                            {isRaceMode && vis.showRivalStage && (
+                              <td style={{ fontSize: '0.8rem', color: canSeeEntryScores && entry.finishedAt ? '#34d399' : 'var(--text-secondary)' }}>
+                                {canSeeEntryScores && entry.finishedAt
                                   ? `Finished (${new Date(entry.finishedAt).toLocaleString()})`
-                                  : stageLabel}
+                                  : canSeeEntryStage
+                                    ? stageLabel
+                                    : '—'}
                               </td>
                             )}
-                            {isRaceMode && isMultiBoard && showBoardPoints && (
+                            {isRaceMode && isMultiBoard && showBoardPoints && vis.showRivalStage && vis.showRivalScores && (
                               <td style={{ color: 'var(--text-secondary)' }}>
                                 {formatBoardPoints(entry.furthestBoardId, entry.furthestBoardScore)}
                               </td>
                             )}
-                            <td style={{ color: 'var(--text-secondary)' }}>
-                              {entry.completedCount} / {totalTilesCount}
-                            </td>
-                            <td style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
-                              {entry.lastCompletionTime
-                                ? new Date(entry.lastCompletionTime).toLocaleString()
-                                : '—'}
-                            </td>
-                            {!hideTotalPoints && (
+                            {vis.showRivalScores && (
+                              <td style={{ color: 'var(--text-secondary)' }}>
+                                {entry.completedCount} / {totalTilesCount}
+                              </td>
+                            )}
+                            {vis.showRivalScores && (
+                              <td style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
+                                {entry.lastCompletionTime
+                                  ? new Date(entry.lastCompletionTime).toLocaleString()
+                                  : '—'}
+                              </td>
+                            )}
+                            {!hideTotalPoints && vis.showRivalScores && (
                               <td style={{ textAlign: 'right', fontWeight: 700, color: 'var(--accent-primary)' }}>
                                 <div>{entry.score}</div>
                                 {renderPointsBreakdownSub(entry.bonusTileScore, entry.adjustmentScore)}
@@ -1210,6 +1387,7 @@ export const ScoreboardPage: React.FC = () => {
               </div>
 
               {/* Recent Activity Feed */}
+              {vis.showActivityFeed && (
               <div
                 className={`card scoreboard-activity-card${activityFeed.length > 0 ? ' scoreboard-activity-card--populated' : ''}`}
               >
@@ -1327,6 +1505,7 @@ export const ScoreboardPage: React.FC = () => {
                   </div>
                 </div>
               </div>
+              )}
             </div>
           </div>
 
@@ -1364,7 +1543,7 @@ export const ScoreboardPage: React.FC = () => {
                           </td>
                           <td style={{ color: 'var(--text-secondary)' }}>
                             {adj.scope === 'board' && adj.boardId
-                              ? boardTitleById.get(adj.boardId) || adj.boardId
+                              ? formatSafeBoardLabel(adj.boardId) || adj.boardId
                               : 'Overall'}
                           </td>
                           <td>{adj.reason}</td>

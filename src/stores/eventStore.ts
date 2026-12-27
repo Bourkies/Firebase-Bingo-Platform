@@ -29,6 +29,7 @@ export interface EventState {
   privateBoardImageUrl: string | null;
   privateBoardImageLowResUrl: string | null;
   privateRulesUrl: string | null;
+  privateRecapUrl: string | null;
   tiles: Record<string, TileDefinition>;
   tileOrder: string[];
   isLoading: boolean;
@@ -48,6 +49,7 @@ export interface EventState {
       boardImageUrl: string | null;
       boardImageLowResUrl: string | null;
       rulesUrl: string | null;
+      recapUrl?: string | null;
     }
   ) => void;
   subscribeEventRegistry: () => () => void;
@@ -85,6 +87,7 @@ export function createEventStore(
     privateBoardImageUrl: null,
     privateBoardImageLowResUrl: null,
     privateRulesUrl: null,
+    privateRecapUrl: null,
     tiles: {},
     tileOrder: [],
     isLoading: false,
@@ -107,6 +110,7 @@ export function createEventStore(
         privateBoardImageUrl: null,
         privateBoardImageLowResUrl: null,
         privateRulesUrl: null,
+        privateRecapUrl: null,
         tiles: {},
         tileOrder: [],
         isLoaded: false,
@@ -123,6 +127,10 @@ export function createEventStore(
         privateBoardImageUrl: privateConfig.boardImageUrl?.trim() || null,
         privateBoardImageLowResUrl: privateConfig.boardImageLowResUrl?.trim() || null,
         privateRulesUrl: privateConfig.rulesUrl?.trim() || null,
+        privateRecapUrl:
+          privateConfig.recapUrl !== undefined
+            ? privateConfig.recapUrl?.trim() || null
+            : get().privateRecapUrl,
       });
     },
 
@@ -150,6 +158,7 @@ export function createEventStore(
                 updates.privateBoardImageUrl = null;
                 updates.privateBoardImageLowResUrl = null;
                 updates.privateRulesUrl = null;
+                updates.privateRecapUrl = null;
                 updates.tiles = {};
                 updates.tileOrder = [];
                 updates.isLoaded = false;
@@ -192,6 +201,7 @@ export function createEventStore(
               updates.privateBoardImageUrl = null;
               updates.privateBoardImageLowResUrl = null;
               updates.privateRulesUrl = null;
+              updates.privateRecapUrl = null;
               updates.tiles = {};
               updates.tileOrder = [];
               updates.isLoaded = false;
@@ -307,6 +317,7 @@ export function createEventStore(
             privateBoardImageUrl: priv?.boardImageUrl ?? null,
             privateBoardImageLowResUrl: priv?.boardImageLowResUrl ?? null,
             privateRulesUrl: priv?.rulesUrl ?? null,
+            privateRecapUrl: priv?.recapUrl ?? null,
           });
         },
         (err) => {
@@ -317,6 +328,7 @@ export function createEventStore(
             privateBoardImageUrl: null,
             privateBoardImageLowResUrl: null,
             privateRulesUrl: null,
+            privateRecapUrl: null,
           });
         }
       );
@@ -330,6 +342,7 @@ export function createEventStore(
           privateBoardImageUrl: null,
           privateBoardImageLowResUrl: null,
           privateRulesUrl: null,
+          privateRecapUrl: null,
         });
       };
     },

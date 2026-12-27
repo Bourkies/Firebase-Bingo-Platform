@@ -20,7 +20,12 @@ import type { AppRoute } from '../types/ui';
 import {
   canAccessEventDirectly,
   canViewEventOnHome,
+  isEventRecapProtected,
 } from './eventLifecycle';
+import {
+  resolveVisibilityConfig,
+  type VisibilityConfigLike,
+} from './conditions';
 
 export type ViewAsRole = 'spectator' | 'player' | 'captain' | 'event_mod';
 export type ViewAsEventState = 'current' | 'simulate_live' | 'simulate_censored';
@@ -76,11 +81,18 @@ export function resolveScoreboardVisibility(
     ) {
       return 'public';
     }
+    if (
+      config.boardVisibility === 'members_only' &&
+      config.scoreboardVisibility === 'own_team_only'
+    ) {
+      return 'members_only';
+    }
     return config.scoreboardVisibility;
   }
   if (config.enableOverviewPage === false) {
     return 'disabled';
   }
+  if (config.boardVisibility === 'members_only') return 'members_only';
   return config.boardVisibility === 'private' ? 'own_team_only' : 'public';
 }
 
@@ -106,6 +118,9 @@ export interface EventAccessPolicyInput {
     | 'setupModeEnabled'
     | 'censorTilesBeforeEvent'
     | 'showRulesWhenCensored'
+    | 'recapUrl'
+    | 'recapVisibility'
+    | 'visibilityConfig'
     | 'enableOverviewPage'
     | 'scoreboardVisibility'
     | 'captainOnlySubmissions'
@@ -154,6 +169,7 @@ export interface EventAccessPolicy {
     board: boolean;
     scoreboard: boolean;
     rules: boolean;
+    recap: boolean;
     reviewQueue: boolean;
     teams: boolean;
     users: boolean;
@@ -164,6 +180,7 @@ export interface EventAccessPolicy {
   // BoardPage gates & team visibility
   board: {
     isBlockedBySetupMode: boolean;
+    isBlockedByAuth: boolean;
     showSetupModeWarning: boolean;
     isCensored: boolean;
     canBypassGatesWithGodView: boolean;
@@ -178,6 +195,7 @@ export interface EventAccessPolicy {
   // ScoreboardPage gates & team visibility
   scoreboard: {
     visibility: ScoreboardVisibility;
+    visibilityConfig: Required<VisibilityConfigLike>;
     isStandingsOnly: boolean;
     blockedReason: ScoreboardBlockedReason;
     showSetupModeWarning: boolean;
@@ -263,6 +281,7 @@ export interface EventAccessPolicy {
     eventState: ViewAsEventState | null;
     canUsePrivateBoardArt: boolean;
     canUsePrivateRules: boolean;
+    canUsePrivateRecap: boolean;
   };
 }
 
@@ -417,6 +436,7 @@ export function resolveEventAccessPolicy(input: EventAccessPolicyInput): EventAc
   const isArchived = effectiveEventStatus === 'archived';
   const isOffline = !isOnline || !isDbConnected;
   const isPrivateBoard = config.boardVisibility === 'private';
+  const isMembersOnlyBoard = config.boardVisibility === 'members_only';
   const policyMode: AdminPrivateViewPolicy = config.adminPrivateViewPolicy ?? 'allow_toggle';
 
   // Strict Admin-only God View: Event Mods NEVER have God View.
@@ -443,15 +463,17 @@ export function resolveEventAccessPolicy(input: EventAccessPolicyInput): EventAc
     isEventAdmin && !isEffectiveGodView && !isLockedByPrivatePolicy
   );
 
-  const canViewAllTeams = !isPrivateBoard
-    ? true
-    : !isEventAdmin
+  const isBlockedByBoardAuth = isMembersOnlyBoard && !eventMember && !isEffectiveGodView;
+
+  const canViewAllTeams = isPrivateBoard
+    ? !isEventAdmin
       ? false
       : policyMode === 'all_teams'
         ? true
         : policyMode === 'force_own_team_if_player'
           ? userTeamId === null
-          : isEffectiveGodView;
+          : isEffectiveGodView
+    : !isMembersOnlyBoard || Boolean(eventMember) || isEffectiveGodView;
 
   const isTeamLockedToOwn = isPrivateBoard && !canViewAllTeams;
   const filterVisibleTeams = makeTeamFilter(canViewAllTeams, userTeamId);
@@ -464,8 +486,27 @@ export function resolveEventAccessPolicy(input: EventAccessPolicyInput): EventAc
     !eventAccess.isBlocked &&
     !isBlockedBySetupMode &&
     (!isCensored || Boolean(config.showRulesWhenCensored));
+  const isRecapProtectedForEffective = isEventRecapProtected({
+    status: effectiveEventStatus ?? 'active',
+    setupModeEnabled: config.setupModeEnabled,
+    censorTilesBeforeEvent: config.censorTilesBeforeEvent,
+    recapVisibility: config.recapVisibility,
+  });
+  const recapNavVisible =
+    !eventAccess.isBlocked &&
+    !isBlockedBySetupMode &&
+    (!isRecapProtectedForEffective || isEffectiveGodView || isEventMod);
 
   const scoreboardVisibility = resolveScoreboardVisibility(config);
+  const effectiveVisibilityConfig: Required<VisibilityConfigLike> = isEffectiveGodView
+    ? {
+        showRivalStage: true,
+        showRivalScores: true,
+        showProgressChart: true,
+        showActivityFeed: true,
+        standingsScope: 'all',
+      }
+    : resolveVisibilityConfig(config.visibilityConfig);
   const isStandingsOnly =
     isPrivateBoard &&
     !canViewAllTeams &&
@@ -517,6 +558,7 @@ export function resolveEventAccessPolicy(input: EventAccessPolicyInput): EventAc
           (scoreboardVisibility !== 'members_only' || Boolean(eventMember))) ||
         isEffectiveGodView,
       rules: rulesNavVisible,
+      recap: recapNavVisible,
       reviewQueue: isEventMod,
       teams: canAccessTeamsHub,
       users: canAccessUsersHub,
@@ -532,6 +574,7 @@ export function resolveEventAccessPolicy(input: EventAccessPolicyInput): EventAc
 
     board: {
       isBlockedBySetupMode,
+      isBlockedByAuth: isBlockedByBoardAuth,
       showSetupModeWarning,
       isCensored,
       canBypassGatesWithGodView,
@@ -547,6 +590,7 @@ export function resolveEventAccessPolicy(input: EventAccessPolicyInput): EventAc
 
     scoreboard: {
       visibility: scoreboardVisibility,
+      visibilityConfig: effectiveVisibilityConfig,
       isStandingsOnly,
       blockedReason: scoreboardBlockedReason,
       showSetupModeWarning,
@@ -644,6 +688,7 @@ export function resolveEventAccessPolicy(input: EventAccessPolicyInput): EventAc
       canUsePrivateBoardArt:
         realIsEventMod && !eventAccess.isBlocked && !isBlockedBySetupMode && !isCensored,
       canUsePrivateRules: realIsEventMod && rulesNavVisible,
+      canUsePrivateRecap: realIsEventMod && recapNavVisible,
     },
   };
 }

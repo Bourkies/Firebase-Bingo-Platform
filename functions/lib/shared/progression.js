@@ -32,6 +32,8 @@ exports.compareStandingsBySlot = compareStandingsBySlot;
 exports.rankStandingsWithConfig = rankStandingsWithConfig;
 exports.compareStandingsByMode = compareStandingsByMode;
 exports.compareStandingsSummaryEntries = compareStandingsSummaryEntries;
+exports.resolveVisibilityConfig = resolveVisibilityConfig;
+exports.redactStandingsSummaryForVisibility = redactStandingsSummaryForVisibility;
 exports.DEFAULT_BOARD_ID = 'board_1';
 function normalizeTileStatusSimple(status) {
     if (!status)
@@ -1090,5 +1092,53 @@ function compareStandingsByMode(a, b, scoringMode) {
 }
 function compareStandingsSummaryEntries(a, b, scoringMode) {
     return compareStandingsByMode(a, b, scoringMode);
+}
+function resolveVisibilityConfig(raw) {
+    return {
+        showRivalStage: raw?.showRivalStage ?? true,
+        showRivalScores: raw?.showRivalScores ?? true,
+        showProgressChart: raw?.showProgressChart ?? true,
+        showActivityFeed: raw?.showActivityFeed ?? true,
+        standingsScope: raw?.standingsScope === 'top_3' ? 'top_3' : 'all',
+    };
+}
+/**
+ * Redacts private-board `standings/summary` entries server-side before committing
+ * so hidden rival stages, scores, tile counts, or 4th+ ranks never leak over the wire.
+ */
+function redactStandingsSummaryForVisibility(entries, raw) {
+    const vis = resolveVisibilityConfig(raw);
+    const scoped = vis.standingsScope === 'top_3' ? entries.filter((entry) => entry.rank <= 3) : entries;
+    if (vis.showRivalStage && vis.showRivalScores) {
+        return scoped;
+    }
+    return scoped.map((entry) => ({
+        ...entry,
+        ...(!vis.showRivalStage
+            ? {
+                furthestBoardId: null,
+                furthestBoardOrder: 0,
+                progressionTierIndex: null,
+                progressionTierLabel: null,
+                progressionReachedAt: null,
+            }
+            : {}),
+        ...(!vis.showRivalScores
+            ? {
+                score: 0,
+                completedCount: 0,
+                furthestBoardScore: 0,
+                furthestBoardTileCount: 0,
+                finishedAt: null,
+                lastCompletionTime: 0,
+                boardScores: {},
+                boardTileCounts: {},
+                bonusTileScore: 0,
+                adjustmentScore: 0,
+                progressionTierTileCount: 0,
+                hardTilesCompleted: 0,
+            }
+            : {}),
+    }));
 }
 //# sourceMappingURL=progression.js.map

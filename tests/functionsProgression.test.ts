@@ -10,7 +10,10 @@ import {
   shouldRunAdjustmentProgressionSync,
   shouldRunSubmissionProgressionSync,
 } from '../functions/src/core/progressionSync';
-import type { BoardIndexEntryLike } from '../functions/src/shared/progression';
+import {
+  redactStandingsSummaryForVisibility,
+  type BoardIndexEntryLike,
+} from '../functions/src/shared/progression';
 
 const makeBoards = (): BoardIndexEntryLike[] => [
   {
@@ -669,5 +672,104 @@ describe('Cloud Functions Progression Sync Core', () => {
         },
       })
     ).toBe(true);
+  });
+
+  it('redacts standings/summary server-side for visibilityConfig and falls back to full sync when redacted', async () => {
+    expect(
+      hasProgressionConfigChanged(
+        { boardVisibility: 'private', visibilityConfig: { showRivalStage: true } },
+        { boardVisibility: 'private', visibilityConfig: { showRivalStage: false } }
+      )
+    ).toBe(true);
+
+    const sampleEntries = [
+      {
+        teamId: 't1',
+        rank: 1,
+        score: 20,
+        completedCount: 5,
+        furthestBoardId: 'too_clever',
+        furthestBoardOrder: 1,
+        furthestBoardScore: 8,
+        furthestBoardTileCount: 2,
+        finishedAt: 5000,
+        lastCompletionTime: 5000,
+        boardScores: { plankton: 12, too_clever: 8 },
+        boardTileCounts: { plankton: 3, too_clever: 2 },
+        bonusTileScore: 2,
+        adjustmentScore: 1,
+      },
+      {
+        teamId: 't4',
+        rank: 4,
+        score: 4,
+        completedCount: 1,
+        furthestBoardId: 'plankton',
+        furthestBoardOrder: 0,
+        furthestBoardScore: 4,
+        furthestBoardTileCount: 1,
+        finishedAt: null,
+        lastCompletionTime: 3000,
+        boardScores: { plankton: 4 },
+        boardTileCounts: { plankton: 1 },
+        bonusTileScore: 0,
+        adjustmentScore: 0,
+      },
+    ];
+
+    const redacted = redactStandingsSummaryForVisibility(sampleEntries, {
+      showRivalStage: false,
+      showRivalScores: false,
+      standingsScope: 'top_3',
+    });
+    expect(redacted).toHaveLength(1);
+    expect(redacted[0]).toMatchObject({
+      teamId: 't1',
+      rank: 1,
+      score: 0,
+      completedCount: 0,
+      furthestBoardId: null,
+      furthestBoardOrder: 0,
+      furthestBoardScore: 0,
+      finishedAt: null,
+      boardScores: {},
+      boardTileCounts: {},
+    });
+
+    const store = createInMemoryProgressionStore({
+      configs: {
+        ev_red: {
+          boardTitle: 'Redacted Race',
+          boardVisibility: 'private',
+          scoreboardVisibility: 'public',
+          visibilityConfig: {
+            showRivalStage: false,
+            showRivalScores: true,
+            standingsScope: 'top_3',
+          },
+          boards: makeBoards(),
+        },
+      },
+      teamIds: { ev_red: ['t1', 't2', 't3', 't4'] },
+      legacyTiles: {
+        ev_red: {
+          A1: { id: 'A1', boardId: 'plankton', points: 5, prerequisites: [] },
+        },
+      },
+      submissions: {
+        ev_red: [
+          { id: 's1', teamId: 't1', tileId: 'A1', status: 'verified', submittedAt: 100 },
+        ],
+      },
+    });
+    const sync = createProgressionSyncModule(store, () => 999);
+    await sync.syncEventProgression('ev_red');
+    expect(store.standingsByEvent.get('ev_red')?.entries).toHaveLength(3);
+    expect(store.standingsByEvent.get('ev_red')?.entries[0].furthestBoardId).toBeNull();
+
+    // Calling syncTeamProgression while redacted must fall back to full event sync
+    const readsBefore = store.fullSubmissionListReads;
+    await sync.syncTeamProgression('ev_red', 't1');
+    expect(store.fullSubmissionListReads).toBe(readsBefore + 1);
   });
 });

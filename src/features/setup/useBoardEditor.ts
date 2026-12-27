@@ -53,6 +53,7 @@ export interface SavedPrivateConfigPayload {
   boardImageUrl: string | null;
   boardImageLowResUrl: string | null;
   rulesUrl: string | null;
+  recapUrl: string | null;
 }
 
 export interface UseBoardEditorOptions {
@@ -88,7 +89,19 @@ export interface ImportCheckpointParams {
   sections: CheckpointSectionKey[];
   mode: CheckpointImportMode;
   includeStaffRoles: boolean;
+  sourceLabel?: string;
   prefetchedTargetState?: CheckpointTargetState;
+}
+
+export interface CompletedImportSummary {
+  completedAt: number;
+  sourceLabel: string;
+  eventId: string;
+  mode: CheckpointImportMode;
+  boardSaved: boolean;
+  recalculated: boolean;
+  items: string[];
+  warningCount: number;
 }
 
 export interface PrepareCheckpointPreviewParams {
@@ -224,6 +237,7 @@ export function useBoardEditor(options: UseBoardEditorOptions) {
             boardImageUrl: docToSave.config.boardImageUrl ?? null,
             boardImageLowResUrl: docToSave.config.boardImageLowResUrl ?? null,
             rulesUrl: docToSave.config.rulesUrl ?? null,
+            recapUrl: docToSave.config.recapUrl ?? null,
           });
           setSaveError(null);
           const next = markBoardSaved(stateRef.current, docToSave);
@@ -646,10 +660,15 @@ export function useBoardEditor(options: UseBoardEditorOptions) {
   );
 
   const importCheckpoint = useCallback(
-    async (params: ImportCheckpointParams): Promise<boolean> => {
-      if (isReadOnly) return false;
+    async (params: ImportCheckpointParams): Promise<CompletedImportSummary | null> => {
+      if (isReadOnly) return null;
       const current = stateRef.current;
       const meta = metaRef.current;
+      const sourceLabel =
+        params.sourceLabel?.trim() ||
+        params.checkpoint.sourceEventTitle ||
+        params.checkpoint.sourceEventId ||
+        'Checkpoint JSON';
 
       setIsImporting(true);
       clearAutoSaveTimer();
@@ -680,6 +699,7 @@ export function useBoardEditor(options: UseBoardEditorOptions) {
               boardImageUrl: res.document.config.boardImageUrl ?? null,
               boardImageLowResUrl: res.document.config.boardImageLowResUrl ?? null,
               rulesUrl: res.document.config.rulesUrl ?? null,
+              recapUrl: res.document.config.recapUrl ?? null,
             });
             dispatch(
               {
@@ -701,7 +721,7 @@ export function useBoardEditor(options: UseBoardEditorOptions) {
             title: res.title,
             message: res.error,
           });
-          return false;
+          return null;
         }
 
         if (res.document && stateRef.current.eventId === current.eventId) {
@@ -711,6 +731,7 @@ export function useBoardEditor(options: UseBoardEditorOptions) {
               boardImageUrl: res.document.config.boardImageUrl ?? null,
               boardImageLowResUrl: res.document.config.boardImageLowResUrl ?? null,
               rulesUrl: res.document.config.rulesUrl ?? null,
+              recapUrl: res.document.config.recapUrl ?? null,
             });
           } else {
             lastSavedDocRef.current = null;
@@ -735,7 +756,25 @@ export function useBoardEditor(options: UseBoardEditorOptions) {
               title: 'Board Imported to Local Draft',
               message: 'Offline — changes will sync when Firebase reconnects.',
             });
-            return true;
+            const offlineItems: string[] = [];
+            if (res.plan.hasConfigChange) {
+              offlineItems.push(
+                `Config "${res.document.config.pageTitle ?? current.eventId}"`
+              );
+            }
+            if (res.plan.hasBoardsChange) {
+              offlineItems.push(`${res.document.tileOrder.length} tile(s)`);
+            }
+            return {
+              completedAt: Date.now(),
+              sourceLabel,
+              eventId: current.eventId,
+              mode: params.mode,
+              boardSaved: false,
+              recalculated: false,
+              items: offlineItems,
+              warningCount: res.warnings.length,
+            };
           }
         }
 
@@ -785,7 +824,16 @@ export function useBoardEditor(options: UseBoardEditorOptions) {
           title: 'Checkpoint Import Complete',
           message: `Imported ${summaryParts.join(', ')} into "${current.eventId}".`,
         });
-        return true;
+        return {
+          completedAt: Date.now(),
+          sourceLabel,
+          eventId: current.eventId,
+          mode: params.mode,
+          boardSaved: res.boardSaved,
+          recalculated: res.recalculated,
+          items: summaryParts.filter((p) => !p.endsWith('warning(s)')),
+          warningCount: res.warnings.length,
+        };
       } catch (err) {
         log.error('Checkpoint import failed:', err);
         addToast({
@@ -793,7 +841,7 @@ export function useBoardEditor(options: UseBoardEditorOptions) {
           title: 'Import Failed',
           message: err instanceof Error ? err.message : 'Error importing checkpoint.',
         });
-        return false;
+        return null;
       } finally {
         setIsImporting(false);
       }

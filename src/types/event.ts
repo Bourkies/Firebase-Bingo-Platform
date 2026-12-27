@@ -33,8 +33,23 @@ export {
   type ScoringMode,
 } from './board';
 
-export const BoardVisibilitySchema = z.enum(['public', 'private']);
+export const BoardVisibilitySchema = z.enum(['public', 'members_only', 'private']);
 export type BoardVisibility = z.infer<typeof BoardVisibilitySchema>;
+
+export const StandingsScopeSchema = z.enum(['all', 'top_3']);
+export type StandingsScope = z.infer<typeof StandingsScopeSchema>;
+
+export const RecapVisibilitySchema = z.enum(['archived_only', 'always', 'staff_only']);
+export type RecapVisibility = z.infer<typeof RecapVisibilitySchema>;
+
+export const VisibilityConfigSchema = z.object({
+  showRivalStage: z.boolean().default(true),
+  showRivalScores: z.boolean().default(true),
+  showProgressChart: z.boolean().default(true),
+  showActivityFeed: z.boolean().default(true),
+  standingsScope: StandingsScopeSchema.default('all'),
+});
+export type VisibilityConfig = z.infer<typeof VisibilityConfigSchema>;
 
 export const EventStatusSchema = z.enum(['draft', 'active', 'archived']);
 export type EventStatus = z.infer<typeof EventStatusSchema>;
@@ -79,6 +94,7 @@ export const EventPrivateConfigSchema = z.object({
   boardImageUrl: z.string().nullable().default(null),
   boardImageLowResUrl: z.string().optional().nullable(),
   rulesUrl: z.string().optional().nullable().default(null),
+  recapUrl: z.string().optional().nullable().default(null),
   updatedAt: z.number().default(() => Date.now()),
 });
 export type EventPrivateConfig = z.infer<typeof EventPrivateConfigSchema>;
@@ -130,6 +146,10 @@ export const EventConfigSchema = z.object({
   rulesUrl: z.string().optional().nullable().default(null),
   rulesLabel: z.string().max(40).optional().nullable().default(null),
   showRulesWhenCensored: z.boolean().optional().default(false),
+  recapUrl: z.string().optional().nullable().default(null),
+  recapLabel: z.string().max(40).optional().nullable().default(null),
+  recapVisibility: RecapVisibilitySchema.optional().default('archived_only'),
+  visibilityConfig: VisibilityConfigSchema.optional().nullable(),
   coverImageUrl: z.string().optional().nullable().default(null),
   censoredBoardImageUrl: z.string().optional().nullable().default(null),
   boardImageUrl: z.string().optional().nullable(),

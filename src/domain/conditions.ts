@@ -17,6 +17,7 @@ export {
   normalizeTileStatusSimple,
   rankStandingsWithConfig,
   rankingConfigUsesMetric,
+  redactStandingsSummaryForVisibility,
   resolveBoardProgressTarget,
   resolveEffectiveRankingConfig,
   resolveEventBoards,
@@ -24,6 +25,7 @@ export {
   resolveShowTotalPoints,
   resolveTeamProgression,
   resolveUseTilePoints,
+  resolveVisibilityConfig,
   validateUniqueTileIdsAcrossBoards,
   type BoardProgressTarget,
   type ConditionEvalContext,
@@ -41,5 +43,7 @@ export {
   type ResolveTeamProgressionInput,
   type ResolvedTeamProgression,
   type ScoreEvent,
+  type StandingsScopeLike,
   type TileProgressionResult,
+  type VisibilityConfigLike,
 } from '../../functions/src/shared/progression';

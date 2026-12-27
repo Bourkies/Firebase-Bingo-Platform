@@ -37,6 +37,7 @@ import { getTileBoardId, resolveEventBoards } from '../../domain/conditions';
 import {
   resolveBoardBackgroundImageUrl,
   resolveBoardLowResImageUrl,
+  resolveEventRecapUrl,
   resolveEventRulesUrl,
 } from '../../domain/eventLifecycle';
 import {
@@ -67,6 +68,7 @@ export const SetupPage: React.FC = () => {
     privateBoardImageUrl,
     privateBoardImageLowResUrl,
     privateRulesUrl,
+    privateRecapUrl,
     tiles,
     tileOrder,
     isLoaded,
@@ -121,8 +123,14 @@ export const SetupPage: React.FC = () => {
         isRulesProtected: false,
         canUsePrivateRules: true,
       }),
+      recapUrl: resolveEventRecapUrl({
+        config,
+        privateRecapUrl,
+        isRecapProtected: false,
+        canUsePrivateRecap: true,
+      }),
     }),
-    [config, privateBoardImageUrl, privateBoardImageLowResUrl, privateRulesUrl]
+    [config, privateBoardImageUrl, privateBoardImageLowResUrl, privateRulesUrl, privateRecapUrl]
   );
 
   const [activeTab, setActiveTab] = useState<'rules' | 'scoring' | 'tiles' | 'styles' | 'export'>('rules');

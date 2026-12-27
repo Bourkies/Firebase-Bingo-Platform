@@ -6,8 +6,12 @@ import { useConnectionStore } from '@/stores/connectionStore';
 import { useEventStore } from '@/stores/eventStore';
 import { useEventAccessPolicy } from '@/hooks/useEventAccessPolicy';
 import { ViewAsDrawerControl, ViewAsNavButton } from '@/components/layout/ViewAsControls';
-import { resolveEventRulesUrl } from '@/domain/eventLifecycle';
-import { resolveRulesButtonLabel, resolveRulesEmbed } from '@/utils/rulesEmbed';
+import { resolveEventRecapUrl, resolveEventRulesUrl } from '@/domain/eventLifecycle';
+import {
+  resolveRecapButtonLabel,
+  resolveRulesButtonLabel,
+  resolveRulesEmbed,
+} from '@/utils/rulesEmbed';
 import {
   NAVBAR_MOBILE_BREAKPOINT_PX,
   computeDesktopNavbarTwoRow,
@@ -49,6 +53,7 @@ import {
   Terminal,
   Menu,
   X,
+  Presentation,
 } from 'lucide-react';
 
 function getInitialIsMobile(): boolean {
@@ -92,6 +97,7 @@ export const Navbar: React.FC = () => {
 
   const config = useEventStore((state) => state.config);
   const privateRulesUrl = useEventStore((state) => state.privateRulesUrl);
+  const privateRecapUrl = useEventStore((state) => state.privateRecapUrl);
   const siteTitle = useEventStore((state) => state.siteTitle);
   const eventId = useEventStore((state) => state.eventId);
   const events = useEventStore((state) => state.events);
@@ -119,6 +125,7 @@ export const Navbar: React.FC = () => {
   const [isRefreshingProfile, setIsRefreshingProfile] = useState(false);
   const [avatarFailed, setAvatarFailed] = useState(false);
   const [isRulesModalOpen, setIsRulesModalOpen] = useState(false);
+  const [isRecapModalOpen, setIsRecapModalOpen] = useState(false);
 
   const inEventView = isEventRoute(currentRoute);
   const visibleEvents = policy.nav.getVisibleEvents(events, eventId);
@@ -133,8 +140,21 @@ export const Navbar: React.FC = () => {
   const rulesButtonLabel = resolveRulesButtonLabel(config.rulesLabel);
   const showRulesNavButton = inEventView && policy.nav.rules && Boolean(rulesEmbed);
 
+  const effectiveRecapUrl = resolveEventRecapUrl({
+    config,
+    privateRecapUrl,
+    isRecapProtected: !policy.nav.recap,
+    canUsePrivateRecap: policy.preview.isActive
+      ? policy.preview.canUsePrivateRecap
+      : policy.isEventMod,
+  });
+  const recapEmbed = effectiveRecapUrl ? resolveRulesEmbed(effectiveRecapUrl) : null;
+  const recapButtonLabel = resolveRecapButtonLabel(config.recapLabel);
+  const showRecapNavButton = inEventView && policy.nav.recap && Boolean(recapEmbed);
+
   useEffect(() => {
     setIsRulesModalOpen(false);
+    setIsRecapModalOpen(false);
     setIsMobileMenuOpen(false);
     setIsProfileMenuOpen(false);
     setIsNavHidden(false);
@@ -200,7 +220,8 @@ export const Navbar: React.FC = () => {
       return;
     }
 
-    const isLockedOpen = isMobileMenuOpen || isProfileMenuOpen || isRulesModalOpen;
+    const isLockedOpen =
+    isMobileMenuOpen || isProfileMenuOpen || isRulesModalOpen || isRecapModalOpen;
     if (isLockedOpen) {
       setIsNavHidden(false);
     }
@@ -221,7 +242,7 @@ export const Navbar: React.FC = () => {
 
     window.addEventListener('scroll', handleScroll, { passive: true });
     return () => window.removeEventListener('scroll', handleScroll);
-  }, [isMobileViewport, isMobileMenuOpen, isProfileMenuOpen, isRulesModalOpen]);
+  }, [isMobileViewport, isMobileMenuOpen, isProfileMenuOpen, isRulesModalOpen, isRecapModalOpen]);
 
   // Sync native <dialog> top-layer modal drawer with React state
   useEffect(() => {
@@ -723,7 +744,12 @@ export const Navbar: React.FC = () => {
   ) : null;
 
   const isHeaderHidden =
-    isMobileViewport && isNavHidden && !isMobileMenuOpen && !isProfileMenuOpen && !isRulesModalOpen;
+    isMobileViewport &&
+    isNavHidden &&
+    !isMobileMenuOpen &&
+    !isProfileMenuOpen &&
+    !isRulesModalOpen &&
+    !isRecapModalOpen;
 
   return (
     <>
@@ -898,6 +924,20 @@ export const Navbar: React.FC = () => {
                     <span>{rulesButtonLabel}</span>
                   </button>
                 )}
+              {showRecapNavButton && (
+                <button
+                  type="button"
+                  onClick={() => setIsRecapModalOpen(true)}
+                  className="btn btn-ghost"
+                  style={{
+                    padding: '0 0.62rem',
+                    borderRadius: 'var(--radius-sm)',
+                  }}
+                >
+                  <Presentation size={15} />
+                  <span>{recapButtonLabel}</span>
+                </button>
+              )}
             </nav>
 
             {/* Row 2 Right (or Row 1 before Account): Event Admin Tools */}
@@ -1268,6 +1308,20 @@ export const Navbar: React.FC = () => {
                 </button>
               )}
 
+              {showRecapNavButton && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsMobileMenuOpen(false);
+                    setIsRecapModalOpen(true);
+                  }}
+                  className="btn btn-ghost mobile-nav-link"
+                >
+                  <Presentation size={17} />
+                  <span>{recapButtonLabel}</span>
+                </button>
+              )}
+
               {inEventView && (
                 <button
                   type="button"
@@ -1454,6 +1508,15 @@ export const Navbar: React.FC = () => {
           onClose={() => setIsRulesModalOpen(false)}
           rulesUrl={effectiveRulesUrl}
           title={`${config.pageTitle || 'Event'} — ${rulesButtonLabel}`}
+        />
+      )}
+
+      {showRecapNavButton && (
+        <RulesDocModal
+          isOpen={isRecapModalOpen}
+          onClose={() => setIsRecapModalOpen(false)}
+          rulesUrl={effectiveRecapUrl}
+          title={`${config.pageTitle || 'Event'} — ${recapButtonLabel}`}
         />
       )}
     </>
