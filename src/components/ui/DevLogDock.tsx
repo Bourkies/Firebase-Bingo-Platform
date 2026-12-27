@@ -135,6 +135,18 @@ export const DevLogDock: React.FC = () => {
     };
   });
 
+  const filteredLogs = useMemo(() => {
+    const q = searchTerm.trim().toLowerCase();
+    return logs.filter((entry) => {
+      if (levelFilter === 'ERROR' && entry.level !== 'ERROR') return false;
+      if (levelFilter === 'WARN' && entry.level !== 'WARN' && entry.level !== 'ERROR') return false;
+      if (q && !entry.message.toLowerCase().includes(q) && !entry.level.toLowerCase().includes(q)) {
+        return false;
+      }
+      return true;
+    });
+  }, [logs, levelFilter, searchTerm]);
+
   if (!import.meta.env.DEV) {
     return null;
   }
@@ -148,18 +160,6 @@ export const DevLogDock: React.FC = () => {
   const qaFailCount = SMOKE_TEST_ITEMS.filter(
     (item) => qaState.items[item.id]?.status === 'fail'
   ).length;
-
-  const filteredLogs = useMemo(() => {
-    const q = searchTerm.trim().toLowerCase();
-    return logs.filter((entry) => {
-      if (levelFilter === 'ERROR' && entry.level !== 'ERROR') return false;
-      if (levelFilter === 'WARN' && entry.level !== 'WARN' && entry.level !== 'ERROR') return false;
-      if (q && !entry.message.toLowerCase().includes(q) && !entry.level.toLowerCase().includes(q)) {
-        return false;
-      }
-      return true;
-    });
-  }, [logs, levelFilter, searchTerm]);
 
   const handleCopySession = async (entriesToCopy: CapturedLogEntry[]) => {
     const report = formatDevSessionReport(buildContext(), entriesToCopy);

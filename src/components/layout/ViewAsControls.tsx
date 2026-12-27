@@ -11,6 +11,10 @@ import { useTeamStore } from '@/stores/teamStore';
 import { useUIStore } from '@/stores/uiStore';
 import { navigate } from '@/stores/navigation';
 import { isEventRoute } from '@/types/ui';
+import {
+  computeClampedPopoverPosition,
+  type ClampedPopoverCoords,
+} from '@/utils/mobileNavbar';
 
 const ROLE_OPTIONS: Array<{ value: ViewAsRole; label: string }> = [
   { value: 'spectator', label: 'Spectator (Logged Out)' },
@@ -44,7 +48,9 @@ export const ViewAsNavButton: React.FC = () => {
   const teams = useTeamStore((s) => s.teams);
 
   const [isOpen, setIsOpen] = useState(false);
+  const [popoverCoords, setPopoverCoords] = useState<ClampedPopoverCoords | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
 
   const teamList = useMemo(() => Object.values(teams), [teams]);
   const teamIds = useMemo(() => teamList.map((t) => t.id), [teamList]);
@@ -73,7 +79,23 @@ export const ViewAsNavButton: React.FC = () => {
   }, [isOpen, eventMeta?.status, config.setupModeEnabled, teamIds]);
 
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen) {
+      setPopoverCoords(null);
+      return;
+    }
+    const updatePosition = () => {
+      const btn = triggerRef.current;
+      if (!btn || typeof window === 'undefined') return;
+      setPopoverCoords(
+        computeClampedPopoverPosition({
+          anchorRect: btn.getBoundingClientRect(),
+          viewportWidth: window.innerWidth,
+          viewportHeight: window.innerHeight,
+          preferredWidth: 300,
+        })
+      );
+    };
+    updatePosition();
     const handlePointerDown = (e: MouseEvent) => {
       if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
         setIsOpen(false);
@@ -84,9 +106,13 @@ export const ViewAsNavButton: React.FC = () => {
     };
     document.addEventListener('mousedown', handlePointerDown);
     document.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('resize', updatePosition);
+    window.addEventListener('scroll', updatePosition, { passive: true });
     return () => {
       document.removeEventListener('mousedown', handlePointerDown);
       document.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('resize', updatePosition);
+      window.removeEventListener('scroll', updatePosition);
     };
   }, [isOpen]);
 
@@ -157,6 +183,7 @@ export const ViewAsNavButton: React.FC = () => {
   return (
     <div ref={containerRef} style={{ position: 'relative' }}>
       <button
+        ref={triggerRef}
         type="button"
         onClick={() => setIsOpen((prev) => !prev)}
         className="btn btn-secondary"
@@ -173,22 +200,24 @@ export const ViewAsNavButton: React.FC = () => {
         <span>View As</span>
       </button>
 
-      {isOpen && (
+      {isOpen && popoverCoords && (
         <form
           onSubmit={handleStart}
           role="dialog"
           aria-label="View As Preview Options"
           className="glass-panel"
           style={{
-            position: 'absolute',
-            top: 'calc(100% + 8px)',
-            right: 0,
-            width: 'min(300px, calc(100vw - 24px))',
+            position: 'fixed',
+            top: `${popoverCoords.top}px`,
+            left: `${popoverCoords.left}px`,
+            width: `${popoverCoords.width}px`,
+            maxHeight: `${popoverCoords.maxHeight}px`,
+            overflowY: 'auto',
             padding: '0.85rem',
             borderRadius: 'var(--radius-md)',
             boxShadow: 'var(--shadow-lg)',
             border: '1px solid var(--border-strong)',
-            zIndex: 1002,
+            zIndex: 1100,
             display: 'flex',
             flexDirection: 'column',
             gap: '0.7rem',
@@ -301,6 +330,203 @@ export const ViewAsNavButton: React.FC = () => {
   );
 };
 
+export const ViewAsDrawerControl: React.FC<{ onComplete?: () => void }> = ({ onComplete }) => {
+  const policy = useEventAccessPolicy();
+  const currentRoute = useUIStore((s) => s.currentRoute);
+  const viewAs = useUIStore((s) => s.viewAs);
+  const startViewAs = useUIStore((s) => s.startViewAs);
+  const clearViewAs = useUIStore((s) => s.clearViewAs);
+
+  const eventId = useEventStore((s) => s.eventId);
+  const events = useEventStore((s) => s.events);
+  const config = useEventStore((s) => s.config);
+  const teams = useTeamStore((s) => s.teams);
+
+  const [isExpanded, setIsExpanded] = useState(false);
+
+  const teamList = useMemo(() => Object.values(teams), [teams]);
+  const teamIds = useMemo(() => teamList.map((t) => t.id), [teamList]);
+  const eventMeta = events.find((ev) => ev.id === eventId) ?? null;
+
+  const defaultEventState: ViewAsEventState =
+    eventMeta?.status === 'draft' || config.setupModeEnabled
+      ? 'simulate_live'
+      : 'current';
+
+  const [draftRole, setDraftRole] = useState<ViewAsRole>('player');
+  const [draftTeamId, setDraftTeamId] = useState<string | null>(null);
+  const [draftEventState, setDraftEventState] = useState<ViewAsEventState>(defaultEventState);
+
+  useEffect(() => {
+    if (!isExpanded) return;
+    setDraftEventState(
+      eventMeta?.status === 'draft' || config.setupModeEnabled
+        ? 'simulate_live'
+        : 'current'
+    );
+    setDraftTeamId((prev) => {
+      if (prev && teamIds.includes(prev)) return prev;
+      return teamIds[0] ?? null;
+    });
+  }, [isExpanded, eventMeta?.status, config.setupModeEnabled, teamIds]);
+
+  if (!policy.preview.canUse) return null;
+
+  const handleExit = () => {
+    const returnRoute = viewAs?.returnRoute ?? null;
+    clearViewAs();
+    setIsExpanded(false);
+    if (returnRoute && returnRoute !== currentRoute) {
+      navigate(returnRoute);
+    }
+    onComplete?.();
+  };
+
+  const handleStart = (e: React.FormEvent) => {
+    e.preventDefault();
+    const normalized = normalizeViewAsSelection(
+      {
+        role: draftRole,
+        teamId: draftTeamId,
+        eventState: draftEventState,
+      },
+      teamIds
+    );
+    startViewAs({
+      eventId,
+      returnRoute: currentRoute,
+      ...normalized,
+    });
+    setIsExpanded(false);
+    onComplete?.();
+  };
+
+  const handleRoleChange = (nextRole: ViewAsRole) => {
+    const normalized = normalizeViewAsSelection(
+      {
+        role: nextRole,
+        teamId: draftTeamId,
+        eventState: draftEventState,
+      },
+      teamIds
+    );
+    setDraftRole(normalized.role);
+    setDraftTeamId(normalized.teamId);
+  };
+
+  if (policy.preview.isActive) {
+    return (
+      <button
+        type="button"
+        onClick={handleExit}
+        className="btn btn-secondary"
+        style={{
+          width: '100%',
+          justifyContent: 'center',
+          fontSize: '0.78rem',
+          padding: '0.45rem 0.65rem',
+          borderColor: '#f59e0b',
+          backgroundColor: 'rgba(245, 158, 11, 0.16)',
+          color: '#fbbf24',
+          fontWeight: 700,
+        }}
+      >
+        <Eye size={14} />
+        <span>Exit View As Preview</span>
+      </button>
+    );
+  }
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+      <button
+        type="button"
+        onClick={() => setIsExpanded((prev) => !prev)}
+        className="btn btn-secondary"
+        aria-expanded={isExpanded}
+        style={{
+          width: '100%',
+          justifyContent: 'center',
+          fontSize: '0.78rem',
+          padding: '0.45rem 0.65rem',
+          borderColor: isExpanded ? 'var(--accent-primary)' : 'var(--border-subtle)',
+        }}
+      >
+        <Eye size={14} />
+        <span>View As</span>
+      </button>
+
+      {isExpanded && (
+        <form
+          onSubmit={handleStart}
+          style={{
+            padding: '0.7rem',
+            borderRadius: 'var(--radius-sm)',
+            backgroundColor: 'var(--bg-surface-elevated)',
+            border: '1px solid var(--border-subtle)',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '0.55rem',
+          }}
+        >
+          <select
+            aria-label="View As Role"
+            className="input"
+            style={{ fontSize: '0.78rem', padding: '0.32rem 0.45rem' }}
+            value={draftRole}
+            onChange={(e) => handleRoleChange(e.target.value as ViewAsRole)}
+          >
+            {ROLE_OPTIONS.map((opt) => (
+              <option key={opt.value} value={opt.value}>
+                {opt.label}
+              </option>
+            ))}
+          </select>
+
+          <select
+            aria-label="View As Team"
+            className="input"
+            style={{ fontSize: '0.78rem', padding: '0.32rem 0.45rem' }}
+            disabled={draftRole === 'spectator'}
+            value={draftRole === 'spectator' ? '' : (draftTeamId ?? '')}
+            onChange={(e) => setDraftTeamId(e.target.value || null)}
+          >
+            <option value="">No Team</option>
+            {teamList.map((t) => (
+              <option key={t.id} value={t.id}>
+                {t.name}
+              </option>
+            ))}
+          </select>
+
+          <select
+            aria-label="View As Event State"
+            className="input"
+            style={{ fontSize: '0.78rem', padding: '0.32rem 0.45rem' }}
+            value={draftEventState}
+            onChange={(e) => setDraftEventState(e.target.value as ViewAsEventState)}
+          >
+            {EVENT_STATE_OPTIONS.map((opt) => (
+              <option key={opt.value} value={opt.value}>
+                {opt.label}
+              </option>
+            ))}
+          </select>
+
+          <button
+            type="submit"
+            className="btn btn-primary"
+            style={{ width: '100%', justifyContent: 'center', fontSize: '0.78rem', padding: '0.38rem 0.65rem' }}
+          >
+            <Eye size={13} />
+            <span>Start Preview</span>
+          </button>
+        </form>
+      )}
+    </div>
+  );
+};
+
 export const ViewAsBanner: React.FC = () => {
   const currentRoute = useUIStore((s) => s.currentRoute);
   const viewAs = useUIStore((s) => s.viewAs);
@@ -353,10 +579,8 @@ export const ViewAsBanner: React.FC = () => {
     <div
       role="region"
       aria-label="View As Preview Mode Controls"
+      className="view-as-banner"
       style={{
-        position: 'sticky',
-        top: 'var(--navbar-height)',
-        zIndex: 950,
         width: '100%',
         padding: '0.6rem 1.25rem',
         background:

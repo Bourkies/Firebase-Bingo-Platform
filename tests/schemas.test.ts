@@ -268,11 +268,25 @@ describe('Zod Schema Validation & Multi-Event RBAC Tests', () => {
       expect(framed.iconCrop).toEqual({ x: 30, y: 70, zoom: 1.5 });
       expect(framed.bannerCrop).toEqual({ x: 50, y: 20, zoom: 2 });
 
+      const dualFramed = TeamDefinitionSchema.parse({
+        id: 'team_dual',
+        name: 'Dual Framed Team',
+        bannerCrop: { x: 40, y: 30, wideX: 60, wideY: 75, zoom: 1.25 },
+      });
+      expect(dualFramed.bannerCrop).toEqual({ x: 40, y: 30, wideX: 60, wideY: 75, zoom: 1.25 });
+
       expect(() =>
         TeamDefinitionSchema.parse({
           id: 'team_bad',
           name: 'Bad Crop',
           bannerCrop: { x: 150, y: 50, zoom: 1 },
+        })
+      ).toThrow();
+      expect(() =>
+        TeamDefinitionSchema.parse({
+          id: 'team_bad_wide',
+          name: 'Bad Wide Crop',
+          bannerCrop: { x: 50, y: 50, wideY: 120, zoom: 1 },
         })
       ).toThrow();
       expect(() =>

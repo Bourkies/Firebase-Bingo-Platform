@@ -18,9 +18,13 @@ function getDefaultLogLevel(): LogLevel {
       return urlLevel;
     }
 
-    const savedLevel = localStorage.getItem('BINGO_LOG_LEVEL')?.toUpperCase() as LogLevel;
-    if (savedLevel && LOG_LEVEL_PRIORITIES[savedLevel] !== undefined) {
-      return savedLevel;
+    try {
+      const savedLevel = localStorage.getItem('BINGO_LOG_LEVEL')?.toUpperCase() as LogLevel;
+      if (savedLevel && LOG_LEVEL_PRIORITIES[savedLevel] !== undefined) {
+        return savedLevel;
+      }
+    } catch {
+      // Ignore storage quota or private browsing errors
     }
   }
 
@@ -32,12 +36,26 @@ let currentLogLevel: LogLevel = getDefaultLogLevel();
 export function setLogLevel(level: LogLevel): void {
   currentLogLevel = level;
   if (typeof window !== 'undefined') {
-    localStorage.setItem('BINGO_LOG_LEVEL', level);
+    try {
+      localStorage.setItem('BINGO_LOG_LEVEL', level);
+    } catch {
+      // Ignore storage quota or private browsing errors
+    }
   }
 }
 
 export function getLogLevel(): LogLevel {
   return currentLogLevel;
+}
+
+export function isDebugLoggingEnabled(): boolean {
+  return LOG_LEVEL_PRIORITIES[currentLogLevel] <= LOG_LEVEL_PRIORITIES.DEBUG;
+}
+
+export function setDebugLoggingEnabled(enabled: boolean): LogLevel {
+  const nextLevel: LogLevel = enabled ? 'DEBUG' : 'WARN';
+  setLogLevel(nextLevel);
+  return nextLevel;
 }
 
 export interface Logger {
@@ -55,7 +73,7 @@ export const MODULE_COLORS: Record<string, string> = {
   Canvas: '#8b5cf6',
   Prereqs: '#ec4899',
   Migration: '#06b6d4',
-  BoardImport: '#06b6d4',
+  EventCheckpoint: '#06b6d4',
   Admin: '#ef4444',
   Teams: '#3b82f6',
   Connection: '#14b8a6',

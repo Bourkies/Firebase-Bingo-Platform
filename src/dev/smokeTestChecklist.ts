@@ -162,7 +162,7 @@ export const SMOKE_TEST_ITEMS: QaCheckItem[] = [
     section: 'Standard Board, Teams & Moderation',
     title: 'Captain team colorway, dual-tone accents & icon/banner framing work',
     instructions:
-      'Open #teams as Zamorak captain, tweak team colorway/name, add an Icon URL and Banner URL, test drag-to-reposition + zoom framing + Reset Framing + recommended size hints. Confirm the dual-tone TeamIcon ring, Board header & selector accent, Standings row color bars, Team Scorecard banner hero & top accent bar, and SubmissionModal accent bar reflect both colors cleanly across Dark/Light/Aussie themes.',
+      'Open #teams as Zamorak captain, tweak team colorway/name, add an Icon URL and Banner URL, test the Frame (Narrow & Wide) editor (unused-area darkening, outer box moves both, inner box adjusts independently), Narrow (3.6:1) / Medium (5.2:1) / Wide (6.8:1) preview tabs, zoom, Reset Framing, and 5:1 (~1500×300px) hints. Confirm the dual-tone TeamIcon ring, Board responsive banner (3.6:1 mobile → 6.8:1 wide desktop), Standings row color bars, Team Scorecard banner hero, and SubmissionModal accent bar reflect both colors cleanly across Dark/Light/Aussie themes.',
     preset: 'standard',
     targetEventId: STANDARD_SEED_EVENT_ID,
     persona: 'captain_zamorak',
@@ -205,6 +205,17 @@ export const SMOKE_TEST_ITEMS: QaCheckItem[] = [
     rateUx: true,
   },
   {
+    id: 'ux_mobile_navbar_drawer',
+    section: 'Lifecycle, Views & Responsive UX',
+    title: 'Mobile compact navbar (< 1024px), auto-hide & hamburger drawer',
+    instructions:
+      'Resize below 1024px (e.g. 375px phone). Verify the single-row navbar shows only brand title + avatar/Login + hamburger button, hides smoothly on scroll down, and reappears on a slight scroll up. Open the right-side drawer (verify Board/Scoreboard/Rules/Home + Event Switcher on top and Event Staff · Desktop Tools below with God View & View As), test Escape/backdrop close, test the avatar profile popover, and confirm ViewAsBanner scrolls away (non-sticky) on mobile.',
+    preset: 'any',
+    persona: 'event_admin',
+    route: 'board',
+    rateUx: true,
+  },
+  {
     id: 'ux_progressive_board_artwork',
     section: 'Lifecycle, Views & Responsive UX',
     title: 'Progressive board artwork & Low-Res Boards toggle work',
@@ -213,6 +224,16 @@ export const SMOKE_TEST_ITEMS: QaCheckItem[] = [
     preset: 'any',
     persona: 'event_admin',
     route: 'board',
+  },
+  {
+    id: 'site_admin_debug_logs_toggle',
+    section: 'Lifecycle, Views & Responsive UX',
+    title: 'Site Admin Debug Logs toggle in profile menu works immediately',
+    instructions:
+      'Sign in as a Site Admin, open the top-right profile menu, and confirm Debug Logs appears below Low-Res Boards (hidden for non-Site-Admins and logged-out spectators). Toggle Debug Logs ON/OFF and verify DEBUG console messages start/stop immediately without reload and the state persists across page reloads via BINGO_LOG_LEVEL.',
+    preset: 'any',
+    persona: 'site_admin',
+    route: 'home',
   },
   {
     id: 'setup_scoring_mixed_ranks',
@@ -337,6 +358,17 @@ export const SMOKE_TEST_ITEMS: QaCheckItem[] = [
     title: 'Multi-board Show Board Points & Show Total Points toggles + threshold progress',
     instructions:
       'On a multi-board event with Use Tile Points ON, open #setup -> Scoring and test toggling Show Board Points and Show Total Points (confirm inline warning if a rank slot/tie-breaker references a hidden metric). With Show Total Points OFF and Show Board Points ON, confirm #board shows "Board: X / Y pts" in the header pill, board tabs, and team dropdown, and #overview hides Total Score, switches the progress chart to Tiles Over Time, and hides split points in Team Scorecards while keeping Board Pts with thresholds.',
+    preset: 'multiboard',
+    persona: 'event_admin',
+    route: 'setup',
+    rateUx: true,
+  },
+  {
+    id: 'setup_v21_checkpoint_export_import',
+    section: 'Board Designer & Setup',
+    title: 'v2.1 Event Checkpoint export & selective Merge/Replace import',
+    instructions:
+      'Open #setup -> Import / Export on a multi-board event. Confirm Export defaults to Full Checkpoint (all 5 sections) with Board Template preset and works even on Archived events. Export a checkpoint, load it back into a draft/test event, test toggling individual sections, staff-role auto-toggle (same vs cross-event), live dry-run diff preview, Merge vs Replace (confirm TypedConfirmModal fires when records would be removed/revoked), and verify multi-board artwork, team crops, voted MVPs, and active/revoked adjustments restore intact.',
     preset: 'multiboard',
     persona: 'event_admin',
     route: 'setup',

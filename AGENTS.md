@@ -47,10 +47,10 @@ Firebase-Bingo-Platform/
 │   │   ├── ui/                 # Buttons, inputs, modals (`RulesDocModal`, `TypedConfirmModal`), toast, persona switcher, dev log dock
 │   │   ├── board/              # Virtual resolution canvas, SVG tile renderer, Markdown description renderer, TileIdentityEmblem, tooltips & zoom controls
 │   │   ├── scoreboard/         # Zoomable progress chart, floating chart/team tooltips & clickable full Team Scorecard modal
-│   │   ├── teams/              # Interactive TeamImageCropEditor (drag + zoom framing for Team Icon & Banner)
-│   │   └── layout/             # Navbar, ViewAsControls (read-only View As preview), connection ribbon, footer, page shells
+│   │   ├── teams/              # Responsive TeamBanner (3.6:1–6.8:1 cqi fluid banner) & interactive TeamImageCropEditor (icon crop + independent Narrow/Wide banner framing)
+│   │   └── layout/             # Responsive Navbar (B4 measured 1↔2-row desktop + <1024px auto-hide mobile bar & <dialog> drawer), ViewAsControls, connection ribbon, footer, page shells
 │   ├── dev/                    # DEV-only emulator personas, Standard/Multi-Board seeders & QA checklist (isolated from prod bundle)
-│   ├── domain/                 # Pure in-process domain modules (scoring, submission, roster, board, lifecycle, navigation, progressReset)
+│   ├── domain/                 # Pure in-process domain modules (scoring, submission, roster, board, eventCheckpoint, lifecycle, navigation, progressReset)
 │   ├── features/               # Feature-specific pages & modules
 │   │   ├── home/               # Events Directory landing page (`#` / `#home`)
 │   │   ├── siteAdmin/          # Global Site Admin hub (`#site-admin`)
@@ -62,7 +62,7 @@ Firebase-Bingo-Platform/
 │   │   ├── setup/              # Visual board designer, Scoring tab, Rules doc config, Draft Danger Zone reset & import/export
 │   │   └── dev/                # Dev sandbox, seeder tools, custom dev account creator
 │   ├── services/               # Firebase SDK init, Zod converters, auth gateway & Firestore adapters
-│   │   ├── firestore/          # Cycle-free shared primitives + domain adapters (adjustments, board, eventLifecycle, eventSession, progressReset, roster, submission)
+│   │   ├── firestore/          # Cycle-free shared primitives + domain adapters (adjustments, board, checkpoint, eventLifecycle, eventSession, progressReset, roster, submission)
 │   │   ├── auth.ts             # Firebase Auth / Discord OAuth / Cloud Functions gateway
 │   │   ├── converters.ts       # Strict Zod-validated FirestoreDataConverters
 │   │   ├── imageResolver.ts    # Client wrapper & pure parser for Postimg URLs
@@ -70,7 +70,7 @@ Firebase-Bingo-Platform/
 │   │   └── firebase.ts         # Firebase app, Auth, Firestore (offline cache + auto-detect long-polling), Functions init
 │   ├── stores/                 # Zustand stores (authStore, connectionStore, eventStore, teamStore, uiStore)
 │   ├── types/                  # TypeScript interfaces & Zod validation schemas
-│   ├── utils/                  # Prerequisite graph math, SVG geometry, safe tile Markdown, tileIconStamp, Rules embed resolver, board image LRU cache, auto-versioning & dev log capture
+│   ├── utils/                  # Prerequisite graph math, SVG geometry, safe tile Markdown, tileIconStamp, Rules embed resolver, mobileNavbar helpers, board image LRU cache, auto-versioning & dev log capture
 │   ├── App.tsx                 # Client-side router & provider shell
 │   ├── main.tsx                # App entrypoint
 │   └── index.css               # Design tokens, CSS custom properties, base reset
@@ -124,6 +124,7 @@ To avoid high Firestore read costs during live events:
   1. New fields must be additive with safe `.default(...)`, `.optional()`, or `.nullable()` fallbacks so existing live Firestore documents parse without throwing `FirestoreSchemaError`.
   2. Never rename or remove persisted keys, tighten validation constraints, or alter document paths/security rules in ways that reject existing live events, boards, tiles, teams, members, or submissions.
   3. When a structural change is unavoidable, preserve backward-compatible read/normalizer support (lazy upgrade on save) or provide an idempotent migration path, plus unit tests verifying pre-change live document shapes still pass strict Zod converters and `firestore.rules`.
+  4. **Checkpoint Export/Import Parity:** Any new persisted event field, board field, or subcollection must be covered by [`src/domain/eventCheckpoint.ts`](./src/domain/eventCheckpoint.ts) and [`src/services/firestore/checkpoint.ts`](./src/services/firestore/checkpoint.ts), verified by the full round-trip completeness test in [`tests/eventCheckpoint.test.ts`](./tests/eventCheckpoint.test.ts), and remain backward-compatible with frozen historical export fixtures (v2.0 and v2.1+). See [`docs/adr/0013-event-checkpoint-export-import.md`](./docs/adr/0013-event-checkpoint-export-import.md).
 
 ---
 

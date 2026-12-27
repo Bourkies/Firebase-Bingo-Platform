@@ -15,7 +15,6 @@ import {
   type TileShape,
   type UserProfile,
 } from '../types';
-import type { LegacySubmissionsResult } from './boardImport';
 import {
   getReferencedTileIds,
   getTileBoardId,
@@ -218,25 +217,8 @@ export interface BoardSavePlan {
   writeEventMeta: boolean;
 }
 
-export interface ImportLegacySubmissionsParams {
-  eventId: string;
-  result: LegacySubmissionsResult;
-  ensureEventMeta?: { config: EventConfig; setAsDefaultIfEmpty: boolean };
-}
-
-export interface LegacySubmissionsImportSummary {
-  submissionCount: number;
-  teamCount: number;
-  legacyUserCount: number;
-  memberCount: number;
-  progressCount: number;
-}
-
 export interface BoardPersistenceAdapter {
   saveBoard(params: SaveBoardParams): Promise<void>;
-  importLegacySubmissions(
-    params: ImportLegacySubmissionsParams
-  ): Promise<LegacySubmissionsImportSummary>;
   recalculateEventProgress?: (eventId: string) => Promise<void>;
 }
 
@@ -2202,48 +2184,6 @@ export function createInMemoryBoardPersistence(): BoardPersistenceAdapter & {
       store.savedBoards[params.eventId] = cloned;
       upsertMeta(params.eventId, cloned.config, params.ensureEventMeta, now);
       store.saveCount++;
-    },
-
-    async importLegacySubmissions(
-      params: ImportLegacySubmissionsParams
-    ): Promise<LegacySubmissionsImportSummary> {
-      const now = Date.now();
-      if (params.ensureEventMeta) {
-        upsertMeta(
-          params.eventId,
-          params.ensureEventMeta.config,
-          { setAsDefaultIfEmpty: params.ensureEventMeta.setAsDefaultIfEmpty },
-          now
-        );
-      }
-
-      const { result, eventId } = params;
-      for (const u of Object.values(result.legacyUsers)) {
-        store.legacyUsers[u.uid] = { ...store.legacyUsers[u.uid], ...u };
-      }
-      store.teams[eventId] = { ...(store.teams[eventId] || {}), ...result.teams };
-      store.eventMembers[eventId] = {
-        ...(store.eventMembers[eventId] || {}),
-        ...result.eventMembers,
-      };
-      store.teamProgress[eventId] = {
-        ...(store.teamProgress[eventId] || {}),
-        ...result.teamProgress,
-      };
-      const existingSubs = store.importedSubmissions[eventId] || [];
-      const subMap = new Map<string, Submission>(existingSubs.map((s) => [s.id, s]));
-      for (const s of result.submissions) {
-        subMap.set(s.id, s);
-      }
-      store.importedSubmissions[eventId] = Array.from(subMap.values());
-
-      return {
-        submissionCount: result.submissions.length,
-        teamCount: Object.keys(result.teams).length,
-        legacyUserCount: Object.keys(result.legacyUsers).length,
-        memberCount: Object.keys(result.eventMembers).length,
-        progressCount: Object.keys(result.teamProgress).length,
-      };
     },
 
     async recalculateEventProgress(eventId: string): Promise<void> {

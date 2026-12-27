@@ -32,6 +32,7 @@ import {
   colorPairKey,
   getPaletteLabel,
   getTakenColorPairs,
+  getTeamBannerMetrics,
   resolveTeamColors,
   resolveTeamImageCrop,
   TeamColorConflictError,
@@ -828,7 +829,10 @@ export const TeamsPage: React.FC = () => {
                 }}
               />
               <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: '4px' }}>
-                Recommended: wide ~8:1 banner (e.g. 1600×200px). Drag &amp; zoom below to frame.
+                {(() => {
+                  const bm = getTeamBannerMetrics();
+                  return `Recommended: ~5:1 wide image (e.g. 1500×300px). Adjust Narrow (${bm.narrow.ar.toFixed(1)}:1) and Wide (${bm.wide.ar.toFixed(1)}:1) framing below.`;
+                })()}
               </div>
               <TeamImageCropEditor
                 kind="banner"
