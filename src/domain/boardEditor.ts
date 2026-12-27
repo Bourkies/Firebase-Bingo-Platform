@@ -1,10 +1,12 @@
 import {
   DEFAULT_BOARD_ID,
+  type BoardDoc,
   type BoardIndexEntry,
   type ConditionExpression,
   type EventConfig,
   type EventMember,
   type EventMeta,
+  type EventStatus,
   type StatusStyleDefinition,
   type Submission,
   type TeamDefinition,
@@ -19,8 +21,17 @@ import {
   getReferencedTileIds,
   getTileBoardId,
   resolveEventBoards,
+  resolveScoreboardVisibility,
 } from './conditions';
-import { buildEventMetaFromConfig } from './eventLifecycle';
+import {
+  buildEventMetaConfigPatch,
+  buildEventMetaFromConfig,
+  projectBoardStorage,
+} from './eventLifecycle';
+import {
+  applyRankingEditorAction,
+  type RankingEditorAction,
+} from './rankingEditor';
 import { buildTeamProgress } from './scoring';
 import {
   CANONICAL_TILE_STATUSES,
@@ -220,6 +231,7 @@ export interface BoardSavePlan {
 
 export interface BoardPersistenceAdapter {
   saveBoard(params: SaveBoardParams): Promise<void>;
+  listBoardDocs(eventId: string): Promise<BoardDoc[]>;
   recalculateEventProgress?: (eventId: string) => Promise<void>;
 }
 
@@ -282,8 +294,12 @@ export type BoardEditorCommand =
       rawValue: string;
     }
   | { type: 'remove_tile_override'; tileId: string; status: string; prop: string }
-  | { type: 'add_prereq'; tileId: string; groupIndex: number; prereqId: string }
-  | { type: 'remove_prereq'; tileId: string; groupIndex: number; prereqId: string }
+  | {
+      type: 'set_tile_conditions';
+      tileId: string;
+      unlockConditions: ConditionExpression;
+    }
+  | { type: 'update_ranking'; action: RankingEditorAction }
   | { type: 'load_starter_template' }
   | {
       type: 'apply_imported_board';
@@ -327,6 +343,59 @@ function stableStringify(value: unknown): string {
  * `config.updatedAt` so our own save echoed back by Firestore `onSnapshot` never
  * triggers a false "Board updated remotely" banner.
  */
+/**
+ * Backfills primary board artwork URLs (and optionally virtual dimensions) from EventConfig
+ * when the per-board metadata record omits them. Never attaches config.boardImageLowResUrl
+ * onto a distinct non-empty boardImageUrl.
+ */
+export function backfillPrimaryBoardCanvasMeta(
+  config: Pick<
+    EventConfig,
+    'boardImageUrl' | 'boardImageLowResUrl' | 'virtualWidth' | 'virtualHeight'
+  >,
+  meta: BoardCanvasMeta,
+  options?: { syncDimensions?: boolean }
+): BoardCanvasMeta {
+  const metaUrl = meta.boardImageUrl?.trim() || null;
+  const metaLowRes = meta.boardImageLowResUrl?.trim() || null;
+  const cfgUrl = config.boardImageUrl?.trim() || null;
+  const cfgLowRes = config.boardImageLowResUrl?.trim() || null;
+
+  let boardImageUrl = meta.boardImageUrl;
+  let boardImageLowResUrl = meta.boardImageLowResUrl ?? null;
+
+  if (!metaUrl && cfgUrl) {
+    boardImageUrl = cfgUrl;
+    boardImageLowResUrl = metaLowRes ?? cfgLowRes ?? null;
+  } else if (metaUrl && !metaLowRes && cfgLowRes && metaUrl === cfgUrl) {
+    boardImageLowResUrl = cfgLowRes;
+  }
+
+  return {
+    ...meta,
+    boardImageUrl,
+    boardImageLowResUrl,
+    ...(options?.syncDimensions
+      ? {
+          virtualWidth: config.virtualWidth || meta.virtualWidth || 3000,
+          virtualHeight: config.virtualHeight || meta.virtualHeight || 2000,
+        }
+      : {}),
+  };
+}
+
+function getTileCanvasDimensions(
+  doc: BoardDocument,
+  tile: TileDefinition
+): { virtualWidth: number; virtualHeight: number } {
+  const primaryBoardId = doc.config.boards?.[0]?.id ?? DEFAULT_BOARD_ID;
+  const meta = getBoardCanvasMeta(doc, getTileBoardId(tile, primaryBoardId));
+  return {
+    virtualWidth: meta.virtualWidth || 3000,
+    virtualHeight: meta.virtualHeight || 2000,
+  };
+}
+
 export function getBoardCanvasMeta(
   doc: BoardDocument,
   boardId: string
@@ -336,16 +405,13 @@ export function getBoardCanvasMeta(
   const primaryBoardId = doc.config.boards?.[0]?.id ?? DEFAULT_BOARD_ID;
   const canFallbackToConfig = isSingleBoard || boardId === primaryBoardId;
   if (saved) {
-    return {
+    const normalized: BoardCanvasMeta = {
       ...saved,
-      boardImageUrl:
-        saved.boardImageUrl?.trim() ||
-        (canFallbackToConfig ? doc.config.boardImageUrl?.trim() || null : null),
-      boardImageLowResUrl:
-        saved.boardImageLowResUrl?.trim() ||
-        (canFallbackToConfig ? doc.config.boardImageLowResUrl?.trim() || null : null),
       canvasBackgroundColor: saved.canvasBackgroundColor ?? null,
     };
+    return canFallbackToConfig
+      ? backfillPrimaryBoardCanvasMeta(doc.config, normalized)
+      : normalized;
   }
   return {
     boardImageUrl: doc.config.boardImageUrl ?? null,
@@ -464,23 +530,6 @@ function buildSingleBoardDocSnapshot(doc: BoardDocument) {
   };
 }
 
-function hasEventMetaFieldsChanged(prev: EventConfig, next: EventConfig): boolean {
-  return (
-    prev.pageTitle !== next.pageTitle ||
-    prev.organizationName !== next.organizationName ||
-    (prev.description ?? null) !== (next.description ?? null) ||
-    normalizeOptionalUrl(prev.coverImageUrl) !== normalizeOptionalUrl(next.coverImageUrl) ||
-    normalizeOptionalUrl(prev.censoredBoardImageUrl) !==
-      normalizeOptionalUrl(next.censoredBoardImageUrl) ||
-    normalizeOptionalUrl(prev.boardImageUrl) !== normalizeOptionalUrl(next.boardImageUrl) ||
-    Boolean(prev.setupModeEnabled) !== Boolean(next.setupModeEnabled) ||
-    Boolean(prev.censorTilesBeforeEvent) !== Boolean(next.censorTilesBeforeEvent) ||
-    (prev.enableOverviewPage !== false) !== (next.enableOverviewPage !== false) ||
-    (prev.startTime ?? null) !== (next.startTime ?? null) ||
-    (prev.endTime ?? null) !== (next.endTime ?? null)
-  );
-}
-
 /**
  * Computes a minimal incremental Firestore write plan comparing `previousDoc` against `nextDoc`.
  * Falls back to a full sync whenever `previousDoc` is omitted or event metadata does not yet exist.
@@ -488,7 +537,7 @@ function hasEventMetaFieldsChanged(prev: EventConfig, next: EventConfig): boolea
 export function computeBoardSavePlan(
   previousDoc: BoardDocument | null | undefined,
   nextDoc: BoardDocument,
-  options?: { existingMetaExists?: boolean }
+  options?: { existingMetaExists?: boolean; eventStatus?: EventStatus }
 ): BoardSavePlan {
   const nextOrderedBoards = resolveEventBoards(
     nextDoc.config.boards,
@@ -510,6 +559,18 @@ export function computeBoardSavePlan(
     };
   }
 
+  const effectiveStatus: EventStatus = options?.eventStatus ?? 'active';
+  const prevProjection = projectBoardStorage({
+    config: previousDoc.config,
+    status: effectiveStatus,
+    now: 0,
+  });
+  const nextProjection = projectBoardStorage({
+    config: nextDoc.config,
+    status: effectiveStatus,
+    now: 0,
+  });
+
   const prevOrderedBoards = resolveEventBoards(
     previousDoc.config.boards,
     previousDoc.config.boardTitle || 'Main Board'
@@ -518,15 +579,16 @@ export function computeBoardSavePlan(
     previousDoc.config.boards && previousDoc.config.boards.length > 1
   );
 
-  const writePrivateConfig =
-    normalizeOptionalUrl(previousDoc.config.boardImageUrl) !==
-      normalizeOptionalUrl(nextDoc.config.boardImageUrl) ||
-    normalizeOptionalUrl(previousDoc.config.boardImageLowResUrl) !==
-      normalizeOptionalUrl(nextDoc.config.boardImageLowResUrl) ||
-    normalizeOptionalUrl(previousDoc.config.rulesUrl) !==
-      normalizeOptionalUrl(nextDoc.config.rulesUrl) ||
-    normalizeOptionalUrl(previousDoc.config.recapUrl) !==
-      normalizeOptionalUrl(nextDoc.config.recapUrl);
+  const privateUrlsChanged =
+    prevProjection.realBoardImageUrl !== nextProjection.realBoardImageUrl ||
+    prevProjection.realBoardImageLowResUrl !== nextProjection.realBoardImageLowResUrl ||
+    prevProjection.realRulesUrl !== nextProjection.realRulesUrl ||
+    prevProjection.realRecapUrl !== nextProjection.realRecapUrl;
+  const protectionFlippedOn =
+    (!prevProjection.isProtected && nextProjection.isProtected) ||
+    (!prevProjection.isRulesProtected && nextProjection.isRulesProtected) ||
+    (!prevProjection.isRecapProtected && nextProjection.isRecapProtected);
+  const writePrivateConfig = privateUrlsChanged || protectionFlippedOn;
 
   const writePublicConfig =
     computeConfigSignature(previousDoc.config) !== computeConfigSignature(nextDoc.config);
@@ -573,7 +635,21 @@ export function computeBoardSavePlan(
     (isPrevMultiBoard && !isNextMultiBoard) ||
     prevOrderedBoards.some((b) => !nextIdSet.has(b.id));
 
-  const writeEventMeta = hasEventMetaFieldsChanged(previousDoc.config, nextDoc.config);
+  const writeEventMeta =
+    stableStringify(
+      buildEventMetaConfigPatch({
+        config: previousDoc.config,
+        status: effectiveStatus,
+        now: 0,
+      })
+    ) !==
+    stableStringify(
+      buildEventMetaConfigPatch({
+        config: nextDoc.config,
+        status: effectiveStatus,
+        now: 0,
+      })
+    );
 
   return {
     writePrivateConfig,
@@ -705,31 +781,11 @@ export function hydrateBoardCanvasMeta(
   const sanitizedIncoming: Record<string, BoardCanvasMeta> = { ...metaById };
 
   // Never let a null boards/board_1.boardImageUrl wipe primary private artwork
-  if (
-    primaryBoardId &&
-    sanitizedIncoming[primaryBoardId] &&
-    !sanitizedIncoming[primaryBoardId].boardImageUrl &&
-    state.document.config.boardImageUrl
-  ) {
-    sanitizedIncoming[primaryBoardId] = {
-      ...sanitizedIncoming[primaryBoardId],
-      boardImageUrl: state.document.config.boardImageUrl,
-      boardImageLowResUrl:
-        sanitizedIncoming[primaryBoardId].boardImageLowResUrl ??
-        state.document.config.boardImageLowResUrl ??
-        null,
-    };
-  } else if (
-    primaryBoardId &&
-    sanitizedIncoming[primaryBoardId] &&
-    !sanitizedIncoming[primaryBoardId].boardImageLowResUrl &&
-    state.document.config.boardImageLowResUrl &&
-    sanitizedIncoming[primaryBoardId].boardImageUrl === state.document.config.boardImageUrl
-  ) {
-    sanitizedIncoming[primaryBoardId] = {
-      ...sanitizedIncoming[primaryBoardId],
-      boardImageLowResUrl: state.document.config.boardImageLowResUrl,
-    };
+  if (primaryBoardId && sanitizedIncoming[primaryBoardId]) {
+    sanitizedIncoming[primaryBoardId] = backfillPrimaryBoardCanvasMeta(
+      state.document.config,
+      sanitizedIncoming[primaryBoardId]
+    );
   }
 
   // When dirty, preserve local unsaved board metadata edits over incoming hydration
@@ -862,6 +918,21 @@ export function getNormalizedPrereqGroups(tile?: TileDefinition | null): string[
   );
 }
 
+function getTileReferencedPrereqIds(tile: TileDefinition): string[] {
+  const seen = new Set<string>();
+  for (const group of getNormalizedPrereqGroups(tile)) {
+    for (const reqId of group) {
+      if (reqId) seen.add(reqId);
+    }
+  }
+  if (tile.unlockConditions && tile.unlockConditions.length > 0) {
+    for (const reqId of getReferencedTileIds(tile.unlockConditions)) {
+      if (reqId) seen.add(reqId);
+    }
+  }
+  return Array.from(seen);
+}
+
 export function wouldCreatePrereqCycle(
   tiles: Record<string, TileDefinition>,
   tileId: string,
@@ -879,14 +950,47 @@ export function wouldCreatePrereqCycle(
 
     const tile = tiles[currentId];
     if (!tile) continue;
-    for (const group of getNormalizedPrereqGroups(tile)) {
-      for (const reqId of group) {
-        if (reqId === tileId) return true;
-        if (!visited.has(reqId)) stack.push(reqId);
-      }
+    for (const reqId of getTileReferencedPrereqIds(tile)) {
+      if (reqId === tileId) return true;
+      if (!visited.has(reqId)) stack.push(reqId);
     }
   }
   return false;
+}
+
+function validateTileConditionReferences(
+  tiles: Record<string, TileDefinition>,
+  tileId: string,
+  referencedTileIds: string[]
+): string | null {
+  for (const reqId of referencedTileIds) {
+    if (!tiles[reqId]) {
+      return `Prerequisite tile "${reqId}" does not exist.`;
+    }
+    if (reqId === tileId) {
+      return 'A tile cannot depend on itself.';
+    }
+    if (wouldCreatePrereqCycle(tiles, tileId, reqId)) {
+      return 'Adding this prerequisite would create a circular dependency.';
+    }
+  }
+  return null;
+}
+
+function deriveLegacyPrerequisitesFromCondition(
+  unlockConditions: ConditionExpression
+): string[][] {
+  const onlyTileClauses = unlockConditions.every((g) =>
+    (g.allOf || []).every((c) => c.type === 'tile')
+  );
+  if (!onlyTileClauses) return [];
+  return unlockConditions
+    .map((g) =>
+      (g.allOf || [])
+        .map((c) => (c.type === 'tile' ? c.tileId : ''))
+        .filter(Boolean)
+    )
+    .filter((g) => g.length > 0);
 }
 
 export function pruneDeletedTileFromPrerequisites(
@@ -954,19 +1058,15 @@ export function diagnoseBoardPrerequisites(
 ): BoardImportWarning[] {
   const warnings: BoardImportWarning[] = [];
 
-  // 1. Dangling references
+  // 1. Dangling references across both legacy prerequisites and unified unlockConditions
   for (const [tileId, tile] of Object.entries(tiles)) {
-    const seenMissing = new Set<string>();
-    for (const group of getNormalizedPrereqGroups(tile)) {
-      for (const reqId of group) {
-        if (!tiles[reqId] && !seenMissing.has(reqId)) {
-          seenMissing.add(reqId);
-          warnings.push({
-            code: 'dangling_prerequisite',
-            tileId,
-            message: `Tile "${tileId}" references missing prerequisite "${reqId}".`,
-          });
-        }
+    for (const reqId of getTileReferencedPrereqIds(tile)) {
+      if (!tiles[reqId]) {
+        warnings.push({
+          code: 'dangling_prerequisite',
+          tileId,
+          message: `Tile "${tileId}" references missing prerequisite "${reqId}".`,
+        });
       }
     }
   }
@@ -979,27 +1079,25 @@ export function diagnoseBoardPrerequisites(
     color.set(tileId, 1);
     const tile = tiles[tileId];
     if (tile) {
-      for (const group of getNormalizedPrereqGroups(tile)) {
-        for (const reqId of group) {
-          if (!tiles[reqId]) continue;
-          const reqColor = color.get(reqId) ?? 0;
-          if (reqColor === 1) {
-            const cycleStart = stack.indexOf(reqId);
-            const cyclePath =
-              cycleStart >= 0
-                ? [...stack.slice(cycleStart), reqId]
-                : [tileId, reqId];
-            if (!reportedCycleTiles.has(reqId)) {
-              reportedCycleTiles.add(reqId);
-              warnings.push({
-                code: 'prerequisite_cycle',
-                tileId: reqId,
-                message: `Circular prerequisite detected: ${cyclePath.join(' → ')}.`,
-              });
-            }
-          } else if (reqColor === 0) {
-            dfs(reqId, [...stack, reqId]);
+      for (const reqId of getTileReferencedPrereqIds(tile)) {
+        if (!tiles[reqId]) continue;
+        const reqColor = color.get(reqId) ?? 0;
+        if (reqColor === 1) {
+          const cycleStart = stack.indexOf(reqId);
+          const cyclePath =
+            cycleStart >= 0
+              ? [...stack.slice(cycleStart), reqId]
+              : [tileId, reqId];
+          if (!reportedCycleTiles.has(reqId)) {
+            reportedCycleTiles.add(reqId);
+            warnings.push({
+              code: 'prerequisite_cycle',
+              tileId: reqId,
+              message: `Circular prerequisite detected: ${cyclePath.join(' → ')}.`,
+            });
           }
+        } else if (reqColor === 0) {
+          dfs(reqId, [...stack, reqId]);
         }
       }
     }
@@ -1138,6 +1236,73 @@ function generateUniqueTileId(
     idx++;
   }
   return String(idx).padStart(5, '0');
+}
+
+function pruneReferencesFromBoardDocument(
+  doc: BoardDocument,
+  removedTileIds: Set<string>,
+  removedBoardIds: Set<string>
+): { config: EventConfig; tiles: Record<string, TileDefinition> } {
+  let prunedRaw = doc.tiles;
+  for (const tid of removedTileIds) {
+    prunedRaw = pruneDeletedTileFromPrerequisites(prunedRaw, tid);
+  }
+  const finalizedTiles: Record<string, TileDefinition> = {};
+  for (const [id, tile] of Object.entries(prunedRaw)) {
+    if (tile.unlockConditions && tile.unlockConditions.length > 0) {
+      finalizedTiles[id] = {
+        ...tile,
+        unlockConditions: pruneConditionReferences(
+          tile.unlockConditions,
+          removedTileIds,
+          removedBoardIds
+        ),
+      };
+    } else {
+      finalizedTiles[id] = tile;
+    }
+  }
+
+  const nextBoards = doc.config.boards?.map((b, i) => ({
+    ...b,
+    unlockConditions:
+      removedBoardIds.size > 0 && i === 0
+        ? []
+        : pruneConditionReferences(
+            b.unlockConditions,
+            removedTileIds,
+            removedBoardIds
+          ) || [],
+  }));
+  const nextRaceFinish = doc.config.raceFinishConditions
+    ? pruneConditionReferences(
+        doc.config.raceFinishConditions,
+        removedTileIds,
+        removedBoardIds
+      )
+    : undefined;
+  const nextConfig: EventConfig = {
+    ...doc.config,
+    ...(nextBoards ? { boards: nextBoards } : {}),
+    ...(doc.config.raceFinishConditions
+      ? { raceFinishConditions: nextRaceFinish }
+      : {}),
+    ...(doc.config.rankingConfig
+      ? {
+          rankingConfig: {
+            ...doc.config.rankingConfig,
+            progressionTiers: (doc.config.rankingConfig.progressionTiers || []).map(
+              (tier) => ({
+                ...tier,
+                tileIds: tier.tileIds.filter((id) => !removedTileIds.has(id)),
+              })
+            ),
+          },
+        }
+      : {}),
+  };
+
+  return { config: nextConfig, tiles: finalizedTiles };
 }
 
 export function applyBoardCommand(
@@ -1373,41 +1538,23 @@ export function applyBoardCommand(
       }
       const removedBoardIds = new Set([command.boardId]);
 
-      // Prune deleted board and tiles from remaining tiles' prerequisites & unlockConditions
-      let prunedTiles = remainingTiles;
-      for (const tid of removedTileIds) {
-        prunedTiles = pruneDeletedTileFromPrerequisites(prunedTiles, tid);
-      }
-      const finalizedTiles: Record<string, TileDefinition> = {};
-      for (const [id, tile] of Object.entries(prunedTiles)) {
-        if (tile.unlockConditions && tile.unlockConditions.length > 0) {
-          finalizedTiles[id] = {
-            ...tile,
-            unlockConditions: pruneConditionReferences(
-              tile.unlockConditions,
-              removedTileIds,
-              removedBoardIds
-            ),
-          };
-        } else {
-          finalizedTiles[id] = tile;
-        }
-      }
-
-      const nextBoards = boards
-        .filter((b) => b.id !== command.boardId)
-        .map((b, i) => ({
-          ...b,
-          order: i,
-          unlockConditions:
-            i === 0
-              ? []
-              : pruneConditionReferences(
-                  b.unlockConditions,
-                  removedTileIds,
-                  removedBoardIds
-                ) || [],
-        }));
+      // Prune deleted board and tiles from remaining tiles, boards, race finish, and progressionTiers
+      const pruned = pruneReferencesFromBoardDocument(
+        {
+          ...doc,
+          config: {
+            ...doc.config,
+            boards: boards
+              .filter((b) => b.id !== command.boardId)
+              .map((b, i) => ({ ...b, order: i })),
+          },
+          tiles: remainingTiles,
+        },
+        removedTileIds,
+        removedBoardIds
+      );
+      const nextBoards = pruned.config.boards!;
+      const finalizedTiles = pruned.tiles;
 
       const nextMetaById = { ...(doc.boardMetaById || {}) };
       delete nextMetaById[command.boardId];
@@ -1426,14 +1573,6 @@ export function applyBoardCommand(
           ) || ''
         : state.selectedTileId;
 
-      const nextRaceFinish = doc.config.raceFinishConditions
-        ? pruneConditionReferences(
-            doc.config.raceFinishConditions,
-            removedTileIds,
-            removedBoardIds
-          )
-        : undefined;
-
       return {
         ok: true,
         state: commitDocument(
@@ -1441,14 +1580,12 @@ export function applyBoardCommand(
           {
             ...doc,
             config: {
-              ...doc.config,
-              boards: nextBoards,
+              ...pruned.config,
               boardTitle: nextBoards[0].title,
               boardImageUrl: newPrimaryMeta.boardImageUrl,
               boardImageLowResUrl: newPrimaryMeta.boardImageLowResUrl ?? null,
               virtualWidth: newPrimaryMeta.virtualWidth,
               virtualHeight: newPrimaryMeta.virtualHeight,
-              raceFinishConditions: nextRaceFinish,
             },
             tiles: finalizedTiles,
             tileOrder: nextOrder,
@@ -1528,9 +1665,95 @@ export function applyBoardCommand(
           doc.config.virtualHeight || 2000
         );
       }
+
+      // Coupled EventConfig invariants (respect explicit overrides in the same partial)
+      if (
+        command.partial.boardVisibility !== undefined &&
+        command.partial.scoreboardVisibility === undefined
+      ) {
+        const currentScoreVis = resolveScoreboardVisibility(doc.config);
+        if (
+          command.partial.boardVisibility === 'public' &&
+          currentScoreVis === 'own_team_only'
+        ) {
+          nextConfig.scoreboardVisibility = 'public';
+          if (command.partial.enableOverviewPage === undefined) {
+            nextConfig.enableOverviewPage = true;
+          }
+        } else if (
+          command.partial.boardVisibility === 'members_only' &&
+          currentScoreVis === 'own_team_only'
+        ) {
+          nextConfig.scoreboardVisibility = 'members_only';
+          if (command.partial.enableOverviewPage === undefined) {
+            nextConfig.enableOverviewPage = true;
+          }
+        }
+      }
+      if (
+        command.partial.scoreboardVisibility !== undefined &&
+        command.partial.enableOverviewPage === undefined
+      ) {
+        nextConfig.enableOverviewPage =
+          command.partial.scoreboardVisibility !== 'disabled';
+      }
+      if (
+        command.partial.defaultTileLabelMode !== undefined &&
+        command.partial.showTileNames === undefined
+      ) {
+        nextConfig.showTileNames = command.partial.defaultTileLabelMode !== 'none';
+      }
+
+      // Keep single-board boardMetaById[primaryBoardId] in sync with config artwork/dimension edits
+      const isSingleBoard = !nextConfig.boards || nextConfig.boards.length <= 1;
+      const primaryBoardId = nextConfig.boards?.[0]?.id ?? DEFAULT_BOARD_ID;
+      let nextBoardMetaById = doc.boardMetaById;
+      if (
+        isSingleBoard &&
+        doc.boardMetaById?.[primaryBoardId] &&
+        (command.partial.boardImageUrl !== undefined ||
+          command.partial.boardImageLowResUrl !== undefined ||
+          command.partial.virtualWidth !== undefined ||
+          command.partial.virtualHeight !== undefined)
+      ) {
+        const existingPrimary = doc.boardMetaById[primaryBoardId];
+        nextBoardMetaById = {
+          ...doc.boardMetaById,
+          [primaryBoardId]: {
+            ...existingPrimary,
+            boardImageUrl: nextConfig.boardImageUrl ?? null,
+            boardImageLowResUrl: nextConfig.boardImageLowResUrl ?? null,
+            virtualWidth: nextConfig.virtualWidth || existingPrimary.virtualWidth || 3000,
+            virtualHeight: nextConfig.virtualHeight || existingPrimary.virtualHeight || 2000,
+          },
+        };
+      }
+
       return {
         ok: true,
-        state: commitDocument(state, { ...doc, config: nextConfig }),
+        state: commitDocument(state, {
+          ...doc,
+          config: nextConfig,
+          ...(nextBoardMetaById ? { boardMetaById: nextBoardMetaById } : {}),
+        }),
+      };
+    }
+
+    case 'update_ranking': {
+      const partial = applyRankingEditorAction(doc.config, command.action);
+      if (Object.keys(partial).length === 0) {
+        return { ok: true, state };
+      }
+      return {
+        ok: true,
+        state: commitDocument(state, {
+          ...doc,
+          config: {
+            ...doc.config,
+            ...partial,
+            id: state.eventId,
+          },
+        }),
       };
     }
 
@@ -1650,12 +1873,40 @@ export function applyBoardCommand(
     case 'update_tile': {
       const existing = doc.tiles[command.tileId];
       if (!existing) return { ok: true, state };
+      if (
+        command.updates.unlockConditions !== undefined ||
+        command.updates.prerequisites !== undefined
+      ) {
+        const candidateTile: TileDefinition = { ...existing, ...command.updates };
+        const candidateRefs = new Set<string>();
+        if (command.updates.unlockConditions !== undefined) {
+          for (const reqId of getReferencedTileIds(command.updates.unlockConditions)) {
+            candidateRefs.add(reqId);
+          }
+        }
+        if (command.updates.prerequisites !== undefined) {
+          for (const group of getNormalizedPrereqGroups(candidateTile)) {
+            for (const reqId of group) {
+              if (reqId) candidateRefs.add(reqId);
+            }
+          }
+        }
+        const validationError = validateTileConditionReferences(
+          doc.tiles,
+          command.tileId,
+          Array.from(candidateRefs)
+        );
+        if (validationError) {
+          return { ok: false, error: validationError, state };
+        }
+      }
       const merged: TileDefinition = { ...existing, ...command.updates };
       if (command.updates.bounds) {
+        const { virtualWidth, virtualHeight } = getTileCanvasDimensions(doc, merged);
         merged.bounds = clampTileBounds(
           command.updates.bounds,
-          doc.config.virtualWidth || 3000,
-          doc.config.virtualHeight || 2000
+          virtualWidth,
+          virtualHeight
         );
       }
       return {
@@ -1676,6 +1927,7 @@ export function applyBoardCommand(
       if (!source) return { ok: true, state };
       const newId = generateUniqueTileId(doc.tiles, doc.tileOrder);
       const sourceCopy = cloneBoardDocument({ config: doc.config, tiles: { [command.tileId]: source }, tileOrder: [command.tileId] }).tiles[command.tileId];
+      const { virtualWidth, virtualHeight } = getTileCanvasDimensions(doc, source);
       const duplicated: TileDefinition = {
         ...sourceCopy,
         id: newId,
@@ -1687,8 +1939,8 @@ export function applyBoardCommand(
             x: source.bounds.x + 40,
             y: source.bounds.y + 40,
           },
-          doc.config.virtualWidth || 3000,
-          doc.config.virtualHeight || 2000
+          virtualWidth,
+          virtualHeight
         ),
       };
       return {
@@ -1709,56 +1961,11 @@ export function applyBoardCommand(
       if (!doc.tiles[command.tileId]) return { ok: true, state };
       const remaining = { ...doc.tiles };
       delete remaining[command.tileId];
-      const removedIds = new Set([command.tileId]);
-      const emptyBoards = new Set<string>();
-      const prunedRaw = pruneDeletedTileFromPrerequisites(remaining, command.tileId);
-      const prunedTiles: Record<string, TileDefinition> = {};
-      for (const [k, t] of Object.entries(prunedRaw)) {
-        if (t.unlockConditions && t.unlockConditions.length > 0) {
-          prunedTiles[k] = {
-            ...t,
-            unlockConditions: pruneConditionReferences(
-              t.unlockConditions,
-              removedIds,
-              emptyBoards
-            ),
-          };
-        } else {
-          prunedTiles[k] = t;
-        }
-      }
-      const nextBoards = doc.config.boards?.map((b) => ({
-        ...b,
-        unlockConditions:
-          pruneConditionReferences(b.unlockConditions, removedIds, emptyBoards) || [],
-      }));
-      const nextRaceFinish = doc.config.raceFinishConditions
-        ? pruneConditionReferences(
-            doc.config.raceFinishConditions,
-            removedIds,
-            emptyBoards
-          )
-        : undefined;
-      const nextConfig: EventConfig = {
-        ...doc.config,
-        ...(nextBoards ? { boards: nextBoards } : {}),
-        ...(doc.config.raceFinishConditions
-          ? { raceFinishConditions: nextRaceFinish }
-          : {}),
-        ...(doc.config.rankingConfig
-          ? {
-              rankingConfig: {
-                ...doc.config.rankingConfig,
-                progressionTiers: (doc.config.rankingConfig.progressionTiers || []).map(
-                  (tier) => ({
-                    ...tier,
-                    tileIds: tier.tileIds.filter((id) => id !== command.tileId),
-                  })
-                ),
-              },
-            }
-          : {}),
-      };
+      const pruned = pruneReferencesFromBoardDocument(
+        { ...doc, tiles: remaining },
+        new Set([command.tileId]),
+        new Set<string>()
+      );
       const nextOrder = doc.tileOrder.filter((id) => id !== command.tileId);
       const nextSelected =
         state.selectedTileId === command.tileId
@@ -1768,7 +1975,7 @@ export function applyBoardCommand(
         ok: true,
         state: commitDocument(
           state,
-          { ...doc, config: nextConfig, tiles: prunedTiles, tileOrder: nextOrder },
+          { ...doc, config: pruned.config, tiles: pruned.tiles, tileOrder: nextOrder },
           { selectedTileId: nextSelected }
         ),
       };
@@ -1850,13 +2057,14 @@ export function applyBoardCommand(
     case 'nudge_tile': {
       const tile = doc.tiles[command.tileId];
       if (!tile) return { ok: true, state };
+      const { virtualWidth, virtualHeight } = getTileCanvasDimensions(doc, tile);
       const nextBounds = clampTileBounds(
         {
           ...tile.bounds,
           [command.axis]: tile.bounds[command.axis] + command.delta,
         },
-        doc.config.virtualWidth || 3000,
-        doc.config.virtualHeight || 2000
+        virtualWidth,
+        virtualHeight
       );
       return {
         ok: true,
@@ -1871,14 +2079,15 @@ export function applyBoardCommand(
       const tile = doc.tiles[command.tileId];
       if (!tile) return { ok: true, state };
       const grid = Math.max(1, command.gridSize ?? 20);
+      const { virtualWidth, virtualHeight } = getTileCanvasDimensions(doc, tile);
       const nextBounds = clampTileBounds(
         {
           ...tile.bounds,
           x: Math.round(tile.bounds.x / grid) * grid,
           y: Math.round(tile.bounds.y / grid) * grid,
         },
-        doc.config.virtualWidth || 3000,
-        doc.config.virtualHeight || 2000
+        virtualWidth,
+        virtualHeight
       );
       return {
         ok: true,
@@ -1892,8 +2101,7 @@ export function applyBoardCommand(
     case 'center_tile': {
       const tile = doc.tiles[command.tileId];
       if (!tile) return { ok: true, state };
-      const vw = doc.config.virtualWidth || 3000;
-      const vh = doc.config.virtualHeight || 2000;
+      const { virtualWidth: vw, virtualHeight: vh } = getTileCanvasDimensions(doc, tile);
       const nextBounds = clampTileBounds(
         {
           ...tile.bounds,
@@ -1926,8 +2134,7 @@ export function applyBoardCommand(
     case 'apply_drag_gesture': {
       const tile = doc.tiles[command.tileId];
       if (!tile) return { ok: true, state };
-      const vw = doc.config.virtualWidth || 3000;
-      const vh = doc.config.virtualHeight || 2000;
+      const { virtualWidth: vw, virtualHeight: vh } = getTileCanvasDimensions(doc, tile);
       const rawBounds: TileBounds =
         command.mode === 'move'
           ? {
@@ -2107,60 +2314,32 @@ export function applyBoardCommand(
       };
     }
 
-    case 'add_prereq': {
+    case 'set_tile_conditions': {
       const tile = doc.tiles[command.tileId];
       if (!tile) return { ok: true, state };
-      const prereqId = command.prereqId.trim();
-      if (!prereqId || !doc.tiles[prereqId]) {
-        return { ok: false, error: `Prerequisite tile "${prereqId}" does not exist.`, state };
+      const referencedIds = getReferencedTileIds(command.unlockConditions);
+      const validationError = validateTileConditionReferences(
+        doc.tiles,
+        command.tileId,
+        referencedIds
+      );
+      if (validationError) {
+        return { ok: false, error: validationError, state };
       }
-      if (prereqId === command.tileId) {
-        return { ok: false, error: 'A tile cannot depend on itself.', state };
-      }
-      if (wouldCreatePrereqCycle(doc.tiles, command.tileId, prereqId)) {
-        return {
-          ok: false,
-          error: 'Adding this prerequisite would create a circular dependency.',
-          state,
-        };
-      }
-
-      const groups = getNormalizedPrereqGroups(tile).map((g) => [...g]);
-      if (command.groupIndex >= groups.length) {
-        groups.push([prereqId]);
-      } else if (!groups[command.groupIndex].includes(prereqId)) {
-        groups[command.groupIndex].push(prereqId);
-      } else {
-        return { ok: true, state };
-      }
-
+      const legacyPrereqs = deriveLegacyPrerequisitesFromCondition(
+        command.unlockConditions
+      );
       return {
         ok: true,
         state: commitDocument(state, {
           ...doc,
           tiles: {
             ...doc.tiles,
-            [command.tileId]: { ...tile, prerequisites: groups },
-          },
-        }),
-      };
-    }
-
-    case 'remove_prereq': {
-      const tile = doc.tiles[command.tileId];
-      if (!tile) return { ok: true, state };
-      const groups = getNormalizedPrereqGroups(tile)
-        .map((g, idx) =>
-          idx === command.groupIndex ? g.filter((id) => id !== command.prereqId) : g
-        )
-        .filter((g) => g.length > 0);
-      return {
-        ok: true,
-        state: commitDocument(state, {
-          ...doc,
-          tiles: {
-            ...doc.tiles,
-            [command.tileId]: { ...tile, prerequisites: groups },
+            [command.tileId]: {
+              ...tile,
+              unlockConditions: command.unlockConditions,
+              prerequisites: legacyPrereqs,
+            },
           },
         }),
       };
@@ -2202,6 +2381,7 @@ export function applyBoardCommand(
 
 export interface InMemoryBoardPersistenceState {
   savedBoards: Record<string, BoardDocument>;
+  boardDocs: Record<string, BoardDoc[]>;
   eventMetas: Record<string, EventMeta>;
   activeEventId: string | null;
   importedSubmissions: Record<string, Submission[]>;
@@ -2218,6 +2398,7 @@ export function createInMemoryBoardPersistence(): BoardPersistenceAdapter & {
 } {
   const store: InMemoryBoardPersistenceState = {
     savedBoards: {},
+    boardDocs: {},
     eventMetas: {},
     activeEventId: null,
     importedSubmissions: {},
@@ -2265,8 +2446,37 @@ export function createInMemoryBoardPersistence(): BoardPersistenceAdapter & {
       cloned.config.id = params.eventId;
       cloned.config.updatedAt = now;
       store.savedBoards[params.eventId] = cloned;
+
+      const orderedBoards = resolveEventBoards(
+        cloned.config.boards,
+        cloned.config.boardTitle || 'Main Board'
+      );
+      store.boardDocs[params.eventId] = orderedBoards.map((board) => {
+        const slice = filterBoardTiles(cloned, board.id);
+        const meta = getBoardCanvasMeta(cloned, board.id);
+        return {
+          id: board.id,
+          eventId: params.eventId,
+          order: board.order,
+          title: board.title,
+          boardImageUrl: meta.boardImageUrl ?? null,
+          boardImageLowResUrl: meta.boardImageLowResUrl ?? null,
+          canvasBackgroundColor: meta.canvasBackgroundColor ?? null,
+          virtualWidth: meta.virtualWidth,
+          virtualHeight: meta.virtualHeight,
+          tiles: slice.tiles,
+          tileOrder: slice.tileOrder,
+          version: 3,
+          updatedAt: now,
+        };
+      });
+
       upsertMeta(params.eventId, cloned.config, params.ensureEventMeta, now);
       store.saveCount++;
+    },
+
+    async listBoardDocs(eventId: string): Promise<BoardDoc[]> {
+      return [...(store.boardDocs[eventId] ?? [])].sort((a, b) => a.order - b.order);
     },
 
     async recalculateEventProgress(eventId: string): Promise<void> {

@@ -23,6 +23,7 @@ import {
 } from '../types';
 import {
   BoardEditorValidationError,
+  backfillPrimaryBoardCanvasMeta,
   clampVirtualDimension,
   cloneBoardDocument,
   diagnoseBoardPrerequisites,
@@ -569,6 +570,134 @@ export function sectionsRequireOnline(sections: CheckpointSectionKey[]): boolean
   return sections.some(sectionRequiresFirestore);
 }
 
+export interface CheckpointReadRequirements {
+  needTeams: boolean;
+  needMembers: boolean;
+  needProgress: boolean;
+  needCandidateUids: boolean;
+}
+
+export function resolveCheckpointReadRequirements(
+  sections: CheckpointSectionKey[]
+): CheckpointReadRequirements {
+  const set = new Set(sections);
+  const needTeams = set.has('teams') || set.has('members') || set.has('progress');
+  const needMembers = set.has('teams') || set.has('members');
+  const needProgress = set.has('progress');
+  return {
+    needTeams,
+    needMembers,
+    needProgress,
+    needCandidateUids: sectionsRequireOnline(sections),
+  };
+}
+
+export interface CompletedImportSummary {
+  completedAt: number;
+  sourceLabel: string;
+  eventId: string;
+  mode: CheckpointImportMode;
+  boardSaved: boolean;
+  recalculated: boolean;
+  items: string[];
+  warningCount: number;
+}
+
+export function formatCheckpointExportSummary(payload: EventCheckpointPayload): string {
+  const parts: string[] = [];
+  if (payload.config) parts.push('config');
+  if (payload.tiles) parts.push(`${Object.keys(payload.tiles).length} tiles`);
+  if (payload.teams) parts.push(`${payload.teams.length} teams`);
+  if (payload.members) parts.push(`${payload.members.length} members`);
+  if (payload.submissions) parts.push(`${payload.submissions.length} submissions`);
+  if (payload.adjustments && payload.adjustments.length > 0) {
+    parts.push(`${payload.adjustments.length} adjustments`);
+  }
+  return parts.join(', ');
+}
+
+export function buildCheckpointImportSummary(params: {
+  plan: CheckpointImportPlan;
+  eventId: string;
+  sourceLabel: string;
+  mode: CheckpointImportMode;
+  boardSaved: boolean;
+  recalculated: boolean;
+  warningCount: number;
+  completedAt?: number;
+}): CompletedImportSummary {
+  const { plan, eventId, sourceLabel, mode, boardSaved, recalculated, warningCount } = params;
+  const completedAt = params.completedAt ?? Date.now();
+
+  if (!boardSaved && plan.nextBoardDocument) {
+    const offlineItems: string[] = [];
+    if (plan.hasConfigChange) {
+      offlineItems.push(`Config "${plan.nextBoardDocument.config.pageTitle ?? eventId}"`);
+    }
+    if (plan.hasBoardsChange) {
+      offlineItems.push(`${plan.nextBoardDocument.tileOrder.length} tile(s)`);
+    }
+    return {
+      completedAt,
+      sourceLabel,
+      eventId,
+      mode,
+      boardSaved: false,
+      recalculated: false,
+      items: offlineItems,
+      warningCount,
+    };
+  }
+
+  const items: string[] = [];
+  if (plan.hasConfigChange) {
+    items.push(`config "${plan.nextBoardDocument?.config.pageTitle ?? eventId}"`);
+  }
+  if (plan.hasBoardsChange) {
+    items.push(`${plan.nextBoardDocument?.tileOrder.length ?? 0} tiles`);
+  }
+  if (plan.sections.includes('teams')) {
+    items.push(
+      `${plan.diff.teams.add + plan.diff.teams.update} team(s)` +
+        (plan.diff.teams.remove > 0 ? `, -${plan.diff.teams.remove} removed` : '')
+    );
+  }
+  if (plan.sections.includes('members')) {
+    items.push(
+      `${plan.diff.members.add + plan.diff.members.update} member(s)` +
+        (plan.diff.members.remove > 0 ? `, -${plan.diff.members.remove} removed` : '')
+    );
+  }
+  if (plan.sections.includes('progress')) {
+    items.push(
+      `${plan.submissionsToUpsert.length} submission(s)` +
+        (plan.adjustmentsToCreate.length > 0
+          ? `, ${plan.adjustmentsToCreate.length} new adjustment(s)`
+          : '') +
+        (plan.diff.progress.remove > 0
+          ? `, -${plan.diff.progress.remove} removed`
+          : '') +
+        (plan.diff.progress.revoke > 0
+          ? `, ${plan.diff.progress.revoke} revoked`
+          : '')
+    );
+  }
+  if (recalculated) {
+    items.push('scores recalculated');
+  }
+
+  return {
+    completedAt,
+    sourceLabel,
+    eventId,
+    mode,
+    boardSaved,
+    recalculated,
+    items,
+    warningCount,
+  };
+}
+
 export function collectCandidateUserUids(
   checkpoint: ParsedEventCheckpoint,
   sections: CheckpointSectionKey[]
@@ -686,29 +815,12 @@ export function buildEventCheckpoint(params: {
         virtualWidth: document.config.virtualWidth || 3000,
         virtualHeight: document.config.virtualHeight || 2000,
       });
-    } else if (
-      (!existingPrimary.boardImageUrl?.trim() && document.config.boardImageUrl?.trim()) ||
-      (!existingPrimary.boardImageLowResUrl?.trim() &&
-        document.config.boardImageLowResUrl?.trim()) ||
-      isSingleBoard
-    ) {
-      mergedMeta[primaryBoardId] = BoardCanvasMetaSchema.parse({
-        ...existingPrimary,
-        boardImageUrl:
-          existingPrimary.boardImageUrl?.trim() ||
-          document.config.boardImageUrl?.trim() ||
-          null,
-        boardImageLowResUrl:
-          existingPrimary.boardImageLowResUrl?.trim() ||
-          document.config.boardImageLowResUrl?.trim() ||
-          null,
-        virtualWidth: isSingleBoard
-          ? document.config.virtualWidth || existingPrimary.virtualWidth || 3000
-          : existingPrimary.virtualWidth,
-        virtualHeight: isSingleBoard
-          ? document.config.virtualHeight || existingPrimary.virtualHeight || 2000
-          : existingPrimary.virtualHeight,
-      });
+    } else {
+      mergedMeta[primaryBoardId] = BoardCanvasMetaSchema.parse(
+        backfillPrimaryBoardCanvasMeta(document.config, existingPrimary, {
+          syncDimensions: isSingleBoard,
+        })
+      );
     }
     payload.boardMetaById = mergedMeta;
   }
@@ -1079,21 +1191,11 @@ export function planCheckpointImport(params: {
     // stored null on boardMetaById[primaryBoardId] while config holds the real URL.
     const primaryBoardIdForMeta = nextConfig.boards?.[0]?.id || DEFAULT_BOARD_ID;
     const primaryMeta = nextBoardMeta?.[primaryBoardIdForMeta];
-    if (
-      nextBoardMeta &&
-      primaryMeta &&
-      (!primaryMeta.boardImageUrl?.trim() && nextConfig.boardImageUrl?.trim() ||
-        !primaryMeta.boardImageLowResUrl?.trim() && nextConfig.boardImageLowResUrl?.trim())
-    ) {
-      nextBoardMeta[primaryBoardIdForMeta] = {
-        ...primaryMeta,
-        boardImageUrl:
-          primaryMeta.boardImageUrl?.trim() || nextConfig.boardImageUrl?.trim() || null,
-        boardImageLowResUrl:
-          primaryMeta.boardImageLowResUrl?.trim() ||
-          nextConfig.boardImageLowResUrl?.trim() ||
-          null,
-      };
+    if (nextBoardMeta && primaryMeta) {
+      nextBoardMeta[primaryBoardIdForMeta] = backfillPrimaryBoardCanvasMeta(
+        nextConfig,
+        primaryMeta
+      );
     }
 
     // Config-only shape backfill matches prior v2.0 behavior
@@ -2003,17 +2105,26 @@ export function createInMemoryCheckpointPersistence(
       eventId: string,
       params: { sections: CheckpointSectionKey[]; candidateUserUids: string[] }
     ): Promise<CheckpointTargetState> {
+      const req = resolveCheckpointReadRequirements(params.sections);
       const existingUserUids = new Set<string>();
-      for (const uid of params.candidateUserUids) {
-        if (store.users[uid]) existingUserUids.add(uid);
+      if (req.needCandidateUids) {
+        for (const uid of params.candidateUserUids) {
+          if (store.users[uid]) existingUserUids.add(uid);
+        }
       }
 
       return {
-        teams: Object.values(store.teams[eventId] ?? {}),
-        members: Object.values(store.members[eventId] ?? {}),
-        submissions: Object.values(store.submissions[eventId] ?? {}),
-        adjustments: Object.values(store.adjustments[eventId] ?? {}),
-        teamAccessDocs: Object.values(store.teamAccess[eventId] ?? {}),
+        teams: req.needTeams ? Object.values(store.teams[eventId] ?? {}) : [],
+        members: req.needMembers ? Object.values(store.members[eventId] ?? {}) : [],
+        submissions: req.needProgress
+          ? Object.values(store.submissions[eventId] ?? {})
+          : [],
+        adjustments: req.needProgress
+          ? Object.values(store.adjustments[eventId] ?? {})
+          : [],
+        teamAccessDocs: req.needProgress
+          ? Object.values(store.teamAccess[eventId] ?? {})
+          : [],
         existingUserUids,
       };
     },

@@ -10,6 +10,7 @@ import {
   teamAccessDocRef,
 } from '../converters';
 import {
+  buildEventMetaConfigPatch,
   buildEventMetaFromConfig,
   projectBoardStorage,
 } from '../../domain/eventLifecycle';
@@ -56,6 +57,7 @@ async function saveBoardAtomically(params: SaveBoardParams): Promise<void> {
 
   const plan = computeBoardSavePlan(previousDocument, document, {
     existingMetaExists: Boolean(existingMeta),
+    eventStatus: effectiveStatus,
   });
 
   const batch = writeBatch(db);
@@ -88,13 +90,14 @@ async function saveBoardAtomically(params: SaveBoardParams): Promise<void> {
   }
 
   const changedBoardSet = new Set(plan.changedBoardIds);
+  const keepBoardIds = new Set<string>();
 
   // Write only changed per-board documents so Firestore rules can spoiler-gate locked boards
   // without amplifying every Designer auto-save across all boards.
   if (config.boards && config.boards.length > 1) {
     const orderedBoards = resolveEventBoards(config.boards, config.boardTitle || 'Main Board');
-    const keepIds = new Set(orderedBoards.map((b) => b.id));
     for (const board of orderedBoards) {
+      keepBoardIds.add(board.id);
       if (!changedBoardSet.has(board.id)) continue;
       const slice = filterBoardTiles(document, board.id);
       const meta = getBoardCanvasMeta(document, board.id);
@@ -115,22 +118,10 @@ async function saveBoardAtomically(params: SaveBoardParams): Promise<void> {
       });
       opCount += 1;
     }
-    if (plan.pruneRemovedBoards) {
-      try {
-        const existingBoardsSnap = await getDocs(boardsCollectionRef(eventId));
-        for (const docSnap of existingBoardsSnap.docs) {
-          if (!keepIds.has(docSnap.id)) {
-            batch.delete(docSnap.ref);
-            opCount += 1;
-          }
-        }
-      } catch (err) {
-        log.debug(`Could not prune removed board docs for [${eventId}]:`, err);
-      }
-    }
   } else {
     const primaryBoardId = config.boards?.[0]?.id || DEFAULT_BOARD_ID;
     const primaryBoardTitle = config.boards?.[0]?.title || config.boardTitle || 'Main Board';
+    keepBoardIds.add(primaryBoardId);
     if (changedBoardSet.has(primaryBoardId)) {
       batch.set(boardDocRef(eventId, primaryBoardId), {
         id: primaryBoardId,
@@ -149,36 +140,33 @@ async function saveBoardAtomically(params: SaveBoardParams): Promise<void> {
       });
       opCount += 1;
     }
-    if (plan.pruneRemovedBoards) {
-      try {
-        const existingBoardsSnap = await getDocs(boardsCollectionRef(eventId));
-        for (const docSnap of existingBoardsSnap.docs) {
-          if (docSnap.id !== primaryBoardId) {
-            batch.delete(docSnap.ref);
-            opCount += 1;
-          }
+  }
+
+  if (plan.pruneRemovedBoards) {
+    try {
+      const existingBoardsSnap = await getDocs(boardsCollectionRef(eventId));
+      for (const docSnap of existingBoardsSnap.docs) {
+        if (!keepBoardIds.has(docSnap.id)) {
+          batch.delete(docSnap.ref);
+          opCount += 1;
         }
-      } catch (err) {
-        log.debug(`Could not prune removed board docs for [${eventId}]:`, err);
       }
+    } catch (err) {
+      log.debug(`Could not prune removed board docs for [${eventId}]:`, err);
     }
   }
 
   if (existingMeta) {
     if (plan.writeEventMeta) {
-      batch.update(eventMetaDocRef(eventId), {
-        title: config.pageTitle,
-        organizationName: config.organizationName,
-        description: config.description ?? null,
-        coverImageUrl: config.coverImageUrl ?? null,
-        previewImageUrl: projection.previewImageUrl,
-        setupModeEnabled: Boolean(config.setupModeEnabled),
-        censorTilesBeforeEvent: Boolean(config.censorTilesBeforeEvent),
-        enableOverviewPage: config.enableOverviewPage !== false,
-        startTime: config.startTime ?? null,
-        endTime: config.endTime ?? null,
-        updatedAt: now,
-      });
+      batch.update(
+        eventMetaDocRef(eventId),
+        buildEventMetaConfigPatch({
+          config,
+          status: effectiveStatus,
+          existingMeta,
+          now,
+        })
+      );
       opCount += 1;
     }
   } else if (ensureEventMeta) {
@@ -204,7 +192,7 @@ async function saveBoardAtomically(params: SaveBoardParams): Promise<void> {
   }
 }
 
-export async function listBoardDocs(eventId: string): Promise<BoardDoc[]> {
+async function listBoardDocs(eventId: string): Promise<BoardDoc[]> {
   const snap = await getDocs(boardsCollectionRef(eventId));
   return snap.docs.map((d) => d.data()).sort((a, b) => a.order - b.order);
 }
@@ -234,5 +222,6 @@ export async function setTeamAccessOverride(
 
 export const firestoreBoardPersistence: BoardPersistenceAdapter = {
   saveBoard: saveBoardAtomically,
+  listBoardDocs,
   recalculateEventProgress: recalculateAllEventProgress,
 };

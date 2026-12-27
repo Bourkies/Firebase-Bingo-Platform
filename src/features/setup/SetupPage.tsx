@@ -22,11 +22,14 @@ import { useAuthStore } from '../../stores/authStore';
 import { useConnectionStore } from '../../stores/connectionStore';
 import { useEventStore } from '../../stores/eventStore';
 import { useUIStore } from '../../stores/uiStore';
+import { useActiveEventMember } from '../../hooks/useActiveEventMember';
 import { useEventAccessPolicy } from '../../hooks/useEventAccessPolicy';
 import { useViewAsSession } from '../../hooks/useViewAsSession';
 import { VirtualCanvas, type BoardImageStatus } from '../../components/board/VirtualCanvas';
 import { SvgTile, type TileLabelMode } from '../../components/board/SvgTile';
 import { updateEventLifecycle } from '../../services/firestore/eventLifecycle';
+import { resetEventProgress } from '../../services/firestore/progressReset';
+import type { ResetCleanupMode } from '../../domain/progressReset';
 import {
   computePrereqLines,
   estimatePackedBoardSize,
@@ -53,6 +56,7 @@ import type { EventStatus, TileProgressStatus, TileShape } from '../../types';
 
 const log = createLogger('Setup');
 import { useBoardEditor } from './useBoardEditor';
+import { useCheckpointWorkflow } from './useCheckpointWorkflow';
 import { EventRulesTab } from './EventRulesTab';
 import { ScoringTab } from './ScoringTab';
 import { TileEditorTab } from './TileEditorTab';
@@ -74,6 +78,7 @@ export const SetupPage: React.FC = () => {
     isLoaded,
   } = useEventStore();
   const userProfile = useAuthStore((s) => s.userProfile);
+  const eventMember = useActiveEventMember();
   const isDbConnected = useConnectionStore((s) => s.isDbConnected);
   const addToast = useUIStore((s) => s.addToast);
   const theme = useUIStore((s) => s.theme);
@@ -142,7 +147,6 @@ export const SetupPage: React.FC = () => {
 
   const editor = useBoardEditor({
     eventId,
-    eventStatus,
     events,
     config: effectiveConfig,
     tiles,
@@ -150,7 +154,6 @@ export const SetupPage: React.FC = () => {
     isLoaded,
     isReadOnly,
     siteAdmin,
-    actor: checkpointActor,
     onSavedPrivateConfig: (savedEventId, privateConfig) =>
       useEventStore.getState().applySavedPrivateConfig(savedEventId, privateConfig),
   });
@@ -160,20 +163,37 @@ export const SetupPage: React.FC = () => {
     syncStatus,
     saveError,
     clearSaveError,
-    isExporting,
-    isImporting,
     dispatch,
     saveNow,
     acceptRemote,
     dismissRemote,
-    exportCheckpoint,
-    prepareCheckpointPreview,
-    importCheckpoint,
+    clearAutoSaveTimer,
+    getEnsureMetaOption,
+    getCurrentDocument,
+    applyCheckpointBoardUpdate,
     startTileDrag,
     startTileResize,
     handleCanvasPointerMove,
     handleCanvasPointerUp,
   } = editor;
+
+  const {
+    isExporting,
+    isImporting,
+    exportCheckpoint,
+    prepareCheckpointPreview,
+    importCheckpoint,
+  } = useCheckpointWorkflow({
+    eventId,
+    eventStatus,
+    isReadOnly,
+    siteAdmin,
+    actor: checkpointActor,
+    getCurrentDocument,
+    getEnsureMetaOption,
+    clearAutoSaveTimer,
+    applyCheckpointBoardUpdate,
+  });
 
   const draftConfig = editorState.document.config;
   const draftTiles = editorState.document.tiles;
@@ -267,6 +287,25 @@ export const SetupPage: React.FC = () => {
       </div>
     );
   }
+
+  const handleResetEventProgress = async (mode: ResetCleanupMode) => {
+    const actor = {
+      uid: userProfile?.uid || 'system',
+      discordId: userProfile?.discordId || 'system',
+      displayName: eventMember?.displayName || userProfile?.displayName || 'Event Admin',
+    };
+    const summary = await resetEventProgress({
+      eventId,
+      mode,
+      actor,
+      reason: `Draft event "${eventId}" progress reset by ${actor.displayName}.`,
+    });
+    addToast({
+      type: 'success',
+      title: 'Event Progress Reset',
+      message: `Cleared ${summary.submissionsAffected} submission(s), ${summary.adjustmentsDeleted + summary.adjustmentsRevoked} adjustment(s), and ${summary.progressCleared} team progress record(s).`,
+    });
+  };
 
   const handleLifecycleChange = async (nextStatus: EventStatus, nextHidden?: boolean) => {
     if (!policy.designer.canManageLifecycle) return;
@@ -564,6 +603,7 @@ export const SetupPage: React.FC = () => {
               onResolvingChange={setIsResolvingBoardArt}
               onDispatch={dispatch}
               onLifecycleChange={handleLifecycleChange}
+              onResetEventProgress={handleResetEventProgress}
             />
           )}
 
@@ -580,6 +620,7 @@ export const SetupPage: React.FC = () => {
           {activeTab === 'tiles' && (
             <TileEditorTab
               config={draftConfig}
+              activeBoardMeta={activeBoardMeta}
               tiles={activeBoardSlice.tiles}
               tileOrder={activeBoardSlice.tileOrder}
               allTiles={draftTiles}

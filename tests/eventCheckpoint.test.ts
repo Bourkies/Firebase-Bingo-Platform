@@ -6,11 +6,14 @@ import {
 } from '../src/domain/boardEditor';
 import {
   buildCheckpointFilename,
+  buildCheckpointImportSummary,
   buildEventCheckpoint,
   createInMemoryCheckpointPersistence,
   executeCheckpointImport,
+  formatCheckpointExportSummary,
   parseEventCheckpoint,
   planCheckpointImport,
+  resolveCheckpointReadRequirements,
   serializeEventCheckpoint,
   type CheckpointImportActor,
 } from '../src/domain/eventCheckpoint';
@@ -1097,5 +1100,201 @@ describe('v2.1 Event Checkpoint Export & Import', () => {
     expect(plan.nextBoardDocument?.boardMetaById?.board_1.boardImageUrl).toBe(
       'https://i.postimg.cc/old/hex-tile-race.png'
     );
+  });
+
+  it('resolveCheckpointReadRequirements maps section subsets accurately and in-memory readTargetState honors them', async () => {
+    expect(resolveCheckpointReadRequirements(['config', 'boards'])).toEqual({
+      needTeams: false,
+      needMembers: false,
+      needProgress: false,
+      needCandidateUids: false,
+    });
+    expect(resolveCheckpointReadRequirements(['teams'])).toEqual({
+      needTeams: true,
+      needMembers: true,
+      needProgress: false,
+      needCandidateUids: true,
+    });
+    expect(resolveCheckpointReadRequirements(['members'])).toEqual({
+      needTeams: true,
+      needMembers: true,
+      needProgress: false,
+      needCandidateUids: true,
+    });
+    expect(resolveCheckpointReadRequirements(['progress'])).toEqual({
+      needTeams: true,
+      needMembers: false,
+      needProgress: true,
+      needCandidateUids: true,
+    });
+    expect(resolveCheckpointReadRequirements(['teams', 'progress'])).toEqual({
+      needTeams: true,
+      needMembers: true,
+      needProgress: true,
+      needCandidateUids: true,
+    });
+
+    const persistence = createInMemoryCheckpointPersistence({ evt: 'draft' });
+    persistence.store.teams.evt = { alpha: makeTeam('alpha') };
+    persistence.store.members.evt = { [PLAYER_UID]: makeMember(PLAYER_UID, 'evt') };
+    persistence.store.submissions.evt = {
+      sub_1: makeSubmission('sub_1', 'evt', 'alpha', 't1'),
+    };
+    persistence.store.users[PLAYER_UID] = {
+      uid: PLAYER_UID,
+      discordId: '33333333333333333',
+      isLegacyAccount: false,
+      hasLoggedIn: true,
+      isSiteAdmin: false,
+      discordUsername: 'p1',
+      discordDisplayName: 'P1',
+      discordGuildProfiles: {},
+      username: 'p1',
+      displayName: 'P1',
+      avatarUrl: null,
+      privilegedViewMode: 'competitor',
+      createdForEventId: 'evt',
+      createdAt: 1,
+      updatedAt: 1,
+    };
+
+    const boardOnlyState = await persistence.readTargetState('evt', {
+      sections: ['config', 'boards'],
+      candidateUserUids: [PLAYER_UID],
+    });
+    expect(boardOnlyState.teams).toEqual([]);
+    expect(boardOnlyState.members).toEqual([]);
+    expect(boardOnlyState.submissions).toEqual([]);
+    expect(boardOnlyState.existingUserUids.size).toBe(0);
+
+    const progressOnlyState = await persistence.readTargetState('evt', {
+      sections: ['progress'],
+      candidateUserUids: [PLAYER_UID],
+    });
+    expect(progressOnlyState.teams).toHaveLength(1);
+    expect(progressOnlyState.members).toEqual([]);
+    expect(progressOnlyState.submissions).toHaveLength(1);
+    expect(progressOnlyState.existingUserUids.has(PLAYER_UID)).toBe(true);
+  });
+
+  it('formatCheckpointExportSummary and buildCheckpointImportSummary produce consistent online & offline summaries', () => {
+    const exported = buildEventCheckpoint({
+      eventId: 'evt_sum',
+      document: {
+        config: buildDefaultEventConfig({ id: 'evt_sum', pageTitle: 'Summary Event' }),
+        tiles: { t1: makeTile('t1') },
+        tileOrder: ['t1'],
+      },
+      sections: ['config', 'boards', 'teams', 'members', 'progress'],
+      snapshot: {
+        teams: [makeTeam('alpha')],
+        members: [makeMember(PLAYER_UID, 'evt_sum')],
+        submissions: [makeSubmission('sub_1', 'evt_sum', 'alpha', 't1')],
+        adjustments: [makeAdjustment('adj_1', 'evt_sum', 'alpha')],
+      },
+    });
+    expect(formatCheckpointExportSummary(exported)).toBe(
+      'config, 1 tiles, 1 teams, 1 members, 1 submissions, 1 adjustments'
+    );
+
+    const parsed = parseEventCheckpoint(serializeEventCheckpoint(exported));
+    const plan = planCheckpointImport({
+      eventId: 'evt_dst',
+      eventStatus: 'draft',
+      currentDocument: buildEmptyDoc('evt_dst'),
+      existingTarget: {
+        teams: [],
+        members: [],
+        submissions: [],
+        adjustments: [],
+        teamAccessDocs: [],
+        existingUserUids: new Set(),
+      },
+      checkpoint: parsed,
+      options: {
+        sections: parsed.availableSections,
+        mode: 'merge',
+        includeStaffRoles: false,
+        actor: EVENT_ADMIN_ACTOR,
+      },
+    });
+
+    const onlineSummary = buildCheckpointImportSummary({
+      plan,
+      eventId: 'evt_dst',
+      sourceLabel: 'backup.json',
+      mode: 'merge',
+      boardSaved: true,
+      recalculated: true,
+      warningCount: plan.warnings.length,
+      completedAt: 12345,
+    });
+    expect(onlineSummary.boardSaved).toBe(true);
+    expect(onlineSummary.recalculated).toBe(true);
+    expect(onlineSummary.items).toContain('config "Summary Event"');
+    expect(onlineSummary.items).toContain('1 tiles');
+    expect(onlineSummary.items).toContain('scores recalculated');
+
+    const offlineSummary = buildCheckpointImportSummary({
+      plan,
+      eventId: 'evt_dst',
+      sourceLabel: 'backup.json',
+      mode: 'merge',
+      boardSaved: false,
+      recalculated: false,
+      warningCount: 0,
+      completedAt: 12345,
+    });
+    expect(offlineSummary.boardSaved).toBe(false);
+    expect(offlineSummary.items).toEqual(['Config "Summary Event"', '1 tile(s)']);
+  });
+
+  it('surfaces board_prerequisite warnings for cycles inside imported mixed unlockConditions', () => {
+    const cyclic = parseEventCheckpoint(
+      JSON.stringify({
+        format: 'bingo-platform-export',
+        exportVersion: '2.1',
+        sections: ['boards'],
+        tiles: {
+          A: makeTile('A', {
+            unlockConditions: [
+              {
+                allOf: [
+                  { type: 'tile', tileId: 'B' },
+                  { type: 'board_points', boardIds: ['board_1'], minPoints: 5 },
+                ],
+              },
+            ],
+          }),
+          B: makeTile('B', {
+            unlockConditions: [{ allOf: [{ type: 'tile', tileId: 'A' }] }],
+          }),
+        },
+        tileOrder: ['A', 'B'],
+      })
+    );
+
+    const plan = planCheckpointImport({
+      eventId: 'evt_cycle',
+      eventStatus: 'draft',
+      currentDocument: buildEmptyDoc('evt_cycle'),
+      existingTarget: {
+        teams: [],
+        members: [],
+        submissions: [],
+        adjustments: [],
+        teamAccessDocs: [],
+        existingUserUids: new Set(),
+      },
+      checkpoint: cyclic,
+      options: {
+        sections: ['boards'],
+        mode: 'merge',
+        includeStaffRoles: false,
+        actor: EVENT_ADMIN_ACTOR,
+      },
+    });
+    expect(plan.boardWarnings.some((w) => w.code === 'prerequisite_cycle')).toBe(true);
+    expect(plan.warnings.some((w) => w.code === 'board_prerequisite')).toBe(true);
   });
 });

@@ -5,10 +5,6 @@ import { BufferedNumberInput } from '../../components/ui/BufferedNumberInput';
 import { AutoGrowTextarea } from '../../components/ui/AutoGrowTextarea';
 import { RulesDocModal } from '../../components/ui/RulesDocModal';
 import { TypedConfirmModal } from '../../components/ui/TypedConfirmModal';
-import { resetEventProgress } from '../../services/firestore/progressReset';
-import { useAuthStore } from '../../stores/authStore';
-import { useActiveEventMember } from '../../hooks/useActiveEventMember';
-import { useUIStore } from '../../stores/uiStore';
 import type { ResetCleanupMode } from '../../domain/progressReset';
 import {
   getRulesProviderLabel,
@@ -70,6 +66,7 @@ interface EventRulesTabProps {
   onResolvingChange?: (resolving: boolean) => void;
   onDispatch: (command: BoardEditorCommand) => void;
   onLifecycleChange: (nextStatus: EventStatus, nextHidden?: boolean) => Promise<void>;
+  onResetEventProgress: (mode: ResetCleanupMode) => Promise<void>;
 }
 
 export const EventRulesTab: React.FC<EventRulesTabProps> = ({
@@ -82,43 +79,26 @@ export const EventRulesTab: React.FC<EventRulesTabProps> = ({
   onResolvingChange,
   onDispatch,
   onLifecycleChange,
+  onResetEventProgress,
 }) => {
   const boardArtResolver = usePostimgResolver(`${config.id}:primary`);
-  const userProfile = useAuthStore((s) => s.userProfile);
-  const eventMember = useActiveEventMember();
-  const addToast = useUIStore((s) => s.addToast);
   const [isRulesPreviewOpen, setIsRulesPreviewOpen] = useState(false);
   const [isRecapPreviewOpen, setIsRecapPreviewOpen] = useState(false);
   const [isResetEventModalOpen, setIsResetEventModalOpen] = useState(false);
   const [isResettingEvent, setIsResettingEvent] = useState(false);
+  const [resetError, setResetError] = useState<string | null>(null);
 
   const handleConfirmResetEvent = async (mode: ResetCleanupMode) => {
     if (!canResetEventProgress || isResettingEvent) return;
     setIsResettingEvent(true);
+    setResetError(null);
     try {
-      const actor = {
-        uid: userProfile?.uid || 'system',
-        discordId: userProfile?.discordId || 'system',
-        displayName: eventMember?.displayName || userProfile?.displayName || 'Event Admin',
-      };
-      const summary = await resetEventProgress({
-        eventId: config.id,
-        mode,
-        actor,
-        reason: `Draft event "${config.id}" progress reset by ${actor.displayName}.`,
-      });
+      await onResetEventProgress(mode);
       setIsResetEventModalOpen(false);
-      addToast({
-        type: 'success',
-        title: 'Event Progress Reset',
-        message: `Cleared ${summary.submissionsAffected} submission(s), ${summary.adjustmentsDeleted + summary.adjustmentsRevoked} adjustment(s), and ${summary.progressCleared} team progress record(s).`,
-      });
     } catch (err: unknown) {
-      addToast({
-        type: 'error',
-        title: 'Reset Failed',
-        message: err instanceof Error ? err.message : 'Unable to reset event progress.',
-      });
+      setResetError(
+        err instanceof Error ? err.message : 'Unable to reset event progress.'
+      );
     } finally {
       setIsResettingEvent(false);
     }
@@ -988,21 +968,12 @@ export const EventRulesTab: React.FC<EventRulesTabProps> = ({
             className="input"
             disabled={isReadOnly}
             value={config.boardVisibility}
-            onChange={(e) => {
-              const nextVis = e.target.value as BoardVisibility;
-              const partial: Partial<EventConfig> = { boardVisibility: nextVis };
-              if (nextVis === 'public' && scoreboardVisibility === 'own_team_only') {
-                partial.scoreboardVisibility = 'public';
-                partial.enableOverviewPage = true;
-              } else if (
-                nextVis === 'members_only' &&
-                scoreboardVisibility === 'own_team_only'
-              ) {
-                partial.scoreboardVisibility = 'members_only';
-                partial.enableOverviewPage = true;
-              }
-              onDispatch({ type: 'update_config', partial });
-            }}
+            onChange={(e) =>
+              onDispatch({
+                type: 'update_config',
+                partial: { boardVisibility: e.target.value as BoardVisibility },
+              })
+            }
           >
             <option value="public">Public (All teams visible)</option>
             <option value="members_only">Members Only (All teams visible to members)</option>
@@ -1026,16 +997,12 @@ export const EventRulesTab: React.FC<EventRulesTabProps> = ({
             className="input"
             disabled={isReadOnly}
             value={scoreboardVisibility}
-            onChange={(e) => {
-              const next = e.target.value as ScoreboardVisibility;
+            onChange={(e) =>
               onDispatch({
                 type: 'update_config',
-                partial: {
-                  scoreboardVisibility: next,
-                  enableOverviewPage: next !== 'disabled',
-                },
-              });
-            }}
+                partial: { scoreboardVisibility: e.target.value as ScoreboardVisibility },
+              })
+            }
           >
             {config.boardVisibility === 'private' ? (
               <>
@@ -1357,16 +1324,12 @@ export const EventRulesTab: React.FC<EventRulesTabProps> = ({
               className="input"
               disabled={isReadOnly}
               value={resolveDefaultTileLabelMode(config)}
-              onChange={(e) => {
-                const nextMode = e.target.value as TileLabelMode;
+              onChange={(e) =>
                 onDispatch({
                   type: 'update_config',
-                  partial: {
-                    defaultTileLabelMode: nextMode,
-                    showTileNames: nextMode !== 'none',
-                  },
-                });
-              }}
+                  partial: { defaultTileLabelMode: e.target.value as TileLabelMode },
+                })
+              }
             >
               <option value="none">Hidden</option>
               <option value="id">IDs Only</option>
@@ -1572,12 +1535,19 @@ export const EventRulesTab: React.FC<EventRulesTabProps> = ({
             type="button"
             className="btn btn-danger"
             disabled={!canResetEventProgress || isResettingEvent}
-            onClick={() => setIsResetEventModalOpen(true)}
+            onClick={() => {
+              setResetError(null);
+              setIsResetEventModalOpen(true);
+            }}
           >
             <RotateCcw size={15} />
             <span>{isResettingEvent ? 'Resetting...' : 'Reset All Event Progress'}</span>
           </button>
         </div>
+
+        {resetError && (
+          <div style={{ fontSize: '0.76rem', color: 'var(--danger)' }}>{resetError}</div>
+        )}
 
         <TypedConfirmModal
           isOpen={isResetEventModalOpen}

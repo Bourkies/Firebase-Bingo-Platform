@@ -22,13 +22,14 @@ import {
   usersCollectionRef,
 } from '../converters';
 import type { UserProfile } from '../../types';
-import type {
-  CheckpointImportPlan,
-  CheckpointLegacyUser,
-  CheckpointPersistenceAdapter,
-  CheckpointSectionKey,
-  CheckpointTargetState,
-  EventExportSnapshot,
+import {
+  resolveCheckpointReadRequirements,
+  type CheckpointImportPlan,
+  type CheckpointLegacyUser,
+  type CheckpointPersistenceAdapter,
+  type CheckpointSectionKey,
+  type CheckpointTargetState,
+  type EventExportSnapshot,
 } from '../../domain/eventCheckpoint';
 import type { BoardCanvasMeta } from '../../domain/boardEditor';
 import { firestoreBoardPersistence } from './board';
@@ -176,10 +177,8 @@ async function readTargetState(
     candidateUserUids: string[];
   }
 ): Promise<CheckpointTargetState> {
-  const set = new Set(params.sections);
-  const needTeams = set.has('teams') || set.has('members') || set.has('progress');
-  const needMembers = set.has('teams') || set.has('members');
-  const needProgress = set.has('progress');
+  const { needTeams, needMembers, needProgress, needCandidateUids } =
+    resolveCheckpointReadRequirements(params.sections);
 
   const state: CheckpointTargetState = {
     teams: [],
@@ -226,7 +225,7 @@ async function readTargetState(
     );
   }
 
-  if (params.candidateUserUids.length > 0) {
+  if (needCandidateUids && params.candidateUserUids.length > 0) {
     tasks.push(
       fetchUsersByUidsChunked(params.candidateUserUids).then((users) => {
         for (const u of users) {

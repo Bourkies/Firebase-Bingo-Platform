@@ -17,20 +17,21 @@ import type { BoardImportWarning } from '../../domain/boardEditor';
 import {
   CHECKPOINT_SECTIONS,
   parseEventCheckpoint,
+  resolveCheckpointReadRequirements,
   sectionsRequireOnline,
   type CheckpointImportMode,
   type CheckpointSectionKey,
   type CheckpointTargetState,
+  type CompletedImportSummary,
   type ParsedEventCheckpoint,
   type SectionDiff,
 } from '../../domain/eventCheckpoint';
 import type { EventStatus } from '../../types';
 import type {
-  CompletedImportSummary,
   ImportCheckpointParams,
   PrepareCheckpointPreviewParams,
   PreparedCheckpointPreview,
-} from './useBoardEditor';
+} from './useCheckpointWorkflow';
 
 interface ImportExportTabProps {
   eventId: string;
@@ -260,14 +261,8 @@ export const ImportExportTab: React.FC<ImportExportTabProps> = ({
         ? cachedTargetRef.current
         : null;
 
-    const needTeams =
-      importSections.includes('teams') ||
-      importSections.includes('members') ||
-      importSections.includes('progress');
-    const needMembers =
-      importSections.includes('teams') || importSections.includes('members');
-    const needProgress = importSections.includes('progress');
-    const needCandidateUids = hasCollectionImportSelected;
+    const { needTeams, needMembers, needProgress, needCandidateUids } =
+      resolveCheckpointReadRequirements(importSections);
 
     const cacheCoversSelection =
       Boolean(existingCache) &&

@@ -30,6 +30,7 @@ import { sanitizeMarkdownUrl } from '../../utils/tileMarkdown';
 import { inspectPostimgUrl, resolveBoardImageUrl } from '../../services/imageResolver';
 import {
   MIN_TILE_SIZE,
+  type BoardCanvasMeta,
   type BoardCommandResult,
   type BoardEditorCommand,
 } from '../../domain/boardEditor';
@@ -55,6 +56,7 @@ import { ConditionBuilder } from './ConditionBuilder';
 
 interface TileEditorTabProps {
   config: EventConfig;
+  activeBoardMeta?: BoardCanvasMeta;
   tiles: Record<string, TileDefinition>;
   tileOrder: string[];
   allTiles?: Record<string, TileDefinition>;
@@ -68,6 +70,7 @@ interface TileEditorTabProps {
 
 export const TileEditorTab: React.FC<TileEditorTabProps> = ({
   config,
+  activeBoardMeta,
   tiles,
   tileOrder,
   allTiles,
@@ -189,21 +192,10 @@ export const TileEditorTab: React.FC<TileEditorTabProps> = ({
 
   const handleConditionsChange = (next: ConditionExpression) => {
     if (!activeTile || isReadOnly) return;
-    const onlyTileClauses = next.every((g) =>
-      (g.allOf || []).every((c) => c.type === 'tile')
-    );
-    const legacyPrereqs = onlyTileClauses
-      ? next.map((g) =>
-          (g.allOf || []).map((c) => (c.type === 'tile' ? c.tileId : '')).filter(Boolean)
-        )
-      : [];
     onDispatch({
-      type: 'update_tile',
+      type: 'set_tile_conditions',
       tileId: activeTile.id,
-      updates: {
-        unlockConditions: next,
-        prerequisites: legacyPrereqs,
-      },
+      unlockConditions: next,
     });
   };
 
@@ -905,8 +897,8 @@ export const TileEditorTab: React.FC<TileEditorTabProps> = ({
             </div>
 
             {(() => {
-              const vw = config.virtualWidth || 3000;
-              const vh = config.virtualHeight || 2000;
+              const vw = activeBoardMeta?.virtualWidth || config.virtualWidth || 3000;
+              const vh = activeBoardMeta?.virtualHeight || config.virtualHeight || 2000;
               return (
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
                   <div>

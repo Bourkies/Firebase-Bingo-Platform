@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   buildDefaultEventConfig,
+  buildEventMetaConfigPatch,
   buildEventMetaFromConfig,
   canAccessEventDirectly,
   canViewEventOnHome,
@@ -795,5 +796,124 @@ describe('createEventLifecycleService (in-memory rule-checking store)', () => {
     // Archiving restores recapUrl onto config/main automatically
     await svc.updateEventLifecycle({ eventId: 'ev_recap', status: 'archived' });
     expect(store.state.configs.get('ev_recap')?.recapUrl).toBe(recapUrl);
+  });
+
+  it('buildEventMetaConfigPatch produces the 11 synced fields matching buildEventMetaFromConfig', () => {
+    const cfg = buildDefaultEventConfig({
+      id: 'ev_patch',
+      pageTitle: 'Summer Race',
+      organizationName: 'AU OSRS',
+      description: 'Multi-board event',
+      coverImageUrl: 'https://img/cover.png',
+      censoredBoardImageUrl: 'https://img/censored.png',
+      boardImageUrl: 'https://img/real.png',
+      setupModeEnabled: false,
+      censorTilesBeforeEvent: true,
+      enableOverviewPage: false,
+      startTime: 10000,
+      endTime: 20000,
+    });
+    const existing = makeEvent({
+      id: 'ev_patch',
+      title: 'Old Title',
+      organizationName: 'Old Clan',
+      status: 'active',
+      createdAt: 500,
+    });
+    const patch = buildEventMetaConfigPatch({
+      config: cfg,
+      status: 'active',
+      existingMeta: existing,
+      now: 9999,
+    });
+
+    expect(Object.keys(patch).sort()).toEqual([
+      'censorTilesBeforeEvent',
+      'coverImageUrl',
+      'description',
+      'enableOverviewPage',
+      'endTime',
+      'organizationName',
+      'previewImageUrl',
+      'setupModeEnabled',
+      'startTime',
+      'title',
+      'updatedAt',
+    ]);
+    expect(patch).toEqual({
+      title: 'Summer Race',
+      organizationName: 'AU OSRS',
+      description: 'Multi-board event',
+      coverImageUrl: 'https://img/cover.png',
+      previewImageUrl: 'https://img/cover.png',
+      setupModeEnabled: false,
+      censorTilesBeforeEvent: true,
+      enableOverviewPage: false,
+      startTime: 10000,
+      endTime: 20000,
+      updatedAt: 9999,
+    });
+
+    const fullMeta = buildEventMetaFromConfig({
+      eventId: 'ev_patch',
+      config: cfg,
+      existingMeta: existing,
+      now: 9999,
+    });
+    for (const [key, value] of Object.entries(patch)) {
+      expect(fullMeta[key as keyof EventMeta]).toEqual(value);
+    }
+  });
+
+  it('updateEventLifecycle handles missing-config fallback and 4-key archived updates cleanly', async () => {
+    const store = createInMemoryEventLifecycleStore({
+      events: [
+        makeEvent({
+          id: 'ev_noconfig',
+          status: 'active',
+          setupModeEnabled: false,
+          censorTilesBeforeEvent: false,
+          coverImageUrl: 'https://img/cover.png',
+        }),
+      ],
+      privateConfigs: [
+        {
+          eventId: 'ev_noconfig',
+          config: {
+            boardImageUrl: 'https://img/real.png',
+            boardImageLowResUrl: null,
+            rulesUrl: 'https://docs.google.com/document/d/r',
+            recapUrl: 'https://docs.google.com/presentation/d/p',
+            updatedAt: 100,
+          },
+        },
+      ],
+    });
+    const svc = createEventLifecycleService(store, () => 2000);
+
+    await svc.updateEventLifecycle({ eventId: 'ev_noconfig', status: 'draft' });
+    expect(store.state.events.get('ev_noconfig')?.status).toBe('draft');
+    expect(store.state.privateConfigs.get('ev_noconfig')?.boardImageUrl).toBe('https://img/real.png');
+
+    await svc.updateEventLifecycle({
+      eventId: 'ev_noconfig',
+      status: 'archived',
+      isHiddenFromHome: false,
+    });
+    expect(store.state.events.get('ev_noconfig')?.status).toBe('archived');
+    expect(store.state.events.get('ev_noconfig')?.isHiddenFromHome).toBe(false);
+
+    // Archived -> archived only passes the 4 allowed keys (enforced by in-memory store)
+    await svc.updateEventLifecycle({
+      eventId: 'ev_noconfig',
+      status: 'archived',
+      isHiddenFromHome: true,
+    });
+    expect(store.state.events.get('ev_noconfig')?.isHiddenFromHome).toBe(true);
+
+    // Archived -> active unarchives first and works with missing config
+    await svc.updateEventLifecycle({ eventId: 'ev_noconfig', status: 'active' });
+    expect(store.state.events.get('ev_noconfig')?.status).toBe('active');
+    expect(store.state.events.get('ev_noconfig')?.isHiddenFromHome).toBe(false);
   });
 });
