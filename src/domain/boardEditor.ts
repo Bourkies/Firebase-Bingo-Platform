@@ -331,10 +331,18 @@ export function getBoardCanvasMeta(
   boardId: string
 ): BoardCanvasMeta {
   const saved = doc.boardMetaById?.[boardId];
+  const isSingleBoard = !doc.config.boards || doc.config.boards.length <= 1;
+  const primaryBoardId = doc.config.boards?.[0]?.id ?? DEFAULT_BOARD_ID;
+  const canFallbackToConfig = isSingleBoard || boardId === primaryBoardId;
   if (saved) {
     return {
       ...saved,
-      boardImageLowResUrl: saved.boardImageLowResUrl ?? null,
+      boardImageUrl:
+        saved.boardImageUrl?.trim() ||
+        (canFallbackToConfig ? doc.config.boardImageUrl?.trim() || null : null),
+      boardImageLowResUrl:
+        saved.boardImageLowResUrl?.trim() ||
+        (canFallbackToConfig ? doc.config.boardImageLowResUrl?.trim() || null : null),
       canvasBackgroundColor: saved.canvasBackgroundColor ?? null,
     };
   }

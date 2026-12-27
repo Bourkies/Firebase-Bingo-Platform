@@ -34,6 +34,8 @@ ui-debug.log
 # Custom user files & caches
 project-notes.md
 Test_Plan.xlx
+/exports/
+exports/
 **/.cache/
 **/output/
 !_legacy_archive/tools/homie_hunt_creator/HHC_config.example.json
