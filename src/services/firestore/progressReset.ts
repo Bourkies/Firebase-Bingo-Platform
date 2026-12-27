@@ -19,10 +19,29 @@ import {
 } from '../converters';
 import {
   createProgressResetService,
+  type AdjustmentRevokePatch,
   type ProgressResetStore,
   type ProgressResetWritePlan,
 } from '../../domain/progressReset';
 import { commitInChunks, log } from './shared';
+
+/**
+ * Builds the rule-safe 5-field revoke update op for a Score Adjustment.
+ * Shared by progress reset, team deletion, and v2.1 checkpoint restore.
+ */
+export function buildAdjustmentRevokeBatchOp(
+  eventId: string,
+  patch: AdjustmentRevokePatch
+): (batch: WriteBatch) => void {
+  return (batch) =>
+    batch.update(adjustmentDocRef(eventId, patch.id), {
+      isRevoked: true,
+      revokedAt: patch.revokedAt,
+      revokedByUid: patch.revokedByUid,
+      revokedByName: patch.revokedByName,
+      revokeReason: patch.revokeReason,
+    });
+}
 
 /**
  * Commits a `ProgressResetWritePlan` in rule-safe 450-op chunks.
@@ -52,15 +71,7 @@ export function buildResetPlanBatchOps(
   }
 
   for (const patch of plan.revokeAdjustments) {
-    ops.push((batch) =>
-      batch.update(adjustmentDocRef(eventId, patch.id), {
-        isRevoked: true,
-        revokedAt: patch.revokedAt,
-        revokedByUid: patch.revokedByUid,
-        revokedByName: patch.revokedByName,
-        revokeReason: patch.revokeReason,
-      })
-    );
+    ops.push(buildAdjustmentRevokeBatchOp(eventId, patch));
   }
 
   for (const teamId of plan.deleteProgressTeamIds) {

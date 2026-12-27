@@ -10,7 +10,7 @@ import {
   EyeOff,
   Lock,
 } from 'lucide-react';
-import { ModalDialog } from '@/components/ui/ModalDialog';
+import { TypedConfirmModal } from '@/components/ui/TypedConfirmModal';
 import { slugifyEventId } from '@/domain/eventLifecycle';
 import {
   createEvent,
@@ -50,7 +50,6 @@ export const SiteEventsTab: React.FC<SiteEventsTabProps> = ({
   const [isCreating, setIsCreating] = useState(false);
 
   const [deleteTargetEvent, setDeleteTargetEvent] = useState<EventMeta | null>(null);
-  const [deleteConfirmText, setDeleteConfirmText] = useState('');
   const [isDeleting, setIsDeleting] = useState(false);
 
   const handleTitleChange = (value: string) => {
@@ -149,7 +148,6 @@ export const SiteEventsTab: React.FC<SiteEventsTabProps> = ({
 
   const handleConfirmDeleteDraft = async () => {
     if (!deleteTargetEvent || !canManageSite) return;
-    if (deleteConfirmText.trim() !== deleteTargetEvent.id) return;
 
     setIsDeleting(true);
     try {
@@ -160,7 +158,6 @@ export const SiteEventsTab: React.FC<SiteEventsTabProps> = ({
         message: `Permanently deleted draft event "${deleteTargetEvent.title}".`,
       });
       setDeleteTargetEvent(null);
-      setDeleteConfirmText('');
     } catch (err) {
       addToast({
         type: 'error',
@@ -444,7 +441,6 @@ export const SiteEventsTab: React.FC<SiteEventsTabProps> = ({
                         disabled={!canManageSite}
                         onClick={() => {
                           setDeleteTargetEvent(ev);
-                          setDeleteConfirmText('');
                         }}
                       >
                         <Trash2 size={14} />
@@ -459,50 +455,24 @@ export const SiteEventsTab: React.FC<SiteEventsTabProps> = ({
         )}
       </div>
 
-      <ModalDialog
+      <TypedConfirmModal
         isOpen={Boolean(deleteTargetEvent)}
         onClose={() => setDeleteTargetEvent(null)}
-        maxWidth="480px"
-        title={
+        title="Delete Draft Event"
+        description={
           <>
-            <Trash2 size={18} color="var(--danger)" />
-            <span>Delete Draft Event</span>
+            This permanently deletes the draft event{' '}
+            <strong>{deleteTargetEvent?.title}</strong> along with its config, board,
+            members, teams, progress, board access overrides, adjustments, and submissions.
           </>
         }
-        subtitle="This permanently deletes the draft event, its config, board, members, teams, progress, and submissions."
-      >
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
-          <p style={{ margin: 0, fontSize: '0.88rem', color: 'var(--text-secondary)' }}>
-            Type <strong>{deleteTargetEvent?.id}</strong> to confirm permanent deletion of{' '}
-            <strong>{deleteTargetEvent?.title}</strong>.
-          </p>
-          <input
-            type="text"
-            className="input"
-            placeholder={deleteTargetEvent?.id}
-            value={deleteConfirmText}
-            onChange={(e) => setDeleteConfirmText(e.target.value)}
-          />
-          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem' }}>
-            <button
-              type="button"
-              className="btn btn-secondary"
-              onClick={() => setDeleteTargetEvent(null)}
-            >
-              Cancel
-            </button>
-            <button
-              type="button"
-              className="btn btn-primary"
-              style={{ background: 'var(--danger)', borderColor: 'var(--danger)' }}
-              disabled={isDeleting || deleteConfirmText.trim() !== deleteTargetEvent?.id}
-              onClick={() => void handleConfirmDeleteDraft()}
-            >
-              {isDeleting ? 'Deleting...' : 'Delete Permanently'}
-            </button>
-          </div>
-        </div>
-      </ModalDialog>
+        expectedText={deleteTargetEvent?.id ?? ''}
+        expectedLabel="event ID"
+        confirmButtonLabel="Delete Permanently"
+        showCleanupModeToggle={false}
+        isBusy={isDeleting}
+        onConfirm={handleConfirmDeleteDraft}
+      />
     </div>
   );
 };

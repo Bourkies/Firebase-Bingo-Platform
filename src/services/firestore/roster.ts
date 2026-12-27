@@ -20,29 +20,16 @@ import {
   userDocRef,
   usersCollectionRef,
 } from '../converters';
-import { planTeamProgressReset } from '../../domain/progressReset';
 import { buildResetPlanBatchOps } from './progressReset';
 import {
-  buildNewTeam,
-  buildPreJoinUserStub,
   createRosterService,
-  planMemberIdentityUpdate,
-  planRemoveMemberFromTeam,
-  planTeamAssignment,
-  planTeamBrandingUpdate,
-  resolveMemberSnapshot,
-  type RosterStoreAdapter,
+  type RosterStore,
+  type RosterTransaction,
 } from '../../domain/roster';
-import { validateTeamColorPair } from '../../domain/teamColors';
-import {
-  extractDiscordId,
-  makeUserUid,
-  type EventMember,
-  type UserProfile,
-} from '../../types';
+import type { EventMember, UserProfile } from '../../types';
 import { commitInChunks, log, observeQuery } from './shared';
 
-async function getUserProfile(discordIdOrUid: string): Promise<UserProfile | null> {
+export async function getUserProfile(discordIdOrUid: string): Promise<UserProfile | null> {
   const ref = userDocRef(discordIdOrUid);
   const snap = await getDoc(ref);
   log.debug(`getUserProfile [${discordIdOrUid}] exists:`, snap.exists());
@@ -70,363 +57,91 @@ export function subscribeEventMembers(
   );
 }
 
-type TeamAssignmentPlanInput = Parameters<typeof planTeamAssignment>[0];
+const firestoreRosterStore: RosterStore = {
+  getUserProfile,
 
-interface RunTeamAssignmentParams {
-  eventId: string;
-  user: UserProfile;
-  targetTeamId: string | null;
-  isCaptain: boolean;
-  eventConfig: TeamAssignmentPlanInput['eventConfig'];
-  roleOverride?: TeamAssignmentPlanInput['roleOverride'];
-  adminNameOverride?: TeamAssignmentPlanInput['adminNameOverride'];
-  forceAdminNameOverride?: TeamAssignmentPlanInput['forceAdminNameOverride'];
-}
-
-async function runTeamAssignmentTransaction(
-  params: RunTeamAssignmentParams
-): Promise<EventMember> {
-  const {
-    eventId,
-    user,
-    targetTeamId,
-    isCaptain,
-    eventConfig,
-    roleOverride,
-    adminNameOverride,
-    forceAdminNameOverride,
-  } = params;
-  const memberRef = eventMemberDocRef(eventId, user.uid);
-
-  return runTransaction(db, async (tx) => {
-    const mSnap = await tx.get(memberRef);
-    const existingMember = mSnap.exists() ? mSnap.data() : null;
-    const oldTeamId = existingMember?.teamId ?? null;
-
-    const oldTeam =
-      oldTeamId && oldTeamId !== targetTeamId
-        ? ((await tx.get(teamDocRef(eventId, oldTeamId))).data() ?? null)
-        : null;
-    const newTeam = targetTeamId
-      ? ((await tx.get(teamDocRef(eventId, targetTeamId))).data() ?? null)
-      : null;
-    const effectivePrevCapUid = newTeam?.captainId ?? null;
-    const prevCaptainMember =
-      isCaptain && effectivePrevCapUid && effectivePrevCapUid !== user.uid
-        ? ((await tx.get(eventMemberDocRef(eventId, effectivePrevCapUid))).data() ?? null)
-        : null;
-
-    const plan = planTeamAssignment({
-      eventId,
-      user,
-      existingMember,
-      oldTeam,
-      newTeam,
-      prevCaptainMember,
-      targetTeamId,
-      isCaptain: Boolean(targetTeamId && isCaptain),
-      eventConfig,
-      roleOverride,
-      adminNameOverride,
-      forceAdminNameOverride,
-    });
-
-    tx.set(memberRef, plan.nextMember);
-    if (plan.nextPrevCaptainMember) {
-      tx.set(
-        eventMemberDocRef(eventId, plan.nextPrevCaptainMember.uid),
-        plan.nextPrevCaptainMember
-      );
-    }
-    if (plan.nextOldTeam) {
-      tx.set(teamDocRef(eventId, plan.nextOldTeam.id), plan.nextOldTeam);
-    }
-    if (plan.nextNewTeam) {
-      tx.set(teamDocRef(eventId, plan.nextNewTeam.id), plan.nextNewTeam);
-    }
-
-    return plan.nextMember;
-  });
-}
-
-const firestoreRosterAdapter: RosterStoreAdapter = {
-  async preRegisterAndAssignMember(params) {
-    const cleanId = extractDiscordId(params.discordId);
-    const uid = makeUserUid(cleanId);
-    let user = await getUserProfile(uid);
-    if (!user) {
-      user = buildPreJoinUserStub({
-        discordId: cleanId,
-        createdForEventId: params.eventId,
-      });
-      await setDoc(userDocRef(uid), user);
-    }
-
-    await runTeamAssignmentTransaction({
-      eventId: params.eventId,
-      user,
-      targetTeamId: params.teamId ?? null,
-      isCaptain: Boolean(params.teamId && params.isCaptain),
-      eventConfig: params.eventConfig,
-      roleOverride: params.role,
-      adminNameOverride: params.adminName,
-      forceAdminNameOverride: params.forceAdminName,
-    });
-
-    log.info(`Pre-registered & assigned [${uid}] in event [${params.eventId}]`);
-    return user;
+  async saveUserProfile(user) {
+    await setDoc(userDocRef(user.uid), user);
+    log.info(`Created pre-join user stub [${user.uid}]`);
   },
 
-  async assignUserToTeam(params) {
-    return runTeamAssignmentTransaction({
-      eventId: params.eventId,
-      user: params.user,
-      targetTeamId: params.teamId,
-      isCaptain: Boolean(params.teamId && params.isCaptain),
-      eventConfig: params.eventConfig,
-    });
+  async listTeamIds(eventId) {
+    const snap = await getDocs(teamsCollectionRef(eventId));
+    return snap.docs.map((d) => d.id);
   },
 
-  async removeUserFromTeam(eventId, uid) {
-    const memberRef = eventMemberDocRef(eventId, uid);
-
-    await runTransaction(db, async (tx) => {
-      const mSnap = await tx.get(memberRef);
-      const existingMember = mSnap.exists() ? mSnap.data() : null;
-      const effectiveTeamId = existingMember?.teamId ?? null;
-      const team = effectiveTeamId
-        ? ((await tx.get(teamDocRef(eventId, effectiveTeamId))).data() ?? null)
-        : null;
-
-      const plan = planRemoveMemberFromTeam({ uid, existingMember, team });
-      if (plan.nextMember) {
-        tx.set(memberRef, plan.nextMember);
-      }
-      if (plan.nextTeam) {
-        tx.set(teamDocRef(eventId, plan.nextTeam.id), plan.nextTeam);
-      }
-    });
-  },
-
-  async removeMemberFromEvent(eventId, uid) {
-    const memberRef = eventMemberDocRef(eventId, uid);
-
-    await runTransaction(db, async (tx) => {
-      const mSnap = await tx.get(memberRef);
-      if (!mSnap.exists()) return;
-      const existingMember = mSnap.data();
-      const effectiveTeamId = existingMember.teamId ?? null;
-      const team = effectiveTeamId
-        ? ((await tx.get(teamDocRef(eventId, effectiveTeamId))).data() ?? null)
-        : null;
-
-      const plan = planRemoveMemberFromTeam({ uid, existingMember, team });
-      if (plan.nextTeam) {
-        tx.set(teamDocRef(eventId, plan.nextTeam.id), plan.nextTeam);
-      }
-      tx.delete(memberRef);
-    });
-
-    log.info(`Removed member [${uid}] from event [${eventId}]`);
-  },
-
-  async updateEventMemberRole(params) {
-    const { eventId, user, role, eventConfig } = params;
-    const memberRef = eventMemberDocRef(eventId, user.uid);
-
+  runTransaction(fn) {
     return runTransaction(db, async (tx) => {
-      const mSnap = await tx.get(memberRef);
-      const existing = mSnap.exists() ? mSnap.data() : null;
-      const { displayName, avatarUrl } = resolveMemberSnapshot({
-        user,
-        adminName: existing?.adminName ?? null,
-        forceAdminName: Boolean(existing?.forceAdminName),
-        eventConfig,
-      });
-
-      const updated: EventMember = {
-        uid: user.uid,
-        discordId: user.discordId,
-        eventId,
-        role,
-        teamId: existing?.teamId ?? null,
-        isCaptain: existing?.isCaptain ?? false,
-        adminName: existing?.adminName ?? null,
-        forceAdminName: Boolean(existing?.forceAdminName),
-        displayName,
-        avatarUrl,
-        updatedAt: Date.now(),
+      const adapterTx: RosterTransaction = {
+        async getMember(eventId, uid) {
+          const snap = await tx.get(eventMemberDocRef(eventId, uid));
+          return snap.exists() ? snap.data() : null;
+        },
+        setMember(eventId, member) {
+          tx.set(eventMemberDocRef(eventId, member.uid), member);
+        },
+        deleteMember(eventId, uid) {
+          tx.delete(eventMemberDocRef(eventId, uid));
+        },
+        async getTeam(eventId, teamId) {
+          const snap = await tx.get(teamDocRef(eventId, teamId));
+          return snap.exists() ? snap.data() : null;
+        },
+        setTeam(eventId, team) {
+          tx.set(teamDocRef(eventId, team.id), team);
+        },
       };
-      tx.set(memberRef, updated);
-      return updated;
+      return fn(adapterTx);
     });
   },
 
-  async updateEventMemberIdentity(params) {
-    const { eventId, uid, adminName, forceAdminName, eventConfig } = params;
-    const user = await getUserProfile(uid);
-    if (!user) throw new Error(`User [${uid}] not found`);
-
-    const memberRef = eventMemberDocRef(eventId, uid);
-
-    return runTransaction(db, async (tx) => {
-      const mSnap = await tx.get(memberRef);
-      if (!mSnap.exists()) {
-        throw new Error(`Member [${uid}] not found in event [${eventId}]`);
-      }
-      const existingMember = mSnap.data();
-      const effectiveTeamId = existingMember.teamId ?? null;
-      const team = effectiveTeamId
-        ? ((await tx.get(teamDocRef(eventId, effectiveTeamId))).data() ?? null)
-        : null;
-
-      const plan = planMemberIdentityUpdate({
-        user,
-        existingMember,
-        team,
-        eventConfig,
-        adminName,
-        forceAdminName,
-      });
-      tx.set(memberRef, plan.nextMember);
-      if (plan.nextTeam) {
-        tx.set(teamDocRef(eventId, plan.nextTeam.id), plan.nextTeam);
-      }
-      return plan.nextMember;
-    });
+  async getEventStatus(eventId) {
+    const snap = await getDoc(eventMetaDocRef(eventId));
+    return snap.exists() ? snap.data().status : 'active';
   },
 
-  async createTeam(params) {
-    const teamIdsSnap = await getDocs(teamsCollectionRef(params.eventId));
-    const existingIds = teamIdsSnap.docs.map((d) => d.id);
-    const ref = teamDocRef(params.eventId, params.id);
-
-    return runTransaction(db, async (tx) => {
-      const targetSnap = await tx.get(ref);
-      if (targetSnap.exists()) {
-        throw new Error(`Team "${params.id}" already exists.`);
-      }
-
-      const otherSnaps = await Promise.all(
-        existingIds
-          .filter((id) => id !== params.id)
-          .map((id) => tx.get(teamDocRef(params.eventId, id)))
-      );
-      const existingTeams = otherSnaps
-        .filter((s) => s.exists())
-        .map((s) => s.data());
-
-      if (params.primaryColor !== undefined && params.primaryColor !== null) {
-        validateTeamColorPair({
-          primaryColor: params.primaryColor,
-          secondaryColor: params.secondaryColor ?? params.primaryColor,
-          existingTeams,
-        });
-      }
-
-      const team = buildNewTeam({
-        id: params.id,
-        name: params.name,
-        existingTeamCount: existingTeams.length,
-        primaryColor: params.primaryColor,
-        secondaryColor: params.secondaryColor,
-        iconUrl: params.iconUrl,
-        bannerUrl: params.bannerUrl,
-      });
-      tx.set(ref, team);
-      return team;
-    });
+  async listTeamMemberUids(eventId, teamId) {
+    const snap = await getDocs(
+      query(eventMembersCollectionRef(eventId), where('teamId', '==', teamId))
+    );
+    return snap.docs.map((d) => d.id);
   },
 
-  async updateTeamBranding(params) {
-    const isColorChange =
-      'primaryColor' in params.updates || 'secondaryColor' in params.updates;
-    const targetRef = teamDocRef(params.eventId, params.teamId);
-
-    if (!isColorChange) {
-      return runTransaction(db, async (tx) => {
-        const snap = await tx.get(targetRef);
-        if (!snap.exists()) {
-          throw new Error(`Team "${params.teamId}" not found.`);
-        }
-        const team = snap.data();
-        const updated = planTeamBrandingUpdate({
-          team,
-          existingTeams: [team],
-          updates: params.updates,
-        });
-        tx.set(targetRef, updated);
-        return updated;
-      });
-    }
-
-    const teamIdsSnap = await getDocs(teamsCollectionRef(params.eventId));
-    const allIds = Array.from(new Set([...teamIdsSnap.docs.map((d) => d.id), params.teamId]));
-
-    return runTransaction(db, async (tx) => {
-      const snaps = await Promise.all(
-        allIds.map((id) => tx.get(teamDocRef(params.eventId, id)))
-      );
-      const existingTeams = snaps.filter((s) => s.exists()).map((s) => s.data());
-      const team = existingTeams.find((t) => t.id === params.teamId);
-      if (!team) {
-        throw new Error(`Team "${params.teamId}" not found.`);
-      }
-
-      const updated = planTeamBrandingUpdate({
-        team,
-        existingTeams,
-        updates: params.updates,
-      });
-      tx.set(targetRef, updated);
-      return updated;
-    });
+  async listTeamSubmissions(eventId, teamId) {
+    const snap = await getDocs(
+      query(submissionsCollectionRef(eventId), where('teamId', '==', teamId))
+    );
+    return snap.docs.map((d) => d.data());
   },
 
-  async deleteTeam(eventId, teamId, options) {
-    const [membersSnap, subsSnap, adjsSnap, metaSnap] = await Promise.all([
-      getDocs(query(eventMembersCollectionRef(eventId), where('teamId', '==', teamId))),
-      getDocs(query(submissionsCollectionRef(eventId), where('teamId', '==', teamId))),
-      getDocs(query(adjustmentsCollectionRef(eventId), where('teamId', '==', teamId))),
-      options?.eventStatus ? Promise.resolve(null) : getDoc(eventMetaDocRef(eventId)),
-    ]);
+  async listTeamAdjustments(eventId, teamId) {
+    const snap = await getDocs(
+      query(adjustmentsCollectionRef(eventId), where('teamId', '==', teamId))
+    );
+    return snap.docs.map((d) => d.data());
+  },
 
-    const eventStatus =
-      options?.eventStatus ?? (metaSnap?.exists() ? metaSnap.data().status : 'active');
-    const mode = options?.mode ?? 'archive';
-    const actor = options?.actor ?? {
-      uid: 'system',
-      discordId: 'system',
-      displayName: 'Event Admin',
-    };
-    const now = Date.now();
+  async commitTeamDeletion(eventId, teamId, { memberUids, resetPlan, now }) {
     const ops: Array<(batch: WriteBatch) => void> = [];
 
-    for (const d of membersSnap.docs) {
+    for (const uid of memberUids) {
       ops.push((batch) =>
-        batch.update(d.ref, { teamId: null, isCaptain: false, updatedAt: now })
+        batch.update(eventMemberDocRef(eventId, uid), {
+          teamId: null,
+          isCaptain: false,
+          updatedAt: now,
+        })
       );
     }
 
-    const plan = planTeamProgressReset({
-      teamId,
-      eventStatus,
-      mode,
-      actor,
-      submissions: subsSnap.docs.map((d) => d.data()),
-      adjustments: adjsSnap.docs.map((d) => d.data()),
-      reason: `Team "${teamId}" deleted by Event Admin.`,
-      now,
-    });
-
-    ops.push(...buildResetPlanBatchOps(eventId, plan));
+    ops.push(...buildResetPlanBatchOps(eventId, resetPlan));
     ops.push((batch) => batch.delete(teamDocRef(eventId, teamId)));
 
     await commitInChunks(ops);
   },
 };
 
-const rosterService = createRosterService(firestoreRosterAdapter);
+const rosterService = createRosterService(firestoreRosterStore);
 
 export const preRegisterAndAssignMember = rosterService.preRegisterAndAssignMember;
 export const assignUserToTeam = rosterService.assignUserToTeam;

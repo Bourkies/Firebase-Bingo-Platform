@@ -526,6 +526,10 @@ describe('createEventLifecycleService (in-memory rule-checking store)', () => {
       configs: [buildDefaultEventConfig({ id: 'ev_draft' })],
       privateConfigs: [{ eventId: 'ev_draft', config: { boardImageUrl: 'https://img/x.png', updatedAt: 1 } }],
       boardTiles: [{ eventId: 'ev_draft', tiles: {}, tileOrder: [], version: 2, updatedAt: 1 }],
+      boards: [{ id: 'board_1', eventId: 'ev_draft' }],
+      teamAccess: [{ teamId: 'team_1', eventId: 'ev_draft' }],
+      adjustments: [{ id: 'adj_1', eventId: 'ev_draft' }],
+      standingsSummary: [{ eventId: 'ev_draft' }],
       members: [makeMember('ev_draft', 'event_admin')],
       teams: [{ id: 'team_1', eventId: 'ev_draft', name: 'Team 1' }],
       progress: [
@@ -547,6 +551,10 @@ describe('createEventLifecycleService (in-memory rule-checking store)', () => {
     expect(store.state.configs.has('ev_draft')).toBe(false);
     expect(store.state.privateConfigs.has('ev_draft')).toBe(false);
     expect(store.state.boardTiles.has('ev_draft')).toBe(false);
+    expect(store.state.boards.size).toBe(0);
+    expect(store.state.teamAccess.size).toBe(0);
+    expect(store.state.adjustments.size).toBe(0);
+    expect(store.state.standingsSummary.has('ev_draft')).toBe(false);
     expect(store.state.members.size).toBe(0);
     expect(store.state.teams.size).toBe(0);
     expect(store.state.progress.size).toBe(0);
@@ -915,5 +923,85 @@ describe('createEventLifecycleService (in-memory rule-checking store)', () => {
     await svc.updateEventLifecycle({ eventId: 'ev_noconfig', status: 'active' });
     expect(store.state.events.get('ev_noconfig')?.status).toBe('active');
     expect(store.state.events.get('ev_noconfig')?.isHiddenFromHome).toBe(false);
+  });
+
+  it('assignEventStaff resolves uid cache misses via store, falls back to member snapshot, and supports archived events (ADR-0008)', async () => {
+    const guildUser = makeUser({
+      uid: 'discord_100000000000000001',
+      discordId: '100000000000000001',
+      discordGuildProfiles: {
+        g_99: { nickname: 'ArchivedGuildNick', avatarUrl: 'https://cdn/arch-g.png' },
+      },
+    });
+    const orphanMember = makeMember('ev_arch', 'event_mod', {
+      uid: 'discord_300000000000000003',
+      discordId: '300000000000000003',
+      displayName: 'OrphanStaff',
+      adminName: 'OrphanStaff',
+      teamId: 'team_1',
+    });
+
+    const store = createInMemoryEventLifecycleStore({
+      events: [makeEvent({ id: 'ev_arch', status: 'archived', isHiddenFromHome: false })],
+      configs: [
+        buildDefaultEventConfig({
+          id: 'ev_arch',
+          discordGuildId: 'g_99',
+          displayNamePreference: 'discord',
+        }),
+      ],
+      users: [guildUser],
+      members: [
+        makeMember('ev_arch', 'player', {
+          uid: guildUser.uid,
+          teamId: 'team_1',
+          isCaptain: true,
+        }),
+        orphanMember,
+      ],
+    });
+    const svc = createEventLifecycleService(store, () => 9500);
+
+    // 1. Resolves real UserProfile from store even on an archived event
+    const resolved = await svc.assignEventStaff({
+      eventId: 'ev_arch',
+      uid: guildUser.uid,
+      role: 'event_admin',
+    });
+    expect(resolved.user.uid).toBe(guildUser.uid);
+    expect(resolved.member).toMatchObject({
+      role: 'event_admin',
+      teamId: 'team_1',
+      isCaptain: true,
+      displayName: 'ArchivedGuildNick',
+      avatarUrl: 'https://cdn/arch-g.png',
+    });
+
+    // 2. Falls back to existing member when global user doc is absent
+    const fallbackAssigned = await svc.assignEventStaff({
+      eventId: 'ev_arch',
+      uid: orphanMember.uid,
+      fallbackMember: orphanMember,
+      role: 'event_admin',
+    });
+    expect(fallbackAssigned.member).toMatchObject({
+      role: 'event_admin',
+      teamId: 'team_1',
+      displayName: 'OrphanStaff',
+    });
+
+    // 3. Rejects legacy accounts
+    await expect(
+      svc.assignEventStaff({
+        eventId: 'ev_arch',
+        uid: 'legacy_old_staff',
+        fallbackMember: makeMember('ev_arch', 'player', {
+          uid: 'legacy_old_staff',
+          discordId: 'legacy_old_staff',
+          displayName: 'OldLegacy',
+        }),
+        role: 'event_mod',
+      })
+    ).rejects.toThrow(/legacy/i);
   });
 });

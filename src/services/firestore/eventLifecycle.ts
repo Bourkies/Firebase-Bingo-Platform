@@ -37,6 +37,7 @@ import {
   type EventConfig,
   type UserProfile,
 } from '../../types';
+import { getUserProfile } from './roster';
 import { commitInChunks, log } from './shared';
 
 async function getAppRegistry(): Promise<AppRegistryConfig | null> {
@@ -47,13 +48,6 @@ async function getAppRegistry(): Promise<AppRegistryConfig | null> {
 async function getEventConfig(eventId: string = 'default'): Promise<EventConfig | null> {
   const snap = await getDoc(eventConfigDocRef(eventId));
   log.debug(`getEventConfig [${eventId}] exists:`, snap.exists());
-  return snap.exists() ? snap.data() : null;
-}
-
-async function getUserProfile(discordIdOrUid: string): Promise<UserProfile | null> {
-  const ref = userDocRef(discordIdOrUid);
-  const snap = await getDoc(ref);
-  log.debug(`getUserProfile [${discordIdOrUid}] exists:`, snap.exists());
   return snap.exists() ? snap.data() : null;
 }
 

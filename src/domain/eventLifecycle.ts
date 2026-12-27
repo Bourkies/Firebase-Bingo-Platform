@@ -13,6 +13,7 @@ import {
   type UserProfile,
 } from '../types';
 import {
+  buildFallbackUserForEventMember,
   buildPreJoinUserStub,
   extractEventIdentityConfig,
   resolveMemberSnapshot,
@@ -556,6 +557,8 @@ export interface AssignEventStaffParams {
   eventId: string;
   role: EventRole;
   user?: UserProfile;
+  uid?: string;
+  fallbackMember?: EventMember | null;
   discordId?: string;
 }
 
@@ -963,25 +966,48 @@ export function createEventLifecycleService(
 
     async assignEventStaff(params) {
       let targetUser: UserProfile;
+      let eventConfig: EventConfig | null;
+      let existingMember: EventMember | null;
+
       if (params.user) {
         targetUser = params.user;
+        [eventConfig, existingMember] = await Promise.all([
+          store.getEventConfig(params.eventId),
+          store.getEventMember(params.eventId, targetUser.uid),
+        ]);
+      } else if (params.uid) {
+        const [fetchedConfig, fetchedMember, fetchedUser] = await Promise.all([
+          store.getEventConfig(params.eventId),
+          store.getEventMember(params.eventId, params.uid),
+          store.getUserProfile(params.uid),
+        ]);
+        eventConfig = fetchedConfig;
+        existingMember = fetchedMember;
+        if (fetchedUser) {
+          targetUser = fetchedUser;
+        } else {
+          const fallbackSource = params.fallbackMember ?? existingMember;
+          if (!fallbackSource) {
+            throw new Error(`User "${params.uid}" not found.`);
+          }
+          targetUser = buildFallbackUserForEventMember(fallbackSource);
+        }
       } else if (params.discordId) {
         targetUser = await preRegisterUser({
           discordId: params.discordId,
           createdForEventId: params.eventId,
         });
+        [eventConfig, existingMember] = await Promise.all([
+          store.getEventConfig(params.eventId),
+          store.getEventMember(params.eventId, targetUser.uid),
+        ]);
       } else {
-        throw new Error('Either an existing user or a Discord ID is required.');
+        throw new Error('Either an existing user, a uid, or a Discord ID is required.');
       }
 
       if (targetUser.isLegacyAccount) {
         throw new Error('Legacy accounts cannot be assigned event staff roles.');
       }
-
-      const [eventConfig, existingMember] = await Promise.all([
-        store.getEventConfig(params.eventId),
-        store.getEventMember(params.eventId, targetUser.uid),
-      ]);
 
       const { displayName, avatarUrl } = resolveMemberSnapshot({
         user: targetUser,
@@ -1053,6 +1079,10 @@ export interface InMemoryEventLifecycleState {
   configs: Map<string, EventConfig>;
   privateConfigs: Map<string, EventPrivateConfig>;
   boardTiles: Map<string, PackedTilesDoc>;
+  boards: Map<string, { id: string; eventId: string }>;
+  teamAccess: Map<string, { teamId: string; eventId: string }>;
+  adjustments: Map<string, { id: string; eventId: string }>;
+  standingsSummary: Map<string, { eventId: string }>;
   members: Map<string, EventMember>;
   teams: Map<string, { id: string; eventId: string; name: string }>;
   progress: Map<string, { teamId: string; eventId: string }>;
@@ -1068,6 +1098,10 @@ export function createInMemoryEventLifecycleStore(
     configs: EventConfig[];
     privateConfigs: Array<{ eventId: string; config: EventPrivateConfig }>;
     boardTiles: PackedTilesDoc[];
+    boards: Array<{ id: string; eventId: string }>;
+    teamAccess: Array<{ teamId: string; eventId: string }>;
+    adjustments: Array<{ id: string; eventId: string }>;
+    standingsSummary: Array<{ eventId: string }>;
     members: EventMember[];
     teams: Array<{ id: string; eventId: string; name: string }>;
     progress: Array<{ teamId: string; eventId: string }>;
@@ -1087,6 +1121,24 @@ export function createInMemoryEventLifecycleStore(
     ),
     boardTiles: new Map(
       (initial?.boardTiles || []).map((b) => [b.eventId, { ...b }])
+    ),
+    boards: new Map(
+      (initial?.boards || []).map((b) => [eventSubKey(b.eventId, b.id), { ...b }])
+    ),
+    teamAccess: new Map(
+      (initial?.teamAccess || []).map((ta) => [
+        eventSubKey(ta.eventId, ta.teamId),
+        { ...ta },
+      ])
+    ),
+    adjustments: new Map(
+      (initial?.adjustments || []).map((a) => [
+        eventSubKey(a.eventId, a.id),
+        { ...a },
+      ])
+    ),
+    standingsSummary: new Map(
+      (initial?.standingsSummary || []).map((s) => [s.eventId, { ...s }])
     ),
     members: new Map(
       (initial?.members || []).map((m) => [memberKey(m.eventId, m.uid), { ...m }])
@@ -1240,6 +1292,10 @@ export function createInMemoryEventLifecycleStore(
       deleteByEventPrefix(state.teams, eventId);
       deleteByEventPrefix(state.progress, eventId);
       deleteByEventPrefix(state.submissions, eventId);
+      deleteByEventPrefix(state.boards, eventId);
+      deleteByEventPrefix(state.teamAccess, eventId);
+      deleteByEventPrefix(state.adjustments, eventId);
+      state.standingsSummary.delete(eventId);
       state.configs.delete(eventId);
       state.privateConfigs.delete(eventId);
       state.boardTiles.delete(eventId);

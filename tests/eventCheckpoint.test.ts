@@ -1297,4 +1297,83 @@ describe('v2.1 Event Checkpoint Export & Import', () => {
     expect(plan.boardWarnings.some((w) => w.code === 'prerequisite_cycle')).toBe(true);
     expect(plan.warnings.some((w) => w.code === 'board_prerequisite')).toBe(true);
   });
+
+  it('rebuilds team rosters numerically and preserves hasLoggedIn from users and prior roster', () => {
+    const p2Uid = 'discord_200000000000000002';
+    const p10Uid = 'discord_200000000000000010';
+    const preJoinUid = 'discord_200000000000000099';
+    const unknownUid = 'discord_200000000000000111';
+
+    const checkpoint = parseEventCheckpoint(
+      JSON.stringify({
+        format: 'bingo-platform-export',
+        exportVersion: '2.1',
+        sections: ['teams', 'members'],
+        teams: [
+          makeTeam('alpha', {
+            name: 'Alpha',
+            roster: [
+              {
+                uid: p10Uid,
+                discordId: '200000000000000010',
+                displayName: 'Player 10',
+                avatarUrl: null,
+                isCaptain: false,
+                isLegacyAccount: false,
+                hasLoggedIn: true,
+              },
+            ],
+          }),
+        ],
+        members: [
+          makeMember(p10Uid, 'evt_roster', { teamId: 'alpha', displayName: 'Player 10' }),
+          makeMember(p2Uid, 'evt_roster', { teamId: 'alpha', displayName: 'Player 2' }),
+          makeMember(preJoinUid, 'evt_roster', { teamId: 'alpha', displayName: 'PreJoinUser' }),
+          makeMember(unknownUid, 'evt_roster', { teamId: 'alpha', displayName: 'UnknownStub' }),
+          makeMember(LEGACY_UID, 'evt_roster', { teamId: 'alpha', displayName: 'LegacyOne' }),
+        ],
+      })
+    );
+
+    const plan = planCheckpointImport({
+      eventId: 'evt_roster',
+      eventStatus: 'draft',
+      currentDocument: buildEmptyDoc('evt_roster'),
+      existingTarget: {
+        teams: [],
+        members: [],
+        submissions: [],
+        adjustments: [],
+        teamAccessDocs: [],
+        existingUserUids: new Set([p2Uid, preJoinUid, LEGACY_UID]),
+        existingUsersByUid: new Map([
+          [p2Uid, { uid: p2Uid, hasLoggedIn: true, isLegacyAccount: false }],
+          [preJoinUid, { uid: preJoinUid, hasLoggedIn: false, isLegacyAccount: false }],
+          [LEGACY_UID, { uid: LEGACY_UID, hasLoggedIn: true, isLegacyAccount: true }],
+        ]),
+      },
+      checkpoint,
+      options: {
+        sections: ['teams', 'members'],
+        mode: 'merge',
+        includeStaffRoles: false,
+        actor: EVENT_ADMIN_ACTOR,
+      },
+    });
+
+    const alpha = plan.teamsToUpsert.find((t) => t.id === 'alpha');
+    expect(alpha?.roster.map((r) => r.displayName)).toEqual([
+      'LegacyOne',
+      'Player 2',
+      'Player 10',
+      'PreJoinUser',
+      'UnknownStub',
+    ]);
+    const byUid = new Map((alpha?.roster ?? []).map((r) => [r.uid, r]));
+    expect(byUid.get(LEGACY_UID)?.hasLoggedIn).toBe(false);
+    expect(byUid.get(p2Uid)?.hasLoggedIn).toBe(true);
+    expect(byUid.get(p10Uid)?.hasLoggedIn).toBe(true); // preserved from incoming team roster
+    expect(byUid.get(preJoinUid)?.hasLoggedIn).toBe(false); // pre-join NOT marked logged in
+    expect(byUid.get(unknownUid)?.hasLoggedIn).toBe(false); // conservative default
+  });
 });

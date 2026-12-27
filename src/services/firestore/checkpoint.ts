@@ -33,6 +33,7 @@ import {
 } from '../../domain/eventCheckpoint';
 import type { BoardCanvasMeta } from '../../domain/boardEditor';
 import { firestoreBoardPersistence } from './board';
+import { buildAdjustmentRevokeBatchOp } from './progressReset';
 import { recalculateAllEventProgress } from './submission';
 import { commitInChunks, log } from './shared';
 
@@ -180,6 +181,11 @@ async function readTargetState(
   const { needTeams, needMembers, needProgress, needCandidateUids } =
     resolveCheckpointReadRequirements(params.sections);
 
+  const existingUsersByUid = new Map<
+    string,
+    Pick<UserProfile, 'uid' | 'hasLoggedIn' | 'isLegacyAccount'>
+  >();
+
   const state: CheckpointTargetState = {
     teams: [],
     members: [],
@@ -187,6 +193,7 @@ async function readTargetState(
     adjustments: [],
     teamAccessDocs: [],
     existingUserUids: new Set<string>(),
+    existingUsersByUid,
   };
 
   const tasks: Promise<void>[] = [];
@@ -230,6 +237,11 @@ async function readTargetState(
       fetchUsersByUidsChunked(params.candidateUserUids).then((users) => {
         for (const u of users) {
           state.existingUserUids.add(u.uid);
+          existingUsersByUid.set(u.uid, {
+            uid: u.uid,
+            hasLoggedIn: u.hasLoggedIn,
+            isLegacyAccount: u.isLegacyAccount,
+          });
         }
       })
     );
@@ -273,15 +285,8 @@ async function applyCheckpointPlan(
   // Phase 2: revoke patches for adjustments (must run AFTER Phase 1 create so
   // firestore.rules sees isRevoked: false on create and immutable core fields on update).
   if (plan.adjustmentsToRevoke.length > 0) {
-    const phase2Ops: Array<(batch: WriteBatch) => void> = plan.adjustmentsToRevoke.map(
-      (patch) => (batch: WriteBatch) =>
-        batch.update(adjustmentDocRef(eventId, patch.id), {
-          isRevoked: true,
-          revokedAt: patch.revokedAt,
-          revokedByUid: patch.revokedByUid,
-          revokedByName: patch.revokedByName,
-          revokeReason: patch.revokeReason,
-        })
+    const phase2Ops = plan.adjustmentsToRevoke.map((patch) =>
+      buildAdjustmentRevokeBatchOp(eventId, patch)
     );
     await commitInChunks(phase2Ops);
   }

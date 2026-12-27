@@ -20,11 +20,18 @@ import type {
   EventMember,
   EventRole,
   EventStatus,
+  ScoreAdjustment,
+  Submission,
   TeamDefinition,
   TeamRosterMember,
   UserProfile,
 } from '../types';
-import type { ResetActor, ResetCleanupMode } from './progressReset';
+import {
+  planTeamProgressReset,
+  type ProgressResetWritePlan,
+  type ResetActor,
+  type ResetCleanupMode,
+} from './progressReset';
 
 export interface EventIdentityConfig {
   discordGuildId?: string | null;
@@ -85,6 +92,78 @@ function sortRoster(roster: TeamRosterMember[]): TeamRosterMember[] {
       sensitivity: 'base',
     });
   });
+}
+
+export interface RebuiltTeamRoster {
+  roster: TeamRosterMember[];
+  members: string[];
+  captainId: string | null;
+  captainName: string | null;
+  votedMvpIds: string[];
+}
+
+/**
+ * Canonical team roster rebuild from event member docs.
+ * Sorts captains first then `numeric: true, sensitivity: 'base'`, prunes invalid
+ * `votedMvpIds`, and resolves `hasLoggedIn` using:
+ *   1. `isLegacyAccount` (`legacy_*`) -> `false`
+ *   2. `usersByUid` (when known) -> `Boolean(user.hasLoggedIn)`
+ *   3. `previousRosterByUid` (when known) -> `Boolean(prev.hasLoggedIn)`
+ *   4. Otherwise -> `false` (conservative for unknown pre-join stubs)
+ */
+export function rebuildTeamRosterFromMembers(params: {
+  teamId: string;
+  members: Iterable<EventMember>;
+  existingVotedMvpIds?: string[];
+  usersByUid?: ReadonlyMap<
+    string,
+    Pick<UserProfile, 'uid' | 'hasLoggedIn' | 'isLegacyAccount'>
+  >;
+  previousRosterByUid?: ReadonlyMap<
+    string,
+    Pick<TeamRosterMember, 'uid' | 'hasLoggedIn'>
+  >;
+}): RebuiltTeamRoster {
+  const { teamId, existingVotedMvpIds = [], usersByUid, previousRosterByUid } = params;
+
+  const entries: TeamRosterMember[] = [];
+  for (const m of params.members) {
+    if (m.teamId !== teamId) continue;
+    const knownUser = usersByUid?.get(m.uid);
+    const isLegacy = Boolean(knownUser?.isLegacyAccount) || m.uid.startsWith('legacy_');
+    const prevEntry = previousRosterByUid?.get(m.uid);
+    const hasLoggedIn = isLegacy
+      ? false
+      : knownUser !== undefined
+        ? Boolean(knownUser.hasLoggedIn)
+        : prevEntry !== undefined
+          ? Boolean(prevEntry.hasLoggedIn)
+          : false;
+    const displayName = m.displayName || m.adminName || m.discordId || m.uid;
+    entries.push({
+      uid: m.uid,
+      discordId: m.discordId,
+      displayName,
+      avatarUrl: m.avatarUrl ?? null,
+      isCaptain: Boolean(m.isCaptain),
+      isLegacyAccount: isLegacy,
+      hasLoggedIn,
+    });
+  }
+
+  const roster = sortRoster(entries);
+  const memberNames = roster.map((r) => r.displayName.trim()).filter(Boolean);
+  const firstCaptain = roster.find((r) => r.isCaptain) ?? null;
+  const rosterUidSet = new Set(roster.map((r) => r.uid));
+  const votedMvpIds = existingVotedMvpIds.filter((uid) => rosterUidSet.has(uid));
+
+  return {
+    roster,
+    members: memberNames,
+    captainId: firstCaptain?.uid ?? null,
+    captainName: firstCaptain?.displayName ?? null,
+    votedMvpIds,
+  };
 }
 
 // ============================================================================
@@ -540,7 +619,7 @@ export function planTeamBrandingUpdate(params: {
 }
 
 // ============================================================================
-// Roster Store Seam & Service Factory
+// Roster Store Seam & Deep Service
 // ============================================================================
 
 export interface RosterPreRegisterParams {
@@ -556,7 +635,9 @@ export interface RosterPreRegisterParams {
 
 export interface RosterAssignParams {
   eventId: string;
-  user: UserProfile;
+  user?: UserProfile;
+  uid?: string;
+  fallbackMember?: EventMember | null;
   teamId: string | null;
   isCaptain?: boolean;
   eventConfig?: EventIdentityConfig | null;
@@ -564,7 +645,9 @@ export interface RosterAssignParams {
 
 export interface RosterMemberRoleParams {
   eventId: string;
-  user: UserProfile;
+  user?: UserProfile;
+  uid?: string;
+  fallbackMember?: EventMember | null;
   role: EventRole;
   eventConfig?: EventIdentityConfig | null;
 }
@@ -599,7 +682,35 @@ export interface DeleteTeamCleanupOptions {
   eventStatus?: EventStatus;
 }
 
-export interface RosterStoreAdapter {
+export interface RosterTransaction {
+  getMember(eventId: string, uid: string): Promise<EventMember | null>;
+  setMember(eventId: string, member: EventMember): void;
+  deleteMember(eventId: string, uid: string): void;
+  getTeam(eventId: string, teamId: string): Promise<TeamDefinition | null>;
+  setTeam(eventId: string, team: TeamDefinition): void;
+}
+
+export interface RosterStore {
+  getUserProfile(uid: string): Promise<UserProfile | null>;
+  saveUserProfile(user: UserProfile): Promise<void>;
+  listTeamIds(eventId: string): Promise<string[]>;
+  runTransaction<T>(fn: (tx: RosterTransaction) => Promise<T>): Promise<T>;
+  getEventStatus(eventId: string): Promise<EventStatus>;
+  listTeamMemberUids(eventId: string, teamId: string): Promise<string[]>;
+  listTeamSubmissions(eventId: string, teamId: string): Promise<Submission[]>;
+  listTeamAdjustments(eventId: string, teamId: string): Promise<ScoreAdjustment[]>;
+  commitTeamDeletion(
+    eventId: string,
+    teamId: string,
+    params: {
+      memberUids: string[];
+      resetPlan: ProgressResetWritePlan;
+      now: number;
+    }
+  ): Promise<void>;
+}
+
+export interface RosterService {
   preRegisterAndAssignMember(params: RosterPreRegisterParams): Promise<UserProfile>;
   assignUserToTeam(params: RosterAssignParams): Promise<EventMember>;
   removeUserFromTeam(eventId: string, uid: string): Promise<void>;
@@ -615,18 +726,352 @@ export interface RosterStoreAdapter {
   ): Promise<void>;
 }
 
-export function createRosterService(adapter: RosterStoreAdapter): RosterStoreAdapter {
+export function createRosterService(
+  store: RosterStore,
+  nowFn: () => number = () => Date.now()
+): RosterService {
+  const resolveTargetUser = async (params: {
+    user?: UserProfile;
+    uid?: string;
+    fallbackMember?: EventMember | null;
+  }): Promise<UserProfile> => {
+    if (params.user) return params.user;
+    const targetUid = params.uid || params.fallbackMember?.uid;
+    if (!targetUid) {
+      throw new Error('Either a UserProfile or a target uid is required.');
+    }
+    const fetched = await store.getUserProfile(targetUid);
+    if (fetched) return fetched;
+    if (params.fallbackMember) {
+      return buildFallbackUserForEventMember(params.fallbackMember);
+    }
+    throw new Error(`User [${targetUid}] not found`);
+  };
+
+  const runTeamAssignment = async (params: {
+    eventId: string;
+    user: UserProfile;
+    targetTeamId: string | null;
+    isCaptain: boolean;
+    eventConfig?: EventIdentityConfig | null;
+    roleOverride?: EventRole;
+    adminNameOverride?: string | null;
+    forceAdminNameOverride?: boolean;
+  }): Promise<EventMember> => {
+    const {
+      eventId,
+      user,
+      targetTeamId,
+      isCaptain,
+      eventConfig,
+      roleOverride,
+      adminNameOverride,
+      forceAdminNameOverride,
+    } = params;
+
+    return store.runTransaction(async (tx) => {
+      // Perform ALL reads before ANY writes (Firestore transaction invariant).
+      const existingMember = await tx.getMember(eventId, user.uid);
+      const oldTeamId = existingMember?.teamId ?? null;
+
+      const oldTeam =
+        oldTeamId && oldTeamId !== targetTeamId
+          ? await tx.getTeam(eventId, oldTeamId)
+          : null;
+      const newTeam = targetTeamId ? await tx.getTeam(eventId, targetTeamId) : null;
+      const effectivePrevCapUid = newTeam?.captainId ?? null;
+      const prevCaptainMember =
+        isCaptain && effectivePrevCapUid && effectivePrevCapUid !== user.uid
+          ? await tx.getMember(eventId, effectivePrevCapUid)
+          : null;
+
+      const plan = planTeamAssignment({
+        eventId,
+        user,
+        existingMember,
+        oldTeam,
+        newTeam,
+        prevCaptainMember,
+        targetTeamId,
+        isCaptain: Boolean(targetTeamId && isCaptain),
+        eventConfig,
+        roleOverride,
+        adminNameOverride,
+        forceAdminNameOverride,
+        now: nowFn(),
+      });
+
+      tx.setMember(eventId, plan.nextMember);
+      if (plan.nextPrevCaptainMember) {
+        tx.setMember(eventId, plan.nextPrevCaptainMember);
+      }
+      if (plan.nextOldTeam) {
+        tx.setTeam(eventId, plan.nextOldTeam);
+      }
+      if (plan.nextNewTeam) {
+        tx.setTeam(eventId, plan.nextNewTeam);
+      }
+
+      return plan.nextMember;
+    });
+  };
+
   return {
-    preRegisterAndAssignMember: (params) => adapter.preRegisterAndAssignMember(params),
-    assignUserToTeam: (params) => adapter.assignUserToTeam(params),
-    removeUserFromTeam: (eventId, uid) => adapter.removeUserFromTeam(eventId, uid),
-    removeMemberFromEvent: (eventId, uid) => adapter.removeMemberFromEvent(eventId, uid),
-    updateEventMemberRole: (params) => adapter.updateEventMemberRole(params),
-    updateEventMemberIdentity: (params) => adapter.updateEventMemberIdentity(params),
-    createTeam: (params) => adapter.createTeam(params),
-    updateTeamBranding: (params) => adapter.updateTeamBranding(params),
-    deleteTeam: (eventId, teamId, options) =>
-      adapter.deleteTeam(eventId, teamId, options),
+    async preRegisterAndAssignMember(params) {
+      const cleanId = extractDiscordId(params.discordId);
+      const uid = makeUserUid(cleanId);
+      let user = await store.getUserProfile(uid);
+      if (!user) {
+        user = buildPreJoinUserStub({
+          discordId: cleanId,
+          createdForEventId: params.eventId,
+          now: nowFn(),
+        });
+        await store.saveUserProfile(user);
+      }
+
+      await runTeamAssignment({
+        eventId: params.eventId,
+        user,
+        targetTeamId: params.teamId ?? null,
+        isCaptain: Boolean(params.teamId && params.isCaptain),
+        eventConfig: params.eventConfig,
+        roleOverride: params.role,
+        adminNameOverride: params.adminName,
+        forceAdminNameOverride: params.forceAdminName,
+      });
+
+      return user;
+    },
+
+    async assignUserToTeam(params) {
+      const user = await resolveTargetUser(params);
+      return runTeamAssignment({
+        eventId: params.eventId,
+        user,
+        targetTeamId: params.teamId,
+        isCaptain: Boolean(params.teamId && params.isCaptain),
+        eventConfig: params.eventConfig,
+      });
+    },
+
+    async removeUserFromTeam(eventId, uid) {
+      await store.runTransaction(async (tx) => {
+        const existingMember = await tx.getMember(eventId, uid);
+        const effectiveTeamId = existingMember?.teamId ?? null;
+        const team = effectiveTeamId ? await tx.getTeam(eventId, effectiveTeamId) : null;
+
+        const plan = planRemoveMemberFromTeam({
+          uid,
+          existingMember,
+          team,
+          now: nowFn(),
+        });
+        if (plan.nextMember) {
+          tx.setMember(eventId, plan.nextMember);
+        }
+        if (plan.nextTeam) {
+          tx.setTeam(eventId, plan.nextTeam);
+        }
+      });
+    },
+
+    async removeMemberFromEvent(eventId, uid) {
+      await store.runTransaction(async (tx) => {
+        const existingMember = await tx.getMember(eventId, uid);
+        if (!existingMember) return;
+        const effectiveTeamId = existingMember.teamId ?? null;
+        const team = effectiveTeamId ? await tx.getTeam(eventId, effectiveTeamId) : null;
+
+        const plan = planRemoveMemberFromTeam({
+          uid,
+          existingMember,
+          team,
+          now: nowFn(),
+        });
+        if (plan.nextTeam) {
+          tx.setTeam(eventId, plan.nextTeam);
+        }
+        tx.deleteMember(eventId, uid);
+      });
+    },
+
+    async updateEventMemberRole(params) {
+      const user = await resolveTargetUser(params);
+      return store.runTransaction(async (tx) => {
+        const existing = await tx.getMember(params.eventId, user.uid);
+        const { displayName, avatarUrl } = resolveMemberSnapshot({
+          user,
+          adminName: existing?.adminName ?? null,
+          forceAdminName: Boolean(existing?.forceAdminName),
+          eventConfig: params.eventConfig,
+        });
+
+        const updated: EventMember = {
+          uid: user.uid,
+          discordId: user.discordId,
+          eventId: params.eventId,
+          role: params.role,
+          teamId: existing?.teamId ?? null,
+          isCaptain: existing?.isCaptain ?? false,
+          adminName: existing?.adminName ?? null,
+          forceAdminName: Boolean(existing?.forceAdminName),
+          displayName,
+          avatarUrl,
+          updatedAt: nowFn(),
+        };
+        tx.setMember(params.eventId, updated);
+        return updated;
+      });
+    },
+
+    async updateEventMemberIdentity(params) {
+      const user = await store.getUserProfile(params.uid);
+      if (!user) throw new Error(`User [${params.uid}] not found`);
+
+      return store.runTransaction(async (tx) => {
+        const existingMember = await tx.getMember(params.eventId, params.uid);
+        if (!existingMember) {
+          throw new Error(`Member [${params.uid}] not found in event [${params.eventId}]`);
+        }
+        const effectiveTeamId = existingMember.teamId ?? null;
+        const team = effectiveTeamId ? await tx.getTeam(params.eventId, effectiveTeamId) : null;
+
+        const plan = planMemberIdentityUpdate({
+          user,
+          existingMember,
+          team,
+          eventConfig: params.eventConfig,
+          adminName: params.adminName,
+          forceAdminName: params.forceAdminName,
+          now: nowFn(),
+        });
+        tx.setMember(params.eventId, plan.nextMember);
+        if (plan.nextTeam) {
+          tx.setTeam(params.eventId, plan.nextTeam);
+        }
+        return plan.nextMember;
+      });
+    },
+
+    async createTeam(params) {
+      const existingIds = await store.listTeamIds(params.eventId);
+      return store.runTransaction(async (tx) => {
+        const target = await tx.getTeam(params.eventId, params.id);
+        if (target) {
+          throw new Error(`Team "${params.id}" already exists.`);
+        }
+
+        const otherTeams = await Promise.all(
+          existingIds
+            .filter((id) => id !== params.id)
+            .map((id) => tx.getTeam(params.eventId, id))
+        );
+        const existingTeams = otherTeams.filter((t): t is TeamDefinition => t !== null);
+
+        if (params.primaryColor !== undefined && params.primaryColor !== null) {
+          validateTeamColorPair({
+            primaryColor: params.primaryColor,
+            secondaryColor: params.secondaryColor ?? params.primaryColor,
+            existingTeams,
+          });
+        }
+
+        const team = buildNewTeam({
+          id: params.id,
+          name: params.name,
+          existingTeamCount: existingTeams.length,
+          primaryColor: params.primaryColor,
+          secondaryColor: params.secondaryColor,
+          iconUrl: params.iconUrl,
+          bannerUrl: params.bannerUrl,
+          now: nowFn(),
+        });
+        tx.setTeam(params.eventId, team);
+        return team;
+      });
+    },
+
+    async updateTeamBranding(params) {
+      const isColorChange =
+        'primaryColor' in params.updates || 'secondaryColor' in params.updates;
+
+      if (!isColorChange) {
+        return store.runTransaction(async (tx) => {
+          const team = await tx.getTeam(params.eventId, params.teamId);
+          if (!team) {
+            throw new Error(`Team "${params.teamId}" not found.`);
+          }
+          const updated = planTeamBrandingUpdate({
+            team,
+            existingTeams: [team],
+            updates: params.updates,
+            now: nowFn(),
+          });
+          tx.setTeam(params.eventId, updated);
+          return updated;
+        });
+      }
+
+      const teamIds = await store.listTeamIds(params.eventId);
+      const allIds = Array.from(new Set([...teamIds, params.teamId]));
+
+      return store.runTransaction(async (tx) => {
+        const fetched = await Promise.all(
+          allIds.map((id) => tx.getTeam(params.eventId, id))
+        );
+        const existingTeams = fetched.filter((t): t is TeamDefinition => t !== null);
+        const team = existingTeams.find((t) => t.id === params.teamId);
+        if (!team) {
+          throw new Error(`Team "${params.teamId}" not found.`);
+        }
+
+        const updated = planTeamBrandingUpdate({
+          team,
+          existingTeams,
+          updates: params.updates,
+          now: nowFn(),
+        });
+        tx.setTeam(params.eventId, updated);
+        return updated;
+      });
+    },
+
+    async deleteTeam(eventId, teamId, options) {
+      const [memberUids, submissions, adjustments, eventStatus] = await Promise.all([
+        store.listTeamMemberUids(eventId, teamId),
+        store.listTeamSubmissions(eventId, teamId),
+        store.listTeamAdjustments(eventId, teamId),
+        options?.eventStatus
+          ? Promise.resolve(options.eventStatus)
+          : store.getEventStatus(eventId),
+      ]);
+
+      const mode = options?.mode ?? 'archive';
+      const actor = options?.actor ?? {
+        uid: 'system',
+        discordId: 'system',
+        displayName: 'Event Admin',
+      };
+      const now = nowFn();
+
+      const resetPlan = planTeamProgressReset({
+        teamId,
+        eventStatus,
+        mode,
+        actor,
+        submissions,
+        adjustments,
+        reason: `Team "${teamId}" deleted by Event Admin.`,
+        now,
+      });
+
+      await store.commitTeamDeletion(eventId, teamId, {
+        memberUids,
+        resetPlan,
+        now,
+      });
+    },
   };
 }
 
@@ -691,7 +1136,46 @@ export interface TeamAssignableUserGroups {
   otherSiteUsers: TeamAssignableUserOption[];
 }
 
-function buildFallbackUserForEventMember(member: EventMember): UserProfile {
+export interface DiscordIdentityDisplay {
+  guildNick: string | null;
+  globalDisplay: string | null;
+  username: string | null;
+  primaryName: string | null;
+  showHandle: string | null;
+  isGuildNick: boolean;
+}
+
+export function getDiscordIdentityDisplay(
+  user: UserProfile,
+  eventGuildId?: string | null
+): DiscordIdentityDisplay {
+  const clean = (val?: string | null): string | null => {
+    if (typeof val !== 'string') return null;
+    const trimmed = val.trim();
+    return trimmed.length > 0 ? trimmed : null;
+  };
+
+  const guildId = clean(eventGuildId);
+  const guildNick = guildId ? clean(user.discordGuildProfiles?.[guildId]?.nickname) : null;
+  const globalDisplay = clean(user.discordDisplayName);
+  const username = clean(user.discordUsername) || clean(user.username);
+  const primaryName = guildNick || globalDisplay || username || null;
+  const showHandle =
+    username && username.toLowerCase() !== (primaryName ?? '').toLowerCase()
+      ? username
+      : null;
+
+  return {
+    guildNick,
+    globalDisplay,
+    username,
+    primaryName,
+    showHandle,
+    isGuildNick: Boolean(guildNick),
+  };
+}
+
+export function buildFallbackUserForEventMember(member: EventMember): UserProfile {
   return {
     uid: member.uid,
     discordId: member.discordId,
@@ -771,14 +1255,13 @@ export function buildTeamAssignableUserGroups(params: {
     });
     const effectiveName = snapshot.displayName || user.displayName || user.discordId;
 
-    const guildNick = cleanGuildId
-      ? user.discordGuildProfiles?.[cleanGuildId]?.nickname?.trim() || ''
-      : '';
-    const discordDisplay = user.discordDisplayName?.trim() || '';
-    const discordUsername = user.discordUsername?.trim() || user.username?.trim() || '';
+    const discordInfo = getDiscordIdentityDisplay(user, cleanGuildId);
+    const guildNick = discordInfo.guildNick ?? '';
+    const discordDisplay = discordInfo.globalDisplay ?? '';
+    const discordUsername = discordInfo.username ?? '';
 
     const secondaryParts: string[] = [];
-    const primaryDiscord = guildNick || discordDisplay || discordUsername;
+    const primaryDiscord = discordInfo.primaryName ?? '';
     if (primaryDiscord && primaryDiscord.toLowerCase() !== effectiveName.toLowerCase()) {
       secondaryParts.push(primaryDiscord);
     }
@@ -880,228 +1363,314 @@ export function classifyDiscordMemberAddInput(params: {
   return { kind: 'new_prejoin', discordId: trimmed, matchedUser: null };
 }
 
+export interface EventStaffCandidateOption {
+  user: UserProfile;
+  member: EventMember | null;
+  primaryLabel: string;
+  secondaryHandle: string | null;
+  isInEvent: boolean;
+  hasTeam: boolean;
+  isPreJoin: boolean;
+}
+
+/**
+ * Filters non-legacy users who are not yet event staff (`event_admin` / `event_mod`)
+ * for the unified EventStaffModal picker. Includes existing `player` members and
+ * pre-join users so Site Admins can promote anyone cleanly.
+ */
+export function filterAssignableStaffUsers(params: {
+  users: UserProfile[];
+  eventMembers: EventMember[];
+  query: string;
+  eventGuildId?: string | null;
+  limit?: number;
+}): EventStaffCandidateOption[] {
+  const { users, eventMembers, query, eventGuildId, limit = 12 } = params;
+  const q = query.trim().toLowerCase();
+
+  const memberByUid = new Map<string, EventMember>();
+  for (const m of eventMembers) {
+    memberByUid.set(m.uid, m);
+  }
+
+  const results: EventStaffCandidateOption[] = [];
+  for (const u of users) {
+    if (u.isLegacyAccount) continue;
+    const member = memberByUid.get(u.uid) ?? null;
+    if (member && (member.role === 'event_admin' || member.role === 'event_mod')) {
+      continue;
+    }
+
+    const discordInfo = getDiscordIdentityDisplay(u, eventGuildId);
+    const primaryLabel =
+      member?.displayName?.trim() ||
+      discordInfo.primaryName ||
+      u.displayName ||
+      u.discordId;
+    const secondaryHandle =
+      discordInfo.username &&
+      discordInfo.username.toLowerCase() !== primaryLabel.toLowerCase()
+        ? discordInfo.username
+        : null;
+
+    if (q) {
+      const hay = `${primaryLabel} ${member?.adminName || ''} ${u.displayName || ''} ${discordInfo.guildNick || ''} ${discordInfo.globalDisplay || ''} ${discordInfo.username || ''} ${u.discordId}`.toLowerCase();
+      if (!hay.includes(q)) continue;
+    }
+
+    results.push({
+      user: u,
+      member,
+      primaryLabel,
+      secondaryHandle,
+      isInEvent: Boolean(member),
+      hasTeam: Boolean(member?.teamId),
+      isPreJoin: !u.hasLoggedIn,
+    });
+  }
+
+  return results
+    .sort((a, b) => {
+      if (a.isInEvent !== b.isInEvent) return a.isInEvent ? -1 : 1;
+      return rosterSearchCollator.compare(a.primaryLabel, b.primaryLabel);
+    })
+    .slice(0, limit);
+}
+
+export type EventStaffAddInputKind =
+  | 'empty'
+  | 'search_only'
+  | 'already_staff'
+  | 'existing_linked'
+  | 'existing_prejoin'
+  | 'new_prejoin';
+
+export interface EventStaffAddInputClassification {
+  kind: EventStaffAddInputKind;
+  discordId: string | null;
+  matchedUser: UserProfile | null;
+  existingRole: EventRole | null;
+}
+
+export function classifyEventStaffAddInput(params: {
+  rawInput: string;
+  usersByDiscordId: Map<string, UserProfile>;
+  staffByUid: Map<string, EventMember>;
+}): EventStaffAddInputClassification {
+  const trimmed = params.rawInput.trim();
+  if (!trimmed) {
+    return { kind: 'empty', discordId: null, matchedUser: null, existingRole: null };
+  }
+
+  if (!isValidDiscordSnowflake(trimmed)) {
+    return { kind: 'search_only', discordId: null, matchedUser: null, existingRole: null };
+  }
+
+  const uid = makeUserUid(trimmed);
+  const matchedUser = params.usersByDiscordId.get(trimmed) ?? null;
+  const existingStaff = params.staffByUid.get(uid) ?? null;
+
+  if (existingStaff) {
+    return {
+      kind: 'already_staff',
+      discordId: trimmed,
+      matchedUser,
+      existingRole: existingStaff.role,
+    };
+  }
+  if (matchedUser && !matchedUser.isLegacyAccount && matchedUser.hasLoggedIn) {
+    return {
+      kind: 'existing_linked',
+      discordId: trimmed,
+      matchedUser,
+      existingRole: null,
+    };
+  }
+  if (matchedUser && !matchedUser.isLegacyAccount) {
+    return {
+      kind: 'existing_prejoin',
+      discordId: trimmed,
+      matchedUser,
+      existingRole: null,
+    };
+  }
+  return {
+    kind: 'new_prejoin',
+    discordId: trimmed,
+    matchedUser: null,
+    existingRole: null,
+  };
+}
+
 // ============================================================================
-// In-Memory Adapter (Used by Vitest suite across the exact same seam)
+// In-Memory Roster Store (Used by Vitest across the exact same narrow seam)
 // ============================================================================
 
 export interface InMemoryRosterState {
   users: Map<string, UserProfile>;
   members: Map<string, EventMember>;
   teams: Map<string, TeamDefinition>;
+  submissions: Map<string, Submission>;
+  adjustments: Map<string, ScoreAdjustment>;
   progressIds: Set<string>;
+  teamAccessIds: Set<string>;
+  eventStatuses: Map<string, EventStatus>;
 }
 
-export function createInMemoryRosterAdapter(
+export function createInMemoryRosterStore(
   initial?: Partial<{
     users: UserProfile[];
     members: EventMember[];
     teams: TeamDefinition[];
+    submissions: Submission[];
+    adjustments: ScoreAdjustment[];
+    progressIds: string[];
+    teamAccessIds: string[];
+    eventStatuses: Record<string, EventStatus>;
   }>
-): RosterStoreAdapter & { state: InMemoryRosterState } {
+): RosterStore & { state: InMemoryRosterState } {
+  const initialTeamIds = (initial?.teams || []).map((t) => t.id);
   const state: InMemoryRosterState = {
     users: new Map((initial?.users || []).map((u) => [u.uid, { ...u }])),
-    members: new Map((initial?.members || []).map((m) => [`${m.eventId}::${m.uid}`, { ...m }])),
-    teams: new Map((initial?.teams || []).map((t) => [t.id, { ...t, roster: [...t.roster], members: [...t.members] }])),
-    progressIds: new Set((initial?.teams || []).map((t) => t.id)),
+    members: new Map(
+      (initial?.members || []).map((m) => [`${m.eventId}::${m.uid}`, { ...m }])
+    ),
+    teams: new Map(
+      (initial?.teams || []).map((t) => [
+        t.id,
+        { ...t, roster: [...t.roster], members: [...t.members] },
+      ])
+    ),
+    submissions: new Map((initial?.submissions || []).map((s) => [s.id, { ...s }])),
+    adjustments: new Map((initial?.adjustments || []).map((a) => [a.id, { ...a }])),
+    progressIds: new Set(initial?.progressIds ?? initialTeamIds),
+    teamAccessIds: new Set(initial?.teamAccessIds ?? initialTeamIds),
+    eventStatuses: new Map(Object.entries(initial?.eventStatuses ?? {})),
   };
 
   const memberKey = (eventId: string, uid: string) => `${eventId}::${uid}`;
 
-  const commitAssignmentPlan = (plan: TeamAssignmentPlan) => {
-    state.members.set(memberKey(plan.nextMember.eventId, plan.nextMember.uid), plan.nextMember);
-    if (plan.nextPrevCaptainMember) {
-      state.members.set(
-        memberKey(plan.nextPrevCaptainMember.eventId, plan.nextPrevCaptainMember.uid),
-        plan.nextPrevCaptainMember
-      );
-    }
-    if (plan.nextOldTeam) state.teams.set(plan.nextOldTeam.id, plan.nextOldTeam);
-    if (plan.nextNewTeam) state.teams.set(plan.nextNewTeam.id, plan.nextNewTeam);
-  };
-
   return {
     state,
 
-    async preRegisterAndAssignMember(params) {
-      const uid = makeUserUid(extractDiscordId(params.discordId));
-      let user = state.users.get(uid);
-      if (!user) {
-        user = buildPreJoinUserStub({
-          discordId: params.discordId,
-          createdForEventId: params.eventId,
-        });
-        state.users.set(uid, user);
-      }
-
-      const existingMember = state.members.get(memberKey(params.eventId, uid)) ?? null;
-      const oldTeam = existingMember?.teamId ? state.teams.get(existingMember.teamId) ?? null : null;
-      const newTeam = params.teamId ? state.teams.get(params.teamId) ?? null : null;
-      const prevCapMember =
-        params.isCaptain && newTeam?.captainId && newTeam.captainId !== uid
-          ? state.members.get(memberKey(params.eventId, newTeam.captainId)) ?? null
-          : null;
-
-      const plan = planTeamAssignment({
-        eventId: params.eventId,
-        user,
-        existingMember,
-        oldTeam,
-        newTeam,
-        prevCaptainMember: prevCapMember,
-        targetTeamId: params.teamId ?? null,
-        isCaptain: Boolean(params.teamId && params.isCaptain),
-        eventConfig: params.eventConfig,
-        roleOverride: params.role,
-        adminNameOverride: params.adminName,
-        forceAdminNameOverride: params.forceAdminName,
-      });
-
-      commitAssignmentPlan(plan);
-      return user;
+    async getUserProfile(uid) {
+      const u = state.users.get(uid);
+      return u ? { ...u } : null;
     },
 
-    async assignUserToTeam(params) {
-      const existingMember = state.members.get(memberKey(params.eventId, params.user.uid)) ?? null;
-      const oldTeam = existingMember?.teamId ? state.teams.get(existingMember.teamId) ?? null : null;
-      const newTeam = params.teamId ? state.teams.get(params.teamId) ?? null : null;
-      const prevCapMember =
-        params.isCaptain && newTeam?.captainId && newTeam.captainId !== params.user.uid
-          ? state.members.get(memberKey(params.eventId, newTeam.captainId)) ?? null
-          : null;
-
-      const plan = planTeamAssignment({
-        eventId: params.eventId,
-        user: params.user,
-        existingMember,
-        oldTeam,
-        newTeam,
-        prevCaptainMember: prevCapMember,
-        targetTeamId: params.teamId,
-        isCaptain: Boolean(params.teamId && params.isCaptain),
-        eventConfig: params.eventConfig,
-      });
-
-      commitAssignmentPlan(plan);
-      return plan.nextMember;
+    async saveUserProfile(user) {
+      state.users.set(user.uid, { ...user });
     },
 
-    async removeUserFromTeam(eventId, uid) {
-      const existingMember = state.members.get(memberKey(eventId, uid)) ?? null;
-      const team = existingMember?.teamId ? state.teams.get(existingMember.teamId) ?? null : null;
-      const plan = planRemoveMemberFromTeam({ uid, existingMember, team });
-      if (plan.nextMember) {
-        state.members.set(memberKey(eventId, uid), plan.nextMember);
-      }
-      if (plan.nextTeam) {
-        state.teams.set(plan.nextTeam.id, plan.nextTeam);
-      }
+    async listTeamIds() {
+      return Array.from(state.teams.keys());
     },
 
-    async removeMemberFromEvent(eventId, uid) {
-      const existingMember = state.members.get(memberKey(eventId, uid)) ?? null;
-      if (!existingMember) return;
-      const team = existingMember.teamId ? state.teams.get(existingMember.teamId) ?? null : null;
-      const plan = planRemoveMemberFromTeam({ uid, existingMember, team });
-      if (plan.nextTeam) {
-        state.teams.set(plan.nextTeam.id, plan.nextTeam);
-      }
-      state.members.delete(memberKey(eventId, uid));
-    },
-
-    async updateEventMemberRole(params) {
-      const existingMember = state.members.get(memberKey(params.eventId, params.user.uid)) ?? null;
-      const { displayName, avatarUrl } = resolveMemberSnapshot({
-        user: params.user,
-        adminName: existingMember?.adminName ?? null,
-        forceAdminName: Boolean(existingMember?.forceAdminName),
-        eventConfig: params.eventConfig,
-      });
-      const updated: EventMember = {
-        uid: params.user.uid,
-        discordId: params.user.discordId,
-        eventId: params.eventId,
-        role: params.role,
-        teamId: existingMember?.teamId ?? null,
-        isCaptain: existingMember?.isCaptain ?? false,
-        adminName: existingMember?.adminName ?? null,
-        forceAdminName: Boolean(existingMember?.forceAdminName),
-        displayName,
-        avatarUrl,
-        updatedAt: Date.now(),
+    async runTransaction(fn) {
+      const tx: RosterTransaction = {
+        async getMember(eventId, uid) {
+          const m = state.members.get(memberKey(eventId, uid));
+          return m ? { ...m } : null;
+        },
+        setMember(eventId, member) {
+          state.members.set(memberKey(eventId, member.uid), { ...member });
+        },
+        deleteMember(eventId, uid) {
+          state.members.delete(memberKey(eventId, uid));
+        },
+        async getTeam(_eventId, teamId) {
+          const t = state.teams.get(teamId);
+          return t ? { ...t, roster: [...t.roster], members: [...t.members] } : null;
+        },
+        setTeam(_eventId, team) {
+          state.teams.set(team.id, {
+            ...team,
+            roster: [...team.roster],
+            members: [...team.members],
+          });
+          state.progressIds.add(team.id);
+          state.teamAccessIds.add(team.id);
+        },
       };
-      state.members.set(memberKey(params.eventId, params.user.uid), updated);
-      return updated;
+      return fn(tx);
     },
 
-    async updateEventMemberIdentity(params) {
-      const user = state.users.get(params.uid);
-      if (!user) throw new Error(`User [${params.uid}] not found`);
-      const existingMember = state.members.get(memberKey(params.eventId, params.uid));
-      if (!existingMember) throw new Error(`Member [${params.uid}] not found in event [${params.eventId}]`);
-      const team = existingMember.teamId ? state.teams.get(existingMember.teamId) ?? null : null;
-
-      const plan = planMemberIdentityUpdate({
-        user,
-        existingMember,
-        team,
-        eventConfig: params.eventConfig,
-        adminName: params.adminName,
-        forceAdminName: params.forceAdminName,
-      });
-      state.members.set(memberKey(params.eventId, params.uid), plan.nextMember);
-      if (plan.nextTeam) {
-        state.teams.set(plan.nextTeam.id, plan.nextTeam);
-      }
-      return plan.nextMember;
+    async getEventStatus(eventId) {
+      return state.eventStatuses.get(eventId) ?? 'active';
     },
 
-    async createTeam(params) {
-      if (state.teams.has(params.id)) {
-        throw new Error(`Team "${params.id}" already exists.`);
-      }
-      const existingTeams = Array.from(state.teams.values());
-      if (params.primaryColor !== undefined && params.primaryColor !== null) {
-        validateTeamColorPair({
-          primaryColor: params.primaryColor,
-          secondaryColor: params.secondaryColor ?? params.primaryColor,
-          existingTeams,
-        });
-      }
-      const team = buildNewTeam({
-        id: params.id,
-        name: params.name,
-        existingTeamCount: existingTeams.length,
-        primaryColor: params.primaryColor,
-        secondaryColor: params.secondaryColor,
-        iconUrl: params.iconUrl,
-        bannerUrl: params.bannerUrl,
-      });
-      state.teams.set(team.id, team);
-      state.progressIds.add(team.id);
-      return team;
-    },
-
-    async updateTeamBranding(params) {
-      const team = state.teams.get(params.teamId);
-      if (!team) throw new Error(`Team "${params.teamId}" not found.`);
-      const existingTeams = Array.from(state.teams.values());
-      const updated = planTeamBrandingUpdate({
-        team,
-        existingTeams,
-        updates: params.updates,
-      });
-      state.teams.set(updated.id, updated);
-      return updated;
-    },
-
-    async deleteTeam(eventId, teamId) {
-      for (const [key, m] of state.members.entries()) {
+    async listTeamMemberUids(eventId, teamId) {
+      const uids: string[] = [];
+      for (const m of state.members.values()) {
         if (m.eventId === eventId && m.teamId === teamId) {
-          state.members.set(key, { ...m, teamId: null, isCaptain: false, updatedAt: Date.now() });
+          uids.push(m.uid);
         }
       }
+      return uids;
+    },
+
+    async listTeamSubmissions(eventId, teamId) {
+      return Array.from(state.submissions.values())
+        .filter((s) => s.eventId === eventId && s.teamId === teamId)
+        .map((s) => ({ ...s }));
+    },
+
+    async listTeamAdjustments(eventId, teamId) {
+      return Array.from(state.adjustments.values())
+        .filter((a) => a.eventId === eventId && a.teamId === teamId)
+        .map((a) => ({ ...a }));
+    },
+
+    async commitTeamDeletion(eventId, teamId, { memberUids, resetPlan, now }) {
+      for (const uid of memberUids) {
+        const key = memberKey(eventId, uid);
+        const existing = state.members.get(key);
+        if (existing) {
+          state.members.set(key, {
+            ...existing,
+            teamId: null,
+            isCaptain: false,
+            updatedAt: now,
+          });
+        }
+      }
+
+      for (const id of resetPlan.deleteSubmissionIds) {
+        state.submissions.delete(id);
+      }
+      for (const patch of resetPlan.archiveSubmissions) {
+        const cur = state.submissions.get(patch.id);
+        if (cur) {
+          state.submissions.set(patch.id, {
+            ...cur,
+            isArchived: true,
+            history: patch.history,
+          });
+        }
+      }
+      for (const id of resetPlan.deleteAdjustmentIds) {
+        state.adjustments.delete(id);
+      }
+      for (const patch of resetPlan.revokeAdjustments) {
+        const cur = state.adjustments.get(patch.id);
+        if (cur) {
+          state.adjustments.set(patch.id, {
+            ...cur,
+            isRevoked: true,
+            revokedAt: patch.revokedAt,
+            revokedByUid: patch.revokedByUid,
+            revokedByName: patch.revokedByName,
+            revokeReason: patch.revokeReason,
+          });
+        }
+      }
+      for (const tid of resetPlan.deleteProgressTeamIds) {
+        state.progressIds.delete(tid);
+      }
+      for (const tid of resetPlan.deleteTeamAccessTeamIds) {
+        state.teamAccessIds.delete(tid);
+      }
       state.teams.delete(teamId);
-      state.progressIds.delete(teamId);
     },
   };
 }

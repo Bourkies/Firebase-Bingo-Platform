@@ -456,12 +456,12 @@ export const TeamsPage: React.FC = () => {
     if (!activeTeam || !policy.teamsHub.canPromoteCaptain || busyMemberUid) return;
     if (blockIfPreview()) return;
     const u = allUsers.find((usr) => usr.uid === uid);
-    if (!u) return;
+    const fallbackMember = eventMembers.find((m) => m.uid === uid) ?? null;
     setBusyMemberUid(uid);
     try {
       await assignUserToTeam({
         eventId,
-        user: u,
+        ...(u ? { user: u } : { uid, fallbackMember }),
         teamId: activeTeam.id,
         isCaptain: true,
         eventConfig: identityConfig,

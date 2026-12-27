@@ -17,7 +17,6 @@ import {
   type TeamAccessDoc,
   type TeamDefinition,
   type TeamProgress,
-  type TeamRosterMember,
   type TileDefinition,
   type UserProfile,
 } from '../types';
@@ -35,7 +34,8 @@ import {
   type SaveBoardParams,
 } from './boardEditor';
 import { buildDefaultEventConfig } from './eventLifecycle';
-import { buildPreJoinUserStub } from './roster';
+import type { AdjustmentRevokePatch } from './progressReset';
+import { buildPreJoinUserStub, rebuildTeamRosterFromMembers } from './roster';
 import { buildTeamProgress } from './scoring';
 import { applyConfigShapeBackfill } from './tileStyle';
 import { createLogger } from '../utils/logger';
@@ -179,14 +179,10 @@ export interface CheckpointTargetState {
   adjustments: ScoreAdjustment[];
   teamAccessDocs: TeamAccessDoc[];
   existingUserUids: Set<string>;
-}
-
-export interface CheckpointAdjustmentRevokePatch {
-  id: string;
-  revokedAt: number;
-  revokedByUid: string;
-  revokedByName: string;
-  revokeReason: string;
+  existingUsersByUid?: Map<
+    string,
+    Pick<UserProfile, 'uid' | 'hasLoggedIn' | 'isLegacyAccount'>
+  >;
 }
 
 export interface SectionDiff {
@@ -232,7 +228,7 @@ export interface CheckpointImportPlan {
   submissionsToUpsert: Submission[];
   submissionIdsToDelete: string[];
   adjustmentsToCreate: ScoreAdjustment[];
-  adjustmentsToRevoke: CheckpointAdjustmentRevokePatch[];
+  adjustmentsToRevoke: AdjustmentRevokePatch[];
   adjustmentIdsToDelete: string[];
   teamAccessToUpsert: TeamAccessDoc[];
   deletedTeamProgressAndAccessIds: string[];
@@ -403,57 +399,6 @@ function isScoringOrUnlockConfigChanged(prev: EventConfig, next: EventConfig): b
       JSON.stringify(next.raceFinishConditions ?? null) ||
     JSON.stringify(prev.rankingConfig ?? null) !== JSON.stringify(next.rankingConfig ?? null)
   );
-}
-
-function buildRosterForTeam(
-  teamId: string,
-  membersMap: Map<string, EventMember>,
-  existingVotedMvpIds: string[]
-): {
-  roster: TeamRosterMember[];
-  members: string[];
-  captainId: string | null;
-  captainName: string | null;
-  votedMvpIds: string[];
-} {
-  const teamMembers = Array.from(membersMap.values())
-    .filter((m) => m.teamId === teamId)
-    .sort((a, b) => {
-      if (a.isCaptain !== b.isCaptain) return a.isCaptain ? -1 : 1;
-      const nameA = a.displayName || a.adminName || a.discordId || a.uid;
-      const nameB = b.displayName || b.adminName || b.discordId || b.uid;
-      return nameA.localeCompare(nameB, undefined, { sensitivity: 'base' });
-    });
-
-  const roster: TeamRosterMember[] = teamMembers.map((m) => {
-    const isLegacy = m.uid.startsWith('legacy_');
-    const displayName = m.displayName || m.adminName || m.discordId || m.uid;
-    return {
-      uid: m.uid,
-      discordId: m.discordId,
-      displayName,
-      avatarUrl: m.avatarUrl ?? null,
-      isCaptain: Boolean(m.isCaptain),
-      isLegacyAccount: isLegacy,
-      hasLoggedIn: !isLegacy,
-    };
-  });
-
-  const memberNames = roster
-    .map((r) => r.displayName.trim())
-    .filter(Boolean);
-
-  const firstCaptain = roster.find((r) => r.isCaptain) ?? null;
-  const rosterUidSet = new Set(roster.map((r) => r.uid));
-  const votedMvpIds = existingVotedMvpIds.filter((uid) => rosterUidSet.has(uid));
-
-  return {
-    roster,
-    members: memberNames,
-    captainId: firstCaptain?.uid ?? null,
-    captainName: firstCaptain?.displayName ?? null,
-    votedMvpIds,
-  };
 }
 
 function resolveCandidateBoardCount(
@@ -1423,11 +1368,31 @@ export function planCheckpointImport(params: {
       const team = finalTeamsMap.get(teamId);
       if (!team) continue;
       const existing = existingTeamsById.get(teamId);
-      const rebuilt = buildRosterForTeam(
+      const previousRosterByUid = new Map<
+        string,
+        { uid: string; hasLoggedIn: boolean }
+      >();
+      // Incoming team roster as baseline, then prefer existing target roster entry if present.
+      for (const entry of team.roster ?? []) {
+        previousRosterByUid.set(entry.uid, {
+          uid: entry.uid,
+          hasLoggedIn: Boolean(entry.hasLoggedIn),
+        });
+      }
+      for (const entry of existing?.roster ?? []) {
+        previousRosterByUid.set(entry.uid, {
+          uid: entry.uid,
+          hasLoggedIn: Boolean(entry.hasLoggedIn),
+        });
+      }
+
+      const rebuilt = rebuildTeamRosterFromMembers({
         teamId,
-        finalMembersMap,
-        team.votedMvpIds ?? []
-      );
+        members: finalMembersMap.values(),
+        existingVotedMvpIds: team.votedMvpIds ?? [],
+        usersByUid: existingTarget.existingUsersByUid,
+        previousRosterByUid,
+      });
       const updatedTeam: TeamDefinition = {
         ...team,
         roster: rebuilt.roster,
@@ -1530,7 +1495,7 @@ export function planCheckpointImport(params: {
   const submissionsToUpsert: Submission[] = [];
   const submissionIdsToDelete: string[] = [];
   const adjustmentsToCreate: ScoreAdjustment[] = [];
-  const adjustmentsToRevoke: CheckpointAdjustmentRevokePatch[] = [];
+  const adjustmentsToRevoke: AdjustmentRevokePatch[] = [];
   const adjustmentIdsToDelete: string[] = [];
   const teamAccessToUpsert: TeamAccessDoc[] = [];
 
@@ -2107,9 +2072,27 @@ export function createInMemoryCheckpointPersistence(
     ): Promise<CheckpointTargetState> {
       const req = resolveCheckpointReadRequirements(params.sections);
       const existingUserUids = new Set<string>();
+      const existingUsersByUid = new Map<
+        string,
+        Pick<UserProfile, 'uid' | 'hasLoggedIn' | 'isLegacyAccount'>
+      >();
       if (req.needCandidateUids) {
-        for (const uid of params.candidateUserUids) {
-          if (store.users[uid]) existingUserUids.add(uid);
+        const uids = new Set<string>(params.candidateUserUids);
+        if (req.needMembers) {
+          for (const uid of Object.keys(store.members[eventId] ?? {})) {
+            uids.add(uid);
+          }
+        }
+        for (const uid of uids) {
+          const user = store.users[uid];
+          if (user) {
+            existingUserUids.add(uid);
+            existingUsersByUid.set(uid, {
+              uid: user.uid,
+              hasLoggedIn: user.hasLoggedIn,
+              isLegacyAccount: user.isLegacyAccount,
+            });
+          }
         }
       }
 
@@ -2126,6 +2109,7 @@ export function createInMemoryCheckpointPersistence(
           ? Object.values(store.teamAccess[eventId] ?? {})
           : [],
         existingUserUids,
+        existingUsersByUid,
       };
     },
 
