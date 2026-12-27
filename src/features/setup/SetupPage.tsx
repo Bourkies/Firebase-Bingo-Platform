@@ -18,6 +18,8 @@ import {
   Trophy,
   Eye,
 } from 'lucide-react';
+import { useAuthStore } from '../../stores/authStore';
+import { useConnectionStore } from '../../stores/connectionStore';
 import { useEventStore } from '../../stores/eventStore';
 import { useTeamStore } from '../../stores/teamStore';
 import { useUIStore } from '../../stores/uiStore';
@@ -69,6 +71,8 @@ export const SetupPage: React.FC = () => {
     tileOrder,
     isLoaded,
   } = useEventStore();
+  const userProfile = useAuthStore((s) => s.userProfile);
+  const isDbConnected = useConnectionStore((s) => s.isDbConnected);
   const addToast = useUIStore((s) => s.addToast);
   const theme = useUIStore((s) => s.theme);
   const preferLowResBoardImages = useUIStore((s) => s.preferLowResBoardImages);
@@ -79,8 +83,22 @@ export const SetupPage: React.FC = () => {
   const siteAdmin = policy.isSiteAdmin;
   const adminAccess = policy.designer.canAccess;
   const eventMeta = events.find((e) => e.id === eventId);
+  const eventStatus: EventStatus = eventMeta?.status ?? 'active';
   const isArchived = policy.isArchived;
   const isReadOnly = policy.designer.isReadOnly;
+
+  const checkpointActor = useMemo(
+    () =>
+      userProfile
+        ? {
+            uid: userProfile.uid,
+            discordId: userProfile.discordId,
+            displayName: userProfile.displayName || userProfile.discordUsername || userProfile.uid,
+            isSiteAdmin: siteAdmin,
+          }
+        : null,
+    [userProfile, siteAdmin]
+  );
 
   const effectiveConfig = useMemo(
     () => ({
@@ -117,6 +135,7 @@ export const SetupPage: React.FC = () => {
 
   const editor = useBoardEditor({
     eventId,
+    eventStatus,
     events,
     config: effectiveConfig,
     tiles,
@@ -124,6 +143,7 @@ export const SetupPage: React.FC = () => {
     isLoaded,
     isReadOnly,
     siteAdmin,
+    actor: checkpointActor,
     onSavedPrivateConfig: (savedEventId, privateConfig) =>
       useEventStore.getState().applySavedPrivateConfig(savedEventId, privateConfig),
   });
@@ -133,13 +153,15 @@ export const SetupPage: React.FC = () => {
     syncStatus,
     saveError,
     clearSaveError,
+    isExporting,
     isImporting,
     dispatch,
     saveNow,
     acceptRemote,
     dismissRemote,
-    importUnified,
-    exportBoard,
+    exportCheckpoint,
+    prepareCheckpointPreview,
+    importCheckpoint,
     startTileDrag,
     startTileResize,
     handleCanvasPointerMove,
@@ -312,7 +334,7 @@ export const SetupPage: React.FC = () => {
             {isArchived && <span className="badge badge-locked">Read-Only</span>}
           </div>
           <p style={{ color: 'var(--text-secondary)', margin: 0, fontSize: '0.85rem' }}>
-            Configure event lifecycle, visibility, rules, tiles, Level 1/3 styles, and legacy imports.
+            Configure event lifecycle, visibility, rules, tiles, Level 1/3 styles, and v2.1 checkpoints.
           </p>
         </div>
 
@@ -532,12 +554,17 @@ export const SetupPage: React.FC = () => {
 
           {activeTab === 'export' && (
             <ImportExportTab
+              eventId={eventId}
+              eventStatus={eventStatus}
+              isOnline={isDbConnected}
               isReadOnly={isReadOnly}
+              isExporting={isExporting}
               isImporting={isImporting}
               importWarnings={editorState.lastImportWarnings}
               onLoadStarterTemplate={() => dispatch({ type: 'load_starter_template' })}
-              onExportBoard={exportBoard}
-              onImportUnified={importUnified}
+              onExportCheckpoint={exportCheckpoint}
+              onPreparePreview={prepareCheckpointPreview}
+              onImportCheckpoint={importCheckpoint}
               onFileError={(fileName) =>
                 addToast({
                   type: 'error',

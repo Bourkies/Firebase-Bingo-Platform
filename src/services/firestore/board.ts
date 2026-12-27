@@ -1,18 +1,13 @@
-import { deleteDoc, getDoc, getDocs, setDoc, writeBatch, type WriteBatch } from 'firebase/firestore';
+import { deleteDoc, getDoc, getDocs, setDoc, writeBatch } from 'firebase/firestore';
 import { db } from '../firebase';
 import {
   boardDocRef,
   boardsCollectionRef,
   boardTilesDocRef,
   eventConfigDocRef,
-  eventMemberDocRef,
   eventMetaDocRef,
   eventPrivateConfigDocRef,
-  submissionDocRef,
   teamAccessDocRef,
-  teamDocRef,
-  teamProgressDocRef,
-  userDocRef,
 } from '../converters';
 import {
   buildEventMetaFromConfig,
@@ -23,15 +18,13 @@ import {
   filterBoardTiles,
   getBoardCanvasMeta,
   type BoardPersistenceAdapter,
-  type ImportLegacySubmissionsParams,
-  type LegacySubmissionsImportSummary,
   type SaveBoardParams,
 } from '../../domain/boardEditor';
 import { resolveEventBoards } from '../../domain/conditions';
 import { DEFAULT_BOARD_ID, type BoardDoc, type EventMeta, type TeamAccessDoc } from '../../types';
 import { updateSiteSettings } from './eventLifecycle';
 import { recalculateAllEventProgress } from './submission';
-import { commitInChunks, log, observeDoc } from './shared';
+import { log, observeDoc } from './shared';
 
 async function saveBoardAtomically(params: SaveBoardParams): Promise<void> {
   const { eventId, document, previousDocument, ensureEventMeta } = params;
@@ -207,70 +200,6 @@ async function saveBoardAtomically(params: SaveBoardParams): Promise<void> {
   }
 }
 
-async function importLegacySubmissionsBatch(
-  params: ImportLegacySubmissionsParams
-): Promise<LegacySubmissionsImportSummary> {
-  const { eventId, result, ensureEventMeta } = params;
-  const now = Date.now();
-
-  if (ensureEventMeta) {
-    const metaSnap = await getDoc(eventMetaDocRef(eventId));
-    if (!metaSnap.exists()) {
-      const meta = buildEventMetaFromConfig({
-        eventId,
-        config: ensureEventMeta.config,
-        status: 'active',
-        now,
-      });
-      await setDoc(eventMetaDocRef(eventId), meta, { merge: true });
-      if (ensureEventMeta.setAsDefaultIfEmpty) {
-        await updateSiteSettings({
-          activeEventId: eventId,
-          siteTitle: ensureEventMeta.config.pageTitle || 'OSRS Clan Bingo',
-        });
-      }
-    }
-  }
-
-  const ops: Array<(batch: WriteBatch) => void> = [];
-
-  for (const u of Object.values(result.legacyUsers)) {
-    ops.push((batch) => batch.set(userDocRef(u.uid), u, { merge: true }));
-  }
-  for (const t of Object.values(result.teams)) {
-    ops.push((batch) =>
-      batch.set(teamDocRef(eventId, t.id), { ...t, updatedAt: now }, { merge: true })
-    );
-  }
-  for (const m of Object.values(result.eventMembers)) {
-    ops.push((batch) =>
-      batch.set(eventMemberDocRef(eventId, m.uid), { ...m, updatedAt: now }, { merge: true })
-    );
-  }
-  for (const s of result.submissions) {
-    ops.push((batch) => batch.set(submissionDocRef(eventId, s.id), s));
-  }
-  for (const p of Object.values(result.teamProgress)) {
-    ops.push((batch) =>
-      batch.set(teamProgressDocRef(eventId, p.teamId), { ...p, updatedAt: now })
-    );
-  }
-
-  await commitInChunks(ops);
-
-  const summary: LegacySubmissionsImportSummary = {
-    submissionCount: result.submissions.length,
-    teamCount: Object.keys(result.teams).length,
-    legacyUserCount: Object.keys(result.legacyUsers).length,
-    memberCount: Object.keys(result.eventMembers).length,
-    progressCount: Object.keys(result.teamProgress).length,
-  };
-  log.info(
-    `importLegacySubmissionsBatch [${eventId}]: ${summary.submissionCount} subs, ${summary.teamCount} teams, ${summary.legacyUserCount} legacy users`
-  );
-  return summary;
-}
-
 export async function saveBoardDoc(eventId: string, boardDoc: BoardDoc): Promise<void> {
   const now = Date.now();
   await setDoc(boardDocRef(eventId, boardDoc.id), {
@@ -329,6 +258,5 @@ export async function setTeamAccessOverride(
 
 export const firestoreBoardPersistence: BoardPersistenceAdapter = {
   saveBoard: saveBoardAtomically,
-  importLegacySubmissions: importLegacySubmissionsBatch,
   recalculateEventProgress: recalculateAllEventProgress,
 };

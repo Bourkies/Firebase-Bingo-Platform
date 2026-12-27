@@ -1,0 +1,306 @@
+import { getDoc, getDocs, type WriteBatch } from 'firebase/firestore';
+import {
+  adjustmentDocRef,
+  adjustmentsCollectionRef,
+  boardsCollectionRef,
+  eventMemberDocRef,
+  eventMembersCollectionRef,
+  submissionDocRef,
+  submissionsCollectionRef,
+  teamAccessCollectionRef,
+  teamAccessDocRef,
+  teamDocRef,
+  teamProgressDocRef,
+  teamsCollectionRef,
+  userDocRef,
+} from '../converters';
+import type {
+  CheckpointImportPlan,
+  CheckpointLegacyUser,
+  CheckpointPersistenceAdapter,
+  CheckpointSectionKey,
+  CheckpointTargetState,
+  EventExportSnapshot,
+} from '../../domain/eventCheckpoint';
+import type { BoardCanvasMeta } from '../../domain/boardEditor';
+import { firestoreBoardPersistence } from './board';
+import { recalculateAllEventProgress } from './submission';
+import { commitInChunks, log } from './shared';
+
+function isLegacyUid(uid: string | null | undefined): uid is string {
+  return Boolean(uid && uid.startsWith('legacy_'));
+}
+
+async function readEventSnapshot(
+  eventId: string,
+  sections: CheckpointSectionKey[]
+): Promise<EventExportSnapshot> {
+  const set = new Set(sections);
+  const snapshot: EventExportSnapshot = {};
+
+  const tasks: Promise<void>[] = [];
+
+  if (set.has('boards')) {
+    tasks.push(
+      getDocs(boardsCollectionRef(eventId)).then((snap) => {
+        const meta: Record<string, BoardCanvasMeta> = {};
+        for (const docSnap of snap.docs) {
+          const d = docSnap.data();
+          meta[d.id] = {
+            boardImageUrl: d.boardImageUrl ?? null,
+            boardImageLowResUrl: d.boardImageLowResUrl ?? null,
+            canvasBackgroundColor: d.canvasBackgroundColor ?? null,
+            virtualWidth: d.virtualWidth || 3000,
+            virtualHeight: d.virtualHeight || 2000,
+          };
+        }
+        if (Object.keys(meta).length > 0) {
+          snapshot.boardMetaById = meta;
+        }
+      })
+    );
+  }
+
+  if (set.has('teams')) {
+    tasks.push(
+      getDocs(teamsCollectionRef(eventId)).then((snap) => {
+        snapshot.teams = snap.docs.map((d) => d.data());
+      })
+    );
+  }
+
+  if (set.has('members')) {
+    tasks.push(
+      getDocs(eventMembersCollectionRef(eventId)).then((snap) => {
+        snapshot.members = snap.docs.map((d) => d.data());
+      })
+    );
+  }
+
+  if (set.has('progress')) {
+    tasks.push(
+      getDocs(submissionsCollectionRef(eventId)).then((snap) => {
+        snapshot.submissions = snap.docs.map((d) => d.data());
+      })
+    );
+    tasks.push(
+      getDocs(adjustmentsCollectionRef(eventId)).then((snap) => {
+        snapshot.adjustments = snap.docs.map((d) => d.data());
+      })
+    );
+    tasks.push(
+      getDocs(teamAccessCollectionRef(eventId)).then((snap) => {
+        snapshot.teamAccessDocs = snap.docs.map((d) => d.data());
+      })
+    );
+  }
+
+  await Promise.all(tasks);
+
+  // Targeted lookup for any legacy_* user profiles referenced by members/submissions
+  if (set.has('members') || set.has('progress')) {
+    const legacyUids = new Set<string>();
+    for (const m of snapshot.members ?? []) {
+      if (isLegacyUid(m.uid)) legacyUids.add(m.uid);
+    }
+    for (const s of snapshot.submissions ?? []) {
+      if (isLegacyUid(s.submittedBy.uid)) legacyUids.add(s.submittedBy.uid);
+      else if (isLegacyUid(s.submittedBy.discordId)) legacyUids.add(s.submittedBy.discordId);
+      for (const pid of s.contributingPlayerIds ?? []) {
+        if (isLegacyUid(pid)) legacyUids.add(pid);
+      }
+    }
+
+    if (legacyUids.size > 0) {
+      const legacyUsers: CheckpointLegacyUser[] = [];
+      await Promise.all(
+        Array.from(legacyUids).map(async (uid) => {
+          try {
+            const snap = await getDoc(userDocRef(uid));
+            if (snap.exists()) {
+              const u = snap.data();
+              if (u.isLegacyAccount) {
+                legacyUsers.push({
+                  uid: u.uid,
+                  discordId: u.discordId,
+                  displayName: u.displayName,
+                  isLegacyAccount: true,
+                });
+              }
+            }
+          } catch (err) {
+            log.debug(`Could not fetch legacy user [${uid}] during export:`, err);
+          }
+        })
+      );
+      if (legacyUsers.length > 0) {
+        snapshot.legacyUsers = legacyUsers;
+      }
+    }
+  }
+
+  return snapshot;
+}
+
+async function readTargetState(
+  eventId: string,
+  params: {
+    sections: CheckpointSectionKey[];
+    candidateUserUids: string[];
+  }
+): Promise<CheckpointTargetState> {
+  const set = new Set(params.sections);
+  const needTeams = set.has('teams') || set.has('members') || set.has('progress');
+  const needMembers = set.has('teams') || set.has('members');
+  const needProgress = set.has('progress');
+
+  const state: CheckpointTargetState = {
+    teams: [],
+    members: [],
+    submissions: [],
+    adjustments: [],
+    teamAccessDocs: [],
+    existingUserUids: new Set<string>(),
+  };
+
+  const tasks: Promise<void>[] = [];
+
+  if (needTeams) {
+    tasks.push(
+      getDocs(teamsCollectionRef(eventId)).then((snap) => {
+        state.teams = snap.docs.map((d) => d.data());
+      })
+    );
+  }
+
+  if (needMembers) {
+    tasks.push(
+      getDocs(eventMembersCollectionRef(eventId)).then((snap) => {
+        state.members = snap.docs.map((d) => d.data());
+      })
+    );
+  }
+
+  if (needProgress) {
+    tasks.push(
+      getDocs(submissionsCollectionRef(eventId)).then((snap) => {
+        state.submissions = snap.docs.map((d) => d.data());
+      })
+    );
+    tasks.push(
+      getDocs(adjustmentsCollectionRef(eventId)).then((snap) => {
+        state.adjustments = snap.docs.map((d) => d.data());
+      })
+    );
+    tasks.push(
+      getDocs(teamAccessCollectionRef(eventId)).then((snap) => {
+        state.teamAccessDocs = snap.docs.map((d) => d.data());
+      })
+    );
+  }
+
+  if (params.candidateUserUids.length > 0) {
+    const uniqueUids = Array.from(new Set(params.candidateUserUids));
+    tasks.push(
+      Promise.all(
+        uniqueUids.map(async (uid) => {
+          try {
+            const snap = await getDoc(userDocRef(uid));
+            if (snap.exists()) {
+              state.existingUserUids.add(uid);
+            }
+          } catch (err) {
+            log.debug(`Could not check user existence for [${uid}]:`, err);
+          }
+        })
+      ).then(() => undefined)
+    );
+  }
+
+  await Promise.all(tasks);
+  return state;
+}
+
+async function applyCheckpointPlan(
+  eventId: string,
+  plan: CheckpointImportPlan
+): Promise<void> {
+  // Phase 1: creates & upserts (new global user stubs, teams, members, submissions,
+  // un-revoked adjustments, and teamAccess manual overrides).
+  const phase1Ops: Array<(batch: WriteBatch) => void> = [];
+
+  for (const user of plan.usersToCreate) {
+    phase1Ops.push((batch) => batch.set(userDocRef(user.uid), user));
+  }
+  for (const team of plan.teamsToUpsert) {
+    phase1Ops.push((batch) => batch.set(teamDocRef(eventId, team.id), team));
+  }
+  for (const member of plan.membersToUpsert) {
+    phase1Ops.push((batch) => batch.set(eventMemberDocRef(eventId, member.uid), member));
+  }
+  for (const sub of plan.submissionsToUpsert) {
+    phase1Ops.push((batch) => batch.set(submissionDocRef(eventId, sub.id), sub));
+  }
+  for (const adj of plan.adjustmentsToCreate) {
+    phase1Ops.push((batch) => batch.set(adjustmentDocRef(eventId, adj.id), adj));
+  }
+  for (const access of plan.teamAccessToUpsert) {
+    phase1Ops.push((batch) => batch.set(teamAccessDocRef(eventId, access.teamId), access));
+  }
+
+  if (phase1Ops.length > 0) {
+    await commitInChunks(phase1Ops);
+  }
+
+  // Phase 2: revoke patches for adjustments (must run AFTER Phase 1 create so
+  // firestore.rules sees isRevoked: false on create and immutable core fields on update).
+  if (plan.adjustmentsToRevoke.length > 0) {
+    const phase2Ops: Array<(batch: WriteBatch) => void> = plan.adjustmentsToRevoke.map(
+      (patch) => (batch: WriteBatch) =>
+        batch.update(adjustmentDocRef(eventId, patch.id), {
+          isRevoked: true,
+          revokedAt: patch.revokedAt,
+          revokedByUid: patch.revokedByUid,
+          revokedByName: patch.revokedByName,
+          revokeReason: patch.revokeReason,
+        })
+    );
+    await commitInChunks(phase2Ops);
+  }
+
+  // Phase 3: deletes (Replace mode extras + deleted teams' progress & teamAccess docs).
+  const phase3Ops: Array<(batch: WriteBatch) => void> = [];
+
+  for (const subId of plan.submissionIdsToDelete) {
+    phase3Ops.push((batch) => batch.delete(submissionDocRef(eventId, subId)));
+  }
+  for (const adjId of plan.adjustmentIdsToDelete) {
+    phase3Ops.push((batch) => batch.delete(adjustmentDocRef(eventId, adjId)));
+  }
+  for (const uid of plan.memberUidsToDelete) {
+    phase3Ops.push((batch) => batch.delete(eventMemberDocRef(eventId, uid)));
+  }
+  for (const teamId of plan.teamIdsToDelete) {
+    phase3Ops.push((batch) => batch.delete(teamDocRef(eventId, teamId)));
+  }
+  for (const teamId of plan.deletedTeamProgressAndAccessIds) {
+    phase3Ops.push((batch) => batch.delete(teamProgressDocRef(eventId, teamId)));
+    phase3Ops.push((batch) => batch.delete(teamAccessDocRef(eventId, teamId)));
+  }
+
+  if (phase3Ops.length > 0) {
+    await commitInChunks(phase3Ops);
+  }
+
+  log.info(
+    `Applied checkpoint plan [${eventId}]: p1=${phase1Ops.length} p2=${plan.adjustmentsToRevoke.length} p3=${phase3Ops.length}`
+  );
+}
+
+export const firestoreCheckpointPersistence: CheckpointPersistenceAdapter = {
+  saveBoard: firestoreBoardPersistence.saveBoard,
+  readEventSnapshot,
+  readTargetState,
+  applyCheckpointPlan,
+  recalculateEventProgress: recalculateAllEventProgress,
+};

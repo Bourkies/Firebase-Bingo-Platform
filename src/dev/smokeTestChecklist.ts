@@ -363,6 +363,17 @@ export const SMOKE_TEST_ITEMS: QaCheckItem[] = [
     route: 'setup',
     rateUx: true,
   },
+  {
+    id: 'setup_v21_checkpoint_export_import',
+    section: 'Board Designer & Setup',
+    title: 'v2.1 Event Checkpoint export & selective Merge/Replace import',
+    instructions:
+      'Open #setup -> Import / Export on a multi-board event. Confirm Export defaults to Full Checkpoint (all 5 sections) with Board Template preset and works even on Archived events. Export a checkpoint, load it back into a draft/test event, test toggling individual sections, staff-role auto-toggle (same vs cross-event), live dry-run diff preview, Merge vs Replace (confirm TypedConfirmModal fires when records would be removed/revoked), and verify multi-board artwork, team crops, voted MVPs, and active/revoked adjustments restore intact.',
+    preset: 'multiboard',
+    persona: 'event_admin',
+    route: 'setup',
+    rateUx: true,
+  },
 ];
 
 const DEFAULT_ITEM_RESULT: QaItemResult = {

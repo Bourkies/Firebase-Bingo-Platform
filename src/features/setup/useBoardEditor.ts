@@ -15,17 +15,29 @@ import {
   type BoardPersistenceAdapter,
 } from '../../domain/boardEditor';
 import {
-  executeBoardImportBatch,
-  serializeBoardExport,
-  type ImportBatchInputItem,
-} from '../../domain/boardImport';
+  buildCheckpointFilename,
+  buildEventCheckpoint,
+  collectCandidateUserUids,
+  executeCheckpointImport,
+  planCheckpointImport,
+  sectionsRequireOnline,
+  serializeEventCheckpoint,
+  type CheckpointImportActor,
+  type CheckpointImportMode,
+  type CheckpointImportPlan,
+  type CheckpointPersistenceAdapter,
+  type CheckpointSectionKey,
+  type CheckpointTargetState,
+  type ParsedEventCheckpoint,
+} from '../../domain/eventCheckpoint';
 import {
   firestoreBoardPersistence,
   listBoardDocs,
 } from '../../services/firestore/board';
+import { firestoreCheckpointPersistence } from '../../services/firestore/checkpoint';
 import { useConnectionStore } from '../../stores/connectionStore';
 import { useUIStore } from '../../stores/uiStore';
-import type { EventConfig, EventMeta, TileBounds, TileDefinition } from '../../types';
+import type { EventConfig, EventMeta, EventStatus, TileBounds, TileDefinition } from '../../types';
 import {
   classifyFirestoreError,
   type ClassifiedFirestoreError,
@@ -45,6 +57,7 @@ export interface SavedPrivateConfigPayload {
 
 export interface UseBoardEditorOptions {
   eventId: string;
+  eventStatus: EventStatus;
   events: EventMeta[];
   config: EventConfig;
   tiles: Record<string, TileDefinition>;
@@ -52,7 +65,9 @@ export interface UseBoardEditorOptions {
   isLoaded: boolean;
   isReadOnly: boolean;
   siteAdmin: boolean;
+  actor: CheckpointImportActor | null;
   persistence?: BoardPersistenceAdapter;
+  checkpointPersistence?: CheckpointPersistenceAdapter;
   onSavedPrivateConfig?: (eventId: string, privateConfig: SavedPrivateConfigPayload) => void;
 }
 
@@ -68,9 +83,30 @@ const READ_ONLY_COMMANDS = new Set<BoardEditorCommand['type']>([
   'select_board',
 ]);
 
+export interface ImportCheckpointParams {
+  checkpoint: ParsedEventCheckpoint;
+  sections: CheckpointSectionKey[];
+  mode: CheckpointImportMode;
+  includeStaffRoles: boolean;
+  prefetchedTargetState?: CheckpointTargetState;
+}
+
+export interface PrepareCheckpointPreviewParams {
+  checkpoint: ParsedEventCheckpoint;
+  sections: CheckpointSectionKey[];
+  mode: CheckpointImportMode;
+  includeStaffRoles: boolean;
+}
+
+export interface PreparedCheckpointPreview {
+  plan: CheckpointImportPlan;
+  targetState: CheckpointTargetState;
+}
+
 export function useBoardEditor(options: UseBoardEditorOptions) {
   const {
     eventId,
+    eventStatus,
     events,
     config,
     tiles,
@@ -78,7 +114,9 @@ export function useBoardEditor(options: UseBoardEditorOptions) {
     isLoaded,
     isReadOnly,
     siteAdmin,
+    actor,
     persistence = firestoreBoardPersistence,
+    checkpointPersistence = firestoreCheckpointPersistence,
     onSavedPrivateConfig,
   } = options;
 
@@ -92,6 +130,7 @@ export function useBoardEditor(options: UseBoardEditorOptions) {
     isDbConnected ? 'saved' : 'offline'
   );
   const [saveError, setSaveError] = useState<ClassifiedFirestoreError | null>(null);
+  const [isExporting, setIsExporting] = useState(false);
   const [isImporting, setIsImporting] = useState(false);
 
   const stateRef = useRef<BoardEditorState>(state);
@@ -104,10 +143,12 @@ export function useBoardEditor(options: UseBoardEditorOptions) {
   const gestureStartVirtualRef = useRef<{ x: number; y: number } | null>(null);
   const metaRef = useRef({
     eventId,
+    eventStatus,
     events,
     isLoaded,
     isReadOnly,
     siteAdmin,
+    actor,
     isDbConnected,
   });
 
@@ -118,13 +159,15 @@ export function useBoardEditor(options: UseBoardEditorOptions) {
   useEffect(() => {
     metaRef.current = {
       eventId,
+      eventStatus,
       events,
       isLoaded,
       isReadOnly,
       siteAdmin,
+      actor,
       isDbConnected,
     };
-  }, [eventId, events, isLoaded, isReadOnly, siteAdmin, isDbConnected]);
+  }, [eventId, eventStatus, events, isLoaded, isReadOnly, siteAdmin, actor, isDbConnected]);
 
   const commitState = useCallback((next: BoardEditorState) => {
     stateRef.current = next;
@@ -462,21 +505,168 @@ export function useBoardEditor(options: UseBoardEditorOptions) {
     commitState(dismissRemoteBoard(stateRef.current));
   }, [commitState]);
 
-  const importUnified = useCallback(
-    async (items: ImportBatchInputItem[]): Promise<boolean> => {
+  const resolveActor = useCallback((): CheckpointImportActor => {
+    const currentActor = metaRef.current.actor;
+    if (currentActor) return currentActor;
+    return {
+      uid: 'unknown_admin',
+      discordId: 'unknown_admin',
+      displayName: 'Event Admin',
+      isSiteAdmin: metaRef.current.siteAdmin,
+    };
+  }, []);
+
+  const exportCheckpoint = useCallback(
+    async (sections: CheckpointSectionKey[]): Promise<boolean> => {
+      if (sections.length === 0) {
+        addToast({
+          type: 'warning',
+          title: 'No Sections Selected',
+          message: 'Select at least one section to export.',
+        });
+        return false;
+      }
+
+      const current = stateRef.current;
+      const meta = metaRef.current;
+      if (sectionsRequireOnline(sections) && !meta.isDbConnected) {
+        addToast({
+          type: 'warning',
+          title: 'Offline',
+          message:
+            'Exporting teams, members, or progress requires an active Firebase connection.',
+        });
+        return false;
+      }
+
+      setIsExporting(true);
+      try {
+        const snapshot =
+          meta.isDbConnected &&
+          (sectionsRequireOnline(sections) || sections.includes('boards'))
+            ? await checkpointPersistence.readEventSnapshot(current.eventId, sections)
+            : {};
+
+        const payload = buildEventCheckpoint({
+          eventId: current.eventId,
+          document: current.document,
+          sections,
+          snapshot,
+        });
+
+        const filename = buildCheckpointFilename(
+          current.document.config.pageTitle || current.eventId,
+          payload.sections
+        );
+
+        const blob = new Blob([serializeEventCheckpoint(payload)], {
+          type: 'application/json',
+        });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = filename;
+        a.click();
+        URL.revokeObjectURL(url);
+
+        const parts: string[] = [];
+        if (payload.config) parts.push('config');
+        if (payload.tiles) parts.push(`${Object.keys(payload.tiles).length} tiles`);
+        if (payload.teams) parts.push(`${payload.teams.length} teams`);
+        if (payload.members) parts.push(`${payload.members.length} members`);
+        if (payload.submissions) parts.push(`${payload.submissions.length} submissions`);
+        if (payload.adjustments && payload.adjustments.length > 0) {
+          parts.push(`${payload.adjustments.length} adjustments`);
+        }
+
+        addToast({
+          type: 'success',
+          title: 'v2.1 Export Downloaded',
+          message: `Saved ${filename} (${parts.join(', ')}).`,
+        });
+        return true;
+      } catch (err) {
+        log.error('Checkpoint export failed:', err);
+        addToast({
+          type: 'error',
+          title: 'Export Failed',
+          message: err instanceof Error ? err.message : 'Unable to export event checkpoint.',
+        });
+        return false;
+      } finally {
+        setIsExporting(false);
+      }
+    },
+    [addToast, checkpointPersistence]
+  );
+
+  const prepareCheckpointPreview = useCallback(
+    async (
+      params: PrepareCheckpointPreviewParams
+    ): Promise<PreparedCheckpointPreview | null> => {
+      const current = stateRef.current;
+      const meta = metaRef.current;
+      const needsOnline = sectionsRequireOnline(params.sections);
+
+      if (needsOnline && !meta.isDbConnected) {
+        return null;
+      }
+
+      const targetState: CheckpointTargetState = needsOnline
+        ? await checkpointPersistence.readTargetState(current.eventId, {
+            sections: params.sections,
+            candidateUserUids: collectCandidateUserUids(params.checkpoint, params.sections),
+          })
+        : {
+            teams: [],
+            members: [],
+            submissions: [],
+            adjustments: [],
+            teamAccessDocs: [],
+            existingUserUids: new Set<string>(),
+          };
+
+      const plan = planCheckpointImport({
+        eventId: current.eventId,
+        eventStatus: meta.eventStatus,
+        currentDocument: current.document,
+        existingTarget: targetState,
+        checkpoint: params.checkpoint,
+        options: {
+          sections: params.sections,
+          mode: params.mode,
+          includeStaffRoles: params.includeStaffRoles,
+          actor: resolveActor(),
+        },
+      });
+
+      return { plan, targetState };
+    },
+    [checkpointPersistence, resolveActor]
+  );
+
+  const importCheckpoint = useCallback(
+    async (params: ImportCheckpointParams): Promise<boolean> => {
       if (isReadOnly) return false;
       const current = stateRef.current;
+      const meta = metaRef.current;
 
       setIsImporting(true);
       clearAutoSaveTimer();
       try {
-        const res = await executeBoardImportBatch({
+        const res = await executeCheckpointImport({
           eventId: current.eventId,
+          eventStatus: meta.eventStatus,
           currentDocument: current.document,
-          items,
-          isOnline: metaRef.current.isDbConnected,
+          checkpoint: params.checkpoint,
+          sections: params.sections,
+          mode: params.mode,
+          includeStaffRoles: params.includeStaffRoles,
+          actor: resolveActor(),
+          isOnline: meta.isDbConnected,
           ensureEventMeta: getEnsureMetaOption(current.eventId),
-          persistence,
+          persistence: checkpointPersistence,
+          prefetchedTargetState: params.prefetchedTargetState,
         });
 
         if (!res.ok) {
@@ -485,12 +675,18 @@ export function useBoardEditor(options: UseBoardEditorOptions) {
             res.document &&
             stateRef.current.eventId === current.eventId
           ) {
+            lastSavedDocRef.current = cloneBoardDocument(res.document);
+            onSavedPrivateConfigRef.current?.(current.eventId, {
+              boardImageUrl: res.document.config.boardImageUrl ?? null,
+              boardImageLowResUrl: res.document.config.boardImageLowResUrl ?? null,
+              rulesUrl: res.document.config.rulesUrl ?? null,
+            });
             dispatch(
               {
                 type: 'apply_imported_board',
                 document: res.document,
                 hasTiles: Boolean(res.hasTiles),
-                warnings: res.warnings ?? [],
+                warnings: res.boardWarnings ?? [],
               },
               { skipAutoSave: true, silent: true }
             );
@@ -498,21 +694,33 @@ export function useBoardEditor(options: UseBoardEditorOptions) {
             setSyncStatus('saved');
           }
           addToast({
-            type: res.code === 'empty' || res.code === 'offline' ? 'warning' : 'error',
+            type:
+              res.code === 'empty' || res.code === 'offline' || res.code === 'read_only'
+                ? 'warning'
+                : 'error',
             title: res.title,
             message: res.error,
           });
           return false;
         }
 
-        if (res.boardChanged && stateRef.current.eventId === current.eventId) {
-          lastSavedDocRef.current = null;
+        if (res.document && stateRef.current.eventId === current.eventId) {
+          if (res.boardSaved) {
+            lastSavedDocRef.current = cloneBoardDocument(res.document);
+            onSavedPrivateConfigRef.current?.(current.eventId, {
+              boardImageUrl: res.document.config.boardImageUrl ?? null,
+              boardImageLowResUrl: res.document.config.boardImageLowResUrl ?? null,
+              rulesUrl: res.document.config.rulesUrl ?? null,
+            });
+          } else {
+            lastSavedDocRef.current = null;
+          }
           dispatch(
             {
               type: 'apply_imported_board',
               document: res.document,
               hasTiles: res.hasTiles,
-              warnings: res.warnings,
+              warnings: res.boardWarnings,
             },
             { skipAutoSave: true, silent: true }
           );
@@ -531,61 +739,76 @@ export function useBoardEditor(options: UseBoardEditorOptions) {
           }
         }
 
-        const { summary } = res;
+        const { plan } = res;
         const summaryParts: string[] = [];
-        if (summary.hasConfig) {
-          summaryParts.push(`config "${summary.pageTitle}"`);
+        if (plan.hasConfigChange) {
+          summaryParts.push(`config "${plan.nextBoardDocument?.config.pageTitle ?? current.eventId}"`);
         }
-        if (summary.hasTiles) {
-          summaryParts.push(`${summary.tileCount} tiles`);
+        if (plan.hasBoardsChange) {
+          summaryParts.push(`${plan.nextBoardDocument?.tileOrder.length ?? 0} tiles`);
         }
-        if (summary.submissionCount > 0) {
+        if (plan.sections.includes('teams')) {
           summaryParts.push(
-            `${summary.submissionCount} submissions (${summary.teamCount} teams, ${summary.legacyUserCount} legacy players)`
+            `${plan.diff.teams.add + plan.diff.teams.update} team(s)` +
+              (plan.diff.teams.remove > 0 ? `, -${plan.diff.teams.remove} removed` : '')
           );
         }
-        if (summary.recalculated) {
-          summaryParts.push('team scores recalculated');
+        if (plan.sections.includes('members')) {
+          summaryParts.push(
+            `${plan.diff.members.add + plan.diff.members.update} member(s)` +
+              (plan.diff.members.remove > 0 ? `, -${plan.diff.members.remove} removed` : '')
+          );
         }
-        if (summary.warningCount > 0) {
-          summaryParts.push(`${summary.warningCount} prerequisite warning(s)`);
+        if (plan.sections.includes('progress')) {
+          summaryParts.push(
+            `${plan.submissionsToUpsert.length} submission(s)` +
+              (plan.adjustmentsToCreate.length > 0
+                ? `, ${plan.adjustmentsToCreate.length} new adjustment(s)`
+                : '') +
+              (plan.diff.progress.remove > 0
+                ? `, -${plan.diff.progress.remove} removed`
+                : '') +
+              (plan.diff.progress.revoke > 0
+                ? `, ${plan.diff.progress.revoke} revoked`
+                : '')
+          );
+        }
+        if (res.recalculated) {
+          summaryParts.push('scores recalculated');
+        }
+        if (res.warnings.length > 0) {
+          summaryParts.push(`${res.warnings.length} warning(s)`);
         }
 
         addToast({
-          type: summary.warningCount > 0 ? 'warning' : 'success',
-          title: 'Import Complete',
+          type: res.warnings.length > 0 ? 'warning' : 'success',
+          title: 'Checkpoint Import Complete',
           message: `Imported ${summaryParts.join(', ')} into "${current.eventId}".`,
         });
         return true;
       } catch (err) {
-        log.error('Unified import failed:', err);
+        log.error('Checkpoint import failed:', err);
         addToast({
           type: 'error',
           title: 'Import Failed',
-          message: err instanceof Error ? err.message : 'Error importing files.',
+          message: err instanceof Error ? err.message : 'Error importing checkpoint.',
         });
         return false;
       } finally {
         setIsImporting(false);
       }
     },
-    [addToast, clearAutoSaveTimer, commitState, dispatch, getEnsureMetaOption, isReadOnly, persistence]
+    [
+      addToast,
+      checkpointPersistence,
+      clearAutoSaveTimer,
+      commitState,
+      dispatch,
+      getEnsureMetaOption,
+      isReadOnly,
+      resolveActor,
+    ]
   );
-
-  const exportBoard = useCallback(() => {
-    const current = stateRef.current;
-    const blob = new Blob([serializeBoardExport(current.document)], {
-      type: 'application/json',
-    });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${(current.document.config.pageTitle || current.eventId)
-      .toLowerCase()
-      .replace(/\s+/g, '_')}_board_2.0.json`;
-    a.click();
-    URL.revokeObjectURL(url);
-  }, []);
 
   // Drag-to-move & Resize gesture handlers
   const startTileDrag = useCallback(
@@ -661,13 +884,15 @@ export function useBoardEditor(options: UseBoardEditorOptions) {
     syncStatus,
     saveError,
     clearSaveError,
+    isExporting,
     isImporting,
     dispatch,
     saveNow,
     acceptRemote,
     dismissRemote,
-    importUnified,
-    exportBoard,
+    exportCheckpoint,
+    prepareCheckpointPreview,
+    importCheckpoint,
     startTileDrag,
     startTileResize,
     handleCanvasPointerMove,
