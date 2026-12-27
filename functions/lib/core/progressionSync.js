@@ -63,6 +63,7 @@ function hasProgressionConfigChanged(before, after) {
         'boards',
         'boardVisibility',
         'scoreboardVisibility',
+        'visibilityConfig',
         'enableOverviewPage',
         'scoringMode',
         'useTilePoints',
@@ -540,10 +541,13 @@ function createProgressionSyncModule(store, options) {
             entries.push(entry);
         }
         const rankedEntries = (0, progression_1.rankStandingsWithConfig)(entries, effectiveRanking, useTilePoints);
+        const summaryEntries = config.boardVisibility === 'private'
+            ? (0, progression_1.redactStandingsSummaryForVisibility)(rankedEntries, config.visibilityConfig)
+            : rankedEntries;
         const standingsSummary = {
             eventId,
             scoringMode,
-            entries: rankedEntries,
+            entries: summaryEntries,
             updatedAt: now,
         };
         await store.commitProgressionUpdates(eventId, {
@@ -553,7 +557,7 @@ function createProgressionSyncModule(store, options) {
         return {
             skipped: false,
             teamAccessUpdatedCount: teamAccessUpdates.length,
-            standingsCount: rankedEntries.length,
+            standingsCount: summaryEntries.length,
             scoringMode,
         };
     }
@@ -570,6 +574,13 @@ function createProgressionSyncModule(store, options) {
         }
         if (!needsServerProgressionSync(config)) {
             return { skipped: true, reason: 'not_required' };
+        }
+        // Redacted or top-3-scoped summaries strip data needed for incremental re-ranking,
+        // so fall back to a clean full recompute.
+        const vis = (0, progression_1.resolveVisibilityConfig)(config.visibilityConfig);
+        if (config.boardVisibility === 'private' &&
+            (!vis.showRivalStage || !vis.showRivalScores || vis.standingsScope === 'top_3')) {
+            return syncEventProgression(eventId);
         }
         const existingSummary = await store.getStandingsSummary(eventId);
         if (!existingSummary || !existingSummary.entries.some((e) => e.teamId === teamId)) {

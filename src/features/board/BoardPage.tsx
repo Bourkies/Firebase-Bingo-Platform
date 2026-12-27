@@ -616,6 +616,54 @@ export const BoardPage: React.FC = () => {
     );
   }
 
+  // Members-only board gate for non-members (when not in effective God View)
+  if (policy.board.isBlockedByAuth) {
+    return (
+      <div style={{ padding: '2rem 1.5rem', maxWidth: '800px', margin: '0 auto', width: '100%' }}>
+        <div
+          className="card"
+          style={{
+            textAlign: 'center',
+            padding: '3.5rem 2rem',
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            gap: '1rem',
+          }}
+        >
+          <div
+            style={{
+              width: '64px',
+              height: '64px',
+              borderRadius: '50%',
+              backgroundColor: 'rgba(99, 102, 241, 0.12)',
+              border: '1px solid rgba(99, 102, 241, 0.35)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+            }}
+          >
+            <Lock size={28} color="var(--accent-primary)" />
+          </div>
+          <h2 style={{ fontSize: '1.5rem', margin: 0 }}>Event Members Only</h2>
+          <p style={{ color: 'var(--text-secondary)', margin: 0, maxWidth: '460px' }}>
+            {policy.isAuthenticated
+              ? 'This event board is restricted to registered event members. Ask an Event Admin to add you to the roster.'
+              : 'Sign in with Discord to view this event board.'}
+          </p>
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={() => navigate('home')}
+          >
+            <Home size={15} />
+            <span>Back to Home</span>
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   // Setup mode gate for anyone not in effective God View
   if (policy.board.isBlockedBySetupMode) {
     return (

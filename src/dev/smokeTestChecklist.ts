@@ -374,6 +374,17 @@ export const SMOKE_TEST_ITEMS: QaCheckItem[] = [
     route: 'setup',
     rateUx: true,
   },
+  {
+    id: 'visibility_controls_and_recap_modal',
+    section: 'Lifecycle, Views & Responsive UX',
+    title: 'Granular visibility controls, hidden board title masking & Presentation modal',
+    instructions:
+      'In #setup -> Event Rules, test Board Visibility = Members Only (blocked for logged-out spectators, open to event members), Rival Standings toggles (Show Rival Stage/Scores, Top 3 Only + Own Team, Chart/Activity toggles on open boards), and optional Event Presentation / Recap link (Archived Only vs Always vs Staff Only). On a multi-board event with hideTitleUntilUnlocked, confirm Scoreboard masks rival locked board titles as "Board N" and omits "/ target" thresholds.',
+    preset: 'multiboard',
+    persona: 'event_admin',
+    route: 'setup',
+    rateUx: true,
+  },
 ];
 
 const DEFAULT_ITEM_RESULT: QaItemResult = {

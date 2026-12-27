@@ -7,10 +7,12 @@ import {
   createEventLifecycleService,
   createInMemoryEventLifecycleStore,
   isEventBoardProtected,
+  isEventRecapProtected,
   partitionHomeEvents,
   projectBoardStorage,
   resolveBoardBackgroundImageUrl,
   resolveEventPreviewImage,
+  resolveEventRecapUrl,
   resolveFallbackActiveEventId,
   slugifyEventId,
 } from '../src/domain/eventLifecycle';
@@ -197,6 +199,7 @@ describe('eventLifecycle pure helpers', () => {
       boardImageUrl: 'https://img/real.png',
       boardImageLowResUrl: null,
       rulesUrl: null,
+      recapUrl: null,
       updatedAt: 300,
     });
     expect(proj.previewImageUrl).toBe('https://img/censored.png');
@@ -731,5 +734,66 @@ describe('createEventLifecycleService (in-memory rule-checking store)', () => {
     expect(legacyParsed.rulesUrl).toBeNull();
     expect(legacyParsed.rulesLabel).toBeNull();
     expect(legacyParsed.showRulesWhenCensored).toBe(false);
+    expect(legacyParsed.recapUrl).toBeNull();
+    expect(legacyParsed.recapLabel).toBeNull();
+    expect(legacyParsed.recapVisibility).toBe('archived_only');
+    expect(legacyParsed.visibilityConfig).toBeUndefined();
+  });
+
+  it('protects recapUrl according to recapVisibility and un-strips on archive when not staff_only', async () => {
+    const recapUrl = 'https://docs.google.com/presentation/d/recap123/edit';
+    expect(
+      isEventRecapProtected({ status: 'active', recapVisibility: 'archived_only' })
+    ).toBe(true);
+    expect(
+      isEventRecapProtected({ status: 'archived', recapVisibility: 'archived_only' })
+    ).toBe(false);
+    expect(
+      isEventRecapProtected({ status: 'archived', recapVisibility: 'staff_only' })
+    ).toBe(true);
+    expect(
+      isEventRecapProtected({ status: 'active', recapVisibility: 'always' })
+    ).toBe(false);
+
+    expect(
+      resolveEventRecapUrl({
+        config: { recapUrl: null },
+        privateRecapUrl: recapUrl,
+        isRecapProtected: true,
+        canUsePrivateRecap: true,
+      })
+    ).toBe(recapUrl);
+    expect(
+      resolveEventRecapUrl({
+        config: { recapUrl },
+        privateRecapUrl: null,
+        isRecapProtected: true,
+        canUsePrivateRecap: false,
+      })
+    ).toBeNull();
+
+    const store = createInMemoryEventLifecycleStore({
+      events: [makeEvent({ id: 'ev_recap', status: 'active' })],
+      configs: [
+        buildDefaultEventConfig({
+          id: 'ev_recap',
+          recapUrl,
+          recapVisibility: 'archived_only',
+        }),
+      ],
+    });
+    const svc = createEventLifecycleService(store, () => 800);
+
+    // Project hides archived_only recapUrl from public config while active
+    const activeProj = projectBoardStorage({
+      config: store.state.configs.get('ev_recap')!,
+      status: 'active',
+    });
+    expect(activeProj.publicConfig.recapUrl).toBeNull();
+    expect(activeProj.privateConfig.recapUrl).toBe(recapUrl);
+
+    // Archiving restores recapUrl onto config/main automatically
+    await svc.updateEventLifecycle({ eventId: 'ev_recap', status: 'archived' });
+    expect(store.state.configs.get('ev_recap')?.recapUrl).toBe(recapUrl);
   });
 });

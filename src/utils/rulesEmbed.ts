@@ -159,6 +159,13 @@ export function resolveRulesButtonLabel(label: string | null | undefined): strin
   return label?.trim() || 'Rules';
 }
 
+/**
+ * Resolves the Navbar button label for the optional event presentation / recap document.
+ */
+export function resolveRecapButtonLabel(label: string | null | undefined): string {
+  return label?.trim() || 'Presentation';
+}
+
 export function getRulesProviderLabel(provider: RulesEmbedProvider): string {
   switch (provider) {
     case 'google_docs':

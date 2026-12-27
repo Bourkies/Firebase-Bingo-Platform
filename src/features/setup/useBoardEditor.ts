@@ -53,6 +53,7 @@ export interface SavedPrivateConfigPayload {
   boardImageUrl: string | null;
   boardImageLowResUrl: string | null;
   rulesUrl: string | null;
+  recapUrl: string | null;
 }
 
 export interface UseBoardEditorOptions {
@@ -236,6 +237,7 @@ export function useBoardEditor(options: UseBoardEditorOptions) {
             boardImageUrl: docToSave.config.boardImageUrl ?? null,
             boardImageLowResUrl: docToSave.config.boardImageLowResUrl ?? null,
             rulesUrl: docToSave.config.rulesUrl ?? null,
+            recapUrl: docToSave.config.recapUrl ?? null,
           });
           setSaveError(null);
           const next = markBoardSaved(stateRef.current, docToSave);
@@ -697,6 +699,7 @@ export function useBoardEditor(options: UseBoardEditorOptions) {
               boardImageUrl: res.document.config.boardImageUrl ?? null,
               boardImageLowResUrl: res.document.config.boardImageLowResUrl ?? null,
               rulesUrl: res.document.config.rulesUrl ?? null,
+              recapUrl: res.document.config.recapUrl ?? null,
             });
             dispatch(
               {
@@ -728,6 +731,7 @@ export function useBoardEditor(options: UseBoardEditorOptions) {
               boardImageUrl: res.document.config.boardImageUrl ?? null,
               boardImageLowResUrl: res.document.config.boardImageLowResUrl ?? null,
               rulesUrl: res.document.config.rulesUrl ?? null,
+              recapUrl: res.document.config.recapUrl ?? null,
             });
           } else {
             lastSavedDocRef.current = null;

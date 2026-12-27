@@ -56,10 +56,11 @@ rules_version = '2';
 //   - boardImageUrl: string | null (optional, <= 500 chars)
 //   - boardImageLowResUrl: string | null (optional, <= 500 chars)
 //   - rulesUrl: string | null (optional, <= 500 chars)
+//   - recapUrl: string | null (optional, <= 500 chars)
 //   - updatedAt: number | timestamp (optional)
 //
 // Document ID: main (or {docId}, excluding 'private')
-// Fields: EventConfig (description, rulesUrl, rulesLabel, showRulesWhenCensored, coverImageUrl, censoredBoardImageUrl, boardImageUrl, boardImageLowResUrl, boardVisibility, setupModeEnabled, discordGuildId, displayNamePreference, theme, styles, scoringMode, useTilePoints, rankingConfig, scoreboardVisibility, boardUnlockOnVerifiedOnly, captainOnlySubmissions, boards, raceFinishConditions, etc.)
+// Fields: EventConfig (description, rulesUrl, rulesLabel, showRulesWhenCensored, recapUrl, recapLabel, recapVisibility, visibilityConfig, coverImageUrl, censoredBoardImageUrl, boardImageUrl, boardImageLowResUrl, boardVisibility ['public' | 'members_only' | 'private'], setupModeEnabled, discordGuildId, displayNamePreference, theme, styles, scoringMode, useTilePoints, rankingConfig, scoreboardVisibility, boardUnlockOnVerifiedOnly, captainOnlySubmissions, boards, raceFinishConditions, etc.)
 //
 // Subcollection: events/{eventId}/board
 // Document ID: tiles (or {docId})
@@ -68,17 +69,19 @@ rules_version = '2';
 // Subcollection: events/{eventId}/boards
 // Document ID: {boardId}
 // Fields: BoardDoc (id, eventId, order, title, boardImageUrl, boardImageLowResUrl, canvasBackgroundColor, virtualWidth, virtualHeight, tiles map, tileOrder list, version, updatedAt)
-//   Spoiler-gated: readable by mods, draft site admins, or public/member only for starter board or boards in teamAccess/{teamId}.unlockedBoardIds.
+//   Spoiler-gated: readable by mods, draft site admins, or public/member only for starter board or boards in teamAccess/{teamId}.unlockedBoardIds (and gated to event members when boardVisibility == 'members_only').
 //
 // Subcollection: events/{eventId}/teamAccess
 // Document ID: {teamId}
 // Fields: TeamAccessDoc (teamId, unlockedBoardIds, manualUnlockedBoardIds, manualLockedBoardIds, updatedAt)
 //   Trusted unlock state: never writable by players/captains (Event Admins & Admin SDK only).
+//   Read-gated by boardVisibility: 'public' -> open when unrestricted, 'members_only' -> event members, 'private' -> own team / mods.
 //
 // Subcollection: events/{eventId}/adjustments
 // Document ID: {adjId}
 // Fields: ScoreAdjustment (id, eventId, teamId, scope, boardId, delta, reason, actorUid, actorName, createdAt, isRevoked, revokedAt, revokedByUid, revokedByName, revokeReason)
 //   Audited manual score adjustments: core fields immutable on update (mods may only revoke).
+//   Read-gated by boardVisibility: 'public' -> open when unrestricted, 'members_only' -> event members, 'private' -> own team / mods.
 //
 // Subcollection: events/{eventId}/standings
 // Document ID: summary
@@ -123,6 +126,7 @@ rules_version = '2';
 // Subcollection: events/{eventId}/progress
 // Document ID: {teamId}
 // Fields: TeamProgress (teamId, tileStates map, totalScore, completedTileCount, timestamps, tieBreakers, boardScores, boardTileCounts, boardStandardTileCounts, bonusTileScore, adjustmentScore, unlockedBoardIds, furthestBoardId, furthestBoardOrder, finishedAt, updatedAt)
+//   Read-gated by boardVisibility: 'public' -> open when unrestricted, 'members_only' -> event members, 'private' -> own team / mods.
 //
 // Subcollection: events/{eventId}/submissions
 // Document ID: {subId}
@@ -270,6 +274,22 @@ service cloud.firestore {
         get(/databases/$(database)/documents/events/$(eventId)/config/main).data.get('boardVisibility', 'public') == 'private';
     }
 
+    function isMembersOnlyBoard(eventId) {
+      return exists(/databases/$(database)/documents/events/$(eventId)/config/main) &&
+        get(/databases/$(database)/documents/events/$(eventId)/config/main).data.get('boardVisibility', 'public') == 'members_only';
+    }
+
+    function canReadBoardScopedDoc(eventId, teamId) {
+      let configPath = /databases/$(database)/documents/events/$(eventId)/config/main;
+      let raw = exists(configPath)
+        ? get(configPath).data.get('boardVisibility', 'public')
+        : 'public';
+      let boardVis = raw == null ? 'public' : raw;
+      return boardVis == 'public' ||
+        (boardVis == 'members_only' && isEventMember(eventId)) ||
+        isEventTeamMember(eventId, teamId);
+    }
+
     function isCensored(eventId) {
       return exists(/databases/$(database)/documents/events/$(eventId)/config/main) &&
         get(/databases/$(database)/documents/events/$(eventId)/config/main).data.get('censorTilesBeforeEvent', false) == true;
@@ -407,10 +427,28 @@ service cloud.firestore {
         isOptionalTimestampOrNumber(data, 'updatedAt');
     }
 
+    function isOptionalVisibilityConfig(data, field) {
+      let v = data.get(field, null);
+      return v == null || (
+        v is map &&
+        v.size() <= 10 &&
+        v.keys().hasOnly([
+          'showRivalStage', 'showRivalScores', 'showProgressChart',
+          'showActivityFeed', 'standingsScope'
+        ]) &&
+        isOptionalBool(v, 'showRivalStage') &&
+        isOptionalBool(v, 'showRivalScores') &&
+        isOptionalBool(v, 'showProgressChart') &&
+        isOptionalBool(v, 'showActivityFeed') &&
+        (!('standingsScope' in v) || v.standingsScope == null || v.standingsScope in ['all', 'top_3'])
+      );
+    }
+
     function isValidEventConfig(data) {
       return data.keys().hasOnly([
           'id', 'pageTitle', 'boardTitle', 'description', 'organizationName',
           'rulesUrl', 'rulesLabel', 'showRulesWhenCensored',
+          'recapUrl', 'recapLabel', 'recapVisibility', 'visibilityConfig',
           'coverImageUrl', 'censoredBoardImageUrl', 'boardImageUrl', 'boardImageLowResUrl',
           'virtualWidth', 'virtualHeight', 'boardVisibility', 'setupModeEnabled',
           'censorTilesBeforeEvent', 'scoreOnVerifiedOnly', 'unlockOnVerifiedOnly',
@@ -426,8 +464,12 @@ service cloud.firestore {
         isOptionalString(data, 'rulesUrl', 500) &&
         isOptionalString(data, 'rulesLabel', 40) &&
         isOptionalBool(data, 'showRulesWhenCensored') &&
+        isOptionalString(data, 'recapUrl', 500) &&
+        isOptionalString(data, 'recapLabel', 40) &&
+        (!('recapVisibility' in data) || data.recapVisibility == null || data.recapVisibility in ['archived_only', 'always', 'staff_only']) &&
+        isOptionalVisibilityConfig(data, 'visibilityConfig') &&
         isOptionalString(data, 'boardImageLowResUrl', 500) &&
-        data.get('boardVisibility', 'public') in ['public', 'private'] &&
+        data.get('boardVisibility', 'public') in ['public', 'members_only', 'private'] &&
         (!('scoreboardVisibility' in data) || data.scoreboardVisibility == null || data.scoreboardVisibility in ['public', 'members_only', 'own_team_only', 'disabled']) &&
         (!('defaultTileLabelMode' in data) || data.defaultTileLabelMode == null || data.defaultTileLabelMode in ['name', 'id', 'both', 'none']) &&
         isOptionalBool(data, 'showTilePointsBadge') &&
@@ -450,10 +492,11 @@ service cloud.firestore {
     }
 
     function isValidEventPrivateConfig(data) {
-      return data.keys().hasOnly(['boardImageUrl', 'boardImageLowResUrl', 'rulesUrl', 'updatedAt']) &&
+      return data.keys().hasOnly(['boardImageUrl', 'boardImageLowResUrl', 'rulesUrl', 'recapUrl', 'updatedAt']) &&
         isOptionalString(data, 'boardImageUrl', 500) &&
         isOptionalString(data, 'boardImageLowResUrl', 500) &&
         isOptionalString(data, 'rulesUrl', 500) &&
+        isOptionalString(data, 'recapUrl', 500) &&
         isOptionalTimestampOrNumber(data, 'updatedAt');
     }
 
@@ -822,7 +865,8 @@ service cloud.firestore {
           (isSiteAdmin() && isEventDraft(eventId)) ||
           (
             !isEventRestrictedFromPublic(eventId) &&
-            (isPublicStarterBoard(eventId, boardId) || isBoardUnlockedForCaller(eventId, boardId))
+            (isPublicStarterBoard(eventId, boardId) || isBoardUnlockedForCaller(eventId, boardId)) &&
+            (!isMembersOnlyBoard(eventId) || isEventMember(eventId))
           );
         allow create: if isValidBoardDoc(request.resource.data, eventId, boardId) && (
           isSiteAdmin() ||
@@ -840,7 +884,7 @@ service cloud.firestore {
         allow read: if isEventMod(eventId) ||
           (isSiteAdmin() && isEventDraft(eventId)) || (
           !isEventRestrictedFromPublic(eventId) &&
-          (!isPrivateBoard(eventId) || isEventTeamMember(eventId, teamId))
+          canReadBoardScopedDoc(eventId, teamId)
         );
         allow create, update: if !isEventArchived(eventId) &&
           isEventAdmin(eventId) &&
@@ -854,7 +898,7 @@ service cloud.firestore {
         allow read: if isEventMod(eventId) ||
           (isSiteAdmin() && isEventDraft(eventId)) || (
           !isEventRestrictedFromPublic(eventId) &&
-          (!isPrivateBoard(eventId) || isEventTeamMember(eventId, resource.data.get('teamId', '')))
+          canReadBoardScopedDoc(eventId, resource.data.get('teamId', ''))
         );
         allow create: if isEventMod(eventId) &&
           !isEventArchived(eventId) &&
@@ -926,7 +970,7 @@ service cloud.firestore {
         allow read: if isEventMod(eventId) ||
           (isSiteAdmin() && isEventDraft(eventId)) || (
           !isEventRestrictedFromPublic(eventId) &&
-          (!isPrivateBoard(eventId) || isEventTeamMember(eventId, teamId))
+          canReadBoardScopedDoc(eventId, teamId)
         );
         allow create, update: if isValidTeamProgress(request.resource.data, teamId) &&
           !isEventArchived(eventId) &&

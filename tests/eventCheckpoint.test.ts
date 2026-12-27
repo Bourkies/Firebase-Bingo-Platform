@@ -216,6 +216,17 @@ describe('v2.1 Event Checkpoint Export & Import', () => {
         rulesUrl: 'https://docs.google.com/document/d/abc/edit',
         rulesLabel: 'Event Rules',
         showRulesWhenCensored: true,
+        recapUrl: 'https://docs.google.com/presentation/d/xyz/edit',
+        recapLabel: 'Recap Deck',
+        recapVisibility: 'always',
+        boardVisibility: 'members_only',
+        visibilityConfig: {
+          showRivalStage: false,
+          showRivalScores: true,
+          showProgressChart: false,
+          showActivityFeed: true,
+          standingsScope: 'top_3',
+        },
         coverImageUrl: 'https://example.com/cover.png',
         censoredBoardImageUrl: 'https://example.com/censored.png',
         boardImageUrl: 'https://example.com/b1.png',
@@ -508,6 +519,17 @@ describe('v2.1 Event Checkpoint Export & Import', () => {
     expect(dstBoard.config.id).toBe(dstEventId);
     expect(dstBoard.config.pageTitle).toBe('Gielinor Grand Race 2026');
     expect(dstBoard.config.rulesUrl).toBe('https://docs.google.com/document/d/abc/edit');
+    expect(dstBoard.config.recapUrl).toBe('https://docs.google.com/presentation/d/xyz/edit');
+    expect(dstBoard.config.recapLabel).toBe('Recap Deck');
+    expect(dstBoard.config.recapVisibility).toBe('always');
+    expect(dstBoard.config.boardVisibility).toBe('members_only');
+    expect(dstBoard.config.visibilityConfig).toEqual({
+      showRivalStage: false,
+      showRivalScores: true,
+      showProgressChart: false,
+      showActivityFeed: true,
+      standingsScope: 'top_3',
+    });
     expect(dstBoard.config.rankingConfig?.showTotalPoints).toBe(false);
     expect(dstBoard.config.themeOverrides?.['--accent-primary']).toBe('#f59e0b');
     expect(dstBoard.boardMetaById?.board_2?.boardImageUrl).toBe('https://example.com/b2.png');

@@ -131,6 +131,35 @@ export function resolveEventRulesUrl(params: {
   return params.config.rulesUrl?.trim() || null;
 }
 
+export function isEventRecapProtected(params: {
+  status: EventStatus;
+  setupModeEnabled?: boolean;
+  censorTilesBeforeEvent?: boolean;
+  recapVisibility?: EventConfig['recapVisibility'];
+}): boolean {
+  const recapVis = params.recapVisibility ?? 'archived_only';
+  if (recapVis === 'staff_only') return true;
+  if (recapVis === 'archived_only' && params.status !== 'archived') return true;
+  if (params.status === 'draft' || Boolean(params.setupModeEnabled)) return true;
+  if (Boolean(params.censorTilesBeforeEvent) && params.status !== 'archived') return true;
+  return false;
+}
+
+export function resolveEventRecapUrl(params: {
+  config: Pick<EventConfig, 'recapUrl'>;
+  privateRecapUrl?: string | null;
+  isRecapProtected: boolean;
+  canUsePrivateRecap: boolean;
+}): string | null {
+  if (params.canUsePrivateRecap) {
+    return params.privateRecapUrl?.trim() || params.config.recapUrl?.trim() || null;
+  }
+  if (params.isRecapProtected) {
+    return null;
+  }
+  return params.config.recapUrl?.trim() || null;
+}
+
 export function buildDefaultEventConfig(
   overrides: Partial<EventConfig> = {}
 ): EventConfig {
@@ -144,6 +173,10 @@ export function buildDefaultEventConfig(
     rulesUrl: null,
     rulesLabel: null,
     showRulesWhenCensored: false,
+    recapUrl: null,
+    recapLabel: null,
+    recapVisibility: 'archived_only',
+    visibilityConfig: null,
     coverImageUrl: null,
     censoredBoardImageUrl: null,
     boardImageUrl: null,
@@ -183,9 +216,11 @@ export function buildDefaultEventConfig(
 export interface BoardStorageProjection {
   isProtected: boolean;
   isRulesProtected: boolean;
+  isRecapProtected: boolean;
   realBoardImageUrl: string | null;
   realBoardImageLowResUrl: string | null;
   realRulesUrl: string | null;
+  realRecapUrl: string | null;
   publicConfig: EventConfig;
   privateConfig: EventPrivateConfig;
   previewImageUrl: string | null;
@@ -197,6 +232,7 @@ export function projectBoardStorage(params: {
   realBoardImageUrl?: string | null;
   realBoardImageLowResUrl?: string | null;
   realRulesUrl?: string | null;
+  realRecapUrl?: string | null;
   now?: number;
 }): BoardStorageProjection {
   const now = params.now ?? Date.now();
@@ -220,6 +256,12 @@ export function projectBoardStorage(params: {
       : params.config.rulesUrl
     )?.trim() || null;
 
+  const realRecapUrl =
+    (params.realRecapUrl !== undefined
+      ? params.realRecapUrl
+      : params.config.recapUrl
+    )?.trim() || null;
+
   const isProtected = isEventBoardProtected({
     status: params.status,
     setupModeEnabled: params.config.setupModeEnabled,
@@ -231,6 +273,13 @@ export function projectBoardStorage(params: {
     setupModeEnabled: params.config.setupModeEnabled,
     censorTilesBeforeEvent: params.config.censorTilesBeforeEvent,
     showRulesWhenCensored: params.config.showRulesWhenCensored,
+  });
+
+  const isRecapProtected = isEventRecapProtected({
+    status: params.status,
+    setupModeEnabled: params.config.setupModeEnabled,
+    censorTilesBeforeEvent: params.config.censorTilesBeforeEvent,
+    recapVisibility: params.config.recapVisibility,
   });
 
   const previewImageUrl = resolveEventPreviewImage({
@@ -245,20 +294,24 @@ export function projectBoardStorage(params: {
   return {
     isProtected,
     isRulesProtected,
+    isRecapProtected,
     realBoardImageUrl,
     realBoardImageLowResUrl,
     realRulesUrl,
+    realRecapUrl,
     publicConfig: {
       ...params.config,
       boardImageUrl: isProtected ? null : realBoardImageUrl,
       boardImageLowResUrl: isProtected ? null : realBoardImageLowResUrl,
       rulesUrl: isRulesProtected ? null : realRulesUrl,
+      recapUrl: isRecapProtected ? null : realRecapUrl,
       updatedAt: now,
     },
     privateConfig: {
       boardImageUrl: realBoardImageUrl,
       boardImageLowResUrl: realBoardImageLowResUrl,
       rulesUrl: realRulesUrl,
+      recapUrl: realRecapUrl,
       updatedAt: now,
     },
     previewImageUrl,
@@ -666,6 +719,7 @@ export function createEventLifecycleService(
           boardImageUrl: null,
           boardImageLowResUrl: null,
           rulesUrl: null,
+          recapUrl: null,
           updatedAt: now,
         },
         boardTiles: {
@@ -740,6 +794,10 @@ export function createEventLifecycleService(
         privateConfig?.rulesUrl?.trim() ||
         config?.rulesUrl?.trim() ||
         null;
+      const realRecapUrl =
+        privateConfig?.recapUrl?.trim() ||
+        config?.recapUrl?.trim() ||
+        null;
       const coverImageUrl = config?.coverImageUrl ?? meta.coverImageUrl ?? null;
       const censoredBoardImageUrl = config?.censoredBoardImageUrl ?? null;
       const wasArchived = meta.status === 'archived';
@@ -769,7 +827,13 @@ export function createEventLifecycleService(
       }
 
       if (!wasArchived && status === 'archived') {
-        // Clear setup/censor flags and restore boardImageUrl + rulesUrl BEFORE locking archived.
+        // Clear setup/censor flags and restore boardImageUrl, rulesUrl, and non-staff-only recapUrl BEFORE locking archived.
+        const protectedRecapWhenArchived = isEventRecapProtected({
+          status: 'archived',
+          setupModeEnabled: false,
+          censorTilesBeforeEvent: false,
+          recapVisibility: config?.recapVisibility,
+        });
         if (config) {
           await store.updateEventConfig(eventId, {
             setupModeEnabled: false,
@@ -777,6 +841,7 @@ export function createEventLifecycleService(
             boardImageUrl: realBoardImageUrl,
             boardImageLowResUrl: realBoardImageLowResUrl,
             rulesUrl: realRulesUrl,
+            recapUrl: protectedRecapWhenArchived ? null : realRecapUrl,
             updatedAt: now,
           });
         }
@@ -814,6 +879,12 @@ export function createEventLifecycleService(
         censorTilesBeforeEvent,
         showRulesWhenCensored: config?.showRulesWhenCensored,
       });
+      const protectedRecap = isEventRecapProtected({
+        status,
+        setupModeEnabled,
+        censorTilesBeforeEvent,
+        recapVisibility: config?.recapVisibility,
+      });
       const previewImageUrl = resolveEventPreviewImage({
         coverImageUrl,
         censoredBoardImageUrl,
@@ -822,6 +893,8 @@ export function createEventLifecycleService(
         setupModeEnabled,
         censorTilesBeforeEvent,
       });
+
+      const protectedRecapToBackfill = protectedRecap && Boolean(realRecapUrl);
 
       if (wasArchived) {
         // Step 1: Unarchive EventMeta FIRST (only the 4 allowed keys).
@@ -832,11 +905,12 @@ export function createEventLifecycleService(
           updatedAt: now,
         });
         // Step 2: Backfill config/private BEFORE stripping config/main.
-        if (protectedBoard || protectedRules) {
+        if (protectedBoard || protectedRules || protectedRecapToBackfill) {
           await store.saveEventPrivateConfig(eventId, {
             boardImageUrl: realBoardImageUrl,
             boardImageLowResUrl: realBoardImageLowResUrl,
             rulesUrl: realRulesUrl,
+            recapUrl: realRecapUrl,
             updatedAt: now,
           });
         }
@@ -846,6 +920,7 @@ export function createEventLifecycleService(
             boardImageUrl: protectedBoard ? null : realBoardImageUrl,
             boardImageLowResUrl: protectedBoard ? null : realBoardImageLowResUrl,
             rulesUrl: protectedRules ? null : realRulesUrl,
+            recapUrl: protectedRecap ? null : realRecapUrl,
             updatedAt: now,
           });
         }
@@ -853,11 +928,12 @@ export function createEventLifecycleService(
       }
 
       // Non-archived -> Non-archived: backfill config/private BEFORE stripping config/main.
-      if (protectedBoard || protectedRules) {
+      if (protectedBoard || protectedRules || protectedRecapToBackfill) {
         await store.saveEventPrivateConfig(eventId, {
           boardImageUrl: realBoardImageUrl,
           boardImageLowResUrl: realBoardImageLowResUrl,
           rulesUrl: realRulesUrl,
+          recapUrl: realRecapUrl,
           updatedAt: now,
         });
       }
@@ -872,6 +948,7 @@ export function createEventLifecycleService(
           boardImageUrl: protectedBoard ? null : realBoardImageUrl,
           boardImageLowResUrl: protectedBoard ? null : realBoardImageLowResUrl,
           rulesUrl: protectedRules ? null : realRulesUrl,
+          recapUrl: protectedRecap ? null : realRecapUrl,
           updatedAt: now,
         });
       }

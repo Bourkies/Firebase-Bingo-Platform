@@ -1147,4 +1147,113 @@ describe('Event Access Policy', () => {
       expect(censoredShownRules.preview.canUsePrivateRules).toBe(true);
     });
   });
+
+  describe('members_only boards, visibilityConfig, and recap document visibility', () => {
+    it('blocks non-members on members_only boards and defaults scoreboardVisibility to members_only', () => {
+      const spectator = resolveEventAccessPolicy(
+        baseInput({
+          config: {
+            ...baseConfig,
+            boardVisibility: 'members_only',
+            scoreboardVisibility: undefined,
+          },
+        })
+      );
+      expect(spectator.board.isBlockedByAuth).toBe(true);
+      expect(spectator.board.canViewAllTeams).toBe(false);
+      expect(spectator.scoreboard.visibility).toBe('members_only');
+      expect(spectator.scoreboard.blockedReason).toBe('auth_required');
+
+      const member = resolveEventAccessPolicy(
+        baseInput({
+          userProfile: makeProfile(),
+          eventMember: makeMember({ role: 'player', teamId: 'team_a' }),
+          config: {
+            ...baseConfig,
+            boardVisibility: 'members_only',
+            scoreboardVisibility: undefined,
+          },
+        })
+      );
+      expect(member.board.isBlockedByAuth).toBe(false);
+      expect(member.board.canViewAllTeams).toBe(true);
+      expect(member.scoreboard.blockedReason).toBeNull();
+    });
+
+    it('applies visibilityConfig to players and lifts it in God View', () => {
+      const visCfg = {
+        showRivalStage: false,
+        showRivalScores: false,
+        showProgressChart: false,
+        showActivityFeed: false,
+        standingsScope: 'top_3' as const,
+      };
+      const player = resolveEventAccessPolicy(
+        baseInput({
+          userProfile: makeProfile(),
+          eventMember: makeMember({ role: 'player', teamId: 'team_a' }),
+          config: { ...baseConfig, visibilityConfig: visCfg },
+        })
+      );
+      expect(player.scoreboard.visibilityConfig).toEqual(visCfg);
+
+      const godAdmin = resolveEventAccessPolicy(
+        baseInput({
+          userProfile: makeProfile({ privilegedViewMode: 'god_view' }),
+          eventMember: makeMember({ role: 'event_admin', teamId: null }),
+          privilegedViewMode: 'god_view',
+          config: { ...baseConfig, visibilityConfig: visCfg },
+        })
+      );
+      expect(godAdmin.scoreboard.visibilityConfig).toEqual({
+        showRivalStage: true,
+        showRivalScores: true,
+        showProgressChart: true,
+        showActivityFeed: true,
+        standingsScope: 'all',
+      });
+    });
+
+    it('gates nav.recap across archived_only, always, and staff_only', () => {
+      const playerLiveArchivedOnly = resolveEventAccessPolicy(
+        baseInput({
+          userProfile: makeProfile(),
+          eventMember: makeMember({ role: 'player', teamId: 'team_a' }),
+          eventMeta: { status: 'active', isHiddenFromHome: false },
+          config: { ...baseConfig, recapUrl: 'https://docs.google.com/presentation/d/abc/edit', recapVisibility: 'archived_only' },
+        })
+      );
+      expect(playerLiveArchivedOnly.nav.recap).toBe(false);
+
+      const playerArchived = resolveEventAccessPolicy(
+        baseInput({
+          userProfile: makeProfile(),
+          eventMember: makeMember({ role: 'player', teamId: 'team_a' }),
+          eventMeta: { status: 'archived', isHiddenFromHome: false },
+          config: { ...baseConfig, recapUrl: 'https://docs.google.com/presentation/d/abc/edit', recapVisibility: 'archived_only' },
+        })
+      );
+      expect(playerArchived.nav.recap).toBe(true);
+
+      const playerStaffOnly = resolveEventAccessPolicy(
+        baseInput({
+          userProfile: makeProfile(),
+          eventMember: makeMember({ role: 'player', teamId: 'team_a' }),
+          eventMeta: { status: 'archived', isHiddenFromHome: false },
+          config: { ...baseConfig, recapUrl: 'https://docs.google.com/presentation/d/abc/edit', recapVisibility: 'staff_only' },
+        })
+      );
+      expect(playerStaffOnly.nav.recap).toBe(false);
+
+      const modStaffOnly = resolveEventAccessPolicy(
+        baseInput({
+          userProfile: makeProfile(),
+          eventMember: makeMember({ role: 'event_mod', teamId: null }),
+          eventMeta: { status: 'active', isHiddenFromHome: false },
+          config: { ...baseConfig, recapUrl: 'https://docs.google.com/presentation/d/abc/edit', recapVisibility: 'staff_only' },
+        })
+      );
+      expect(modStaffOnly.nav.recap).toBe(true);
+    });
+  });
 });
