@@ -77,7 +77,9 @@ export const TeamHoverTooltip: React.FC<TeamHoverTooltipProps> = ({
 
       <div className="team-hover-tooltip-rows">
         <div className="team-hover-tooltip-row">
-          <span className="team-hover-tooltip-label">Captain</span>
+          <span className="team-hover-tooltip-label">
+            {scorecard.captains.length > 1 ? 'Captains' : 'Captain'}
+          </span>
           <span className="team-hover-tooltip-val">{captainText}</span>
         </div>
 

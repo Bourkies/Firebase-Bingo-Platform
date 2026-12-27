@@ -452,7 +452,11 @@ export const TeamsPage: React.FC = () => {
     }
   };
 
-  const handleMakeCaptain = async (uid: string, displayName: string) => {
+  const handleToggleCaptain = async (
+    uid: string,
+    displayName: string,
+    nextIsCaptain: boolean
+  ) => {
     if (!activeTeam || !policy.teamsHub.canPromoteCaptain || busyMemberUid) return;
     if (blockIfPreview()) return;
     const u = allUsers.find((usr) => usr.uid === uid);
@@ -463,13 +467,15 @@ export const TeamsPage: React.FC = () => {
         eventId,
         ...(u ? { user: u } : { uid, fallbackMember }),
         teamId: activeTeam.id,
-        isCaptain: true,
+        isCaptain: nextIsCaptain,
         eventConfig: identityConfig,
       });
       addToast({
         type: 'success',
         title: 'Captain Updated',
-        message: `${displayName} is now Captain of ${activeTeam.name}.`,
+        message: nextIsCaptain
+          ? `${displayName} is now a Captain of ${activeTeam.name}.`
+          : `${displayName} is no longer a Captain of ${activeTeam.name}.`,
       });
     } catch (err: unknown) {
       addToast({
@@ -830,21 +836,37 @@ export const TeamsPage: React.FC = () => {
               />
             </div>
 
-            <div
-              style={{
-                padding: '10px 12px',
-                borderRadius: '8px',
-                backgroundColor: 'var(--bg-surface-elevated)',
-                display: 'flex',
-                alignItems: 'center',
-                gap: '8px',
-              }}
-            >
-              <Shield size={16} color="var(--accent-primary)" />
-              <span>
-                Captain: <strong>{activeTeam.captainName || 'Unassigned'}</strong>
-              </span>
-            </div>
+            {(() => {
+              const rosterCaptains = activeTeam.roster
+                .filter((m) => m.isCaptain)
+                .map((m) => m.displayName);
+              const activeTeamCaptains =
+                rosterCaptains.length > 0
+                  ? rosterCaptains
+                  : activeTeam.captainName
+                    ? [activeTeam.captainName]
+                    : [];
+              return (
+                <div
+                  style={{
+                    padding: '10px 12px',
+                    borderRadius: '8px',
+                    backgroundColor: 'var(--bg-surface-elevated)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '8px',
+                  }}
+                >
+                  <Shield size={16} color="var(--accent-primary)" />
+                  <span>
+                    {activeTeamCaptains.length > 1 ? 'Captains' : 'Captain'}:{' '}
+                    <strong>
+                      {activeTeamCaptains.length > 0 ? activeTeamCaptains.join(', ') : 'Unassigned'}
+                    </strong>
+                  </span>
+                </div>
+              );
+            })()}
 
             {canEditBranding && (
               <div style={{ display: 'flex', gap: '8px', justifyContent: 'space-between', flexWrap: 'wrap', marginTop: 'auto' }}>
@@ -1280,18 +1302,38 @@ export const TeamsPage: React.FC = () => {
                             )}
                           </button>
                         )}
-                        {policy.teamsHub.canPromoteCaptain && !member.isCaptain && !member.isLegacyAccount && (
+                        {policy.teamsHub.canPromoteCaptain && !member.isLegacyAccount && (
                           <button
                             type="button"
                             className="btn btn-secondary btn-icon"
                             disabled={busyMemberUid === member.uid}
-                            title="Make Captain"
-                            onClick={() => void handleMakeCaptain(member.uid, member.displayName)}
+                            aria-pressed={member.isCaptain}
+                            style={
+                              member.isCaptain
+                                ? {
+                                    borderColor: '#f59e0b',
+                                    backgroundColor: 'rgba(245, 158, 11, 0.18)',
+                                    color: '#fbbf24',
+                                  }
+                                : undefined
+                            }
+                            title={member.isCaptain ? 'Remove Captain' : 'Make Captain'}
+                            onClick={() =>
+                              void handleToggleCaptain(
+                                member.uid,
+                                member.displayName,
+                                !member.isCaptain
+                              )
+                            }
                           >
                             {busyMemberUid === member.uid ? (
                               <Loader2 size={14} className="spin-icon" />
                             ) : (
-                              <Crown size={14} color="#f59e0b" />
+                              <Crown
+                                size={14}
+                                color={member.isCaptain ? '#fbbf24' : '#f59e0b'}
+                                fill={member.isCaptain ? '#fbbf24' : 'none'}
+                              />
                             )}
                           </button>
                         )}

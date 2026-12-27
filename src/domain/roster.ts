@@ -94,6 +94,22 @@ function sortRoster(roster: TeamRosterMember[]): TeamRosterMember[] {
   });
 }
 
+function resolveSummaryCaptain(
+  roster: TeamRosterMember[],
+  preferredCaptainId?: string | null
+): { captainId: string | null; captainName: string | null } {
+  const cap =
+    (preferredCaptainId
+      ? roster.find((r) => r.isCaptain && r.uid === preferredCaptainId)
+      : undefined) ??
+    roster.find((r) => r.isCaptain) ??
+    null;
+  return {
+    captainId: cap?.uid ?? null,
+    captainName: cap?.displayName ?? null,
+  };
+}
+
 export interface RebuiltTeamRoster {
   roster: TeamRosterMember[];
   members: string[];
@@ -270,7 +286,6 @@ export interface TeamAssignmentPlan {
   nextMember: EventMember;
   nextOldTeam: TeamDefinition | null;
   nextNewTeam: TeamDefinition | null;
-  nextPrevCaptainMember: EventMember | null;
 }
 
 export function planTeamAssignment(params: {
@@ -279,7 +294,6 @@ export function planTeamAssignment(params: {
   existingMember: EventMember | null;
   oldTeam: TeamDefinition | null;
   newTeam: TeamDefinition | null;
-  prevCaptainMember: EventMember | null;
   targetTeamId: string | null;
   isCaptain: boolean;
   eventConfig?: EventIdentityConfig | null;
@@ -295,7 +309,6 @@ export function planTeamAssignment(params: {
     existingMember,
     oldTeam,
     newTeam,
-    prevCaptainMember,
     targetTeamId,
     eventConfig,
   } = params;
@@ -336,20 +349,19 @@ export function planTeamAssignment(params: {
   const oldTeamId = existingMember?.teamId ?? null;
   if (oldTeam && oldTeamId && oldTeamId !== targetTeamId && oldTeam.id === oldTeamId) {
     const filteredRoster = sortRoster(oldTeam.roster.filter((r) => r.uid !== user.uid));
-    const wasCaptain = oldTeam.captainId === user.uid;
+    const oldSummary = resolveSummaryCaptain(filteredRoster, oldTeam.captainId);
     nextOldTeam = {
       ...oldTeam,
       roster: filteredRoster,
       members: filteredRoster.map((r) => r.displayName),
       votedMvpIds: (oldTeam.votedMvpIds || []).filter((id) => id !== user.uid),
-      captainId: wasCaptain ? null : oldTeam.captainId,
-      captainName: wasCaptain ? null : oldTeam.captainName,
+      captainId: oldSummary.captainId,
+      captainName: oldSummary.captainName,
       updatedAt: now,
     };
   }
 
   let nextNewTeam: TeamDefinition | null = null;
-  let nextPrevCaptainMember: EventMember | null = null;
 
   if (targetTeamId && newTeam && newTeam.id === targetTeamId) {
     const entry: TeamRosterMember = {
@@ -363,40 +375,17 @@ export function planTeamAssignment(params: {
     };
 
     let roster = newTeam.roster.filter((r) => r.uid !== user.uid);
-    if (effectiveCaptain) {
-      if (
-        prevCaptainMember &&
-        prevCaptainMember.uid !== user.uid &&
-        prevCaptainMember.teamId === targetTeamId
-      ) {
-        nextPrevCaptainMember = {
-          ...prevCaptainMember,
-          isCaptain: false,
-          updatedAt: now,
-        };
-      }
-      roster = roster.map((r) => ({ ...r, isCaptain: false }));
-    }
     roster.push(entry);
     roster = sortRoster(roster);
 
-    const nextCaptainId = effectiveCaptain
-      ? user.uid
-      : newTeam.captainId === user.uid
-        ? null
-        : newTeam.captainId;
-    const nextCaptainName = effectiveCaptain
-      ? displayName
-      : newTeam.captainId === user.uid
-        ? null
-        : newTeam.captainName ?? null;
+    const newSummary = resolveSummaryCaptain(roster, newTeam.captainId);
 
     nextNewTeam = {
       ...newTeam,
       roster,
       members: roster.map((r) => r.displayName),
-      captainId: nextCaptainId,
-      captainName: nextCaptainName,
+      captainId: newSummary.captainId,
+      captainName: newSummary.captainName,
       updatedAt: now,
     };
   }
@@ -405,7 +394,6 @@ export function planTeamAssignment(params: {
     nextMember,
     nextOldTeam,
     nextNewTeam,
-    nextPrevCaptainMember,
   };
 }
 
@@ -439,14 +427,14 @@ export function planRemoveMemberFromTeam(params: {
   let nextTeam: TeamDefinition | null = null;
   if (team) {
     const filteredRoster = sortRoster(team.roster.filter((r) => r.uid !== uid));
-    const wasCaptain = team.captainId === uid;
+    const summary = resolveSummaryCaptain(filteredRoster, team.captainId);
     nextTeam = {
       ...team,
       roster: filteredRoster,
       members: filteredRoster.map((r) => r.displayName),
       votedMvpIds: (team.votedMvpIds || []).filter((id) => id !== uid),
-      captainId: wasCaptain ? null : team.captainId,
-      captainName: wasCaptain ? null : team.captainName,
+      captainId: summary.captainId,
+      captainName: summary.captainName,
       updatedAt: now,
     };
   }
@@ -779,11 +767,6 @@ export function createRosterService(
           ? await tx.getTeam(eventId, oldTeamId)
           : null;
       const newTeam = targetTeamId ? await tx.getTeam(eventId, targetTeamId) : null;
-      const effectivePrevCapUid = newTeam?.captainId ?? null;
-      const prevCaptainMember =
-        isCaptain && effectivePrevCapUid && effectivePrevCapUid !== user.uid
-          ? await tx.getMember(eventId, effectivePrevCapUid)
-          : null;
 
       const plan = planTeamAssignment({
         eventId,
@@ -791,7 +774,6 @@ export function createRosterService(
         existingMember,
         oldTeam,
         newTeam,
-        prevCaptainMember,
         targetTeamId,
         isCaptain: Boolean(targetTeamId && isCaptain),
         eventConfig,
@@ -802,9 +784,6 @@ export function createRosterService(
       });
 
       tx.setMember(eventId, plan.nextMember);
-      if (plan.nextPrevCaptainMember) {
-        tx.setMember(eventId, plan.nextPrevCaptainMember);
-      }
       if (plan.nextOldTeam) {
         tx.setTeam(eventId, plan.nextOldTeam);
       }

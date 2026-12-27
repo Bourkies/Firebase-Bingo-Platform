@@ -71,7 +71,7 @@ describe('Deep Roster & Team Branding Service (In-Memory Adapter)', () => {
     expect(team?.members).toEqual(['PreJoinRSN']);
   });
 
-  it('transfers captaincy atomically, moves users across teams, and removes users by uid alone', async () => {
+  it('supports multiple captains per team, promotes remaining co-captain into summary fields, moves users across teams, and removes users by uid alone', async () => {
     const { adapter, roster } = setup();
     await roster.createTeam({ eventId: 'ev1', id: 't1', name: 'Alpha' });
     await roster.createTeam({ eventId: 'ev1', id: 't2', name: 'Beta' });
@@ -91,27 +91,94 @@ describe('Deep Roster & Team Branding Service (In-Memory Adapter)', () => {
       isCaptain: true,
     });
 
+    // Both members remain captains on t1; summary retains existing captainId (u1)
+    expect(adapter.state.members.get(`ev1::${u1.uid}`)?.isCaptain).toBe(true);
+    expect(adapter.state.members.get(`ev1::${u2.uid}`)?.isCaptain).toBe(true);
+    expect(
+      adapter.state.teams
+        .get('t1')
+        ?.roster.filter((r) => r.isCaptain)
+        .map((r) => r.uid)
+    ).toEqual([u1.uid, u2.uid]);
+    expect(adapter.state.teams.get('t1')?.captainId).toBe(u1.uid);
+    expect(adapter.state.teams.get('t1')?.captainName).toBe('CapOne');
+
+    // Demoting u1 leaves u2 as captain and updates summary fields to u2
+    await roster.assignUserToTeam({
+      eventId: 'ev1',
+      user: u1,
+      teamId: 't1',
+      isCaptain: false,
+    });
     expect(adapter.state.members.get(`ev1::${u1.uid}`)?.isCaptain).toBe(false);
     expect(adapter.state.members.get(`ev1::${u2.uid}`)?.isCaptain).toBe(true);
     expect(adapter.state.teams.get('t1')?.captainId).toBe(u2.uid);
+    expect(adapter.state.teams.get('t1')?.captainName).toBe('CapTwo');
 
-    // Move u2 to t2
+    // Promote u1 back, then move u2 to t2 -> u1 stays captain of t1, u2 is captain of t2
+    await roster.assignUserToTeam({
+      eventId: 'ev1',
+      user: u1,
+      teamId: 't1',
+      isCaptain: true,
+    });
     await roster.assignUserToTeam({
       eventId: 'ev1',
       user: u2,
       teamId: 't2',
       isCaptain: true,
     });
-    expect(adapter.state.teams.get('t1')?.captainId).toBeNull();
+    expect(adapter.state.teams.get('t1')?.captainId).toBe(u1.uid);
+    expect(adapter.state.teams.get('t1')?.captainName).toBe('CapOne');
     expect(adapter.state.teams.get('t1')?.roster.map((r) => r.uid)).toEqual([u1.uid]);
     expect(adapter.state.teams.get('t2')?.captainId).toBe(u2.uid);
 
-    // Remove u2 by uid only (no fake UserProfile stub)
+    // Add u3 as co-captain of t2, then remove u2 -> u3 becomes summary captain
+    const u3 = await roster.preRegisterAndAssignMember({
+      eventId: 'ev1',
+      discordId: '100000000000000003',
+      adminName: 'CapThree',
+      teamId: 't2',
+      isCaptain: true,
+    });
     await roster.removeUserFromTeam('ev1', u2.uid);
     expect(adapter.state.members.get(`ev1::${u2.uid}`)?.teamId).toBeNull();
     expect(adapter.state.members.get(`ev1::${u2.uid}`)?.isCaptain).toBe(false);
+    expect(adapter.state.teams.get('t2')?.captainId).toBe(u3.uid);
+    expect(adapter.state.teams.get('t2')?.captainName).toBe('CapThree');
+
+    // Remove last captain u3 -> summary fields clear to null
+    await roster.removeUserFromTeam('ev1', u3.uid);
     expect(adapter.state.teams.get('t2')?.captainId).toBeNull();
+    expect(adapter.state.teams.get('t2')?.captainName).toBeNull();
     expect(adapter.state.teams.get('t2')?.roster).toHaveLength(0);
+
+    // Pure planRemoveMemberFromTeam preserves remaining co-captain
+    const teamWithTwo = adapter.state.teams.get('t1')!;
+    const removePlan = planRemoveMemberFromTeam({
+      uid: u1.uid,
+      existingMember: adapter.state.members.get(`ev1::${u1.uid}`) ?? null,
+      team: {
+        ...teamWithTwo,
+        captainId: u1.uid,
+        captainName: 'CapOne',
+        roster: [
+          ...teamWithTwo.roster,
+          {
+            uid: u2.uid,
+            discordId: u2.discordId,
+            displayName: 'CapTwo',
+            avatarUrl: null,
+            isCaptain: true,
+            isLegacyAccount: false,
+            hasLoggedIn: false,
+          },
+        ],
+      },
+      now: 2000,
+    });
+    expect(removePlan.nextTeam?.captainId).toBe(u2.uid);
+    expect(removePlan.nextTeam?.captainName).toBe('CapTwo');
   });
 
   it('updates per-event adminName and forceAdminName and syncs the team roster snapshot', async () => {
