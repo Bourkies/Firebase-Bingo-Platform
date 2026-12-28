@@ -9,6 +9,7 @@ export interface TileDescriptionMarkdownProps {
   content: string;
   variant: 'tooltip' | 'modal' | 'preview';
   showImages?: boolean;
+  allowImages?: boolean;
   onImageClick?: (url: string, alt: string) => void;
   onImageLoad?: () => void;
   className?: string;
@@ -104,6 +105,7 @@ function renderInlines(
   opts: {
     variant: 'tooltip' | 'modal' | 'preview';
     showImages: boolean;
+    allowImages: boolean;
     onImageClick?: (url: string, alt: string) => void;
     onImageLoad?: () => void;
   },
@@ -161,6 +163,28 @@ function renderInlines(
           </a>
         );
       case 'image':
+        if (!opts.allowImages) {
+          const fallbackText = node.alt.trim() || 'View image';
+          if (opts.variant === 'tooltip') {
+            return (
+              <span key={key} className="tile-md-link-preview">
+                {fallbackText}
+              </span>
+            );
+          }
+          return (
+            <a
+              key={key}
+              href={node.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="tile-md-link"
+            >
+              <span>{fallbackText}</span>
+              <ExternalLink size={12} className="tile-md-link-icon" aria-hidden="true" />
+            </a>
+          );
+        }
         return (
           <MarkdownImage
             key={`${key}-${node.url}`}
@@ -183,6 +207,7 @@ export const TileDescriptionMarkdown: React.FC<TileDescriptionMarkdownProps> = (
   content,
   variant,
   showImages = true,
+  allowImages = true,
   onImageClick,
   onImageLoad,
   className,
@@ -193,7 +218,7 @@ export const TileDescriptionMarkdown: React.FC<TileDescriptionMarkdownProps> = (
     return null;
   }
 
-  const inlineOpts = { variant, showImages, onImageClick, onImageLoad };
+  const inlineOpts = { variant, showImages, allowImages, onImageClick, onImageLoad };
 
   return (
     <div className={`tile-md tile-md--${variant}${className ? ` ${className}` : ''}`}>

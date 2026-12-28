@@ -331,7 +331,10 @@ export const ConnectionStatusPill: React.FC<{
   const connected = isOnline && isDbConnected;
   return (
     <div
-      className="navbar-conn-pill"
+      className="navbar-conn-pill nav-tip"
+      data-tip={connected ? 'Live · Realtime sync connected' : 'Offline · Viewing cached data'}
+      tabIndex={0}
+      aria-label={connected ? 'Firebase Realtime Connected' : 'Offline / Database Disconnected'}
       style={{
         display: 'flex',
         alignItems: 'center',
@@ -346,7 +349,6 @@ export const ConnectionStatusPill: React.FC<{
         }`,
         color: connected ? 'var(--status-verified-text)' : 'var(--status-rejected-text)',
       }}
-      title={connected ? 'Firebase Realtime Connected' : 'Offline / Database Disconnected'}
     >
       <div
         style={{

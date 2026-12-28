@@ -454,6 +454,18 @@ export const SMOKE_TEST_ITEMS: QaCheckItem[] = [
     route: 'setup',
     rateUx: true,
   },
+  {
+    id: 'markdown_editor_and_welcome_popup',
+    section: 'Markdown & Announcements',
+    title: 'Shared Markdown help tip, Home description Markdown & Welcome popup modal',
+    instructions:
+      'Open Designer → Event Rules and Tile Editor. Verify the wide "?" Markdown help tip appears on Tile Description (with Postimg auto-resolve tip), Event Description (no Image button), and Welcome Announcement (with Preview Popup). Add bold/link Markdown to Event Description and verify #home renders links cleanly without oversized images and Read more/Show less works. Save a Welcome Announcement with an image on an active event, visit #board to confirm it auto-opens once, dismiss with Got it, reload to confirm it stays dismissed, reopen via the Navbar Megaphone button (or mobile drawer Announcement), then edit the text to verify it auto-opens again.',
+    preset: 'standard',
+    targetEventId: STANDARD_SEED_EVENT_ID,
+    persona: 'player_zamorak',
+    route: 'board',
+    rateUx: true,
+  },
 ];
 
 const DEFAULT_ITEM_RESULT: QaItemResult = {
