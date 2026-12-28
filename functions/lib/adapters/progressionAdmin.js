@@ -75,8 +75,16 @@ function mapAdjustmentDoc(docSnap) {
         isRevoked: false,
     };
 }
+function parseOptionalRankingMetric(raw) {
+    return raw === 'total_points' ||
+        raw === 'tile_count' ||
+        raw === 'tile_progression' ||
+        raw === 'board_progression'
+        ? raw
+        : null;
+}
 function mapTeamAccessDoc(docId, d) {
-    return {
+    const doc = {
         teamId: docId,
         unlockedBoardIds: Array.isArray(d.unlockedBoardIds) ? d.unlockedBoardIds.map(String) : [],
         manualUnlockedBoardIds: Array.isArray(d.manualUnlockedBoardIds)
@@ -87,6 +95,19 @@ function mapTeamAccessDoc(docId, d) {
             : [],
         updatedAt: (0, progressionSync_1.toMillisLike)(d.updatedAt),
     };
+    if ('currentRank' in d) {
+        doc.currentRank =
+            typeof d.currentRank === 'number' && Number.isFinite(d.currentRank) && d.currentRank >= 1
+                ? Math.floor(d.currentRank)
+                : null;
+    }
+    if ('rankedByMetric' in d) {
+        doc.rankedByMetric = parseOptionalRankingMetric(d.rankedByMetric);
+    }
+    if ('rankedByLabel' in d) {
+        doc.rankedByLabel = typeof d.rankedByLabel === 'string' ? d.rankedByLabel : null;
+    }
+    return doc;
 }
 function createFirebaseAdminProgressionStore(db) {
     return {
@@ -334,7 +355,23 @@ function createFirebaseAdminProgressionStore(db) {
             const ops = [];
             for (const accessDoc of payload.teamAccessUpdates) {
                 const ref = eventRef.collection('teamAccess').doc(accessDoc.teamId);
-                ops.push((batch) => batch.set(ref, accessDoc));
+                const cleanDoc = {
+                    teamId: accessDoc.teamId,
+                    unlockedBoardIds: accessDoc.unlockedBoardIds,
+                    manualUnlockedBoardIds: accessDoc.manualUnlockedBoardIds,
+                    manualLockedBoardIds: accessDoc.manualLockedBoardIds,
+                    ...(accessDoc.currentRank !== undefined
+                        ? { currentRank: accessDoc.currentRank }
+                        : {}),
+                    ...(accessDoc.rankedByMetric !== undefined
+                        ? { rankedByMetric: accessDoc.rankedByMetric }
+                        : {}),
+                    ...(accessDoc.rankedByLabel !== undefined
+                        ? { rankedByLabel: accessDoc.rankedByLabel }
+                        : {}),
+                    updatedAt: accessDoc.updatedAt,
+                };
+                ops.push((batch) => batch.set(ref, cleanDoc));
             }
             if (payload.standingsSummary != null) {
                 const summaryRef = eventRef.collection('standings').doc('summary');

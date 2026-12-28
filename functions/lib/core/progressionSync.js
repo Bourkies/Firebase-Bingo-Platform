@@ -506,6 +506,7 @@ function createProgressionSyncModule(store, options) {
             return { skipped: true, reason: 'not_required' };
         }
         const vis = (0, progression_1.resolveVisibilityConfig)(config.visibilityConfig);
+        const needAccessRank = needSummary && vis.standingsScope === 'top_3';
         const needRosterNames = needSummary &&
             vis.showActivityContributors &&
             (vis.showActivityFeed || (vis.showProgressChart && vis.showRivalScores));
@@ -525,7 +526,9 @@ function createProgressionSyncModule(store, options) {
             store.listBoards(eventId),
             store.listActiveSubmissions(eventId),
             store.listActiveAdjustments(eventId),
-            needAccess ? store.listTeamAccess(eventId) : Promise.resolve({}),
+            needAccess || needAccessRank
+                ? store.listTeamAccess(eventId)
+                : Promise.resolve({}),
         ]);
         const boards = (0, progression_1.resolveEventBoards)(config.boards, config.boardTitle || 'Main Board');
         const defaultBoardId = boards[0]?.id;
@@ -564,6 +567,7 @@ function createProgressionSyncModule(store, options) {
         }
         const now = getNow();
         const teamAccessUpdates = [];
+        const pendingAccessByTeam = new Map();
         const entries = [];
         const teamStatesByTeam = new Map();
         for (const teamId of teamIds) {
@@ -581,7 +585,7 @@ function createProgressionSyncModule(store, options) {
                 now,
             });
             if (needAccess && accessUpdate) {
-                teamAccessUpdates.push(accessUpdate);
+                pendingAccessByTeam.set(teamId, accessUpdate);
             }
             entries.push(entry);
             if (needSummary) {
@@ -592,6 +596,41 @@ function createProgressionSyncModule(store, options) {
         let standingsCount = 0;
         if (needSummary) {
             const rankedEntries = (0, progression_1.rankStandingsWithConfig)(entries, effectiveRanking, useTilePoints);
+            if (needAccessRank) {
+                const rankedByTeamId = new Map(rankedEntries.map((r) => [r.teamId, r]));
+                const fallbackBoardId = defaultBoardId ?? progression_1.DEFAULT_BOARD_ID;
+                for (const teamId of teamIds) {
+                    const existing = existingAccess[teamId];
+                    const pending = pendingAccessByTeam.get(teamId);
+                    const ranked = rankedByTeamId.get(teamId);
+                    const nextRank = ranked?.rank ?? null;
+                    const nextMetric = ranked?.rankedByMetric ?? null;
+                    const nextLabel = ranked?.rankedByLabel ?? null;
+                    const rankChanged = !existing ||
+                        (existing.currentRank ?? null) !== nextRank ||
+                        (existing.rankedByMetric ?? null) !== nextMetric ||
+                        (existing.rankedByLabel ?? null) !== nextLabel;
+                    if (pending || rankChanged) {
+                        teamAccessUpdates.push({
+                            teamId,
+                            unlockedBoardIds: pending?.unlockedBoardIds ?? existing?.unlockedBoardIds ?? [fallbackBoardId],
+                            manualUnlockedBoardIds: pending?.manualUnlockedBoardIds ??
+                                normalizeStringList(existing?.manualUnlockedBoardIds),
+                            manualLockedBoardIds: pending?.manualLockedBoardIds ??
+                                normalizeStringList(existing?.manualLockedBoardIds),
+                            currentRank: nextRank,
+                            rankedByMetric: nextMetric,
+                            rankedByLabel: nextLabel,
+                            updatedAt: now,
+                        });
+                    }
+                }
+            }
+            else {
+                for (const accessUpdate of pendingAccessByTeam.values()) {
+                    teamAccessUpdates.push(accessUpdate);
+                }
+            }
             const summaryEntries = config.boardVisibility === 'private'
                 ? (0, progression_1.redactStandingsSummaryForVisibility)(rankedEntries, config.visibilityConfig)
                 : rankedEntries;
@@ -633,6 +672,11 @@ function createProgressionSyncModule(store, options) {
                 updatedAt: now,
             };
             standingsCount = summaryEntries.length;
+        }
+        else {
+            for (const accessUpdate of pendingAccessByTeam.values()) {
+                teamAccessUpdates.push(accessUpdate);
+            }
         }
         if (teamAccessUpdates.length > 0 || standingsSummary !== null) {
             await store.commitProgressionUpdates(eventId, {

@@ -502,7 +502,7 @@ describe('visibilityProjection', () => {
     expect(rivalCard.teamScore).toBeNull();
     expect(rivalCard.teamTilesCompleted).toBeNull();
 
-    // Own team outside top 3 (team_d) gets ownTeamExtraCard
+    // Own team outside top 3 (team_d) renders directly in tableRows (unknown rank null when teamAccess lacks currentRank)
     const policyD = resolveEventAccessPolicy({
       userProfile: makeProfile({ uid: 'discord_team_d', discordId: 'team_d' }),
       eventMember: makeMember({ uid: 'discord_team_d', discordId: 'team_d', teamId: 'team_d' }),
@@ -525,13 +525,39 @@ describe('visibilityProjection', () => {
       viewerUnlockedBoardIds: new Set(['board_1']),
       selectedFilterTeam: 'all',
     });
-    expect(projD.ownTeamExtraCard).toEqual({
-      teamId: 'team_d',
-      team: teams.team_d,
-      stageLabel: 'Foothills',
-      completedCount: 1,
-      score: 5,
+    expect(projD.podiumRows.map((r) => r.teamId)).toEqual(['team_b', 'team_c', 'team_a']);
+    expect(projD.tableRows.map((r) => r.teamId)).toEqual(['team_b', 'team_c', 'team_a', 'team_d']);
+    const ownRowD = projD.tableRows[3];
+    expect(ownRowD.isOwn).toBe(true);
+    expect(ownRowD.rank).toBeNull();
+    expect(ownRowD.stageLabel).toBe('Foothills');
+    expect(ownRowD.completedCount).toBe(1);
+    expect(ownRowD.score).toBe(5);
+    expect(projD.resolveTeamScorecard('team_d')?.rank).toBeNull();
+
+    // With server-synced ownTeamAccess.currentRank, exact rank flows into tableRows and scorecard
+    const projDWithRank = projectScoreboardView({
+      eventId: 'ev_1',
+      policy: policyD,
+      config,
+      boards,
+      teams,
+      teamProgress,
+      tiles,
+      adjustments: [],
+      standingsSummary,
+      ownTeamAccess: {
+        unlockedBoardIds: ['board_1'],
+        currentRank: 4,
+        rankedByMetric: 'board_progression',
+        rankedByLabel: 'Board Race',
+      },
+      viewerUnlockedBoardIds: new Set(['board_1']),
+      selectedFilterTeam: 'all',
     });
+    expect(projDWithRank.tableRows[3].rank).toBe(4);
+    expect(projDWithRank.tableRows[3].rankedByLabel).toBe('Board Race');
+    expect(projDWithRank.resolveTeamScorecard('team_d')?.rank).toBe(4);
   });
 
   it('masks board-scoped adjustment labels and omits board point targets when locked, and God View overrides restrictions', () => {
@@ -965,5 +991,160 @@ describe('visibilityProjection', () => {
     expect(privProj.chartSeries.some((p) => p.activeTeamId === 'team_d')).toBe(true);
     expect(privProj.chartSeries.some((p) => p.activeTeamId === 'team_a' && p.isMasked)).toBe(true);
     expect(privProj.filterableTeams.map((t) => t.id)).toEqual(['team_a', 'team_b', 'team_c', 'team_d']);
+  });
+
+  it('includes 4th+ own team in Standings-Only top_3 tableRows for View As Preview, zero-progress teams, exact #4, and stale rank guard', () => {
+    const boards = makeBoards();
+    const tiles = makeTiles();
+    const teams: Record<string, TeamDefinition> = {};
+    const teamProgress: Record<string, TeamProgress> = {};
+    for (let i = 1; i <= 10; i++) {
+      const tid = `team_${i}`;
+      teams[tid] = makeTeam(tid, `Team ${i}`, `Cap ${i}`);
+      if (i <= 9) {
+        // Descending scores: team_1 highest, team_9 lowest scored; team_10 has NO progress doc
+        teamProgress[tid] = makeProgress(
+          tid,
+          i === 1 ? ['t1', 't2', 't3'] : i <= 5 ? ['t1', 't2'] : ['t1'],
+          i === 1 ? 25 : i <= 5 ? 10 : 5,
+          1000 + i * 100
+        );
+      }
+    }
+    const config: EventConfig = buildDefaultEventConfig({
+      boards,
+      boardVisibility: 'private',
+      scoreboardVisibility: 'public',
+      scoringMode: 'total_points',
+      visibilityConfig: {
+        showRivalStage: true,
+        showRivalScores: true,
+        showProgressChart: true,
+        showActivityFeed: true,
+        standingsScope: 'top_3',
+      },
+    });
+    const summary: StandingsSummaryDoc = {
+      eventId: 'ev_top3',
+      scoringMode: 'total_points',
+      entries: [
+        { teamId: 'team_1', rank: 1, score: 25, completedCount: 3, furthestBoardId: 'board_2', furthestBoardOrder: 1, furthestBoardScore: 15, furthestBoardTileCount: 1, finishedAt: null, lastCompletionTime: 1100, boardScores: {}, boardTileCounts: {}, bonusTileScore: 0, adjustmentScore: 0 },
+        { teamId: 'team_2', rank: 2, score: 10, completedCount: 2, furthestBoardId: 'board_1', furthestBoardOrder: 0, furthestBoardScore: 10, furthestBoardTileCount: 2, finishedAt: null, lastCompletionTime: 1200, boardScores: {}, boardTileCounts: {}, bonusTileScore: 0, adjustmentScore: 0 },
+        { teamId: 'team_3', rank: 3, score: 10, completedCount: 2, furthestBoardId: 'board_1', furthestBoardOrder: 0, furthestBoardScore: 10, furthestBoardTileCount: 2, finishedAt: null, lastCompletionTime: 1300, boardScores: {}, boardTileCounts: {}, bonusTileScore: 0, adjustmentScore: 0 },
+      ],
+      updatedAt: 5000,
+    };
+
+    // 1. View As Preview as team_10 player even with 3-entry Firestore summary loaded
+    const previewPolicy = resolveEventAccessPolicy({
+      userProfile: makeProfile({ uid: 'discord_admin', discordId: 'admin' }),
+      eventMember: makeMember({ uid: 'discord_admin', discordId: 'admin', role: 'event_admin', teamId: null }),
+      privilegedViewMode: 'god_view',
+      viewAs: { role: 'player', teamId: 'team_10', eventState: 'current' },
+      config,
+      eventStatus: 'active',
+      isOnline: true,
+      isDbConnected: true,
+    });
+    const previewProj = projectScoreboardView({
+      eventId: 'ev_top3',
+      policy: previewPolicy,
+      config,
+      boards,
+      teams,
+      teamProgress,
+      tiles,
+      adjustments: [],
+      standingsSummary: summary,
+      viewerUnlockedBoardIds: new Set(['board_1']),
+      selectedFilterTeam: 'all',
+    });
+    expect(previewProj.podiumRows.map((r) => r.teamId)).toEqual(['team_1', 'team_2', 'team_3']);
+    expect(previewProj.tableRows.map((r) => r.teamId)).toEqual(['team_1', 'team_2', 'team_3', 'team_10']);
+    expect(previewProj.tableRows[3].rank).toBe(10);
+    expect(previewProj.tableRows[3].isOwn).toBe(true);
+    expect(previewProj.tableRows[3].score).toBe(0);
+    expect(previewProj.tableRows[3].completedCount).toBe(0);
+    expect(previewProj.tableRows[3].stageLabel).toBe('Foothills');
+    expect(previewProj.resolveTeamScorecard('team_10')?.rank).toBe(10);
+
+    // 2. Real player on team_4 with exact ownTeamAccess.currentRank = 4 (no gap)
+    const policy4 = resolveEventAccessPolicy({
+      userProfile: makeProfile({ uid: 'discord_team_4', discordId: 'team_4' }),
+      eventMember: makeMember({ uid: 'discord_team_4', discordId: 'team_4', role: 'player', teamId: 'team_4' }),
+      privilegedViewMode: 'competitor',
+      config,
+      eventStatus: 'active',
+      isOnline: true,
+      isDbConnected: true,
+    });
+    const proj4 = projectScoreboardView({
+      eventId: 'ev_top3',
+      policy: policy4,
+      config,
+      boards,
+      teams,
+      teamProgress: { team_4: teamProgress.team_4 },
+      tiles,
+      adjustments: [],
+      standingsSummary: summary,
+      ownTeamAccess: { unlockedBoardIds: ['board_1'], currentRank: 4 },
+      viewerUnlockedBoardIds: new Set(['board_1']),
+      selectedFilterTeam: 'all',
+    });
+    expect(proj4.tableRows.map((r) => ({ id: r.teamId, rank: r.rank }))).toEqual([
+      { id: 'team_1', rank: 1 },
+      { id: 'team_2', rank: 2 },
+      { id: 'team_3', rank: 3 },
+      { id: 'team_4', rank: 4 },
+    ]);
+
+    // 3. Real player on team_10 with missing teamProgress and null ownTeamAccess
+    const policy10 = resolveEventAccessPolicy({
+      userProfile: makeProfile({ uid: 'discord_team_10', discordId: 'team_10' }),
+      eventMember: makeMember({ uid: 'discord_team_10', discordId: 'team_10', role: 'player', teamId: 'team_10' }),
+      privilegedViewMode: 'competitor',
+      config,
+      eventStatus: 'active',
+      isOnline: true,
+      isDbConnected: true,
+    });
+    const proj10Missing = projectScoreboardView({
+      eventId: 'ev_top3',
+      policy: policy10,
+      config,
+      boards,
+      teams,
+      teamProgress: {},
+      tiles,
+      adjustments: [],
+      standingsSummary: summary,
+      ownTeamAccess: null,
+      viewerUnlockedBoardIds: new Set(['board_1']),
+      selectedFilterTeam: 'all',
+    });
+    expect(proj10Missing.tableRows.map((r) => r.teamId)).toEqual(['team_1', 'team_2', 'team_3', 'team_10']);
+    expect(proj10Missing.tableRows[3].rank).toBeNull();
+    expect(proj10Missing.tableRows[3].score).toBe(0);
+    expect(proj10Missing.tableRows[3].completedCount).toBe(0);
+    expect(proj10Missing.tableRows[3].stageLabel).toBe('Foothills');
+    expect(proj10Missing.resolveTeamScorecard('team_10')?.rank).toBeNull();
+
+    // 4. Stale ownTeamAccess.currentRank <= 3 while absent from top 3 degrades safely to null
+    const proj10Stale = projectScoreboardView({
+      eventId: 'ev_top3',
+      policy: policy10,
+      config,
+      boards,
+      teams,
+      teamProgress: {},
+      tiles,
+      adjustments: [],
+      standingsSummary: summary,
+      ownTeamAccess: { unlockedBoardIds: ['board_1'], currentRank: 2 },
+      viewerUnlockedBoardIds: new Set(['board_1']),
+      selectedFilterTeam: 'all',
+    });
+    expect(proj10Stale.tableRows[3].rank).toBeNull();
   });
 });

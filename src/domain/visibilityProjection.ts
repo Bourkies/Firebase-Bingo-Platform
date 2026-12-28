@@ -55,7 +55,7 @@ export interface ProjectedScoreboardRow {
   teamId: string;
   team: TeamDefinition | undefined;
   teamName: string;
-  rank: number;
+  rank: number | null;
   isOwn: boolean;
   canSeeStage: boolean;
   canSeeScores: boolean;
@@ -84,14 +84,6 @@ export interface ProjectedAdjustmentItem {
   scopeLabel: string;
 }
 
-export interface OwnTeamExtraCard {
-  teamId: string;
-  team: TeamDefinition;
-  stageLabel: string | null;
-  completedCount: number;
-  score: number;
-}
-
 export interface ExclTop2Leader {
   teamId: string;
   team: TeamDefinition | undefined;
@@ -117,6 +109,10 @@ export interface ProjectScoreboardViewParams {
   tiles: Record<string, TileDefinition>;
   adjustments: ScoreAdjustment[];
   standingsSummary: StandingsSummaryDoc | null;
+  ownTeamAccess?: Pick<
+    TeamAccessDoc,
+    'unlockedBoardIds' | 'currentRank' | 'rankedByMetric' | 'rankedByLabel'
+  > | null;
   viewerUnlockedBoardIds: Set<string>;
   selectedFilterTeam: string;
   activityLimit?: number;
@@ -142,7 +138,6 @@ export interface ScoreboardViewProjection {
   allRows: ProjectedScoreboardRow[];
   podiumRows: ProjectedScoreboardRow[];
   tableRows: ProjectedScoreboardRow[];
-  ownTeamExtraCard: OwnTeamExtraCard | null;
   exclTop2Leader: ExclTop2Leader | null;
   columns: ScoreboardColumnFlags;
   chartSeries: ScoreChartPoint[];
@@ -475,6 +470,7 @@ export function projectScoreboardView(
     tiles,
     adjustments,
     standingsSummary,
+    ownTeamAccess = null,
     viewerUnlockedBoardIds,
     selectedFilterTeam,
     activityLimit = 40,
@@ -585,6 +581,29 @@ export function projectScoreboardView(
       ? standingsSummary
       : null;
   let isUsingPreviewStandingsFallback = false;
+  let previewFullSnapshot: ReturnType<typeof buildScoreboard> | null = null;
+  const getPreviewFullSnapshot = () => {
+    if (!previewFullSnapshot) {
+      previewFullSnapshot = buildScoreboard({
+        teams,
+        teamProgress,
+        tiles,
+        rules: {
+          scoreOnVerifiedOnly,
+          scoringMode,
+          useTilePoints,
+          rankingConfig: config.rankingConfig,
+          boards,
+          boardUnlockOnVerifiedOnly: config.boardUnlockOnVerifiedOnly,
+          raceFinishConditions: config.raceFinishConditions,
+        },
+        adjustments: effectiveAdjustments,
+        filterTeamId: null,
+        activityLimit: 0,
+      });
+    }
+    return previewFullSnapshot;
+  };
 
   if (
     isStandingsOnly &&
@@ -592,23 +611,7 @@ export function projectScoreboardView(
     policy.preview.isActive &&
     Object.keys(teams).length > 0
   ) {
-    const fullSnapshot = buildScoreboard({
-      teams,
-      teamProgress,
-      tiles,
-      rules: {
-        scoreOnVerifiedOnly,
-        scoringMode,
-        useTilePoints,
-        rankingConfig: config.rankingConfig,
-        boards,
-        boardUnlockOnVerifiedOnly: config.boardUnlockOnVerifiedOnly,
-        raceFinishConditions: config.raceFinishConditions,
-      },
-      adjustments: effectiveAdjustments,
-      filterTeamId: null,
-      activityLimit: 0,
-    });
+    const fullSnapshot = getPreviewFullSnapshot();
     const rawSummary = buildStandingsSummary({
       eventId,
       snapshot: fullSnapshot,
@@ -786,35 +789,96 @@ export function projectScoreboardView(
         };
       });
 
-  const tableRows =
-    vis.standingsScope === 'top_3'
-      ? allRows.filter((row) => row.rank <= 3 || (!isStandingsOnly && row.isOwn))
-      : allRows;
+  const tableRows: ProjectedScoreboardRow[] = (() => {
+    if (vis.standingsScope !== 'top_3') {
+      return allRows;
+    }
+    if (!isStandingsOnly) {
+      return allRows.filter((row) => (row.rank !== null && row.rank <= 3) || row.isOwn);
+    }
 
-  const podiumRows = tableRows.slice(0, 3);
+    const topRows = allRows.filter((row) => row.rank !== null && row.rank <= 3);
+    if (userTeamId && teams[userTeamId] && !topRows.some((row) => row.teamId === userTeamId)) {
+      const previewStanding =
+        policy.preview.isActive && Object.keys(teams).length > 0
+          ? getPreviewFullSnapshot().standings.find((s) => s.team.id === userTeamId) ?? null
+          : null;
+      const candidateRank = previewStanding?.rank ?? ownTeamAccess?.currentRank ?? null;
+      const lastShownRank =
+        topRows.length > 0 ? (topRows[topRows.length - 1].rank ?? topRows.length) : 0;
+      const ownRank =
+        typeof candidateRank === 'number' && candidateRank > lastShownRank
+          ? candidateRank
+          : null;
+      const ownRankedByMetric =
+        previewStanding?.rankedByMetric ?? ownTeamAccess?.rankedByMetric ?? null;
+      const ownRankedByLabel =
+        previewStanding?.rankedByLabel ?? ownTeamAccess?.rankedByLabel ?? null;
 
-  const ownProgress = userTeamId ? teamProgress[userTeamId] : undefined;
-  const ownTeamInTable = Boolean(
-    userTeamId && tableRows.some((row) => row.teamId === userTeamId)
-  );
-  const ownFullStanding = userTeamId ? fullStandingByTeam.get(userTeamId) : undefined;
-  const ownTeamExtraCard: OwnTeamExtraCard | null =
-    isStandingsOnly &&
-    vis.standingsScope === 'top_3' &&
-    userTeamId &&
-    teams[userTeamId] &&
-    ownProgress &&
-    !ownTeamInTable
-      ? {
-          teamId: userTeamId,
-          team: teams[userTeamId],
-          stageLabel: formatSafeBoardLabel(
-            ownFullStanding?.furthestBoardId ?? ownProgress.furthestBoardId ?? null
-          ),
-          completedCount: ownFullStanding?.completedCount ?? ownProgress.completedTileCount,
-          score: ownFullStanding?.score ?? ownProgress.totalScore,
-        }
-      : null;
+      const ownFull = fullStandingByTeam.get(userTeamId) ?? null;
+      const ownProgress = teamProgress[userTeamId] ?? null;
+      const rawBoardId =
+        ownFull?.furthestBoardId ?? ownProgress?.furthestBoardId ?? boards[0]?.id ?? null;
+      const stageLabel = formatSafeBoardLabel(rawBoardId);
+      const rawScore = ownFull?.score ?? ownProgress?.totalScore ?? 0;
+      const rawCompletedCount =
+        ownFull?.completedCount ?? ownProgress?.completedTileCount ?? 0;
+      const rawBoardScore =
+        ownFull?.furthestBoardScore ??
+        (rawBoardId ? ownProgress?.boardScores?.[rawBoardId] ?? 0 : 0);
+      const rawFinishedAt = ownFull?.finishedAt ?? ownProgress?.finishedAt ?? null;
+      const rawLastCompletionTime =
+        ownFull?.lastCompletionTime ?? ownProgress?.lastCompletionTime ?? 0;
+      const rawBonusScore = ownFull?.bonusTileScore ?? ownProgress?.bonusTileScore ?? 0;
+      const rawAdjScore = ownFull?.adjustmentScore ?? ownProgress?.adjustmentScore ?? 0;
+      const rawCompletionPct =
+        ownFull?.completionPercentage ??
+        Math.round((rawCompletedCount / totalTilesCount) * 100);
+      const rawTierLabel = ownFull?.progressionTierLabel ?? null;
+      const rawTierAt = ownFull?.progressionReachedAt ?? null;
+      const rawTierTileId = ownFull?.progressionReachedTileId ?? null;
+
+      const ownRow: ProjectedScoreboardRow = {
+        teamId: userTeamId,
+        team: teams[userTeamId],
+        teamName: teams[userTeamId].name,
+        rank: ownRank,
+        isOwn: true,
+        canSeeStage: true,
+        canSeeScores: true,
+        rankedByMetric: ownRankedByMetric,
+        rankedByLabel: ownRankedByLabel,
+        score: rawScore,
+        completedCount: rawCompletedCount,
+        completionPercentage: rawCompletionPct,
+        furthestBoardId: rawBoardId,
+        stageLabel,
+        furthestBoardScore: rawBoardScore,
+        formattedBoardPoints: formatBoardPoints(rawBoardId, rawBoardScore),
+        finishedAt: rawFinishedAt,
+        lastCompletionTime: rawLastCompletionTime,
+        bonusTileScore: rawBonusScore,
+        adjustmentScore: rawAdjScore,
+        progressionTierLabel: rawTierLabel,
+        progressionReachedAt: rawTierAt,
+        progressionReachedTileId: rawTierTileId,
+        heroBadge: formatHeroBadge({
+          rankedByMetric: ownRankedByMetric,
+          progressionTierLabel: rawTierLabel,
+          finishedAt: rawFinishedAt,
+          stageLabel,
+          score: rawScore,
+          completedCount: rawCompletedCount,
+          hideTotalPoints,
+        }),
+      };
+      return [...topRows, ownRow];
+    }
+
+    return topRows;
+  })();
+
+  const podiumRows = allRows.filter((row) => row.rank !== null && row.rank <= 3).slice(0, 3);
 
   const hasAnyStageVisible = tableRows.some((r) => r.canSeeStage);
   const hasAnyScoreVisible = tableRows.some((r) => r.canSeeScores);
@@ -838,6 +902,7 @@ export function projectScoreboardView(
     showTotalPoints &&
     isRaceMode &&
     vis.showRivalScores &&
+    !(isStandingsOnly && vis.standingsScope === 'top_3') &&
     allRows.length > 2
   ) {
     const candidates = allRows
@@ -1171,7 +1236,15 @@ export function projectScoreboardView(
     return { chartSeries: mergedSeries, chartTeamIds: baseIds };
   })();
 
-  const rowByTeamId = new Map(allRows.map((row) => [row.teamId, row]));
+  const rowByTeamId = new Map<string, ProjectedScoreboardRow>();
+  for (const row of allRows) {
+    rowByTeamId.set(row.teamId, row);
+  }
+  for (const row of tableRows) {
+    if (!rowByTeamId.has(row.teamId)) {
+      rowByTeamId.set(row.teamId, row);
+    }
+  }
 
   const resolveTeamScorecard = (
     teamId: string | null
@@ -1214,7 +1287,7 @@ export function projectScoreboardView(
       scorecard,
       isSpoilerRestricted: false,
       restrictionReason: null,
-      rank: row?.rank ?? fullStanding?.rank ?? null,
+      rank: row ? row.rank : (fullStanding?.rank ?? null),
       teamScore:
         row?.score ?? fullStanding?.score ?? progressFallback?.totalScore ?? null,
       teamTilesCompleted:
@@ -1251,7 +1324,6 @@ export function projectScoreboardView(
     allRows,
     podiumRows,
     tableRows,
-    ownTeamExtraCard,
     exclTop2Leader,
     columns,
     chartSeries: projectedChartSeries,

@@ -54,7 +54,9 @@ export const ScoreboardPage: React.FC = () => {
     policy.scoreboard.blockedReason === null;
 
   const needsOwnTeamAccess =
-    isMultiBoard &&
+    (isMultiBoard ||
+      (isStandingsOnly &&
+        policy.scoreboard.visibilityConfig.standingsScope === 'top_3')) &&
     policy.scoreboard.blockedReason === null &&
     subscriptionScope.canSubscribeTeamAccess(userTeamId) &&
     !policy.board.canBypassBoardLocks &&
@@ -118,6 +120,7 @@ export const ScoreboardPage: React.FC = () => {
         tiles,
         adjustments: canSubscribeScoreboardData ? storeAdjustments : [],
         standingsSummary,
+        ownTeamAccess,
         viewerUnlockedBoardIds,
         selectedFilterTeam,
         activityLimit: 40,
@@ -133,6 +136,7 @@ export const ScoreboardPage: React.FC = () => {
       canSubscribeScoreboardData,
       storeAdjustments,
       standingsSummary,
+      ownTeamAccess,
       viewerUnlockedBoardIds,
       selectedFilterTeam,
     ]

@@ -113,6 +113,9 @@ export const TeamAccessDocSchema = z.object({
   unlockedBoardIds: z.array(z.string()).default([DEFAULT_BOARD_ID]),
   manualUnlockedBoardIds: z.array(z.string()).default([]),
   manualLockedBoardIds: z.array(z.string()).default([]),
+  currentRank: z.number().int().min(1).optional().nullable(),
+  rankedByMetric: RankingMetricSchema.optional().nullable(),
+  rankedByLabel: z.string().optional().nullable(),
   updatedAt: z.number().default(() => Date.now()),
 });
 export type TeamAccessDoc = z.infer<typeof TeamAccessDocSchema>;
