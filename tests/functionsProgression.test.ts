@@ -1588,4 +1588,132 @@ describe('Cloud Functions Progression Sync Core', () => {
     expect(sum3.recentActivity).toEqual([]);
     expect(sum3.timelineEvents).toEqual([]);
   });
+
+  it('writes server-trusted currentRank to teamAccess on private top_3 events (multi-board & single-board) while keeping standings/summary strictly top-3 and idempotent', async () => {
+    // 1. Multi-board private top_3
+    const mbStore = createInMemoryProgressionStore({
+      configs: {
+        ev_mb_top3: {
+          boardVisibility: 'private',
+          scoreboardVisibility: 'public',
+          visibilityConfig: { standingsScope: 'top_3' },
+          scoringMode: 'total_points',
+          useTilePoints: true,
+          scoreOnVerifiedOnly: true,
+          boardUnlockOnVerifiedOnly: true,
+          boards: makeBoards(),
+        },
+      },
+      boards: {
+        ev_mb_top3: [
+          {
+            id: 'plankton',
+            order: 0,
+            tiles: {
+              P1: { id: 'P1', name: 'P1', points: 10 },
+              P2: { id: 'P2', name: 'P2', points: 5 },
+            },
+          },
+          {
+            id: 'too_clever',
+            order: 1,
+            tiles: { T1: { id: 'T1', name: 'T1', points: 15 } },
+          },
+        ],
+      },
+      teamIds: { ev_mb_top3: ['t1', 't2', 't3', 't4', 't5'] },
+      submissions: {
+        ev_mb_top3: [
+          { id: 's1', teamId: 't1', tileId: 'P1', status: 'verified', submittedAt: 100 },
+          { id: 's2', teamId: 't1', tileId: 'P2', status: 'verified', submittedAt: 110 },
+          { id: 's3', teamId: 't2', tileId: 'P1', status: 'verified', submittedAt: 120 },
+          { id: 's4', teamId: 't3', tileId: 'P2', status: 'verified', submittedAt: 130 },
+          { id: 's5', teamId: 't4', tileId: 'P2', status: 'verified', submittedAt: 200 },
+        ],
+      },
+    });
+    const mbSync = createProgressionSyncModule(mbStore, { now: () => 5000 });
+    await mbSync.syncEventProgression('ev_mb_top3');
+
+    const mbSummary = mbStore.standingsByEvent.get('ev_mb_top3')!;
+    expect(mbSummary.entries.map((e) => e.teamId)).toEqual(['t1', 't2', 't3']);
+    const mbAccess = mbStore.teamAccessByEvent.get('ev_mb_top3')!;
+    expect(mbAccess.t1.currentRank).toBe(1);
+    expect(mbAccess.t2.currentRank).toBe(2);
+    expect(mbAccess.t3.currentRank).toBe(3);
+    expect(mbAccess.t4.currentRank).toBe(4);
+    expect(mbAccess.t5.currentRank).toBe(5);
+    expect(mbAccess.t4.rankedByMetric).toBe('total_points');
+    expect(mbAccess.t4.rankedByLabel).toBe('Most Points');
+
+    // Idempotent re-run writes zero unchanged teamAccess docs
+    const writesBefore = mbStore.teamAccessWrites;
+    await mbSync.syncEventProgression('ev_mb_top3');
+    expect(mbStore.teamAccessWrites).toBe(writesBefore);
+
+    // 2. Single-board private top_3 still writes teamAccess.currentRank
+    const sbStore = createInMemoryProgressionStore({
+      configs: {
+        ev_sb_top3: {
+          boardTitle: 'Single Board',
+          boardVisibility: 'private',
+          scoreboardVisibility: 'public',
+          visibilityConfig: { standingsScope: 'top_3' },
+          scoringMode: 'total_points',
+          useTilePoints: true,
+          scoreOnVerifiedOnly: true,
+        },
+      },
+      legacyTiles: {
+        ev_sb_top3: {
+          A1: { id: 'A1', name: 'A1', points: 10 },
+          A2: { id: 'A2', name: 'A2', points: 5 },
+        },
+      },
+      teamIds: { ev_sb_top3: ['t1', 't2', 't3', 't4'] },
+      submissions: {
+        ev_sb_top3: [
+          { id: 'x1', teamId: 't1', tileId: 'A1', status: 'verified', submittedAt: 100 },
+          { id: 'x2', teamId: 't2', tileId: 'A2', status: 'verified', submittedAt: 110 },
+          { id: 'x3', teamId: 't3', tileId: 'A2', status: 'verified', submittedAt: 120 },
+        ],
+      },
+    });
+    const sbSync = createProgressionSyncModule(sbStore, { now: () => 6000 });
+    await sbSync.syncEventProgression('ev_sb_top3');
+    expect(sbStore.standingsByEvent.get('ev_sb_top3')!.entries.map((e) => e.teamId)).toEqual([
+      't1',
+      't2',
+      't3',
+    ]);
+    const sbAccess = sbStore.teamAccessByEvent.get('ev_sb_top3')!;
+    expect(sbAccess.t4.unlockedBoardIds).toEqual(['board_1']);
+    expect(sbAccess.t4.currentRank).toBe(4);
+    expect(sbAccess.t4.rankedByMetric).toBe('total_points');
+    expect(sbAccess.t4.rankedByLabel).toBe('Most Points');
+
+    // Non-top-3 private multi-board omits currentRank fields to keep existing lean shape
+    const allStore = createInMemoryProgressionStore({
+      configs: {
+        ev_mb_all: {
+          boardVisibility: 'private',
+          scoreboardVisibility: 'public',
+          visibilityConfig: { standingsScope: 'all' },
+          scoringMode: 'total_points',
+          useTilePoints: true,
+          boards: makeBoards(),
+        },
+      },
+      boards: {
+        ev_mb_all: [
+          { id: 'plankton', order: 0, tiles: { P1: { id: 'P1', name: 'P1', points: 5 } } },
+          { id: 'too_clever', order: 1, tiles: { T1: { id: 'T1', name: 'T1', points: 5 } } },
+        ],
+      },
+      teamIds: { ev_mb_all: ['t1'] },
+    });
+    const allSync = createProgressionSyncModule(allStore, { now: () => 7000 });
+    await allSync.syncEventProgression('ev_mb_all');
+    expect('currentRank' in allStore.teamAccessByEvent.get('ev_mb_all')!.t1).toBe(false);
+  });
 });

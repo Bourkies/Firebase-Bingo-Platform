@@ -5,6 +5,7 @@
  * IMPORTANT: Do not import `firebase-admin` or `firebase-functions` here.
  */
 import {
+  DEFAULT_BOARD_ID,
   buildBaseTileStatesFromSubmissions,
   evaluateTeamStanding,
   getTileBoardId,
@@ -25,6 +26,7 @@ import {
   type ConditionExpressionLike,
   type ProgressionTierLike,
   type RankingConfigLike,
+  type RankingMetricLike,
   type ScoreAdjustmentLike,
   type ScoreboardVisibilityLike,
   type ScoringModeLike,
@@ -76,6 +78,9 @@ export interface StoredTeamAccessDoc {
   unlockedBoardIds: string[];
   manualUnlockedBoardIds: string[];
   manualLockedBoardIds: string[];
+  currentRank?: number | null;
+  rankedByMetric?: RankingMetricLike | null;
+  rankedByLabel?: string | null;
   updatedAt: number;
 }
 
@@ -734,6 +739,7 @@ export function createProgressionSyncModule(
     }
 
     const vis = resolveVisibilityConfig(config.visibilityConfig);
+    const needAccessRank = needSummary && vis.standingsScope === 'top_3';
     const needRosterNames =
       needSummary &&
       vis.showActivityContributors &&
@@ -756,7 +762,9 @@ export function createProgressionSyncModule(
         store.listBoards(eventId),
         store.listActiveSubmissions(eventId),
         store.listActiveAdjustments(eventId),
-        needAccess ? store.listTeamAccess(eventId) : Promise.resolve({} as Record<string, StoredTeamAccessDoc>),
+        needAccess || needAccessRank
+          ? store.listTeamAccess(eventId)
+          : Promise.resolve({} as Record<string, StoredTeamAccessDoc>),
       ]);
 
     const boards = resolveEventBoards(config.boards, config.boardTitle || 'Main Board');
@@ -796,6 +804,7 @@ export function createProgressionSyncModule(
 
     const now = getNow();
     const teamAccessUpdates: StoredTeamAccessDoc[] = [];
+    const pendingAccessByTeam = new Map<string, StoredTeamAccessDoc>();
     const entries: StandingsSummaryEntryLike[] = [];
     const teamStatesByTeam = new Map<string, Record<string, TileProgressStateLike>>();
 
@@ -814,7 +823,7 @@ export function createProgressionSyncModule(
         now,
       });
       if (needAccess && accessUpdate) {
-        teamAccessUpdates.push(accessUpdate);
+        pendingAccessByTeam.set(teamId, accessUpdate);
       }
       entries.push(entry);
       if (needSummary) {
@@ -830,6 +839,47 @@ export function createProgressionSyncModule(
         effectiveRanking,
         useTilePoints
       );
+
+      if (needAccessRank) {
+        const rankedByTeamId = new Map(rankedEntries.map((r) => [r.teamId, r]));
+        const fallbackBoardId = defaultBoardId ?? DEFAULT_BOARD_ID;
+        for (const teamId of teamIds) {
+          const existing = existingAccess[teamId];
+          const pending = pendingAccessByTeam.get(teamId);
+          const ranked = rankedByTeamId.get(teamId);
+          const nextRank = ranked?.rank ?? null;
+          const nextMetric = ranked?.rankedByMetric ?? null;
+          const nextLabel = ranked?.rankedByLabel ?? null;
+          const rankChanged =
+            !existing ||
+            (existing.currentRank ?? null) !== nextRank ||
+            (existing.rankedByMetric ?? null) !== nextMetric ||
+            (existing.rankedByLabel ?? null) !== nextLabel;
+
+          if (pending || rankChanged) {
+            teamAccessUpdates.push({
+              teamId,
+              unlockedBoardIds:
+                pending?.unlockedBoardIds ?? existing?.unlockedBoardIds ?? [fallbackBoardId],
+              manualUnlockedBoardIds:
+                pending?.manualUnlockedBoardIds ??
+                normalizeStringList(existing?.manualUnlockedBoardIds),
+              manualLockedBoardIds:
+                pending?.manualLockedBoardIds ??
+                normalizeStringList(existing?.manualLockedBoardIds),
+              currentRank: nextRank,
+              rankedByMetric: nextMetric,
+              rankedByLabel: nextLabel,
+              updatedAt: now,
+            });
+          }
+        }
+      } else {
+        for (const accessUpdate of pendingAccessByTeam.values()) {
+          teamAccessUpdates.push(accessUpdate);
+        }
+      }
+
       const summaryEntries =
         config.boardVisibility === 'private'
           ? redactStandingsSummaryForVisibility(rankedEntries, config.visibilityConfig)
@@ -877,6 +927,10 @@ export function createProgressionSyncModule(
         updatedAt: now,
       };
       standingsCount = summaryEntries.length;
+    } else {
+      for (const accessUpdate of pendingAccessByTeam.values()) {
+        teamAccessUpdates.push(accessUpdate);
+      }
     }
 
     if (teamAccessUpdates.length > 0 || standingsSummary !== null) {

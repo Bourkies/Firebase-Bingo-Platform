@@ -73,7 +73,7 @@ rules_version = '2';
 //
 // Subcollection: events/{eventId}/teamAccess
 // Document ID: {teamId}
-// Fields: TeamAccessDoc (teamId, unlockedBoardIds, manualUnlockedBoardIds, manualLockedBoardIds, updatedAt)
+// Fields: TeamAccessDoc (teamId, unlockedBoardIds, manualUnlockedBoardIds, manualLockedBoardIds, currentRank?, rankedByMetric?, rankedByLabel?, updatedAt)
 //   Trusted unlock state: never writable by players/captains (Event Admins & Admin SDK only).
 //   Read-gated by boardVisibility: 'public' -> open when unrestricted, 'members_only' -> event members, 'private' -> own team / mods.
 //
@@ -551,12 +551,16 @@ service cloud.firestore {
     function isValidTeamAccess(data, teamId) {
       return data.keys().hasOnly([
           'teamId', 'unlockedBoardIds', 'manualUnlockedBoardIds',
-          'manualLockedBoardIds', 'updatedAt'
+          'manualLockedBoardIds', 'currentRank', 'rankedByMetric',
+          'rankedByLabel', 'updatedAt'
         ]) &&
         data.get('teamId', teamId) == teamId &&
         data.get('unlockedBoardIds', []) is list && data.get('unlockedBoardIds', []).size() <= 30 &&
         data.get('manualUnlockedBoardIds', []) is list && data.get('manualUnlockedBoardIds', []).size() <= 30 &&
         data.get('manualLockedBoardIds', []) is list && data.get('manualLockedBoardIds', []).size() <= 30 &&
+        (!('currentRank' in data) || data.currentRank == null || (data.currentRank is int && data.currentRank >= 1 && data.currentRank <= 1000)) &&
+        (!('rankedByMetric' in data) || data.rankedByMetric == null || data.rankedByMetric in ['total_points', 'tile_count', 'tile_progression', 'board_progression']) &&
+        isOptionalString(data, 'rankedByLabel', 80) &&
         isOptionalTimestampOrNumber(data, 'updatedAt');
     }
 

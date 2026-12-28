@@ -451,6 +451,23 @@ describe('Zod Schema Validation & Multi-Event RBAC Tests', () => {
       expect(legacySummary.recentActivity).toEqual([]);
       expect(legacySummary.timelineEvents).toEqual([]);
 
+      const legacyAccess = TeamAccessDocSchema.parse({
+        teamId: 'team_legacy',
+      });
+      expect(legacyAccess.currentRank).toBeUndefined();
+      expect(legacyAccess.rankedByMetric).toBeUndefined();
+      expect(legacyAccess.rankedByLabel).toBeUndefined();
+
+      const rankedAccess = TeamAccessDocSchema.parse({
+        teamId: 'team_10',
+        currentRank: 10,
+        rankedByMetric: 'board_progression',
+        rankedByLabel: 'Board Race',
+      });
+      expect(rankedAccess.currentRank).toBe(10);
+      expect(rankedAccess.rankedByMetric).toBe('board_progression');
+      expect(rankedAccess.rankedByLabel).toBe('Board Race');
+
       const legacyTeam = TeamDefinitionSchema.parse({
         id: 't_legacy',
         name: 'Legacy Mascot Team',

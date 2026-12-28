@@ -215,6 +215,13 @@ export async function setTeamAccessOverride(
       overrides.manualUnlockedBoardIds ?? current?.manualUnlockedBoardIds ?? [],
     manualLockedBoardIds:
       overrides.manualLockedBoardIds ?? current?.manualLockedBoardIds ?? [],
+    ...(current?.currentRank !== undefined ? { currentRank: current.currentRank } : {}),
+    ...(current?.rankedByMetric !== undefined
+      ? { rankedByMetric: current.rankedByMetric }
+      : {}),
+    ...(current?.rankedByLabel !== undefined
+      ? { rankedByLabel: current.rankedByLabel }
+      : {}),
     updatedAt: Date.now(),
   });
   log.info(`Updated teamAccess override for [${eventId}/${teamId}]`);

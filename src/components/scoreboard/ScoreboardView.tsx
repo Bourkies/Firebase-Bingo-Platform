@@ -83,21 +83,17 @@ export const ScoreboardView: React.FC<ScoreboardViewProps> = ({
   const rankByTeamId = useMemo(() => {
     const map: Record<string, number> = {};
     for (const row of projection.allRows) {
-      map[row.teamId] = row.rank;
+      if (row.rank !== null) {
+        map[row.teamId] = row.rank;
+      }
     }
-    if (projection.ownTeamExtraCard) {
-      // Only fill if not already listed
-      if (map[projection.ownTeamExtraCard.teamId] === undefined) {
-        const ownRank = projection.allRows.find(
-          (r) => r.teamId === projection.ownTeamExtraCard?.teamId
-        )?.rank;
-        if (ownRank !== undefined) {
-          map[projection.ownTeamExtraCard.teamId] = ownRank;
-        }
+    for (const row of projection.tableRows) {
+      if (map[row.teamId] === undefined && row.rank !== null) {
+        map[row.teamId] = row.rank;
       }
     }
     return map;
-  }, [projection.allRows, projection.ownTeamExtraCard]);
+  }, [projection.allRows, projection.tableRows]);
 
   const hoveredScorecardInfo = projection.resolveTeamScorecard(hoveredScorecardTeamId);
   const selectedScorecardInfo = projection.resolveTeamScorecard(selectedScorecardTeamId);
@@ -150,7 +146,8 @@ export const ScoreboardView: React.FC<ScoreboardViewProps> = ({
     );
   };
 
-  const showFullEmptyState = projection.allRows.length === 0;
+  const showFullEmptyState =
+    projection.allRows.length === 0 && projection.tableRows.length === 0;
   const podiumIcons = [
     <Trophy key="1" size={20} color="#fbbf24" />,
     <Medal key="2" size={20} color="#94a3b8" />,
@@ -285,7 +282,7 @@ export const ScoreboardView: React.FC<ScoreboardViewProps> = ({
                   >
                     <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontWeight: 700, fontSize: '0.9rem' }}>
                       {podiumIcons[idx]}
-                      <span>{podiumTitles[idx] || `#${row.rank}`}</span>
+                      <span>{podiumTitles[idx] || (row.rank !== null ? `#${row.rank}` : '—')}</span>
                       {(projection.hasMixedCriteria || projection.hasTileProgression) && row.rankedByLabel && (
                         <span className="badge badge-unlocked" style={{ fontSize: '0.62rem', padding: '1px 6px' }}>
                           {row.rankedByLabel}
@@ -370,52 +367,6 @@ export const ScoreboardView: React.FC<ScoreboardViewProps> = ({
               );
             })}
           </div>
-
-          {/* Own Team Extra Card (Top 3 scope in Standings-Only when own team is ranked 4th+) */}
-          {projection.ownTeamExtraCard && (() => {
-            const tc = resolveTeamColors(projection.ownTeamExtraCard.team);
-            return (
-              <div
-                className="card ta-frame ta-frame--own"
-                style={
-                  {
-                    ...buildTeamFrameStyle(tc),
-                    marginBottom: '1.25rem',
-                    padding: '0.85rem 1.15rem',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    flexWrap: 'wrap',
-                    gap: '0.75rem',
-                  } as React.CSSProperties
-                }
-              >
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  {renderTeamTrigger(
-                    projection.ownTeamExtraCard.teamId,
-                    projection.ownTeamExtraCard.team.name,
-                    projection.ownTeamExtraCard.team,
-                    24
-                  )}
-                </div>
-                <div style={{ display: 'flex', gap: '1rem', fontSize: '0.82rem', color: 'var(--text-secondary)', flexWrap: 'wrap' }}>
-                  {projection.isRaceMode && projection.ownTeamExtraCard.stageLabel && (
-                    <span>
-                      Stage: <strong>{projection.ownTeamExtraCard.stageLabel}</strong>
-                    </span>
-                  )}
-                  <span>
-                    Tiles: <strong>{projection.ownTeamExtraCard.completedCount}</strong>
-                  </span>
-                  {!projection.hideTotalPoints && (
-                    <span>
-                      Score: <strong>{projection.ownTeamExtraCard.score} pts</strong>
-                    </span>
-                  )}
-                </div>
-              </div>
-            );
-          })()}
 
           {/* Legacy Race Mode: Most Total Points (Excl. 1st & 2nd) */}
           {projection.exclTop2Leader && (
@@ -508,13 +459,19 @@ export const ScoreboardView: React.FC<ScoreboardViewProps> = ({
                       {projection.tableRows.map((row, idx) => {
                         const tc = resolveTeamColors(row.team);
                         const prevRow = idx > 0 ? projection.tableRows[idx - 1] : null;
-                        const rankGap = prevRow ? row.rank - prevRow.rank - 1 : 0;
+                        const rankGap =
+                          prevRow && row.rank !== null && prevRow.rank !== null
+                            ? row.rank - prevRow.rank - 1
+                            : 0;
+                        const showUnknownGap = prevRow !== null && row.isOwn && row.rank === null;
                         return (
                           <React.Fragment key={row.teamId}>
-                            {rankGap > 0 && (
+                            {(rankGap > 0 || showUnknownGap) && (
                               <tr className="sb-rank-gap-row">
                                 <td colSpan={standingsColCount}>
-                                  ··· {rankGap} {rankGap === 1 ? 'team' : 'teams'} hidden ···
+                                  {rankGap > 0
+                                    ? `··· ${rankGap} ${rankGap === 1 ? 'team' : 'teams'} hidden ···`
+                                    : '··· teams hidden ···'}
                                 </td>
                               </tr>
                             )}
@@ -549,7 +506,7 @@ export const ScoreboardView: React.FC<ScoreboardViewProps> = ({
                                   }}
                                 />
                                 <div style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', flexWrap: 'wrap' }}>
-                                  <span>#{row.rank}</span>
+                                  <span>{row.rank !== null ? `#${row.rank}` : '4+'}</span>
                                   {projection.hasMixedCriteria && row.rankedByLabel && (
                                     <span className="badge badge-unlocked" style={{ fontSize: '0.62rem', padding: '1px 5px' }}>
                                       {row.rankedByLabel}

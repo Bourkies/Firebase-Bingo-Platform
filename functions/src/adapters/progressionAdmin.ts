@@ -14,6 +14,7 @@ import type {
   BoardIndexEntryLike,
   ConditionExpressionLike,
   RankingConfigLike,
+  RankingMetricLike,
   ScoreAdjustmentLike,
   ScoringModeLike,
   StandingsActivityItemLike,
@@ -103,8 +104,17 @@ function mapAdjustmentDoc(docSnap: admin.firestore.QueryDocumentSnapshot): Score
   };
 }
 
+function parseOptionalRankingMetric(raw: unknown): RankingMetricLike | null {
+  return raw === 'total_points' ||
+    raw === 'tile_count' ||
+    raw === 'tile_progression' ||
+    raw === 'board_progression'
+    ? raw
+    : null;
+}
+
 function mapTeamAccessDoc(docId: string, d: Record<string, unknown>): StoredTeamAccessDoc {
-  return {
+  const doc: StoredTeamAccessDoc = {
     teamId: docId,
     unlockedBoardIds: Array.isArray(d.unlockedBoardIds) ? d.unlockedBoardIds.map(String) : [],
     manualUnlockedBoardIds: Array.isArray(d.manualUnlockedBoardIds)
@@ -115,6 +125,19 @@ function mapTeamAccessDoc(docId: string, d: Record<string, unknown>): StoredTeam
       : [],
     updatedAt: toMillisLike(d.updatedAt),
   };
+  if ('currentRank' in d) {
+    doc.currentRank =
+      typeof d.currentRank === 'number' && Number.isFinite(d.currentRank) && d.currentRank >= 1
+        ? Math.floor(d.currentRank)
+        : null;
+  }
+  if ('rankedByMetric' in d) {
+    doc.rankedByMetric = parseOptionalRankingMetric(d.rankedByMetric);
+  }
+  if ('rankedByLabel' in d) {
+    doc.rankedByLabel = typeof d.rankedByLabel === 'string' ? d.rankedByLabel : null;
+  }
+  return doc;
 }
 
 export function createFirebaseAdminProgressionStore(
@@ -391,7 +414,23 @@ export function createFirebaseAdminProgressionStore(
 
       for (const accessDoc of payload.teamAccessUpdates) {
         const ref = eventRef.collection('teamAccess').doc(accessDoc.teamId);
-        ops.push((batch) => batch.set(ref, accessDoc));
+        const cleanDoc: StoredTeamAccessDoc = {
+          teamId: accessDoc.teamId,
+          unlockedBoardIds: accessDoc.unlockedBoardIds,
+          manualUnlockedBoardIds: accessDoc.manualUnlockedBoardIds,
+          manualLockedBoardIds: accessDoc.manualLockedBoardIds,
+          ...(accessDoc.currentRank !== undefined
+            ? { currentRank: accessDoc.currentRank }
+            : {}),
+          ...(accessDoc.rankedByMetric !== undefined
+            ? { rankedByMetric: accessDoc.rankedByMetric }
+            : {}),
+          ...(accessDoc.rankedByLabel !== undefined
+            ? { rankedByLabel: accessDoc.rankedByLabel }
+            : {}),
+          updatedAt: accessDoc.updatedAt,
+        };
+        ops.push((batch) => batch.set(ref, cleanDoc));
       }
 
       if (payload.standingsSummary != null) {
