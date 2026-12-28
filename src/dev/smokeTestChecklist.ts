@@ -478,6 +478,18 @@ export const SMOKE_TEST_ITEMS: QaCheckItem[] = [
     route: 'setup',
     rateUx: true,
   },
+  {
+    id: 'tile_override_studio_and_bulk_apply',
+    section: 'Board Designer & Overrides',
+    title: 'Pop-out Tile Override Studio, JSON copy/paste, search bulk apply & 9 stamp positions',
+    instructions:
+      'Open Designer → Tile Editor, select a tile, and verify the compact Level 3 Visual Overrides card shows Base vs With Override mini previews with Open Override Studio, Copy JSON, and Paste. Open the studio: test side-by-side Without vs With Override preview with Simulate Hover and the 6-status filmstrip, edit visual sliders/pickers (confirm Inherited vs Overridden badges & Reset), test Stamp URL + all 9 positions (incl. Top/Bottom/Left/Right Center — also in Tile Status tab), try Copy JSON + Import / Paste JSON (Replace vs Merge), Copy From Tile…, and Apply to Other Tiles… search/board/filter picker with persistent selected chips. Confirm Undo reverts a bulk apply in one step.',
+    preset: 'multiboard',
+    targetEventId: MULTI_BOARD_SEED_EVENT_ID,
+    persona: 'event_admin',
+    route: 'setup',
+    rateUx: true,
+  },
 ];
 
 const DEFAULT_ITEM_RESULT: QaItemResult = {
