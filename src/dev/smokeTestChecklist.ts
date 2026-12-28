@@ -442,6 +442,18 @@ export const SMOKE_TEST_ITEMS: QaCheckItem[] = [
     route: 'home',
     rateUx: true,
   },
+  {
+    id: 'archived_presentation_shortcut_and_nav',
+    section: 'Archived Events & Navigation',
+    title: 'Post-archive Presentation save, Home shortcut to Scoreboard & Navbar order',
+    instructions:
+      'Archive an event, open Designer → Event Rules, and verify the Event Presentation / Recap card stays editable with a Save Presentation button (while all other settings stay read-only). Save a Google Slides link with Archived Only visibility, confirm Presentation appears on desktop Navbar between Rules and Review Queue, then return to #home and click Presentation on the archived event card to verify it opens Scoreboard with the presentation modal open.',
+    preset: 'standard',
+    targetEventId: STANDARD_SEED_EVENT_ID,
+    persona: 'event_admin',
+    route: 'setup',
+    rateUx: true,
+  },
 ];
 
 const DEFAULT_ITEM_RESULT: QaItemResult = {

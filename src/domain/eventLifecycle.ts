@@ -331,6 +331,8 @@ export type EventMetaConfigPatch = Pick<
   | 'enableOverviewPage'
   | 'startTime'
   | 'endTime'
+  | 'recapUrl'
+  | 'recapLabel'
   | 'updatedAt'
 >;
 
@@ -339,6 +341,7 @@ export function buildEventMetaConfigPatch(params: {
   status: EventStatus;
   existingMeta?: EventMeta | null;
   realBoardImageUrl?: string | null;
+  realRecapUrl?: string | null;
   now?: number;
 }): EventMetaConfigPatch {
   const now = params.now ?? Date.now();
@@ -347,8 +350,10 @@ export function buildEventMetaConfigPatch(params: {
     config: params.config,
     status: params.status,
     realBoardImageUrl: params.realBoardImageUrl,
+    realRecapUrl: params.realRecapUrl,
     now,
   });
+  const publicRecapUrl = projection.publicConfig.recapUrl ?? null;
 
   return {
     title: params.config.pageTitle || existing?.title || params.config.id,
@@ -364,6 +369,8 @@ export function buildEventMetaConfigPatch(params: {
     enableOverviewPage: params.config.enableOverviewPage !== false,
     startTime: params.config.startTime ?? null,
     endTime: params.config.endTime ?? null,
+    recapUrl: publicRecapUrl,
+    recapLabel: publicRecapUrl ? params.config.recapLabel?.trim().slice(0, 40) || null : null,
     updatedAt: now,
   };
 }
@@ -591,6 +598,7 @@ export interface EventLifecycleStore {
   updateEventConfig(eventId: string, patch: Partial<EventConfig>): Promise<void>;
   getEventPrivateConfig(eventId: string): Promise<EventPrivateConfig | null>;
   saveEventPrivateConfig(eventId: string, privateConfig: EventPrivateConfig): Promise<void>;
+  updateEventPrivateRecap(eventId: string, recapUrl: string | null, now: number): Promise<void>;
   commitInitialEventBundle(params: {
     eventId: string;
     config: EventConfig;
@@ -613,10 +621,18 @@ export interface EventLifecycleStore {
   deleteEventMember(eventId: string, uid: string): Promise<void>;
 }
 
+export interface UpdateArchivedEventRecapParams {
+  eventId: string;
+  recapUrl: string | null;
+  recapLabel: string | null;
+  recapVisibility: EventConfig['recapVisibility'];
+}
+
 export interface EventLifecycleService {
   createEvent(params: CreateEventParams): Promise<EventMeta>;
   deleteDraftEvent(eventId: string): Promise<void>;
   updateEventLifecycle(params: UpdateEventLifecycleParams): Promise<void>;
+  updateArchivedEventRecap(params: UpdateArchivedEventRecapParams): Promise<void>;
   assignEventStaff(
     params: AssignEventStaffParams
   ): Promise<{ user: UserProfile; member: EventMember }>;
@@ -850,7 +866,7 @@ export function createEventLifecycleService(
       const nextHidden = status === 'archived' ? Boolean(isHiddenFromHome) : false;
 
       if (wasArchived && status === 'archived') {
-        // Only the 4 allowed keys may be updated on an archived EventMeta doc.
+        // Only the allowed keys may be updated on an archived EventMeta doc.
         const projection = projectBoardStorage({
           config: baseConfig,
           status: 'archived',
@@ -860,10 +876,13 @@ export function createEventLifecycleService(
           realRecapUrl,
           now,
         });
+        const publicRecapUrl = projection.publicConfig.recapUrl ?? null;
         await store.updateEventMeta(eventId, {
           status: 'archived',
           isHiddenFromHome: nextHidden,
           previewImageUrl: projection.previewImageUrl,
+          recapUrl: publicRecapUrl,
+          recapLabel: publicRecapUrl ? baseConfig.recapLabel?.trim().slice(0, 40) || null : null,
           updatedAt: now,
         });
         return;
@@ -885,6 +904,7 @@ export function createEventLifecycleService(
           realRecapUrl,
           now,
         });
+        const publicRecapUrl = projection.publicConfig.recapUrl ?? null;
         if (config) {
           await store.updateEventConfig(eventId, {
             setupModeEnabled: false,
@@ -902,6 +922,8 @@ export function createEventLifecycleService(
           setupModeEnabled: false,
           censorTilesBeforeEvent: false,
           previewImageUrl: projection.previewImageUrl,
+          recapUrl: publicRecapUrl,
+          recapLabel: publicRecapUrl ? archivedConfig.recapLabel?.trim().slice(0, 40) || null : null,
           updatedAt: now,
         });
         return;
@@ -916,6 +938,10 @@ export function createEventLifecycleService(
         realRecapUrl,
         now,
       });
+      const publicRecapUrl = projection.publicConfig.recapUrl ?? null;
+      const publicRecapLabel = publicRecapUrl
+        ? baseConfig.recapLabel?.trim().slice(0, 40) || null
+        : null;
 
       const needsPrivateBackfill =
         projection.isProtected ||
@@ -931,11 +957,13 @@ export function createEventLifecycleService(
       };
 
       if (wasArchived) {
-        // Step 1: Unarchive EventMeta FIRST (only the 4 allowed keys).
+        // Step 1: Unarchive EventMeta FIRST (only the allowed keys).
         await store.updateEventMeta(eventId, {
           status,
           isHiddenFromHome: false,
           previewImageUrl: projection.previewImageUrl,
+          recapUrl: publicRecapUrl,
+          recapLabel: publicRecapLabel,
           updatedAt: now,
         });
         // Step 2: Backfill config/private BEFORE stripping config/main.
@@ -957,11 +985,71 @@ export function createEventLifecycleService(
         status,
         isHiddenFromHome: false,
         previewImageUrl: projection.previewImageUrl,
+        recapUrl: publicRecapUrl,
+        recapLabel: publicRecapLabel,
         updatedAt: now,
       });
       if (config) {
         await store.updateEventConfig(eventId, publicConfigPatch);
       }
+    },
+
+    async updateArchivedEventRecap({ eventId, recapUrl, recapLabel, recapVisibility }) {
+      const now = nowFn();
+      const [meta, config, privateConfig] = await Promise.all([
+        store.getEventMeta(eventId),
+        store.getEventConfig(eventId),
+        store.getEventPrivateConfig(eventId),
+      ]);
+      if (!meta) {
+        throw new Error(`Event "${eventId}" not found.`);
+      }
+
+      const cleanUrl = recapUrl?.trim() || null;
+      const cleanLabel = recapLabel?.trim().slice(0, 40) || null;
+      const visibility = recapVisibility ?? 'archived_only';
+
+      const baseConfig =
+        config ??
+        buildDefaultEventConfig({
+          id: eventId,
+          setupModeEnabled: meta.setupModeEnabled ?? false,
+          censorTilesBeforeEvent: meta.censorTilesBeforeEvent ?? false,
+          coverImageUrl: meta.coverImageUrl ?? null,
+        });
+
+      const projection = projectBoardStorage({
+        config: {
+          ...baseConfig,
+          recapUrl: cleanUrl,
+          recapLabel: cleanLabel,
+          recapVisibility: visibility,
+        },
+        status: meta.status,
+        realBoardImageUrl: privateConfig?.boardImageUrl ?? config?.boardImageUrl ?? null,
+        realBoardImageLowResUrl:
+          privateConfig?.boardImageLowResUrl ?? config?.boardImageLowResUrl ?? null,
+        realRulesUrl: privateConfig?.rulesUrl ?? config?.rulesUrl ?? null,
+        realRecapUrl: cleanUrl,
+        now,
+      });
+      const publicRecapUrl = projection.publicConfig.recapUrl ?? null;
+      const publicRecapLabel = publicRecapUrl ? cleanLabel : null;
+
+      await store.updateEventPrivateRecap(eventId, cleanUrl, now);
+      if (config) {
+        await store.updateEventConfig(eventId, {
+          recapUrl: publicRecapUrl,
+          recapLabel: cleanLabel,
+          recapVisibility: visibility,
+          updatedAt: now,
+        });
+      }
+      await store.updateEventMeta(eventId, {
+        recapUrl: publicRecapUrl,
+        recapLabel: publicRecapLabel,
+        updatedAt: now,
+      });
     },
 
     async assignEventStaff(params) {
@@ -1070,6 +1158,15 @@ const ARCHIVED_META_ALLOWED_KEYS = new Set([
   'status',
   'isHiddenFromHome',
   'previewImageUrl',
+  'recapUrl',
+  'recapLabel',
+  'updatedAt',
+]);
+
+const ARCHIVED_CONFIG_RECAP_KEYS = new Set([
+  'recapUrl',
+  'recapLabel',
+  'recapVisibility',
   'updatedAt',
 ]);
 
@@ -1244,7 +1341,19 @@ export function createInMemoryEventLifecycleStore(
     },
 
     async updateEventConfig(eventId, patch) {
-      assertNotArchivedForSubdoc(eventId, 'updateEventConfig');
+      const meta = state.events.get(eventId);
+      if (meta?.status === 'archived') {
+        const disallowed = Object.keys(patch).filter(
+          (k) => !ARCHIVED_CONFIG_RECAP_KEYS.has(k)
+        );
+        if (disallowed.length > 0) {
+          throw new Error(
+            `Permission denied (updateEventConfig): archived event cannot modify [${disallowed.join(', ')}].`
+          );
+        }
+      } else {
+        assertNotArchivedForSubdoc(eventId, 'updateEventConfig');
+      }
       const existing = state.configs.get(eventId);
       if (!existing) {
         throw new Error(`Config "${eventId}" not found.`);
@@ -1262,6 +1371,22 @@ export function createInMemoryEventLifecycleStore(
       assertNotArchivedForSubdoc(eventId, 'saveEventPrivateConfig');
       state.opLog.push(`saveEventPrivateConfig:${eventId}`);
       state.privateConfigs.set(eventId, { ...privateConfig });
+    },
+
+    async updateEventPrivateRecap(eventId, recapUrl, now) {
+      state.opLog.push(`updateEventPrivateRecap:${eventId}`);
+      const existing = state.privateConfigs.get(eventId);
+      if (existing) {
+        state.privateConfigs.set(eventId, { ...existing, recapUrl, updatedAt: now });
+      } else {
+        state.privateConfigs.set(eventId, {
+          boardImageUrl: null,
+          boardImageLowResUrl: null,
+          rulesUrl: null,
+          recapUrl,
+          updatedAt: now,
+        });
+      }
     },
 
     async commitInitialEventBundle({

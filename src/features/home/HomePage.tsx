@@ -14,10 +14,13 @@ import {
   Wrench,
   ChevronDown,
   ChevronUp,
+  Presentation,
 } from 'lucide-react';
 import { useEventStore } from '@/stores/eventStore';
 import { useAuthStore } from '@/stores/authStore';
+import { useUIStore } from '@/stores/uiStore';
 import { navigate } from '@/stores/navigation';
+import { resolveRecapButtonLabel, resolveRulesEmbed } from '@/utils/rulesEmbed';
 import {
   isMemberEventAdmin,
   isMemberEventStaff,
@@ -117,6 +120,7 @@ interface EventCardProps {
   nowMs: number;
   onOpenBoard: (eventId: string) => void;
   onOpenScoreboard: (eventId: string) => void;
+  onOpenPresentation: (eventId: string, hasScoreboard: boolean) => void;
   onOpenDesigner: (eventId: string) => void;
 }
 
@@ -133,6 +137,7 @@ const EventCard: React.FC<EventCardProps> = ({
   nowMs,
   onOpenBoard,
   onOpenScoreboard,
+  onOpenPresentation,
   onOpenDesigner,
 }) => {
   const [imgFailed, setImgFailed] = useState(false);
@@ -171,6 +176,12 @@ const EventCard: React.FC<EventCardProps> = ({
   const timing = getEventTimingText(event, nowMs);
   const showScoreboardBtn =
     event.enableOverviewPage !== false &&
+    event.status !== 'draft' &&
+    !event.setupModeEnabled &&
+    !event.censorTilesBeforeEvent;
+  const recapEmbed = event.recapUrl ? resolveRulesEmbed(event.recapUrl) : null;
+  const showRecapBtn =
+    Boolean(recapEmbed) &&
     event.status !== 'draft' &&
     !event.setupModeEnabled &&
     !event.censorTilesBeforeEvent;
@@ -411,6 +422,21 @@ const EventCard: React.FC<EventCardProps> = ({
             </button>
           )}
 
+          {showRecapBtn && (
+            <button
+              type="button"
+              className="btn btn-secondary"
+              style={{ padding: featured ? '0.55rem 0.9rem' : '0.42rem 0.72rem', fontSize: '0.82rem' }}
+              onClick={(e) => {
+                e.stopPropagation();
+                onOpenPresentation(event.id, showScoreboardBtn);
+              }}
+            >
+              <Presentation size={14} />
+              <span>{resolveRecapButtonLabel(event.recapLabel)}</span>
+            </button>
+          )}
+
           {isAdmin && (
             <button
               type="button"
@@ -441,6 +467,7 @@ export const HomePage: React.FC = () => {
   const userMemberships = useAuthStore((s) => s.userMemberships);
   const isAuthInitialized = useAuthStore((s) => s.isInitialized);
   const isMembershipsSettled = useAuthStore((s) => s.isMembershipsSettled);
+  const setPendingRecapEventId = useUIStore((s) => s.setPendingRecapEventId);
 
   const [nowMs, setNowMs] = useState(() => Date.now());
 
@@ -461,6 +488,11 @@ export const HomePage: React.FC = () => {
 
   const openEventRoute = (eventId: string, route: 'board' | 'overview' | 'setup') => {
     navigate(route, { eventId });
+  };
+
+  const openEventPresentation = (eventId: string, hasScoreboard: boolean) => {
+    setPendingRecapEventId(eventId);
+    navigate(hasScoreboard ? 'overview' : 'board', { eventId });
   };
 
   const hasAnyVisible =
@@ -576,6 +608,7 @@ export const HomePage: React.FC = () => {
                 nowMs={nowMs}
                 onOpenBoard={(id) => openEventRoute(id, 'board')}
                 onOpenScoreboard={(id) => openEventRoute(id, 'overview')}
+                onOpenPresentation={openEventPresentation}
                 onOpenDesigner={(id) => openEventRoute(id, 'setup')}
               />
             </section>
@@ -601,6 +634,7 @@ export const HomePage: React.FC = () => {
                     nowMs={nowMs}
                     onOpenBoard={(id) => openEventRoute(id, 'board')}
                     onOpenScoreboard={(id) => openEventRoute(id, 'overview')}
+                    onOpenPresentation={openEventPresentation}
                     onOpenDesigner={(id) => openEventRoute(id, 'setup')}
                   />
                 ))}
@@ -631,6 +665,7 @@ export const HomePage: React.FC = () => {
                     nowMs={nowMs}
                     onOpenBoard={(id) => openEventRoute(id, 'board')}
                     onOpenScoreboard={(id) => openEventRoute(id, 'overview')}
+                    onOpenPresentation={openEventPresentation}
                     onOpenDesigner={(id) => openEventRoute(id, 'setup')}
                   />
                 ))}
@@ -658,6 +693,7 @@ export const HomePage: React.FC = () => {
                     nowMs={nowMs}
                     onOpenBoard={(id) => openEventRoute(id, 'board')}
                     onOpenScoreboard={(id) => openEventRoute(id, 'overview')}
+                    onOpenPresentation={openEventPresentation}
                     onOpenDesigner={(id) => openEventRoute(id, 'setup')}
                   />
                 ))}

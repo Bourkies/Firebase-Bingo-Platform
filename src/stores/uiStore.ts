@@ -21,6 +21,7 @@ interface UIState {
   debugConsoleLogs: boolean;
   currentRoute: AppRoute;
   pendingBareRoute: EventAppRoute | null;
+  pendingRecapEventId: string | null;
   viewAs: ViewAsSession | null;
   isLoading: boolean;
   toasts: ToastMessage[];
@@ -31,6 +32,7 @@ interface UIState {
   setDebugConsoleLogs: (enabled: boolean) => void;
   setCurrentRoute: (route: AppRoute) => void;
   setPendingBareRoute: (route: EventAppRoute | null) => void;
+  setPendingRecapEventId: (eventId: string | null) => void;
   startViewAs: (session: ViewAsSession, availableTeamIds?: string[]) => void;
   updateViewAs: (partial: Partial<ViewAsSelection>, availableTeamIds?: string[]) => void;
   clearViewAs: () => void;
@@ -82,6 +84,7 @@ export const useUIStore = create<UIState>((set, get) => {
     debugConsoleLogs: isDebugLoggingEnabled(),
     currentRoute: 'home',
     pendingBareRoute: null,
+    pendingRecapEventId: null,
     viewAs: null,
     isLoading: false,
     toasts: [],
@@ -112,6 +115,8 @@ export const useUIStore = create<UIState>((set, get) => {
     setCurrentRoute: (currentRoute) => set({ currentRoute }),
 
     setPendingBareRoute: (pendingBareRoute) => set({ pendingBareRoute }),
+
+    setPendingRecapEventId: (pendingRecapEventId) => set({ pendingRecapEventId }),
 
     startViewAs: (session, availableTeamIds) =>
       set({

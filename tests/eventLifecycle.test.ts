@@ -843,6 +843,8 @@ describe('createEventLifecycleService (in-memory rule-checking store)', () => {
       'endTime',
       'organizationName',
       'previewImageUrl',
+      'recapLabel',
+      'recapUrl',
       'setupModeEnabled',
       'startTime',
       'title',
@@ -859,6 +861,8 @@ describe('createEventLifecycleService (in-memory rule-checking store)', () => {
       enableOverviewPage: false,
       startTime: 10000,
       endTime: 20000,
+      recapUrl: null,
+      recapLabel: null,
       updatedAt: 9999,
     });
 
@@ -1003,5 +1007,75 @@ describe('createEventLifecycleService (in-memory rule-checking store)', () => {
         role: 'event_mod',
       })
     ).rejects.toThrow(/legacy/i);
+  });
+
+  it('publishes recap metadata to EventMeta on archive and lets admins update presentation while archived', async () => {
+    const slidesUrl = 'https://docs.google.com/presentation/d/abc123/edit';
+    const store = createInMemoryEventLifecycleStore({
+      events: [makeEvent({ id: 'ev_recap_arch', status: 'active' })],
+      configs: [
+        buildDefaultEventConfig({
+          id: 'ev_recap_arch',
+          recapUrl: null,
+          recapLabel: 'Closing Slides',
+          recapVisibility: 'archived_only',
+        }),
+      ],
+      privateConfigs: [
+        {
+          eventId: 'ev_recap_arch',
+          config: {
+            boardImageUrl: 'https://img/board.png',
+            boardImageLowResUrl: null,
+            rulesUrl: null,
+            recapUrl: slidesUrl,
+            updatedAt: 100,
+          },
+        },
+      ],
+    });
+    const svc = createEventLifecycleService(store, () => 2000);
+
+    // Archiving publishes archived_only recap onto EventMeta
+    await svc.updateEventLifecycle({ eventId: 'ev_recap_arch', status: 'archived' });
+    expect(store.state.events.get('ev_recap_arch')?.recapUrl).toBe(slidesUrl);
+    expect(store.state.events.get('ev_recap_arch')?.recapLabel).toBe('Closing Slides');
+
+    // Updating presentation while archived works with narrow allowed keys only
+    const updatedSlidesUrl = 'https://docs.google.com/presentation/d/xyz789/edit';
+    await svc.updateArchivedEventRecap({
+      eventId: 'ev_recap_arch',
+      recapUrl: updatedSlidesUrl,
+      recapLabel: 'Final Recap',
+      recapVisibility: 'archived_only',
+    });
+    expect(store.state.configs.get('ev_recap_arch')?.recapUrl).toBe(updatedSlidesUrl);
+    expect(store.state.privateConfigs.get('ev_recap_arch')?.recapUrl).toBe(updatedSlidesUrl);
+    expect(store.state.events.get('ev_recap_arch')?.recapUrl).toBe(updatedSlidesUrl);
+    expect(store.state.events.get('ev_recap_arch')?.recapLabel).toBe('Final Recap');
+
+    // Switching visibility to staff_only keeps private URL but clears public EventMeta & config/main
+    await svc.updateArchivedEventRecap({
+      eventId: 'ev_recap_arch',
+      recapUrl: updatedSlidesUrl,
+      recapLabel: 'Staff Deck',
+      recapVisibility: 'staff_only',
+    });
+    expect(store.state.privateConfigs.get('ev_recap_arch')?.recapUrl).toBe(updatedSlidesUrl);
+    expect(store.state.configs.get('ev_recap_arch')?.recapUrl).toBeNull();
+    expect(store.state.events.get('ev_recap_arch')?.recapUrl).toBeNull();
+    expect(store.state.events.get('ev_recap_arch')?.recapLabel).toBeNull();
+
+    // Back to archived_only then unarchive clears public EventMeta.recapUrl again
+    await svc.updateArchivedEventRecap({
+      eventId: 'ev_recap_arch',
+      recapUrl: updatedSlidesUrl,
+      recapLabel: 'Final Recap',
+      recapVisibility: 'archived_only',
+    });
+    await svc.updateEventLifecycle({ eventId: 'ev_recap_arch', status: 'active' });
+    expect(store.state.events.get('ev_recap_arch')?.recapUrl).toBeNull();
+    expect(store.state.events.get('ev_recap_arch')?.recapLabel).toBeNull();
+    expect(store.state.privateConfigs.get('ev_recap_arch')?.recapUrl).toBe(updatedSlidesUrl);
   });
 });

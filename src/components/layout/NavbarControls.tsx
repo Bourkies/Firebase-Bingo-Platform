@@ -604,6 +604,20 @@ export const DesktopNavLinks: React.FC<{
                 <span>{rulesButtonLabel}</span>
               </button>
             )}
+            {item.id === 'overview' && showRecapNavButton && (
+              <button
+                type="button"
+                onClick={onOpenRecap}
+                className="btn btn-ghost"
+                style={{
+                  padding: '0 0.62rem',
+                  borderRadius: 'var(--radius-sm)',
+                }}
+              >
+                <Presentation size={15} />
+                <span>{recapButtonLabel}</span>
+              </button>
+            )}
           </React.Fragment>
         );
       })}
@@ -622,20 +636,21 @@ export const DesktopNavLinks: React.FC<{
           <span>{rulesButtonLabel}</span>
         </button>
       )}
-    {showRecapNavButton && (
-      <button
-        type="button"
-        onClick={onOpenRecap}
-        className="btn btn-ghost"
-        style={{
-          padding: '0 0.62rem',
-          borderRadius: 'var(--radius-sm)',
-        }}
-      >
-        <Presentation size={15} />
-        <span>{recapButtonLabel}</span>
-      </button>
-    )}
+    {showRecapNavButton &&
+      !eventNavItems.some((item) => item.id === 'overview' && item.visible) && (
+        <button
+          type="button"
+          onClick={onOpenRecap}
+          className="btn btn-ghost"
+          style={{
+            padding: '0 0.62rem',
+            borderRadius: 'var(--radius-sm)',
+          }}
+        >
+          <Presentation size={15} />
+          <span>{recapButtonLabel}</span>
+        </button>
+      )}
   </>
 );
 
