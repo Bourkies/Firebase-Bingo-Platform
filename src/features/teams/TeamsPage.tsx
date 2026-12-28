@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   Users,
   UserPlus,
   Trash2,
@@ -54,6 +55,7 @@ import {
 } from '../../components/ui/TeamSwatch';
 import { TeamImageCropEditor } from '../../components/teams/TeamImageCropEditor';
 import { TeamIconPresetModal } from '../../components/teams/TeamIconPresetModal';
+import { TeamPicker } from '../../components/ui/TeamPicker';
 import { TypedConfirmModal } from '../../components/ui/TypedConfirmModal';
 import { resetTeamProgress } from '../../services/firestore/progressReset';
 import type { ResetCleanupMode } from '../../domain/progressReset';
@@ -124,8 +126,20 @@ export const TeamsPage: React.FC = () => {
   // Admin Create Team state
   const [newTeamId, setNewTeamId] = useState('');
   const [newTeamName, setNewTeamName] = useState('');
+  const [managedTeamId, setManagedTeamId] = useState<string | null>(null);
 
   const allTeamsList = useMemo(() => Object.values(teams), [teams]);
+  const ownTeamId = policy.userTeamId;
+  const ownTeam = ownTeamId ? teams[ownTeamId] : undefined;
+
+  const selectManagedTeam = (teamId: string) => {
+    setManagedTeamId(teamId);
+    setSelectedTeamId(teamId);
+  };
+
+  useEffect(() => {
+    setManagedTeamId(null);
+  }, [eventId]);
 
   const activeTeam: TeamDefinition | undefined = useMemo(() => {
     if (!eventAdmin) {
@@ -133,11 +147,25 @@ export const TeamsPage: React.FC = () => {
         ? teams[policy.teamsHub.myCaptainTeamId]
         : undefined;
     }
+    if (managedTeamId && teams[managedTeamId]) {
+      return teams[managedTeamId];
+    }
+    if (ownTeam) {
+      return ownTeam;
+    }
     if (selectedTeamId && teams[selectedTeamId]) {
       return teams[selectedTeamId];
     }
     return allTeamsList[0];
-  }, [eventAdmin, policy.teamsHub.myCaptainTeamId, selectedTeamId, teams, allTeamsList]);
+  }, [
+    eventAdmin,
+    policy.teamsHub.myCaptainTeamId,
+    managedTeamId,
+    ownTeam,
+    selectedTeamId,
+    teams,
+    allTeamsList,
+  ]);
 
   useEffect(() => {
     if (!eventAdmin) {
@@ -290,7 +318,7 @@ export const TeamsPage: React.FC = () => {
         id: cleanId,
         name: newTeamName.trim() || cleanId,
       });
-      setSelectedTeamId(created.id);
+      selectManagedTeam(created.id);
       setNewTeamId('');
       setNewTeamName('');
       addToast({
@@ -564,6 +592,10 @@ export const TeamsPage: React.FC = () => {
   const hasAssignableMatches =
     assignableGroups.inEvent.length > 0 || assignableGroups.otherSiteUsers.length > 0;
 
+  const isEditingOtherTeam = Boolean(
+    eventAdmin && ownTeam && activeTeam && activeTeam.id !== ownTeam.id
+  );
+
   return (
     <div style={{ padding: '1.5rem', maxWidth: '1280px', margin: '0 auto', width: '100%' }}>
       {/* Header */}
@@ -596,22 +628,65 @@ export const TeamsPage: React.FC = () => {
 
         {eventAdmin && allTeamsList.length > 0 && (
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <span style={{ fontSize: '0.84rem', color: 'var(--text-secondary)' }}>Managing Team:</span>
-            <select
-              className="input"
-              style={{ width: 'auto', minWidth: '200px' }}
-              value={activeTeam?.id || ''}
-              onChange={(e) => setSelectedTeamId(e.target.value)}
+            <label
+              htmlFor="teams-hub-team-select"
+              style={{ fontSize: '0.84rem', color: 'var(--text-secondary)' }}
             >
-              {allTeamsList.map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.name}
-                </option>
-              ))}
-            </select>
+              Managing Team:
+            </label>
+            <TeamPicker
+              id="teams-hub-team-select"
+              ariaLabel="Managing team"
+              teams={allTeamsList}
+              value={activeTeam?.id || ''}
+              onChange={selectManagedTeam}
+              ownTeamId={ownTeamId}
+              maxTriggerWidth="240px"
+              align="end"
+            />
           </div>
         )}
       </div>
+
+      {isEditingOtherTeam && ownTeam && activeTeam && (
+        <div
+          role="status"
+          style={{
+            marginBottom: '1rem',
+            padding: '0.65rem 1rem',
+            borderRadius: 'var(--radius-sm)',
+            backgroundColor: 'rgba(245, 158, 11, 0.12)',
+            border: '1px solid rgba(245, 158, 11, 0.45)',
+            color: '#fbbf24',
+            fontSize: '0.86rem',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            gap: '0.65rem',
+          }}
+        >
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+            <AlertTriangle size={16} />
+            <span>
+              <strong>Admin Mode — Editing &ldquo;{activeTeam.name}&rdquo;</strong> (your team is{' '}
+              <em>{ownTeam.name}</em>)
+            </span>
+          </span>
+          <button
+            type="button"
+            className="btn btn-secondary"
+            style={{
+              fontSize: '0.78rem',
+              padding: '0.32rem 0.7rem',
+              borderColor: 'rgba(245, 158, 11, 0.55)',
+            }}
+            onClick={() => selectManagedTeam(ownTeam.id)}
+          >
+            Switch to My Team
+          </button>
+        </div>
+      )}
 
       {isPreviewReadOnly && (
         <PreviewReadOnlyBanner
@@ -682,12 +757,15 @@ export const TeamsPage: React.FC = () => {
                 <label style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
                   Primary Color ({editPrimary ? getPaletteLabel(editPrimary) : 'Unassigned Gray'})
                 </label>
-                {canEditBranding && editPrimary && (
+                {canEditBranding && (editPrimary || editSecondary) && (
                   <button
                     type="button"
                     className="btn btn-ghost"
                     style={{ fontSize: '0.72rem', padding: '2px 6px' }}
-                    onClick={() => setEditPrimary(null)}
+                    onClick={() => {
+                      setEditPrimary(null);
+                      setEditSecondary(null);
+                    }}
                   >
                     <RotateCcw size={12} />
                     <span>Reset to Gray</span>
@@ -738,7 +816,7 @@ export const TeamsPage: React.FC = () => {
             {/* Secondary / Trim Color Picker */}
             <div>
               <label style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-secondary)', marginBottom: '6px' }}>
-                Secondary / Trim Color ({editSecondary ? getPaletteLabel(editSecondary) : 'Same as Primary'})
+                Secondary / Trim Color ({editSecondary ? getPaletteLabel(editSecondary) : editPrimary ? 'Same as Primary' : 'Unassigned Gray'})
                 <span style={{ color: 'var(--text-muted)', marginLeft: '6px', fontSize: '0.72rem' }}>
                   Pick same as primary for solid color
                 </span>

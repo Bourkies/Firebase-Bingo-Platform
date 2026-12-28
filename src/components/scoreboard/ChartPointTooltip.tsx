@@ -2,6 +2,7 @@ import React from 'react';
 import { FloatingPopoverTooltip } from '../ui/FloatingPopoverTooltip';
 import { TileIdentityEmblem } from '../board/TileIdentityEmblem';
 import { TeamIcon } from '../ui/TeamSwatch';
+import { formatSmartActivityTimestamp } from '../../utils/activityTime';
 import type { ScoreChartPoint } from '../../domain/scoring';
 import type { TeamDefinition } from '../../types';
 
@@ -63,28 +64,16 @@ export const ChartPointTooltip: React.FC<ChartPointTooltipProps> = ({
               <strong style={{ color: teamColor, fontSize: '0.86rem' }}>{teamName}</strong>
               {pt.isBonusTile && (
                 <span
-                  className="badge"
-                  style={{
-                    marginLeft: 'auto',
-                    fontSize: '0.62rem',
-                    padding: '1px 6px',
-                    backgroundColor: 'rgba(245, 158, 11, 0.2)',
-                    color: '#fbbf24',
-                  }}
+                  className="badge badge-partially-complete"
+                  style={{ marginLeft: 'auto', fontSize: '0.62rem', padding: '1px 6px' }}
                 >
                   Bonus
                 </span>
               )}
               {isAdjustment && (
                 <span
-                  className="badge"
-                  style={{
-                    marginLeft: 'auto',
-                    fontSize: '0.62rem',
-                    padding: '1px 6px',
-                    backgroundColor: 'rgba(56, 189, 248, 0.16)',
-                    color: '#7dd3fc',
-                  }}
+                  className="badge badge-submitted"
+                  style={{ marginLeft: 'auto', fontSize: '0.62rem', padding: '1px 6px' }}
                 >
                   Adjustment
                 </span>
@@ -135,8 +124,12 @@ export const ChartPointTooltip: React.FC<ChartPointTooltipProps> = ({
 
               <div className="team-hover-tooltip-row">
                 <span className="team-hover-tooltip-label">Time</span>
-                <span className="team-hover-tooltip-val" style={{ fontWeight: 500, color: 'var(--text-secondary)' }}>
-                  {new Date(pt.timestamp).toLocaleString()}
+                <span
+                  className="team-hover-tooltip-val"
+                  style={{ fontWeight: 500, color: 'var(--text-secondary)' }}
+                  title={new Date(pt.timestamp).toLocaleString()}
+                >
+                  {formatSmartActivityTimestamp(pt.timestamp)}
                 </span>
               </div>
             </div>

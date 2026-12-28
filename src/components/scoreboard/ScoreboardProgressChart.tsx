@@ -11,6 +11,7 @@ import {
 import type { ScoreChartPoint } from '../../domain/scoring';
 import { resolveTeamColors } from '../../domain/teamColors';
 import { computeTooltipCoords } from '../ui/FloatingPopoverTooltip';
+import { TeamIcon } from '../ui/TeamSwatch';
 import { ChartPointTooltip } from './ChartPointTooltip';
 import type { TeamDefinition } from '../../types';
 
@@ -999,6 +1000,7 @@ export const ScoreboardProgressChart: React.FC<ScoreboardProgressChartProps> = (
                     checked={enabledIds.has(tid)}
                     onChange={() => toggleTeamId(tid)}
                   />
+                  <TeamIcon team={teams[tid]} size={16} />
                   <span className="tl-line-swatch" style={{ background: swatchBg }} />
                   <span className="tl-filter-row-name">{teams[tid]?.name || tid}</span>
                   {rank !== undefined && <span className="tl-filter-row-rank">#{rank}</span>}
@@ -1172,7 +1174,7 @@ export const ScoreboardProgressChart: React.FC<ScoreboardProgressChartProps> = (
                       cy={cy}
                       r={isHighlighted ? 6.2 : pointRadius}
                       fill={tc.primary}
-                      stroke={tc.isSolid ? '#0f172a' : tc.secondary}
+                      stroke={tc.isSolid ? 'var(--bg-surface)' : tc.secondary}
                       strokeWidth={tc.isSolid ? 1.5 : 2}
                       style={{ pointerEvents: 'none' }}
                     />

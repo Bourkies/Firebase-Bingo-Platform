@@ -84,7 +84,7 @@ export const TeamHoverTooltip: React.FC<TeamHoverTooltipProps> = ({
 
         {scorecard.votedMvps.length > 0 && (
           <div className="team-hover-tooltip-row">
-            <span className="team-hover-tooltip-label" style={{ color: '#fbbf24' }}>
+            <span className="team-hover-tooltip-label" style={{ color: 'var(--status-partially-complete-text)' }}>
               Voted MVP
             </span>
             <span className="team-hover-tooltip-val">{votedMvpText}</span>

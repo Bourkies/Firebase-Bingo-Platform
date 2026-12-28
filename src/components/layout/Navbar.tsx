@@ -64,6 +64,8 @@ export const Navbar: React.FC = () => {
   const setPreferLowResBoardImages = useUIStore((state) => state.setPreferLowResBoardImages);
   const debugConsoleLogs = useUIStore((state) => state.debugConsoleLogs);
   const setDebugConsoleLogs = useUIStore((state) => state.setDebugConsoleLogs);
+  const pendingRecapEventId = useUIStore((state) => state.pendingRecapEventId);
+  const setPendingRecapEventId = useUIStore((state) => state.setPendingRecapEventId);
   const addToast = useUIStore((state) => state.addToast);
 
   const userProfile = useAuthStore((state) => state.userProfile);
@@ -120,6 +122,18 @@ export const Navbar: React.FC = () => {
     setIsRulesModalOpen(false);
     setIsRecapModalOpen(false);
   }, [eventId, inEventView, currentRoute]);
+
+  useEffect(() => {
+    if (!pendingRecapEventId) return;
+    if (!inEventView) {
+      setPendingRecapEventId(null);
+      return;
+    }
+    if (pendingRecapEventId === eventId && showRecapNavButton) {
+      setIsRecapModalOpen(true);
+      setPendingRecapEventId(null);
+    }
+  }, [pendingRecapEventId, inEventView, eventId, showRecapNavButton, setPendingRecapEventId]);
 
   const roleBadgeLabel = inEventView
     ? policy.preview.isActive
@@ -523,7 +537,7 @@ export const Navbar: React.FC = () => {
                       padding: '0 0.55rem',
                       borderRadius: 'var(--radius-sm)',
                       cursor: 'pointer',
-                      backgroundColor: 'rgba(255, 255, 255, 0.05)',
+                      backgroundColor: 'var(--bg-surface-elevated)',
                       border: '1px solid var(--border-subtle)',
                       whiteSpace: 'nowrap',
                     }}

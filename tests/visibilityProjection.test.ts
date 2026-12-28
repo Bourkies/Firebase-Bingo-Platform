@@ -1147,4 +1147,122 @@ describe('visibilityProjection', () => {
     });
     expect(proj10Stale.tableRows[3].rank).toBeNull();
   });
+
+  it('resolves visibility-aware, status-free Activity Feed tile tooltips for unlocked, hidden-points, and masked tiles', () => {
+    const boards = makeBoards();
+    const tiles: Record<string, TileDefinition> = {
+      ...makeTiles(),
+      t1: {
+        ...makeTiles().t1,
+        description: 'Kill the starter boss once.',
+        isBonusTile: true,
+      },
+      t3: {
+        ...makeTiles().t3,
+        description: 'Secret Board 2 boss details that must stay hidden.',
+      },
+    };
+    const teams: Record<string, TeamDefinition> = {
+      team_a: makeTeam('team_a', 'Alpha', 'Cap A'),
+      team_b: makeTeam('team_b', 'Bravo', 'Cap B'),
+    };
+    const teamProgress: Record<string, TeamProgress> = {
+      team_a: makeProgress('team_a', ['t1'], 5, 1000),
+      team_b: makeProgress('team_b', ['t1', 't2', 't3'], 25, 2000),
+    };
+
+    // 1. Open board with rival scores visible: unlocked tile returns details (no status field), locked board 2 tile is masked
+    const publicConfig: EventConfig = buildDefaultEventConfig({
+      boards,
+      boardVisibility: 'public',
+      scoreboardVisibility: 'public',
+      scoringMode: 'total_points',
+      visibilityConfig: {
+        showRivalStage: true,
+        showRivalScores: true,
+        showProgressChart: true,
+        showActivityFeed: true,
+        maskLockedBoardActivity: true,
+        standingsScope: 'all',
+      },
+    });
+    const policyA = resolveEventAccessPolicy({
+      userProfile: makeProfile({ uid: 'discord_team_a', discordId: 'team_a' }),
+      eventMember: makeMember({ uid: 'discord_team_a', discordId: 'team_a', teamId: 'team_a' }),
+      privilegedViewMode: 'competitor',
+      config: publicConfig,
+      eventStatus: 'active',
+      isOnline: true,
+      isDbConnected: true,
+    });
+    const projA = projectScoreboardView({
+      eventId: 'ev_tip',
+      policy: policyA,
+      config: publicConfig,
+      boards,
+      teams,
+      teamProgress,
+      tiles,
+      adjustments: [],
+      standingsSummary: null,
+      viewerUnlockedBoardIds: new Set(['board_1']),
+      selectedFilterTeam: 'all',
+    });
+
+    const ownT1Item = projA.activityFeed.find((a) => a.teamId === 'team_a' && a.tileId === 't1')!;
+    const ownTip = projA.resolveActivityTileTooltip(ownT1Item);
+    expect(ownTip).toMatchObject({
+      kind: 'tile',
+      tileId: 't1',
+      name: 'Tile 1',
+      description: 'Kill the starter boss once.',
+      isBonusTile: true,
+      points: 5,
+    });
+    expect(ownTip && 'status' in ownTip).toBe(false);
+
+    const rivalMaskedItem = projA.activityFeed.find((a) => a.teamId === 'team_b' && a.isMasked)!;
+    const maskedTip = projA.resolveActivityTileTooltip(rivalMaskedItem);
+    expect(maskedTip).toEqual({
+      kind: 'masked',
+      title: 'Board 2 Tile',
+      points: 15,
+    });
+    expect(maskedTip && 'description' in maskedTip).toBe(false);
+
+    // 2. Rival scores hidden strips points from rival tooltip while keeping own team points
+    const hiddenScoreConfig: EventConfig = {
+      ...publicConfig,
+      visibilityConfig: { ...publicConfig.visibilityConfig!, showRivalScores: false },
+    };
+    const projHidden = projectScoreboardView({
+      eventId: 'ev_tip',
+      policy: resolveEventAccessPolicy({
+        userProfile: makeProfile({ uid: 'discord_team_a', discordId: 'team_a' }),
+        eventMember: makeMember({ uid: 'discord_team_a', discordId: 'team_a', teamId: 'team_a' }),
+        privilegedViewMode: 'competitor',
+        config: hiddenScoreConfig,
+        eventStatus: 'active',
+        isOnline: true,
+        isDbConnected: true,
+      }),
+      config: hiddenScoreConfig,
+      boards,
+      teams,
+      teamProgress,
+      tiles,
+      adjustments: [],
+      standingsSummary: null,
+      viewerUnlockedBoardIds: new Set(['board_1']),
+      selectedFilterTeam: 'all',
+    });
+    const rivalOpenItem = projHidden.activityFeed.find(
+      (a) => a.teamId === 'team_b' && !a.isMasked
+    )!;
+    expect(projHidden.resolveActivityTileTooltip(rivalOpenItem)?.points).toBeNull();
+    const ownOpenItem = projHidden.activityFeed.find(
+      (a) => a.teamId === 'team_a' && a.tileId === 't1'
+    )!;
+    expect(projHidden.resolveActivityTileTooltip(ownOpenItem)?.points).toBe(5);
+  });
 });

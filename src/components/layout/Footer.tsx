@@ -1,8 +1,17 @@
 import React from 'react';
 import { getAppBuildInfo } from '../../utils/appVersion';
+import { useConnectionStore } from '../../stores/connectionStore';
 
 export const Footer: React.FC = () => {
   const buildInfo = getAppBuildInfo();
+  const isOnline = useConnectionStore((state) => state.isOnline);
+  const isDbConnected = useConnectionStore((state) => state.isDbConnected);
+  const isConnected = isOnline && isDbConnected;
+
+  const statusLabel = isConnected ? 'Live' : 'Offline';
+  const dotColor = isConnected
+    ? 'var(--status-verified-border)'
+    : 'var(--status-rejected-border)';
 
   return (
     <footer
@@ -20,7 +29,7 @@ export const Footer: React.FC = () => {
       }}
     >
       <div
-        title={buildInfo.tooltip}
+        title={`${statusLabel} • ${buildInfo.tooltip}`}
         style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.5rem' }}
       >
         <span
@@ -30,13 +39,13 @@ export const Footer: React.FC = () => {
             width: '8px',
             height: '8px',
             borderRadius: '50%',
-            backgroundColor: 'var(--success)',
-            boxShadow: '0 0 6px var(--success)',
+            backgroundColor: dotColor,
+            boxShadow: `0 0 6px ${dotColor}`,
             flexShrink: 0,
           }}
         />
         <span>
-          Firebase Bingo Platform v{buildInfo.version}
+          {statusLabel} · Firebase Bingo Platform v{buildInfo.version}
           {buildInfo.formattedDate ? ` · Updated ${buildInfo.formattedDate}` : ''}
         </span>
       </div>

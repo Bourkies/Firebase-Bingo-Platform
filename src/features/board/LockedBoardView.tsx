@@ -35,23 +35,17 @@ export const LockedBoardView: React.FC<LockedBoardViewProps> = ({
         textAlign: 'center',
       }}
     >
-      <div
+      <span
+        className="badge badge-locked"
         style={{
-          display: 'inline-flex',
-          alignItems: 'center',
           gap: '8px',
           padding: '6px 14px',
-          borderRadius: 'var(--radius-full)',
-          backgroundColor: 'rgba(148, 163, 184, 0.14)',
-          border: '1px solid var(--border-strong)',
-          color: 'var(--text-secondary)',
-          fontWeight: 700,
-          fontSize: '0.85rem',
+          fontSize: '0.84rem',
         }}
       >
         <Lock size={15} />
         <span>{displayTitle} — Locked</span>
-      </div>
+      </span>
 
       {censoredUrl ? (
         <div
@@ -85,8 +79,8 @@ export const LockedBoardView: React.FC<LockedBoardViewProps> = ({
         />
       ) : null}
 
-      <div style={{ maxWidth: '520px', width: '100%' }}>
-        <h3 style={{ margin: '0 0 0.5rem 0', fontSize: '1.15rem' }}>
+      <div style={{ maxWidth: '540px', width: '100%' }}>
+        <h3 style={{ margin: '0 0 0.6rem 0', fontSize: '1.15rem' }}>
           Complete these requirements to unlock
         </h3>
 
@@ -95,55 +89,117 @@ export const LockedBoardView: React.FC<LockedBoardViewProps> = ({
             This board is currently locked by event organizers.
           </p>
         ) : (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem', textAlign: 'left' }}>
-            {evalResult.groups.map((group, gIdx) => (
-              <div
-                key={gIdx}
-                style={{
-                  padding: '0.85rem 1rem',
-                  borderRadius: 'var(--radius-sm)',
-                  backgroundColor: 'var(--bg-surface-elevated)',
-                  border: `1px solid ${group.satisfied ? 'rgba(16, 185, 129, 0.45)' : 'var(--border-subtle)'}`,
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: '0.5rem',
-                }}
-              >
-                {evalResult.groups.length > 1 && (
-                  <div
-                    style={{
-                      fontSize: '0.74rem',
-                      fontWeight: 700,
-                      color: group.satisfied ? '#34d399' : 'var(--accent-primary)',
-                      textTransform: 'uppercase',
-                      letterSpacing: '0.04em',
-                    }}
-                  >
-                    {gIdx === 0 ? 'All of:' : 'Or all of:'}
-                  </div>
-                )}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.8rem', textAlign: 'left' }}>
+            {evalResult.groups.map((group, gIdx) => {
+              const doneCount = group.clauses.filter((c) => c.satisfied).length;
+              return (
+                <div
+                  key={gIdx}
+                  style={{
+                    padding: '0.9rem 1rem',
+                    borderRadius: 'var(--radius-sm)',
+                    backgroundColor: 'var(--bg-surface-elevated)',
+                    border: `1px solid ${group.satisfied ? 'var(--status-verified-border)' : 'var(--border-subtle)'}`,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '0.7rem',
+                  }}
+                >
+                  {evalResult.groups.length > 1 && (
+                    <div
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: '8px',
+                      }}
+                    >
+                      <span
+                        className={`badge ${
+                          group.satisfied
+                            ? 'badge-verified'
+                            : gIdx === 0
+                              ? 'badge-submitted'
+                              : 'badge-unlocked'
+                        }`}
+                      >
+                        {gIdx === 0 ? 'All Required' : 'Or Alternative'}
+                      </span>
+                      <span style={{ fontSize: '0.74rem', fontWeight: 600, color: 'var(--text-secondary)' }}>
+                        {doneCount} of {group.clauses.length} done
+                      </span>
+                    </div>
+                  )}
 
-                {group.clauses.map((clause, cIdx) => (
-                  <div
-                    key={cIdx}
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '8px',
-                      fontSize: '0.88rem',
-                      color: clause.satisfied ? '#34d399' : 'var(--text-primary)',
-                    }}
-                  >
-                    {clause.satisfied ? (
-                      <CheckCircle2 size={16} color="#10b981" style={{ flexShrink: 0 }} />
-                    ) : (
-                      <Circle size={16} color="var(--text-muted)" style={{ flexShrink: 0 }} />
-                    )}
-                    <span>{clause.label}</span>
-                  </div>
-                ))}
-              </div>
-            ))}
+                  {group.clauses.map((clause, cIdx) => {
+                    const hasNumericProgress = clause.targetValue > 1;
+                    const clampedCurrent = Math.max(0, Math.min(clause.currentValue, clause.targetValue));
+                    const pct = hasNumericProgress
+                      ? Math.round((clampedCurrent / clause.targetValue) * 100)
+                      : 0;
+
+                    return (
+                      <div key={cIdx}>
+                        <div
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            gap: '10px',
+                            fontSize: '0.88rem',
+                            color: clause.satisfied ? 'var(--status-verified-text)' : 'var(--text-primary)',
+                          }}
+                        >
+                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', minWidth: 0, fontWeight: 500 }}>
+                            {clause.satisfied ? (
+                              <CheckCircle2
+                                size={16}
+                                color="var(--status-verified-border)"
+                                style={{ flexShrink: 0 }}
+                              />
+                            ) : (
+                              <Circle
+                                size={16}
+                                color="var(--text-muted)"
+                                style={{ flexShrink: 0 }}
+                              />
+                            )}
+                            <span>{clause.label}</span>
+                          </span>
+
+                          {hasNumericProgress && (
+                            <span
+                              style={{
+                                fontFamily: 'var(--font-mono)',
+                                fontSize: '0.76rem',
+                                fontWeight: 700,
+                                whiteSpace: 'nowrap',
+                                color: clause.satisfied
+                                  ? 'var(--status-verified-text)'
+                                  : 'var(--accent-primary)',
+                              }}
+                            >
+                              {clause.satisfied
+                                ? `${clause.targetValue}/${clause.targetValue} · Done`
+                                : `${clause.currentValue}/${clause.targetValue} (${pct}%)`}
+                            </span>
+                          )}
+                        </div>
+
+                        {hasNumericProgress && (
+                          <progress
+                            className={`cond-progress${clause.satisfied ? ' cond-progress--done' : ''}`}
+                            value={clampedCurrent}
+                            max={clause.targetValue}
+                            aria-label={clause.label}
+                          />
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              );
+            })}
           </div>
         )}
       </div>

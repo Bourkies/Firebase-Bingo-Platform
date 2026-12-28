@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Archive, BookOpen, Eye, EyeOff, Layers, Plus, Presentation, RotateCcw } from 'lucide-react';
+import { Archive, BookOpen, Eye, EyeOff, Layers, Plus, Presentation, RotateCcw, Save } from 'lucide-react';
 import { HelpTip } from '../../components/ui/HelpTip';
 import { BufferedNumberInput } from '../../components/ui/BufferedNumberInput';
 import { AutoGrowTextarea } from '../../components/ui/AutoGrowTextarea';
@@ -59,6 +59,11 @@ interface EventRulesTabProps {
   onResolvingChange?: (resolving: boolean) => void;
   onDispatch: (command: BoardEditorCommand) => void;
   onLifecycleChange: (nextStatus: EventStatus, nextHidden?: boolean) => Promise<void>;
+  onSaveArchivedRecap?: (params: {
+    recapUrl: string | null;
+    recapLabel: string | null;
+    recapVisibility: RecapVisibility;
+  }) => Promise<void>;
   onResetEventProgress: (mode: ResetCleanupMode) => Promise<void>;
 }
 
@@ -72,6 +77,7 @@ export const EventRulesTab: React.FC<EventRulesTabProps> = ({
   onResolvingChange,
   onDispatch,
   onLifecycleChange,
+  onSaveArchivedRecap,
   onResetEventProgress,
 }) => {
   const boardArtResolver = usePostimgResolver(`${config.id}:primary`);
@@ -80,6 +86,18 @@ export const EventRulesTab: React.FC<EventRulesTabProps> = ({
   const [isResetEventModalOpen, setIsResetEventModalOpen] = useState(false);
   const [isResettingEvent, setIsResettingEvent] = useState(false);
   const [resetError, setResetError] = useState<string | null>(null);
+  const [archivedRecapUrl, setArchivedRecapUrl] = useState<string>(config.recapUrl || '');
+  const [archivedRecapLabel, setArchivedRecapLabel] = useState<string>(config.recapLabel || '');
+  const [archivedRecapVisibility, setArchivedRecapVisibility] = useState<RecapVisibility>(
+    config.recapVisibility || 'archived_only'
+  );
+  const [isSavingArchivedRecap, setIsSavingArchivedRecap] = useState(false);
+
+  useEffect(() => {
+    setArchivedRecapUrl(config.recapUrl || '');
+    setArchivedRecapLabel(config.recapLabel || '');
+    setArchivedRecapVisibility(config.recapVisibility || 'archived_only');
+  }, [config.id, config.recapUrl, config.recapLabel, config.recapVisibility]);
 
   const handleConfirmResetEvent = async (mode: ResetCleanupMode) => {
     if (!canResetEventProgress || isResettingEvent) return;
@@ -180,7 +198,7 @@ export const EventRulesTab: React.FC<EventRulesTabProps> = ({
             {currentStatus === 'draft'
               ? 'Draft events are hidden from players, spectators, and non-staff Site Admins.'
               : currentStatus === 'archived'
-                ? 'Archived events are read-only. You can still hide/unhide them or unarchive above.'
+                ? 'Archived events are read-only. You can still update the Event Presentation / Recap below, hide/unhide from Home, or unarchive above.'
                 : 'Active events appear on Home unless Setup Mode is enabled below.'}
           </div>
         </div>
@@ -421,114 +439,186 @@ export const EventRulesTab: React.FC<EventRulesTabProps> = ({
         </div>
 
         {/* Optional Event Presentation / Recap Document */}
-        <div
-          style={{
-            padding: '0.75rem',
-            borderRadius: '8px',
-            border: '1px solid var(--border-subtle)',
-            backgroundColor: 'var(--bg-surface-elevated)',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: '0.6rem',
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.84rem', fontWeight: 600 }}>
-              <Presentation size={15} color="var(--accent-primary)" />
-              <span>Event Presentation / Recap (Optional)</span>
-              <HelpTip
-                label="About Presentation / Recap"
-                text="Attach a Google Slides deck, doc, or external recap link (e.g. post-event presentation). Stored in staff-only private config whenever hidden."
-              />
-            </div>
-            {config.recapUrl?.trim() && (
-              <button
-                type="button"
-                className="btn btn-secondary"
-                style={{ padding: '4px 10px', fontSize: '0.75rem' }}
-                onClick={() => setIsRecapPreviewOpen(true)}
-              >
-                <Eye size={13} />
-                <span>Preview</span>
-              </button>
-            )}
-          </div>
+        {(() => {
+          const isArchivedRecapMode =
+            currentStatus === 'archived' && Boolean(onSaveArchivedRecap) && canManageLifecycle;
+          const activeRecapUrl = isArchivedRecapMode ? archivedRecapUrl : config.recapUrl || '';
+          const activeRecapLabel = isArchivedRecapMode
+            ? archivedRecapLabel
+            : config.recapLabel || '';
+          const activeRecapVisibility = isArchivedRecapMode
+            ? archivedRecapVisibility
+            : config.recapVisibility || 'archived_only';
+          const isRecapFieldDisabled = isArchivedRecapMode ? isSavingArchivedRecap : isReadOnly;
+          const isArchivedRecapDirty =
+            isArchivedRecapMode &&
+            ((archivedRecapUrl.trim() || null) !== (config.recapUrl?.trim() || null) ||
+              (archivedRecapLabel.trim() || null) !== (config.recapLabel?.trim() || null) ||
+              archivedRecapVisibility !== (config.recapVisibility || 'archived_only'));
+          const recapEmbed = activeRecapUrl.trim() ? resolveRulesEmbed(activeRecapUrl) : null;
+          const isRecapUrlInvalid = Boolean(activeRecapUrl.trim()) && !recapEmbed;
 
-          <input
-            type="url"
-            className="input"
-            disabled={isReadOnly}
-            value={config.recapUrl || ''}
-            placeholder="https://docs.google.com/presentation/d/..."
-            onChange={(e) =>
-              onDispatch({
-                type: 'update_config',
-                partial: { recapUrl: e.target.value || null },
-              })
+          const handleSaveArchivedRecapClick = async () => {
+            if (!onSaveArchivedRecap || isSavingArchivedRecap || isRecapUrlInvalid) return;
+            setIsSavingArchivedRecap(true);
+            try {
+              await onSaveArchivedRecap({
+                recapUrl: archivedRecapUrl.trim() || null,
+                recapLabel: archivedRecapLabel.trim() || null,
+                recapVisibility: archivedRecapVisibility,
+              });
+            } finally {
+              setIsSavingArchivedRecap(false);
             }
-          />
-          {config.recapUrl?.trim() && (() => {
-            const recapEmbed = resolveRulesEmbed(config.recapUrl);
-            return recapEmbed ? (
-              <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
-                {getRulesProviderLabel(recapEmbed.provider)}
-              </div>
-            ) : (
-              <div style={{ fontSize: '0.72rem', color: '#f59e0b' }}>
-                Enter a valid https:// or http:// URL.
-              </div>
-            );
-          })()}
+          };
 
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: '8px' }}>
-            <div>
-              <label style={{ display: 'block', fontSize: '0.75rem', color: 'var(--text-secondary)', marginBottom: '3px' }}>
-                Button Label
-              </label>
+          return (
+            <div
+              style={{
+                padding: '0.75rem',
+                borderRadius: '8px',
+                border: isArchivedRecapMode
+                  ? '1px solid var(--accent-glow)'
+                  : '1px solid var(--border-subtle)',
+                backgroundColor: 'var(--bg-surface-elevated)',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '0.6rem',
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.84rem', fontWeight: 600 }}>
+                  <Presentation size={15} color="var(--accent-primary)" />
+                  <span>Event Presentation / Recap (Optional)</span>
+                  <HelpTip
+                    label="About Presentation / Recap"
+                    text="Attach a Google Slides deck, doc, or external recap link (e.g. post-event presentation). Can be added or updated even after the event is archived. Stored in staff-only private config whenever hidden."
+                  />
+                  {isArchivedRecapMode && (
+                    <span className="badge badge-submitted" style={{ fontSize: '0.62rem', padding: '1px 6px' }}>
+                      Editable while archived
+                    </span>
+                  )}
+                </div>
+                {activeRecapUrl.trim() && (
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    style={{ padding: '4px 10px', fontSize: '0.75rem' }}
+                    onClick={() => setIsRecapPreviewOpen(true)}
+                  >
+                    <Eye size={13} />
+                    <span>Preview</span>
+                  </button>
+                )}
+              </div>
+
               <input
-                type="text"
+                type="url"
                 className="input"
-                maxLength={40}
-                disabled={isReadOnly}
-                value={config.recapLabel || ''}
-                placeholder="Presentation"
-                onChange={(e) =>
-                  onDispatch({
-                    type: 'update_config',
-                    partial: { recapLabel: e.target.value || null },
-                  })
-                }
+                disabled={isRecapFieldDisabled}
+                value={activeRecapUrl}
+                placeholder="https://docs.google.com/presentation/d/..."
+                onChange={(e) => {
+                  if (isArchivedRecapMode) {
+                    setArchivedRecapUrl(e.target.value);
+                  } else {
+                    onDispatch({
+                      type: 'update_config',
+                      partial: { recapUrl: e.target.value || null },
+                    });
+                  }
+                }}
+              />
+              {activeRecapUrl.trim() &&
+                (recapEmbed ? (
+                  <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
+                    {getRulesProviderLabel(recapEmbed.provider)}
+                  </div>
+                ) : (
+                  <div style={{ fontSize: '0.72rem', color: 'var(--status-partially-complete-text)' }}>
+                    Enter a valid https:// or http:// URL.
+                  </div>
+                ))}
+
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: '8px' }}>
+                <div>
+                  <label style={{ display: 'block', fontSize: '0.75rem', color: 'var(--text-secondary)', marginBottom: '3px' }}>
+                    Button Label
+                  </label>
+                  <input
+                    type="text"
+                    className="input"
+                    maxLength={40}
+                    disabled={isRecapFieldDisabled}
+                    value={activeRecapLabel}
+                    placeholder="Presentation"
+                    onChange={(e) => {
+                      if (isArchivedRecapMode) {
+                        setArchivedRecapLabel(e.target.value);
+                      } else {
+                        onDispatch({
+                          type: 'update_config',
+                          partial: { recapLabel: e.target.value || null },
+                        });
+                      }
+                    }}
+                  />
+                </div>
+                <div>
+                  <label style={{ display: 'block', fontSize: '0.75rem', color: 'var(--text-secondary)', marginBottom: '3px' }}>
+                    Visibility
+                  </label>
+                  <select
+                    className="input"
+                    disabled={isRecapFieldDisabled}
+                    value={activeRecapVisibility}
+                    onChange={(e) => {
+                      const nextVis = e.target.value as RecapVisibility;
+                      if (isArchivedRecapMode) {
+                        setArchivedRecapVisibility(nextVis);
+                      } else {
+                        onDispatch({
+                          type: 'update_config',
+                          partial: { recapVisibility: nextVis },
+                        });
+                      }
+                    }}
+                  >
+                    <option value="archived_only">Archived Only (Default)</option>
+                    <option value="always">Always Visible (When Live)</option>
+                    <option value="staff_only">Staff Only</option>
+                  </select>
+                </div>
+              </div>
+
+              {isArchivedRecapMode && (
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap', paddingTop: '2px' }}>
+                  <span style={{ fontSize: '0.72rem', color: isArchivedRecapDirty ? 'var(--status-partially-complete-text)' : 'var(--text-muted)' }}>
+                    {isArchivedRecapDirty ? 'Unsaved presentation changes' : 'Saved directly without unarchiving this event.'}
+                  </span>
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    style={{ padding: '5px 12px', fontSize: '0.78rem' }}
+                    disabled={isSavingArchivedRecap || !isArchivedRecapDirty || isRecapUrlInvalid}
+                    onClick={() => void handleSaveArchivedRecapClick()}
+                  >
+                    <Save size={13} />
+                    <span>{isSavingArchivedRecap ? 'Saving...' : 'Save Presentation'}</span>
+                  </button>
+                </div>
+              )}
+
+              <RulesDocModal
+                isOpen={isRecapPreviewOpen}
+                onClose={() => setIsRecapPreviewOpen(false)}
+                rulesUrl={activeRecapUrl}
+                title={`${config.pageTitle || 'Event'} — ${resolveRecapButtonLabel(activeRecapLabel)}`}
               />
             </div>
-            <div>
-              <label style={{ display: 'block', fontSize: '0.75rem', color: 'var(--text-secondary)', marginBottom: '3px' }}>
-                Visibility
-              </label>
-              <select
-                className="input"
-                disabled={isReadOnly}
-                value={config.recapVisibility || 'archived_only'}
-                onChange={(e) =>
-                  onDispatch({
-                    type: 'update_config',
-                    partial: { recapVisibility: e.target.value as RecapVisibility },
-                  })
-                }
-              >
-                <option value="archived_only">Archived Only (Default)</option>
-                <option value="always">Always Visible (When Live)</option>
-                <option value="staff_only">Staff Only</option>
-              </select>
-            </div>
-          </div>
-
-          <RulesDocModal
-            isOpen={isRecapPreviewOpen}
-            onClose={() => setIsRecapPreviewOpen(false)}
-            rulesUrl={config.recapUrl}
-            title={`${config.pageTitle || 'Event'} — ${resolveRecapButtonLabel(config.recapLabel)}`}
-          />
-        </div>
+          );
+        })()}
 
         <div>
           <label style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-secondary)', marginBottom: '4px' }}>

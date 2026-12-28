@@ -11,12 +11,14 @@ interface ModalAccentColors {
 interface ModalDialogProps {
   isOpen: boolean;
   onClose: () => void;
-  title: React.ReactNode;
+  title?: React.ReactNode;
   subtitle?: React.ReactNode;
   leadingVisual?: React.ReactNode;
   maxWidth?: string;
   dismissible?: boolean;
   showCloseButton?: boolean;
+  hideHeader?: boolean;
+  ariaLabelledBy?: string;
   accentColors?: ModalAccentColors | null;
   children: React.ReactNode;
 }
@@ -35,6 +37,8 @@ export const ModalDialog: React.FC<ModalDialogProps> = ({
   maxWidth = '640px',
   dismissible = true,
   showCloseButton = true,
+  hideHeader = false,
+  ariaLabelledBy,
   accentColors = null,
   children,
 }) => {
@@ -118,7 +122,7 @@ export const ModalDialog: React.FC<ModalDialogProps> = ({
   return (
     <dialog
       ref={dialogRef}
-      aria-labelledby={titleId}
+      aria-labelledby={hideHeader ? ariaLabelledBy : titleId}
       {...({ closedby: dismissible ? 'any' : 'none' } as Record<string, string>)}
       className={accentColors ? 'modal-dialog card ta-frame' : 'modal-dialog card rune-glow'}
       style={{
@@ -141,58 +145,60 @@ export const ModalDialog: React.FC<ModalDialogProps> = ({
           : { border: '1px solid var(--border-subtle)' }),
       }}
     >
-      <div
-        style={{
-          display: 'flex',
-          alignItems: 'flex-start',
-          justifyContent: 'space-between',
-          gap: '1rem',
-          marginBottom: '1rem',
-        }}
-      >
+      {!hideHeader && (
         <div
           style={{
             display: 'flex',
-            alignItems: leadingVisual ? 'center' : 'flex-start',
-            gap: leadingVisual ? '0.85rem' : 0,
-            minWidth: 0,
+            alignItems: 'flex-start',
+            justifyContent: 'space-between',
+            gap: '1rem',
+            marginBottom: '1rem',
           }}
         >
-          {leadingVisual}
-          <div style={{ minWidth: 0 }}>
-            <h1
-              id={titleId}
-              style={{
-                margin: 0,
-                fontSize: '1.25rem',
-                fontWeight: 700,
-                display: 'flex',
-                alignItems: 'center',
-                gap: '0.5rem',
-                flexWrap: 'wrap',
-              }}
-            >
-              {title}
-            </h1>
-            {subtitle && (
-              <div style={{ fontSize: '0.82rem', color: 'var(--text-muted)', marginTop: '0.25rem' }}>
-                {subtitle}
-              </div>
-            )}
-          </div>
-        </div>
-        {showCloseButton && dismissible && (
-          <button
-            type="button"
-            className="btn btn-secondary btn-icon"
-            onClick={onClose}
-            aria-label="Close dialog"
-            style={{ flexShrink: 0 }}
+          <div
+            style={{
+              display: 'flex',
+              alignItems: leadingVisual ? 'center' : 'flex-start',
+              gap: leadingVisual ? '0.85rem' : 0,
+              minWidth: 0,
+            }}
           >
-            <X size={18} />
-          </button>
-        )}
-      </div>
+            {leadingVisual}
+            <div style={{ minWidth: 0 }}>
+              <h1
+                id={titleId}
+                style={{
+                  margin: 0,
+                  fontSize: '1.25rem',
+                  fontWeight: 700,
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '0.5rem',
+                  flexWrap: 'wrap',
+                }}
+              >
+                {title}
+              </h1>
+              {subtitle && (
+                <div style={{ fontSize: '0.82rem', color: 'var(--text-muted)', marginTop: '0.25rem' }}>
+                  {subtitle}
+                </div>
+              )}
+            </div>
+          </div>
+          {showCloseButton && dismissible && (
+            <button
+              type="button"
+              className="btn btn-secondary btn-icon"
+              onClick={onClose}
+              aria-label="Close dialog"
+              style={{ flexShrink: 0 }}
+            >
+              <X size={18} />
+            </button>
+          )}
+        </div>
+      )}
 
       {children}
     </dialog>

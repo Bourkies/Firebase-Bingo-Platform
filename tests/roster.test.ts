@@ -789,6 +789,25 @@ describe('Deep Roster & Team Branding Service (In-Memory Adapter)', () => {
       now: 950,
     });
     expect(renamedSelf.iconExpression).toBe('dragon');
+
+    // Resetting both primaryColor and secondaryColor to null returns to Unassigned Gray and frees the colorway pair
+    const resetGray = planTeamBrandingUpdate({
+      team: renamedSelf,
+      existingTeams: [renamedSelf],
+      updates: { primaryColor: null, secondaryColor: null },
+      now: 1000,
+    });
+    expect(resetGray.primaryColor).toBeNull();
+    expect(resetGray.secondaryColor).toBeNull();
+
+    const reclaimedPair = planTeamBrandingUpdate({
+      team: { ...team, id: 'team_c', name: 'Charlie', primaryColor: null, secondaryColor: null },
+      existingTeams: [resetGray],
+      updates: { primaryColor: '#3b82f6', secondaryColor: '#06b6d4' },
+      now: 1050,
+    });
+    expect(reclaimedPair.primaryColor).toBe('#3b82f6');
+    expect(reclaimedPair.secondaryColor).toBe('#06b6d4');
   });
 
   it('deleteTeam runs planTeamProgressReset across archive, hard_delete (draft/active), and archived events', async () => {

@@ -28,6 +28,7 @@ import { BoardTileTooltip } from '../../components/board/BoardTileTooltip';
 import { computeTooltipCoords } from '../../components/ui/FloatingPopoverTooltip';
 import { BoardStatusLegend } from '../../components/board/BoardStatusLegend';
 import { BoardHero, type BoardHeroBoardMeta } from '../../components/board/BoardHero';
+import { StatusBanner } from '../../components/ui/StatusBanner';
 import { getTeamCaptainNames, resolveContributorNames } from '../../domain/roster';
 import { resolveTeamColors } from '../../domain/teamColors';
 import {
@@ -1017,83 +1018,48 @@ export const BoardPage: React.FC = () => {
     <div style={{ padding: '1rem 1.25rem', maxWidth: '1600px', margin: '0 auto', width: '100%' }}>
       {/* Admin Setup Mode Warning */}
       {policy.board.showSetupModeWarning && (
-        <div
-          style={{
-            marginBottom: '0.85rem',
-            padding: '0.75rem 1rem',
-            borderRadius: 'var(--radius-sm)',
-            backgroundColor: 'rgba(245, 158, 11, 0.14)',
-            border: '1px solid #f59e0b',
-            color: '#fbbf24',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '8px',
-            fontWeight: 700,
-            fontSize: '0.95rem',
-          }}
+        <StatusBanner
+          tone="warning"
+          icon={<AlertTriangle size={18} />}
+          style={{ marginBottom: '0.85rem', fontWeight: 700, fontSize: '0.92rem' }}
         >
-          <AlertTriangle size={18} />
-          <span>SETUP MODE IS ON — Board is hidden from non-God-View users.</span>
-        </div>
+          SETUP MODE IS ON — Board is hidden from non-God-View users.
+        </StatusBanner>
       )}
 
       {/* Archived Event Banner */}
       {isArchived && (
-        <div
-          style={{
-            marginBottom: '0.85rem',
-            padding: '0.65rem 1rem',
-            borderRadius: 'var(--radius-sm)',
-            backgroundColor: 'rgba(100, 116, 139, 0.16)',
-            border: '1px solid var(--border-strong)',
-            color: 'var(--text-secondary)',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '8px',
-            fontSize: '0.88rem',
-          }}
+        <StatusBanner
+          tone="neutral"
+          icon={<Archive size={16} />}
+          style={{ marginBottom: '0.85rem', fontSize: '0.88rem' }}
         >
-          <Archive size={16} />
-          <span>
-            <strong>Archived Event:</strong> This board is preserved in read-only mode for historical viewing.
-          </span>
-        </div>
+          <strong>Archived Event:</strong> This board is preserved in read-only mode for historical viewing.
+        </StatusBanner>
       )}
 
       {/* Censored Banner */}
       {isCensored && (
-        <div
-          style={{
-            marginBottom: '0.85rem',
-            padding: '0.65rem 1rem',
-            borderRadius: 'var(--radius-sm)',
-            backgroundColor: 'rgba(56, 189, 248, 0.12)',
-            border: '1px solid rgba(56, 189, 248, 0.35)',
-            color: '#7dd3fc',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            flexWrap: 'wrap',
-            gap: '8px',
-            fontSize: '0.88rem',
-          }}
+        <StatusBanner
+          tone="info"
+          icon={<Lock size={16} />}
+          style={{ marginBottom: '0.85rem', fontSize: '0.88rem' }}
+          action={
+            policy.board.canBypassGatesWithGodView ? (
+              <button
+                type="button"
+                className="btn btn-secondary"
+                style={{ padding: '4px 10px', fontSize: '0.78rem' }}
+                onClick={togglePrivilegedViewMode}
+              >
+                <Eye size={14} />
+                <span>Switch to God View</span>
+              </button>
+            ) : undefined
+          }
         >
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
-            <Lock size={16} />
-            <span>Tile details are censored until the event begins. Submissions are paused.</span>
-          </span>
-          {policy.board.canBypassGatesWithGodView && (
-            <button
-              type="button"
-              className="btn btn-secondary"
-              style={{ padding: '4px 10px', fontSize: '0.78rem' }}
-              onClick={togglePrivilegedViewMode}
-            >
-              <Eye size={14} />
-              <span>Switch to God View</span>
-            </button>
-          )}
-        </div>
+          Tile details are censored until the event begins. Submissions are paused.
+        </StatusBanner>
       )}
 
       {/* Unified Edge-Feather Fluid Board Hero (banner, team identity, static score, pickers) */}

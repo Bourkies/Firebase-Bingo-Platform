@@ -12,14 +12,13 @@ export const ToastContainer: React.FC = () => {
     <div
       style={{
         position: 'fixed',
-        bottom: '1.5rem',
-        right: '1.5rem',
+        bottom: '1rem',
+        right: '1rem',
         zIndex: 9999,
         display: 'flex',
         flexDirection: 'column',
         gap: '0.75rem',
-        maxWidth: '380px',
-        width: '100%',
+        width: 'min(380px, calc(100vw - 2rem))',
         pointerEvents: 'none',
       }}
     >

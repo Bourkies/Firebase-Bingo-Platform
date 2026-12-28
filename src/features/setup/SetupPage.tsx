@@ -28,7 +28,10 @@ import { useEventAccessPolicy } from '../../hooks/useEventAccessPolicy';
 import { useViewAsSession } from '../../hooks/useViewAsSession';
 import { VirtualCanvas, type BoardImageStatus } from '../../components/board/VirtualCanvas';
 import { SvgTile, type TileLabelMode } from '../../components/board/SvgTile';
-import { updateEventLifecycle } from '../../services/firestore/eventLifecycle';
+import {
+  updateArchivedEventRecap,
+  updateEventLifecycle,
+} from '../../services/firestore/eventLifecycle';
 import { resetEventProgress } from '../../services/firestore/progressReset';
 import type { ResetCleanupMode } from '../../domain/progressReset';
 import {
@@ -53,7 +56,7 @@ import {
 import { STYLE_EDITOR_STATUS_ORDER, TILE_STATUS_META } from '../../domain/tileStyle';
 import { createLogger } from '../../utils/logger';
 import { preloadBoardImage } from '../../utils/boardImageCache';
-import type { EventStatus, TileProgressStatus, TileShape } from '../../types';
+import type { EventStatus, RecapVisibility, TileProgressStatus, TileShape } from '../../types';
 
 const log = createLogger('Setup');
 import { useBoardEditor } from './useBoardEditor';
@@ -347,6 +350,32 @@ export const SetupPage: React.FC = () => {
     }
   };
 
+  const handleSaveArchivedRecap = async (params: {
+    recapUrl: string | null;
+    recapLabel: string | null;
+    recapVisibility: RecapVisibility;
+  }) => {
+    try {
+      await updateArchivedEventRecap({
+        eventId,
+        ...params,
+      });
+      addToast({
+        type: 'success',
+        title: 'Presentation Saved',
+        message: 'Updated event presentation settings on this archived event.',
+      });
+    } catch (err) {
+      log.error(`Failed to update archived presentation for [${eventId}]:`, err);
+      addToast({
+        type: 'error',
+        title: 'Save Failed',
+        message: err instanceof Error ? err.message : 'Unable to save presentation settings.',
+      });
+      throw err;
+    }
+  };
+
   const handleShapeAppliedBoardWide = (shape: TileShape) => {
     addToast({
       type: 'success',
@@ -616,6 +645,7 @@ export const SetupPage: React.FC = () => {
               onResolvingChange={setIsResolvingBoardArt}
               onDispatch={dispatch}
               onLifecycleChange={handleLifecycleChange}
+              onSaveArchivedRecap={handleSaveArchivedRecap}
               onResetEventProgress={handleResetEventProgress}
             />
           )}

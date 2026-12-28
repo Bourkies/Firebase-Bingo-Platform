@@ -1,5 +1,6 @@
 import {
   deleteDoc,
+  doc,
   getDoc,
   getDocs,
   setDoc,
@@ -123,6 +124,17 @@ const firestoreEventLifecycleStore: EventLifecycleStore = {
     await setDoc(eventPrivateConfigDocRef(eventId), privateConfig, { merge: true });
   },
 
+  async updateEventPrivateRecap(eventId, recapUrl, now) {
+    const ref = eventPrivateConfigDocRef(eventId);
+    const snap = await getDoc(ref);
+    if (snap.exists()) {
+      await updateDoc(ref, { recapUrl, updatedAt: now });
+    } else {
+      // Raw doc ref ensures only the 2 keys allowed on archived config/private create are sent.
+      await setDoc(doc(db, 'events', eventId, 'config', 'private'), { recapUrl, updatedAt: now });
+    }
+  },
+
   async commitInitialEventBundle({
     eventId,
     config,
@@ -228,6 +240,7 @@ const eventLifecycleService = createEventLifecycleService(firestoreEventLifecycl
 export const createEvent = eventLifecycleService.createEvent;
 export const deleteDraftEvent = eventLifecycleService.deleteDraftEvent;
 export const updateEventLifecycle = eventLifecycleService.updateEventLifecycle;
+export const updateArchivedEventRecap = eventLifecycleService.updateArchivedEventRecap;
 export const assignEventStaff = eventLifecycleService.assignEventStaff;
 export const removeEventStaff = eventLifecycleService.removeEventStaff;
 export const setUserSiteAdmin = eventLifecycleService.setUserSiteAdmin;

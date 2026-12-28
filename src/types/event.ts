@@ -79,6 +79,8 @@ export const EventMetaSchema = z.object({
   isLegacyImport: z.boolean().default(false),
   startTime: z.number().nullable().default(null),
   endTime: z.number().nullable().default(null),
+  recapUrl: z.string().optional().nullable().default(null),
+  recapLabel: z.string().max(40).optional().nullable().default(null),
   createdAt: z.number().default(() => Date.now()),
   updatedAt: z.number().default(() => Date.now()),
   scoringMode: ScoringModeSchema.optional(),

@@ -14,15 +14,19 @@ import {
   Wrench,
   ChevronDown,
   ChevronUp,
+  Presentation,
 } from 'lucide-react';
 import { useEventStore } from '@/stores/eventStore';
 import { useAuthStore } from '@/stores/authStore';
+import { useUIStore } from '@/stores/uiStore';
 import { navigate } from '@/stores/navigation';
+import { resolveRecapButtonLabel, resolveRulesEmbed } from '@/utils/rulesEmbed';
 import {
   isMemberEventAdmin,
+  isMemberEventStaff,
   partitionHomeEvents,
 } from '@/domain/eventLifecycle';
-import type { EventMeta } from '@/types';
+import type { EventMember, EventMeta } from '@/types';
 
 function formatShortDate(ts: number | null | undefined): string | null {
   if (!ts) return null;
@@ -112,9 +116,11 @@ interface EventCardProps {
   event: EventMeta;
   featured?: boolean;
   isAdmin: boolean;
+  membership?: EventMember | null;
   nowMs: number;
   onOpenBoard: (eventId: string) => void;
   onOpenScoreboard: (eventId: string) => void;
+  onOpenPresentation: (eventId: string, hasScoreboard: boolean) => void;
   onOpenDesigner: (eventId: string) => void;
 }
 
@@ -127,9 +133,11 @@ const EventCard: React.FC<EventCardProps> = ({
   event,
   featured = false,
   isAdmin,
+  membership = null,
   nowMs,
   onOpenBoard,
   onOpenScoreboard,
+  onOpenPresentation,
   onOpenDesigner,
 }) => {
   const [imgFailed, setImgFailed] = useState(false);
@@ -171,31 +179,35 @@ const EventCard: React.FC<EventCardProps> = ({
     event.status !== 'draft' &&
     !event.setupModeEnabled &&
     !event.censorTilesBeforeEvent;
+  const recapEmbed = event.recapUrl ? resolveRulesEmbed(event.recapUrl) : null;
+  const showRecapBtn =
+    Boolean(recapEmbed) &&
+    event.status !== 'draft' &&
+    !event.setupModeEnabled &&
+    !event.censorTilesBeforeEvent;
 
   const hasPreviewImage = Boolean(event.previewImageUrl && !imgFailed);
+  const isPlaying = Boolean(membership?.teamId);
+  const isStaff = isMemberEventStaff(membership);
+
+  const thumbClasses = [
+    'home-event-thumb',
+    featured ? 'home-event-thumb--featured' : '',
+    hasPreviewImage
+      ? 'home-event-thumb--image'
+      : event.censorTilesBeforeEvent
+        ? 'home-event-thumb--censored'
+        : event.status === 'draft' || event.setupModeEnabled
+          ? 'home-event-thumb--draft'
+          : event.status === 'archived'
+            ? 'home-event-thumb--archived'
+            : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
 
   const previewNode = (
-    <div
-      style={{
-        position: 'relative',
-        width: '100%',
-        height: featured ? '100%' : '164px',
-        minHeight: featured ? '220px' : undefined,
-        overflow: 'hidden',
-        borderRadius: featured ? 'var(--radius-md)' : 'var(--radius-sm)',
-        background: hasPreviewImage
-          ? 'var(--bg-surface-elevated)'
-          : event.censorTilesBeforeEvent
-            ? 'linear-gradient(135deg, rgba(56, 189, 248, 0.22) 0%, rgba(30, 41, 59, 0.95) 100%)'
-            : event.status === 'archived'
-              ? 'linear-gradient(135deg, rgba(100, 116, 139, 0.25) 0%, rgba(15, 23, 42, 0.95) 100%)'
-              : 'linear-gradient(135deg, rgba(0, 210, 255, 0.22) 0%, rgba(58, 123, 213, 0.35) 55%, rgba(15, 23, 42, 0.95) 100%)',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        border: '1px solid var(--border-subtle)',
-      }}
-    >
+    <div className={thumbClasses}>
       {hasPreviewImage ? (
         <img
           src={event.previewImageUrl!}
@@ -217,15 +229,15 @@ const EventCard: React.FC<EventCardProps> = ({
         >
           {event.censorTilesBeforeEvent ? (
             <>
-              <Lock size={featured ? 36 : 28} color="#7dd3fc" />
-              <span style={{ fontSize: '0.8rem', fontWeight: 600, color: '#7dd3fc' }}>
+              <Lock size={featured ? 36 : 28} color="var(--status-submitted-text)" />
+              <span style={{ fontSize: '0.8rem', fontWeight: 700, color: 'var(--status-submitted-text)' }}>
                 Tiles Hidden Until Start
               </span>
             </>
           ) : event.status === 'draft' || event.setupModeEnabled ? (
             <>
-              <Wrench size={featured ? 36 : 28} color="#fbbf24" />
-              <span style={{ fontSize: '0.8rem', fontWeight: 600, color: '#fbbf24' }}>
+              <Wrench size={featured ? 36 : 28} color="var(--status-partially-complete-text)" />
+              <span style={{ fontSize: '0.8rem', fontWeight: 700, color: 'var(--status-partially-complete-text)' }}>
                 In Preparation
               </span>
             </>
@@ -241,18 +253,7 @@ const EventCard: React.FC<EventCardProps> = ({
       )}
 
       {featured && (
-        <span
-          className="badge"
-          style={{
-            position: 'absolute',
-            top: '12px',
-            left: '12px',
-            background: 'rgba(13, 17, 23, 0.8)',
-            borderColor: 'var(--accent-primary)',
-            color: 'var(--accent-primary)',
-            backdropFilter: 'blur(6px)',
-          }}
-        >
+        <span className="badge home-featured-badge">
           <Sparkles size={11} />
           <span>Featured</span>
         </span>
@@ -262,19 +263,8 @@ const EventCard: React.FC<EventCardProps> = ({
 
   return (
     <article
-      className="card"
-      role="button"
-      tabIndex={0}
-      onClick={() => onOpenBoard(event.id)}
-      onKeyDown={(e) => {
-        if (e.target !== e.currentTarget) return;
-        if (e.key === 'Enter' || e.key === ' ') {
-          e.preventDefault();
-          onOpenBoard(event.id);
-        }
-      }}
+      className={`card home-event-card${featured ? ' home-event-card--featured' : ''}`}
       style={{
-        cursor: 'pointer',
         display: featured ? 'grid' : 'flex',
         gridTemplateColumns: featured ? 'repeat(auto-fit, minmax(min(260px, 100%), 1fr))' : undefined,
         flexDirection: featured ? undefined : 'column',
@@ -282,7 +272,6 @@ const EventCard: React.FC<EventCardProps> = ({
         padding: featured ? '1.35rem' : '1rem',
         borderColor: featured ? 'var(--accent-glow)' : 'var(--border-subtle)',
         boxShadow: featured ? 'var(--shadow-glow)' : 'var(--shadow-sm)',
-        transition: 'transform 0.16s ease, border-color 0.16s ease',
       }}
     >
       {previewNode}
@@ -305,6 +294,11 @@ const EventCard: React.FC<EventCardProps> = ({
                 <span>{b.label}</span>
               </span>
             ))}
+            {isPlaying ? (
+              <span className="badge badge-submitted">Playing</span>
+            ) : isStaff ? (
+              <span className="badge badge-unlocked">Staff</span>
+            ) : null}
             {timing && (
               <span
                 style={{
@@ -312,7 +306,7 @@ const EventCard: React.FC<EventCardProps> = ({
                   alignItems: 'center',
                   gap: '4px',
                   fontSize: '0.75rem',
-                  color: 'var(--text-muted)',
+                  color: 'var(--text-secondary)',
                 }}
               >
                 <Calendar size={12} />
@@ -330,7 +324,13 @@ const EventCard: React.FC<EventCardProps> = ({
                 wordBreak: 'break-word',
               }}
             >
-              {event.title}
+              <button
+                type="button"
+                className="home-event-card-primary"
+                onClick={() => onOpenBoard(event.id)}
+              >
+                {event.title}
+              </button>
             </h2>
             <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginTop: '2px' }}>
               {event.organizationName}
@@ -422,6 +422,21 @@ const EventCard: React.FC<EventCardProps> = ({
             </button>
           )}
 
+          {showRecapBtn && (
+            <button
+              type="button"
+              className="btn btn-secondary"
+              style={{ padding: featured ? '0.55rem 0.9rem' : '0.42rem 0.72rem', fontSize: '0.82rem' }}
+              onClick={(e) => {
+                e.stopPropagation();
+                onOpenPresentation(event.id, showScoreboardBtn);
+              }}
+            >
+              <Presentation size={14} />
+              <span>{resolveRecapButtonLabel(event.recapLabel)}</span>
+            </button>
+          )}
+
           {isAdmin && (
             <button
               type="button"
@@ -452,6 +467,7 @@ export const HomePage: React.FC = () => {
   const userMemberships = useAuthStore((s) => s.userMemberships);
   const isAuthInitialized = useAuthStore((s) => s.isInitialized);
   const isMembershipsSettled = useAuthStore((s) => s.isMembershipsSettled);
+  const setPendingRecapEventId = useUIStore((s) => s.setPendingRecapEventId);
 
   const [nowMs, setNowMs] = useState(() => Date.now());
 
@@ -472,6 +488,11 @@ export const HomePage: React.FC = () => {
 
   const openEventRoute = (eventId: string, route: 'board' | 'overview' | 'setup') => {
     navigate(route, { eventId });
+  };
+
+  const openEventPresentation = (eventId: string, hasScoreboard: boolean) => {
+    setPendingRecapEventId(eventId);
+    navigate(hasScoreboard ? 'overview' : 'board', { eventId });
   };
 
   const hasAnyVisible =
@@ -583,9 +604,11 @@ export const HomePage: React.FC = () => {
                 event={featuredEvent}
                 featured
                 isAdmin={isMemberEventAdmin(userMemberships[featuredEvent.id])}
+                membership={userMemberships[featuredEvent.id] ?? null}
                 nowMs={nowMs}
                 onOpenBoard={(id) => openEventRoute(id, 'board')}
                 onOpenScoreboard={(id) => openEventRoute(id, 'overview')}
+                onOpenPresentation={openEventPresentation}
                 onOpenDesigner={(id) => openEventRoute(id, 'setup')}
               />
             </section>
@@ -607,9 +630,11 @@ export const HomePage: React.FC = () => {
                     key={ev.id}
                     event={ev}
                     isAdmin={isMemberEventAdmin(userMemberships[ev.id])}
+                    membership={userMemberships[ev.id] ?? null}
                     nowMs={nowMs}
                     onOpenBoard={(id) => openEventRoute(id, 'board')}
                     onOpenScoreboard={(id) => openEventRoute(id, 'overview')}
+                    onOpenPresentation={openEventPresentation}
                     onOpenDesigner={(id) => openEventRoute(id, 'setup')}
                   />
                 ))}
@@ -636,9 +661,11 @@ export const HomePage: React.FC = () => {
                     key={ev.id}
                     event={ev}
                     isAdmin={isMemberEventAdmin(userMemberships[ev.id])}
+                    membership={userMemberships[ev.id] ?? null}
                     nowMs={nowMs}
                     onOpenBoard={(id) => openEventRoute(id, 'board')}
                     onOpenScoreboard={(id) => openEventRoute(id, 'overview')}
+                    onOpenPresentation={openEventPresentation}
                     onOpenDesigner={(id) => openEventRoute(id, 'setup')}
                   />
                 ))}
@@ -662,9 +689,11 @@ export const HomePage: React.FC = () => {
                     key={ev.id}
                     event={ev}
                     isAdmin={isMemberEventAdmin(userMemberships[ev.id])}
+                    membership={userMemberships[ev.id] ?? null}
                     nowMs={nowMs}
                     onOpenBoard={(id) => openEventRoute(id, 'board')}
                     onOpenScoreboard={(id) => openEventRoute(id, 'overview')}
+                    onOpenPresentation={openEventPresentation}
                     onOpenDesigner={(id) => openEventRoute(id, 'setup')}
                   />
                 ))}

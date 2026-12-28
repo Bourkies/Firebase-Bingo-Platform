@@ -39,6 +39,8 @@ rules_version = '2';
 //   - organizationName: string (optional, <= 120 chars)
 //   - coverImageUrl: string | null (optional, <= 500 chars)
 //   - previewImageUrl: string | null (optional, <= 500 chars)
+//   - recapUrl: string | null (optional, <= 500 chars)
+//   - recapLabel: string | null (optional, <= 40 chars)
 //   - status: string (optional, 'draft' | 'active' | 'archived')
 //   - setupModeEnabled: bool (optional)
 //   - censorTilesBeforeEvent: bool (optional)
@@ -419,7 +421,7 @@ service cloud.firestore {
     function isValidEventMeta(data, eventId) {
       return data.keys().hasOnly([
           'id', 'title', 'description', 'organizationName',
-          'coverImageUrl', 'previewImageUrl', 'status',
+          'coverImageUrl', 'previewImageUrl', 'recapUrl', 'recapLabel', 'status',
           'setupModeEnabled', 'censorTilesBeforeEvent',
           'enableOverviewPage', 'isHiddenFromHome', 'isLegacyImport',
           'startTime', 'endTime', 'createdAt', 'updatedAt'
@@ -430,6 +432,8 @@ service cloud.firestore {
         isOptionalString(data, 'organizationName', 120) &&
         isOptionalString(data, 'coverImageUrl', 500) &&
         isOptionalString(data, 'previewImageUrl', 500) &&
+        isOptionalString(data, 'recapUrl', 500) &&
+        isOptionalString(data, 'recapLabel', 40) &&
         data.get('status', 'draft') in ['draft', 'active', 'archived'] &&
         isOptionalBool(data, 'setupModeEnabled') &&
         isOptionalBool(data, 'censorTilesBeforeEvent') &&
@@ -839,7 +843,7 @@ service cloud.firestore {
         areImmutableFieldsUnchanged(['id', 'createdAt', 'isLegacyImport']) &&
         (!isEventArchived(eventId) ||
           request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-            'status', 'isHiddenFromHome', 'previewImageUrl', 'updatedAt'
+            'status', 'isHiddenFromHome', 'previewImageUrl', 'recapUrl', 'recapLabel', 'updatedAt'
           ]));
       allow delete: if isSiteAdmin() && isEventDraft(eventId);
 
@@ -849,10 +853,18 @@ service cloud.firestore {
         allow read: if isEventMod(eventId);
         allow create: if isValidEventPrivateConfig(request.resource.data) && (
           isSiteAdmin() ||
-          (!isEventArchived(eventId) && isEventAdmin(eventId))
+          (!isEventArchived(eventId) && isEventAdmin(eventId)) ||
+          (
+            isEventArchived(eventId) &&
+            isEventAdmin(eventId) &&
+            request.resource.data.keys().hasOnly(['recapUrl', 'updatedAt'])
+          )
         );
         allow update: if isValidEventPrivateConfig(request.resource.data) &&
-          !isEventArchived(eventId) && isEventAdmin(eventId);
+          isEventAdmin(eventId) && (
+            !isEventArchived(eventId) ||
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['recapUrl', 'updatedAt'])
+          );
         allow delete: if (isSiteAdmin() && isEventDraft(eventId)) ||
           (!isEventArchived(eventId) && isEventAdmin(eventId));
       }
@@ -865,9 +877,15 @@ service cloud.firestore {
           (!isEventArchived(eventId) && isEventAdmin(eventId))
         ) && isValidEventConfig(request.resource.data);
         allow update: if docId != 'private' &&
-          !isEventArchived(eventId) &&
           isEventAdmin(eventId) &&
-          isValidEventConfig(request.resource.data);
+          isValidEventConfig(request.resource.data) && (
+            !isEventArchived(eventId) || (
+              docId == 'main' &&
+              request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                'recapUrl', 'recapLabel', 'recapVisibility', 'updatedAt'
+              ])
+            )
+          );
         allow delete: if docId != 'private' && (
           (isSiteAdmin() && isEventDraft(eventId)) ||
           (!isEventArchived(eventId) && isEventAdmin(eventId))
