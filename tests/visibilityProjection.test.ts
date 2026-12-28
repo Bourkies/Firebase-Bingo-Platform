@@ -2,12 +2,14 @@ import { describe, it, expect } from 'vitest';
 import { resolveEventAccessPolicy } from '../src/domain/accessPolicy';
 import { buildDefaultEventConfig } from '../src/domain/eventLifecycle';
 import {
+  buildVisibilityMatrix,
   formatVisibleBoardTitle,
   projectScoreboardView,
   resolveBoardUnlockedSet,
   resolveViewerUnlockedBoardIds,
 } from '../src/domain/visibilityProjection';
 import type {
+  BoardActivityDoc,
   BoardIndexEntry,
   EventConfig,
   EventMember,
@@ -1264,5 +1266,371 @@ describe('visibilityProjection', () => {
       (a) => a.teamId === 'team_a' && a.tileId === 't1'
     )!;
     expect(projHidden.resolveActivityTileTooltip(ownOpenItem)?.points).toBe(5);
+  });
+
+  it('always formats single-board point targets (e.g. 7 / 30) even for locked boards, merges boardActivityById without duplicating adjustments, and formats fallback masked titles', () => {
+    const boards: BoardIndexEntry[] = [
+      {
+        id: 'board_1',
+        order: 0,
+        title: 'Plankton',
+        hideTitleUntilUnlocked: false,
+        coverImageUrl: null,
+        censoredBoardImageUrl: null,
+        unlockConditions: [],
+      },
+      {
+        id: 'board_2',
+        order: 1,
+        title: 'Too Clever',
+        hideTitleUntilUnlocked: true,
+        coverImageUrl: null,
+        censoredBoardImageUrl: null,
+        unlockConditions: [
+          { allOf: [{ type: 'board_points', boardIds: ['board_1'], minPoints: 10 }] },
+        ],
+      },
+      {
+        id: 'board_3',
+        order: 2,
+        title: 'Krillion Finale',
+        hideTitleUntilUnlocked: true,
+        coverImageUrl: null,
+        censoredBoardImageUrl: null,
+        unlockConditions: [
+          { allOf: [{ type: 'board_points', boardIds: ['board_2'], minPoints: 15 }] },
+        ],
+      },
+    ];
+    const tiles: Record<string, TileDefinition> = {
+      ...makeTiles(),
+      t4: {
+        id: 't4',
+        docId: 't4',
+        boardId: 'board_3',
+        name: 'Final Boss',
+        description: 'Top secret finale.',
+        points: 7,
+        shape: 'rectangle',
+        polygonPoints: [],
+        bounds: { x: 0, y: 0, width: 100, height: 100 },
+        rotation: 0,
+        prerequisites: [],
+        isCensored: false,
+      },
+    };
+    const teams: Record<string, TeamDefinition> = {
+      team_1: makeTeam('team_1', 'Team 1', 'Leader 1'),
+      team_2: makeTeam('team_2', 'Team 2', 'Leader 2'),
+    };
+    const config: EventConfig = buildDefaultEventConfig({
+      boards,
+      boardVisibility: 'private',
+      scoreboardVisibility: 'public',
+      scoringMode: 'board_race',
+      raceFinishConditions: [
+        { allOf: [{ type: 'board_points', boardIds: ['board_3'], minPoints: 30 }] },
+      ],
+      visibilityConfig: {
+        showRivalStage: true,
+        showRivalScores: true,
+        showProgressChart: true,
+        showActivityFeed: true,
+        showActivityContributors: true,
+        maskLockedBoardActivity: true,
+        standingsScope: 'all',
+      },
+    });
+    const summary: StandingsSummaryDoc = {
+      eventId: 'ev_k',
+      scoringMode: 'board_race',
+      updatedAt: 5000,
+      entries: [
+        {
+          teamId: 'team_1',
+          rank: 1,
+          score: 34,
+          completedCount: 4,
+          furthestBoardId: 'board_3',
+          furthestBoardOrder: 2,
+          furthestBoardScore: 7,
+          furthestBoardTileCount: 1,
+          finishedAt: null,
+          lastCompletionTime: 4000,
+          boardScores: { board_1: 10, board_2: 17, board_3: 7 },
+          boardTileCounts: { board_1: 2, board_2: 1, board_3: 1 },
+          bonusTileScore: 0,
+          adjustmentScore: 2,
+        },
+        {
+          teamId: 'team_2',
+          rank: 2,
+          score: 12,
+          completedCount: 2,
+          furthestBoardId: 'board_2',
+          furthestBoardOrder: 1,
+          furthestBoardScore: 2,
+          furthestBoardTileCount: 1,
+          finishedAt: null,
+          lastCompletionTime: 2500,
+          boardScores: { board_1: 10, board_2: 2, board_3: 0 },
+          boardTileCounts: { board_1: 2, board_2: 1, board_3: 0 },
+          bonusTileScore: 0,
+          adjustmentScore: 0,
+        },
+      ],
+      recentActivity: [
+        {
+          teamId: 'team_1',
+          boardId: 'board_2',
+          tileId: '',
+          tileName: 'Board 2 Tile',
+          tilePoints: 15,
+          status: 'verified',
+          timestamp: 3000,
+          players: ['Leader 1'],
+          isMasked: true,
+        },
+        {
+          teamId: 'team_1',
+          boardId: 'board_3',
+          tileId: '',
+          tileName: 'Board 3 Tile',
+          tilePoints: 7,
+          status: 'verified',
+          timestamp: 4000,
+          players: ['Leader 1'],
+          isMasked: true,
+        },
+      ],
+      timelineEvents: [
+        {
+          teamId: 'team_1',
+          timestamp: 3000,
+          kind: 'tile',
+          delta: 15,
+          boardId: 'board_2',
+          tileId: null,
+          tileName: 'Board 2 Tile',
+          isBonusTile: false,
+          players: ['Leader 1'],
+          reason: null,
+          isMasked: true,
+        },
+        {
+          teamId: 'team_1',
+          timestamp: 3500,
+          kind: 'adjustment',
+          delta: 2,
+          boardId: 'board_2',
+          tileId: null,
+          tileName: null,
+          isBonusTile: false,
+          players: [],
+          reason: 'Bounty',
+          isMasked: false,
+        },
+        {
+          teamId: 'team_1',
+          timestamp: 4000,
+          kind: 'tile',
+          delta: 7,
+          boardId: 'board_3',
+          tileId: null,
+          tileName: 'Board 3 Tile',
+          isBonusTile: false,
+          players: ['Leader 1'],
+          reason: null,
+          isMasked: true,
+        },
+      ],
+    };
+    const boardActivityById: Record<string, BoardActivityDoc | null> = {
+      board_2: {
+        eventId: 'ev_k',
+        boardId: 'board_2',
+        recentActivity: [
+          {
+            teamId: 'team_1',
+            boardId: 'board_2',
+            tileId: 't3',
+            tileName: 'Deep Boss',
+            tilePoints: 15,
+            status: 'verified',
+            timestamp: 3000,
+            players: ['Leader 1'],
+            isMasked: false,
+          },
+        ],
+        timelineEvents: [
+          {
+            teamId: 'team_1',
+            timestamp: 3000,
+            kind: 'tile',
+            delta: 15,
+            boardId: 'board_2',
+            tileId: 't3',
+            tileName: 'Deep Boss',
+            isBonusTile: false,
+            players: ['Leader 1'],
+            reason: null,
+            isMasked: false,
+          },
+        ],
+        updatedAt: 5000,
+      },
+    };
+    const policyTeam2 = resolveEventAccessPolicy({
+      userProfile: makeProfile({ uid: 'discord_team_2', discordId: 'team_2' }),
+      eventMember: makeMember({ uid: 'discord_team_2', discordId: 'team_2', teamId: 'team_2' }),
+      privilegedViewMode: 'competitor',
+      config,
+      eventStatus: 'active',
+      isOnline: true,
+      isDbConnected: true,
+    });
+
+    // Team 2 has unlocked Board 1 & Board 2, NOT Board 3
+    const proj = projectScoreboardView({
+      eventId: 'ev_k',
+      policy: policyTeam2,
+      config,
+      boards,
+      teams,
+      teamProgress: { team_2: makeProgress('team_2', ['t1', 't2'], 12, 2500) },
+      tiles,
+      adjustments: [],
+      standingsSummary: summary,
+      boardActivityById,
+      viewerUnlockedBoardIds: new Set(['board_1', 'board_2']),
+      selectedFilterTeam: 'all',
+    });
+
+    // Board 3 target "7 / 30" displays even though Board 3 is locked for Team 2
+    const row1 = proj.tableRows.find((r) => r.teamId === 'team_1')!;
+    expect(row1.stageLabel).toBe('Board 3');
+    expect(row1.formattedBoardPoints).toBe('7 / 30');
+
+    // Team 1 Board 2 activity unmasked via boardActivityById; Board 3 stays masked
+    const b2Item = proj.activityFeed.find((a) => a.boardId === 'board_2')!;
+    expect(b2Item.isMasked).toBe(false);
+    expect(b2Item.tileId).toBe('t3');
+    expect(b2Item.tileName).toBe('Deep Boss');
+
+    const b3Item = proj.activityFeed.find((a) => a.boardId === 'board_3')!;
+    expect(b3Item.isMasked).toBe(true);
+    expect(b3Item.tileId).toBe('');
+    expect(b3Item.tileName).toBe('Board 3 Tile');
+
+    // Timeline unmasks Board 2, keeps adjustment ONCE (no duplication), keeps Board 3 masked
+    const t1Chart = proj.chartSeries.filter((p) => p.activeTeamId === 'team_1');
+    expect(t1Chart.filter((p) => p.kind === 'adjustment')).toHaveLength(1);
+    expect(t1Chart.find((p) => p.timestamp === 3000)?.tileName).toBe('Deep Boss');
+    expect(t1Chart.find((p) => p.timestamp === 3000)?.isMasked).toBe(false);
+    expect(t1Chart.find((p) => p.timestamp === 4000)?.isMasked).toBe(true);
+
+    // Pre-sync fallback (no boardActivityById): formats unlocked Board 2 masked label using formatVisibleBoardTitle
+    const fallbackProj = projectScoreboardView({
+      eventId: 'ev_k',
+      policy: policyTeam2,
+      config,
+      boards,
+      teams,
+      teamProgress: { team_2: makeProgress('team_2', ['t1', 't2'], 12, 2500) },
+      tiles,
+      adjustments: [],
+      standingsSummary: summary,
+      boardActivityById: {},
+      viewerUnlockedBoardIds: new Set(['board_1', 'board_2']),
+      selectedFilterTeam: 'all',
+    });
+    expect(
+      fallbackProj.activityFeed.find((a) => a.boardId === 'board_2')?.tileName
+    ).toBe('Too Clever Tile');
+  });
+
+  it('builds an accurate single-source-of-truth visibility matrix across public, members_only, and private modes', () => {
+    const getRow = (
+      rows: ReturnType<typeof buildVisibilityMatrix>,
+      prefix: string
+    ) => rows.find((r) => r.surface.startsWith(prefix))!;
+
+    // Public multi-board with default masking ON
+    const pubRows = buildVisibilityMatrix(
+      buildDefaultEventConfig({
+        boardVisibility: 'public',
+        scoreboardVisibility: 'public',
+        visibilityConfig: {
+          showRivalStage: true,
+          showRivalScores: true,
+          showProgressChart: true,
+          showActivityFeed: true,
+          showActivityContributors: true,
+          maskLockedBoardActivity: true,
+          standingsScope: 'all',
+        },
+      }),
+      true
+    );
+    expect(getRow(pubRows, 'Locked Later Boards')).toMatchObject({
+      spectator: { label: 'Locked', tone: 'locked' },
+      ownTeam: { label: 'Until Unlocked', tone: 'locked' },
+      rivalTeam: { label: 'Until Unlocked', tone: 'locked' },
+    });
+    expect(getRow(pubRows, 'Activity Feed')).toMatchObject({
+      spectator: { label: 'Later Boards Masked', tone: 'locked' },
+      ownTeam: { label: 'Visible', tone: 'ok' },
+      rivalTeam: { label: 'Until Unlocked', tone: 'locked' },
+    });
+    expect(getRow(pubRows, 'Timeline Chart')).toMatchObject({
+      spectator: { label: 'Later Boards Masked', tone: 'locked' },
+      rivalTeam: { label: 'Until Unlocked', tone: 'locked' },
+    });
+
+    // Private multi-board with masking OFF -> Rival Locked Later Boards is Hidden, Feed is Visible
+    const privUnmasked = buildVisibilityMatrix(
+      buildDefaultEventConfig({
+        boardVisibility: 'private',
+        scoreboardVisibility: 'public',
+        visibilityConfig: {
+          showRivalStage: true,
+          showRivalScores: true,
+          showProgressChart: true,
+          showActivityFeed: true,
+          showActivityContributors: false,
+          maskLockedBoardActivity: false,
+          standingsScope: 'top_3',
+        },
+      }),
+      true
+    );
+    expect(getRow(privUnmasked, 'Locked Later Boards').rivalTeam).toEqual({
+      label: 'Hidden',
+      tone: 'muted',
+    });
+    expect(getRow(privUnmasked, 'Activity Feed')).toMatchObject({
+      spectator: { label: 'Top 3 Only', tone: 'warn' },
+      ownTeam: { label: 'Top 3 + Own', tone: 'warn' },
+      rivalTeam: { label: 'Top 3 Only', tone: 'warn' },
+    });
+
+    // Private + own_team_only -> Contributor Names hidden for spectator & rival
+    const ownOnlyRows = buildVisibilityMatrix(
+      buildDefaultEventConfig({
+        boardVisibility: 'private',
+        scoreboardVisibility: 'own_team_only',
+        visibilityConfig: {
+          showActivityFeed: true,
+          showActivityContributors: true,
+        },
+      }),
+      false
+    );
+    expect(getRow(ownOnlyRows, 'Contributor Names')).toMatchObject({
+      spectator: { label: 'Hidden', tone: 'muted' },
+      ownTeam: { label: 'Visible', tone: 'ok' },
+      rivalTeam: { label: 'Hidden', tone: 'muted' },
+    });
+    expect(ownOnlyRows.some((r) => r.surface === 'Locked Later Boards')).toBe(false);
   });
 });

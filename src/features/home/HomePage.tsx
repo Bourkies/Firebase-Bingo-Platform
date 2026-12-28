@@ -21,6 +21,7 @@ import { useAuthStore } from '@/stores/authStore';
 import { useUIStore } from '@/stores/uiStore';
 import { navigate } from '@/stores/navigation';
 import { resolveRecapButtonLabel, resolveRulesEmbed } from '@/utils/rulesEmbed';
+import { TileDescriptionMarkdown } from '@/components/board/TileDescriptionMarkdown';
 import {
   isMemberEventAdmin,
   isMemberEventStaff,
@@ -143,7 +144,7 @@ const EventCard: React.FC<EventCardProps> = ({
   const [imgFailed, setImgFailed] = useState(false);
   const [isDescriptionExpanded, setIsDescriptionExpanded] = useState(false);
   const [isDescriptionTruncated, setIsDescriptionTruncated] = useState(false);
-  const descriptionRef = useRef<HTMLParagraphElement>(null);
+  const descriptionRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     setImgFailed(false);
@@ -339,7 +340,7 @@ const EventCard: React.FC<EventCardProps> = ({
 
           {event.description && (
             <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: '0.25rem' }}>
-              <p
+              <div
                 ref={descriptionRef}
                 className={
                   isDescriptionExpanded
@@ -353,8 +354,12 @@ const EventCard: React.FC<EventCardProps> = ({
                   } as React.CSSProperties & Record<'--desc-clamp-lines', number>
                 }
               >
-                {event.description}
-              </p>
+                <TileDescriptionMarkdown
+                  content={event.description}
+                  variant="modal"
+                  allowImages={false}
+                />
+              </div>
               {(isDescriptionTruncated || isDescriptionExpanded) && (
                 <button
                   type="button"

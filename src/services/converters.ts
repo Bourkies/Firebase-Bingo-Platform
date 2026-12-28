@@ -36,6 +36,8 @@ import {
   type ScoreAdjustment,
   StandingsSummaryDocSchema,
   type StandingsSummaryDoc,
+  BoardActivityDocSchema,
+  type BoardActivityDoc,
   TeamDefinitionSchema,
   type TeamDefinition,
   TeamProgressSchema,
@@ -295,6 +297,10 @@ const standingsSummaryConverter = createZodConverter<StandingsSummaryDoc>(
   StandingsSummaryDocSchema,
   'StandingsSummaryDoc'
 );
+const boardActivityConverter = createZodConverter<BoardActivityDoc>(
+  BoardActivityDocSchema,
+  'BoardActivityDoc'
+);
 const teamDefinitionConverter = createZodConverter<TeamDefinition>(
   TeamDefinitionSchema,
   'TeamDefinition'
@@ -351,6 +357,12 @@ export const adjustmentDocRef = (eventId: string = 'default', adjId: string) =>
 
 export const standingsSummaryDocRef = (eventId: string = 'default') =>
   doc(db, 'events', eventId, 'standings', 'summary').withConverter(standingsSummaryConverter);
+
+export const boardActivityCollectionRef = (eventId: string = 'default') =>
+  collection(db, 'events', eventId, 'boardActivity').withConverter(boardActivityConverter);
+
+export const boardActivityDocRef = (eventId: string = 'default', boardId: string) =>
+  doc(db, 'events', eventId, 'boardActivity', boardId).withConverter(boardActivityConverter);
 
 export const eventMembersCollectionRef = (eventId: string = 'default') =>
   collection(db, 'events', eventId, 'members').withConverter(eventMemberConverter);

@@ -21,6 +21,7 @@ import {
   TeamAccessDocSchema,
   ScoreAdjustmentSchema,
   StandingsSummaryDocSchema,
+  BoardActivityDocSchema,
 } from '../src/types';
 import { TEAM_ICON_EXPRESSION_META } from '../src/components/ui/TeamSwatch';
 
@@ -414,6 +415,14 @@ describe('Zod Schema Validation & Multi-Event RBAC Tests', () => {
       });
       expect(summary.entries[0].rank).toBe(1);
       expect(summary.scoringMode).toBe('board_race');
+
+      const boardActivity = BoardActivityDocSchema.parse({
+        eventId: 'krillion_2027',
+        boardId: 'too_clever',
+      });
+      expect(boardActivity.boardId).toBe('too_clever');
+      expect(boardActivity.recentActivity).toEqual([]);
+      expect(boardActivity.timelineEvents).toEqual([]);
     });
 
     it('preserves backwards compatibility on legacy EventConfig, TileDefinition, and TeamProgress', () => {

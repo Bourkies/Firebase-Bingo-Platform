@@ -1,6 +1,7 @@
 import type { EventSessionGateway } from '../../domain/eventSession';
 import {
   appRegistryDocRef,
+  boardActivityDocRef,
   boardDocRef,
   boardTilesDocRef,
   eventConfigDocRef,
@@ -126,6 +127,14 @@ export const firestoreEventSessionGateway: EventSessionGateway = {
       onError,
       errorLevel: 'warn',
       errorMessage: `Error listening to standings summary [${eventId}]:`,
+    });
+  },
+
+  subscribeBoardActivity(eventId, boardId, onUpdate, onError) {
+    return observeDoc(boardActivityDocRef(eventId, boardId), onUpdate, {
+      onError,
+      errorLevel: 'warn',
+      errorMessage: `Error listening to boardActivity [${eventId}/${boardId}]:`,
     });
   },
 

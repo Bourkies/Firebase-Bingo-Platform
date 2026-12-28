@@ -140,6 +140,7 @@ interface SvgTileProps {
   isCensored?: boolean;
   isEditable?: boolean;
   allowLockedClick?: boolean;
+  forceHover?: boolean;
   labelDisplayMode?: TileLabelMode;
   showPointsBadgeOverride?: boolean | null;
   onClick?: (tile: TileDefinition) => void;
@@ -170,6 +171,7 @@ export const SvgTile: React.FC<SvgTileProps> = ({
   isCensored = false,
   isEditable = false,
   allowLockedClick = false,
+  forceHover = false,
   labelDisplayMode,
   showPointsBadgeOverride,
   onClick,
@@ -186,12 +188,13 @@ export const SvgTile: React.FC<SvgTileProps> = ({
 
   const resolved = resolveTileStyle(tile, status, eventConfig);
   const effectiveShape = resolved.shape || tile.shape;
+  const effectiveHover = forceHover || isHovered;
 
   const strokeColor = isSelected
     ? '#38bdf8'
     : isPrereqHighlighted
       ? '#fbbf24'
-      : isHovered
+      : effectiveHover
         ? resolved.hoverStrokeColor
         : resolved.strokeColor;
 
@@ -199,7 +202,7 @@ export const SvgTile: React.FC<SvgTileProps> = ({
     ? Math.max(4, resolved.strokeWidth)
     : isPrereqHighlighted
       ? 4
-      : isHovered
+      : effectiveHover
         ? resolved.hoverStrokeWidth
         : resolved.strokeWidth;
 

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import {
   Send,
   Save,
@@ -15,6 +15,8 @@ import {
   Archive,
   RefreshCw,
   Lock,
+  Film,
+  MessageSquare,
 } from 'lucide-react';
 import type { EvidenceItem, Submission, TileDefinition, TileProgressStatus } from '../../types';
 import { useAuthStore } from '../../stores/authStore';
@@ -28,6 +30,12 @@ import { PreviewReadOnlyBanner } from '../../components/layout/ViewAsControls';
 import { subscribeTeamTileSubmission, saveTeamSubmission } from '../../services/firestore/submission';
 import { resolveUseTilePoints } from '../../domain/conditions';
 import {
+  describeEvidenceLinkPolicy,
+  getEvidenceUrlPlaceholder,
+  resolveEvidenceLinkPolicy,
+  validateSingleEvidenceUrl,
+} from '../../domain/evidenceLinks';
+import {
   isPreviewableImageUrl,
   resolveContributors,
   shouldPromptMissingContributors,
@@ -39,6 +47,7 @@ import { resolveTeamColors } from '../../domain/teamColors';
 import { TeamColorSwatch } from '../../components/ui/TeamSwatch';
 import { PlayerAvatar } from '../../components/ui/PlayerAvatar';
 import { StatusBanner } from '../../components/ui/StatusBanner';
+import { HelpTip } from '../../components/ui/HelpTip';
 import { ModalDialog } from '../../components/ui/ModalDialog';
 import { ImageLightboxModal } from '../../components/ui/ImageLightboxModal';
 import { TileDescriptionMarkdown } from '../../components/board/TileDescriptionMarkdown';
@@ -210,6 +219,19 @@ export const SubmissionModal: React.FC<SubmissionModalProps> = ({
     receiveFallbackSnapshot,
   ]);
 
+  const effectiveEvidencePolicy = useMemo(
+    () => resolveEvidenceLinkPolicy(config.evidenceLinkPolicy),
+    [config.evidenceLinkPolicy]
+  );
+  const policySummary = useMemo(
+    () => describeEvidenceLinkPolicy(effectiveEvidencePolicy, config.discordGuildId),
+    [effectiveEvidencePolicy, config.discordGuildId]
+  );
+  const evidenceUrlPlaceholder = useMemo(
+    () => getEvidenceUrlPlaceholder(effectiveEvidencePolicy),
+    [effectiveEvidencePolicy]
+  );
+
   if (!isOpen || !tile) return null;
 
   const roster = currentTeam?.roster || [];
@@ -266,7 +288,10 @@ export const SubmissionModal: React.FC<SubmissionModalProps> = ({
       return;
     }
 
-    const validation = validateSubmissionEvidence(evidenceItems, targetStatus);
+    const validation = validateSubmissionEvidence(evidenceItems, targetStatus, {
+      policy: config.evidenceLinkPolicy,
+      eventGuildId: config.discordGuildId,
+    });
     if (!validation.ok) {
       setError(validation.error);
       return;
@@ -311,16 +336,32 @@ export const SubmissionModal: React.FC<SubmissionModalProps> = ({
         actionLabel,
         existingSubmissionId: existingSub?.id ?? null,
         expectedRevision: loadedRevision,
+        evidenceLinkPolicy: config.evidenceLinkPolicy,
+        eventGuildId: config.discordGuildId,
       });
 
       guard.commitSaved(saved);
+      const invalidDraftLinks =
+        targetStatus === 'partially_complete'
+          ? validation.evidence.filter(
+              (item) =>
+                item.url.trim().length > 0 &&
+                !validateSingleEvidenceUrl(
+                  item.url,
+                  config.evidenceLinkPolicy,
+                  config.discordGuildId
+                ).ok
+            ).length
+          : 0;
       addToast({
-        type: 'success',
+        type: invalidDraftLinks > 0 ? 'warning' : 'success',
         title: targetStatus === 'submitted' ? 'Evidence Submitted' : 'Draft Saved',
         message:
           targetStatus === 'submitted'
             ? `${tile.id} submitted for review.`
-            : `${tile.id} saved as draft (Partially Complete).`,
+            : invalidDraftLinks > 0
+              ? `${tile.id} saved as draft (${invalidDraftLinks} link${invalidDraftLinks > 1 ? 's' : ''} need${invalidDraftLinks === 1 ? 's' : ''} fixing before submitting).`
+              : `${tile.id} saved as draft (Partially Complete).`,
       });
       onClose();
     } catch (err: unknown) {
@@ -600,11 +641,35 @@ export const SubmissionModal: React.FC<SubmissionModalProps> = ({
                   marginBottom: '8px',
                 }}
               >
-                <label
-                  style={{ fontSize: '0.85rem', fontWeight: 600, color: 'var(--text-secondary)' }}
-                >
-                  {config.evidenceFieldLabel || 'Evidence Links:'}
-                </label>
+                <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                  <label
+                    style={{ fontSize: '0.85rem', fontWeight: 600, color: 'var(--text-secondary)' }}
+                  >
+                    {config.evidenceFieldLabel || 'Evidence Links:'}
+                  </label>
+                  <HelpTip
+                    size="wide"
+                    label="Accepted evidence links"
+                    content={
+                      <div className="sub-policy-tip">
+                        <div className="sub-policy-tip-title">Accepted Evidence Links</div>
+                        <ul className="sub-policy-tip-list">
+                          {policySummary.bullets.map((b, i) => (
+                            <li key={i}>{b}</li>
+                          ))}
+                        </ul>
+                        {policySummary.discordTip && (
+                          <div className="sub-policy-tip-note">
+                            <strong>Tip:</strong> In Discord, right-click a message (or tap &amp; hold on mobile) and choose <strong>Copy Message Link</strong>.
+                          </div>
+                        )}
+                        <div className="sub-policy-tip-footnote">
+                          You can save a draft anytime, even if a link needs fixing. Submitting for review requires valid links.
+                        </div>
+                      </div>
+                    }
+                  />
+                </div>
                 {allowEdit && (
                   <button
                     type="button"
@@ -619,80 +684,143 @@ export const SubmissionModal: React.FC<SubmissionModalProps> = ({
               </div>
 
               <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                {evidenceItems.map((ev, idx) => (
-                  <div
-                    key={ev.id}
-                    style={{
-                      padding: '10px',
-                      borderRadius: '8px',
-                      backgroundColor: 'var(--bg-surface-elevated)',
-                      border: '1px solid var(--border-subtle)',
-                      display: 'flex',
-                      flexDirection: 'column',
-                      gap: '8px',
-                    }}
-                  >
+                {evidenceItems.map((ev, idx) => {
+                  const trimmedUrl = ev.url.trim();
+                  const rawValidation = trimmedUrl
+                    ? validateSingleEvidenceUrl(
+                        trimmedUrl,
+                        effectiveEvidencePolicy,
+                        config.discordGuildId
+                      )
+                    : null;
+                  const rowValidation =
+                    rawValidation && (!rawValidation.ok || !rawValidation.empty)
+                      ? rawValidation
+                      : null;
+                  const rowStateClass = rowValidation
+                    ? rowValidation.ok
+                      ? ' is-valid'
+                      : ' is-invalid'
+                    : '';
+                  const rowErrorId = `sub-ev-err-${ev.id}`;
+                  const showRowError = Boolean(rowValidation && !rowValidation.ok);
+                  const showThumb =
+                    Boolean(trimmedUrl) &&
+                    isPreviewableImageUrl(trimmedUrl) &&
+                    (!rowValidation || rowValidation.ok);
+
+                  return (
                     <div
-                      style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}
+                      key={ev.id}
+                      className={`sub-evidence-row${rowStateClass}`}
                     >
-                      <input
-                        type="text"
-                        className="input"
-                        placeholder={`Label (e.g. Drop #${idx + 1})`}
-                        value={ev.label}
-                        disabled={!allowEdit}
-                        onChange={(e) => handleUpdateEvidence(ev.id, 'label', e.target.value)}
-                        style={{ flex: '1 1 160px' }}
-                      />
-                      <input
-                        type="url"
-                        className="input"
-                        placeholder="https://imgur.com/... or Discord link"
-                        value={ev.url}
-                        disabled={!allowEdit}
-                        onChange={(e) => handleUpdateEvidence(ev.id, 'url', e.target.value)}
-                        style={{ flex: '2 1 260px' }}
-                      />
-                      {allowEdit && (
-                        <button
-                          type="button"
-                          className="btn btn-secondary btn-icon"
-                          onClick={() => handleRemoveEvidence(ev.id)}
-                          title="Remove evidence link"
-                          style={{ color: 'var(--danger)' }}
+                      <div
+                        style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}
+                      >
+                        <input
+                          type="text"
+                          className="input"
+                          aria-label={`Evidence label ${idx + 1}`}
+                          placeholder={`Label (e.g. Drop #${idx + 1})`}
+                          value={ev.label}
+                          disabled={!allowEdit}
+                          onChange={(e) => handleUpdateEvidence(ev.id, 'label', e.target.value)}
+                          style={{ flex: '1 1 160px' }}
+                        />
+                        <input
+                          type="url"
+                          className="input"
+                          aria-label={`Evidence URL ${idx + 1}`}
+                          aria-invalid={showRowError ? 'true' : 'false'}
+                          aria-describedby={showRowError ? rowErrorId : undefined}
+                          autoCorrect="off"
+                          autoCapitalize="none"
+                          spellCheck={false}
+                          placeholder={evidenceUrlPlaceholder}
+                          value={ev.url}
+                          disabled={!allowEdit}
+                          onChange={(e) => handleUpdateEvidence(ev.id, 'url', e.target.value)}
+                          style={{ flex: '2 1 260px' }}
+                        />
+                        {allowEdit && (
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-icon"
+                            onClick={() => handleRemoveEvidence(ev.id)}
+                            title="Remove evidence link"
+                            aria-label={`Remove evidence link ${idx + 1}`}
+                            style={{ color: 'var(--danger)' }}
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        )}
+                      </div>
+
+                      {rowValidation && (
+                        <div
+                          id={showRowError ? rowErrorId : undefined}
+                          className={`sub-evidence-feedback${rowValidation.ok ? ' is-valid' : ' is-invalid'}`}
                         >
-                          <Trash2 size={14} />
-                        </button>
+                          <span className="sub-evidence-feedback-text">
+                            {rowValidation.ok ? (
+                              <>
+                                <Check size={13} aria-hidden="true" />
+                                <span>{rowValidation.tag}</span>
+                              </>
+                            ) : (
+                              <>
+                                <AlertCircle size={13} aria-hidden="true" />
+                                <span>
+                                  {rowValidation.reason}
+                                  {allowEdit ? ' (Drafts still save.)' : ''}
+                                </span>
+                              </>
+                            )}
+                          </span>
+
+                          {rowValidation.ok && rowValidation.previewKind === 'discord' && (
+                            <span className="sub-evidence-pill sub-evidence-pill--discord">
+                              <MessageSquare size={11} aria-hidden="true" />
+                              <span>Discord jump link</span>
+                            </span>
+                          )}
+                          {rowValidation.ok && rowValidation.previewKind === 'clip' && (
+                            <span className="sub-evidence-pill sub-evidence-pill--clip">
+                              <Film size={11} aria-hidden="true" />
+                              <span>Video clip link</span>
+                            </span>
+                          )}
+                        </div>
+                      )}
+
+                      {showThumb && (
+                        <div>
+                          <button
+                            type="button"
+                            className="sub-evidence-thumb"
+                            onClick={() => openLightbox(trimmedUrl, ev.label || 'Evidence')}
+                            title="Click to zoom image"
+                          >
+                            <img
+                              src={trimmedUrl}
+                              alt={ev.label || 'Evidence'}
+                              style={{ maxHeight: '72px', maxWidth: '128px', borderRadius: '4px', display: 'block', objectFit: 'cover' }}
+                              onError={(e) => {
+                                (e.currentTarget.parentElement as HTMLElement | null)?.style.setProperty('display', 'none');
+                              }}
+                            />
+                            <div style={{ fontSize: '0.74rem', lineHeight: 1.35 }}>
+                              <strong style={{ color: 'var(--text-primary)', display: 'block' }}>
+                                Preview ready
+                              </strong>
+                              <span>Click thumbnail to zoom</span>
+                            </div>
+                          </button>
+                        </div>
                       )}
                     </div>
-
-                    {ev.url && isPreviewableImageUrl(ev.url) && (
-                      <div>
-                        <button
-                          type="button"
-                          className="sub-evidence-thumb"
-                          onClick={() => openLightbox(ev.url, ev.label || 'Evidence')}
-                          title="Click to zoom image"
-                        >
-                          <img
-                            src={ev.url}
-                            alt={ev.label || 'Evidence'}
-                            style={{ maxHeight: '72px', maxWidth: '128px', borderRadius: '4px', display: 'block', objectFit: 'cover' }}
-                            onError={(e) => {
-                              (e.currentTarget.parentElement as HTMLElement | null)?.style.setProperty('display', 'none');
-                            }}
-                          />
-                          <div style={{ fontSize: '0.74rem', lineHeight: 1.35 }}>
-                            <strong style={{ color: 'var(--text-primary)', display: 'block' }}>
-                              Preview ready
-                            </strong>
-                            <span>Click thumbnail to zoom</span>
-                          </div>
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
 

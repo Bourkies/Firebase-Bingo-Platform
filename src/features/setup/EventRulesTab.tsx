@@ -1,10 +1,11 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Archive, BookOpen, Eye, EyeOff, Layers, Plus, Presentation, RotateCcw, Save } from 'lucide-react';
+import { Archive, BookOpen, Eye, EyeOff, Layers, Megaphone, Plus, Presentation, RotateCcw, Save } from 'lucide-react';
 import { HelpTip } from '../../components/ui/HelpTip';
 import { BufferedNumberInput } from '../../components/ui/BufferedNumberInput';
-import { AutoGrowTextarea } from '../../components/ui/AutoGrowTextarea';
+import { MarkdownEditorField } from '../../components/ui/MarkdownEditorField';
 import { RulesDocModal } from '../../components/ui/RulesDocModal';
 import { TypedConfirmModal } from '../../components/ui/TypedConfirmModal';
+import { WelcomeAnnouncementModal } from '../../components/ui/WelcomeAnnouncementModal';
 import type { ResetCleanupMode } from '../../domain/progressReset';
 import {
   getRulesProviderLabel,
@@ -83,6 +84,7 @@ export const EventRulesTab: React.FC<EventRulesTabProps> = ({
   const boardArtResolver = usePostimgResolver(`${config.id}:primary`);
   const [isRulesPreviewOpen, setIsRulesPreviewOpen] = useState(false);
   const [isRecapPreviewOpen, setIsRecapPreviewOpen] = useState(false);
+  const [isWelcomePreviewOpen, setIsWelcomePreviewOpen] = useState(false);
   const [isResetEventModalOpen, setIsResetEventModalOpen] = useState(false);
   const [isResettingEvent, setIsResettingEvent] = useState(false);
   const [resetError, setResetError] = useState<string | null>(null);
@@ -270,40 +272,24 @@ export const EventRulesTab: React.FC<EventRulesTabProps> = ({
           />
         </div>
 
-        <div>
-          <label
-            htmlFor="event-description"
-            style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-secondary)', marginBottom: '4px' }}
-          >
-            Event Description (Optional — shown on Home Page cards)
-          </label>
-          <AutoGrowTextarea
-            id="event-description"
-            rows={3}
-            maxLength={1000}
-            disabled={isReadOnly}
-            aria-describedby="event-description-count"
-            placeholder="Brief description of the event format, prizes, or theme..."
-            value={config.description || ''}
-            onChange={(e) =>
-              onDispatch({
-                type: 'update_config',
-                partial: { description: e.target.value || null },
-              })
-            }
-          />
-          <div
-            id="event-description-count"
-            style={{
-              fontSize: '0.72rem',
-              color: 'var(--text-muted)',
-              textAlign: 'right',
-              marginTop: '3px',
-            }}
-          >
-            {(config.description || '').length} / 1,000
-          </div>
-        </div>
+        <MarkdownEditorField
+          id="event-description"
+          label="Event Description (Optional — shown on Home Page cards)"
+          value={config.description || ''}
+          disabled={isReadOnly}
+          allowImages={false}
+          rows={3}
+          maxLength={1000}
+          showCharCount
+          placeholder="Brief description of the event format, prizes, or theme..."
+          emptyPreviewText="No event description entered yet."
+          onChange={(next) =>
+            onDispatch({
+              type: 'update_config',
+              partial: { description: next || null },
+            })
+          }
+        />
 
         {/* Event Rules Document (Optional — Navbar Modal) */}
         <div
@@ -455,6 +441,17 @@ export const EventRulesTab: React.FC<EventRulesTabProps> = ({
             ((archivedRecapUrl.trim() || null) !== (config.recapUrl?.trim() || null) ||
               (archivedRecapLabel.trim() || null) !== (config.recapLabel?.trim() || null) ||
               archivedRecapVisibility !== (config.recapVisibility || 'archived_only'));
+          const expectedMetaRecapUrl =
+            activeRecapVisibility === 'staff_only' ? null : activeRecapUrl.trim() || null;
+          const expectedMetaRecapLabel = expectedMetaRecapUrl
+            ? activeRecapLabel.trim().slice(0, 40) || null
+            : null;
+          const isArchivedMetaOutOfSync =
+            isArchivedRecapMode &&
+            ((eventMeta?.recapUrl ?? null) !== expectedMetaRecapUrl ||
+              (eventMeta?.recapLabel ?? null) !== expectedMetaRecapLabel);
+          const canSaveArchivedRecap =
+            isArchivedRecapMode && (isArchivedRecapDirty || isArchivedMetaOutOfSync);
           const recapEmbed = activeRecapUrl.trim() ? resolveRulesEmbed(activeRecapUrl) : null;
           const isRecapUrlInvalid = Boolean(activeRecapUrl.trim()) && !recapEmbed;
 
@@ -594,14 +591,25 @@ export const EventRulesTab: React.FC<EventRulesTabProps> = ({
 
               {isArchivedRecapMode && (
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap', paddingTop: '2px' }}>
-                  <span style={{ fontSize: '0.72rem', color: isArchivedRecapDirty ? 'var(--status-partially-complete-text)' : 'var(--text-muted)' }}>
-                    {isArchivedRecapDirty ? 'Unsaved presentation changes' : 'Saved directly without unarchiving this event.'}
+                  <span
+                    style={{
+                      fontSize: '0.72rem',
+                      color: canSaveArchivedRecap
+                        ? 'var(--status-partially-complete-text)'
+                        : 'var(--text-muted)',
+                    }}
+                  >
+                    {isArchivedRecapDirty
+                      ? 'Unsaved presentation changes'
+                      : isArchivedMetaOutOfSync
+                        ? 'Not yet synced to Home card — click Save Presentation to publish.'
+                        : 'Saved directly without unarchiving this event.'}
                   </span>
                   <button
                     type="button"
                     className="btn btn-primary"
                     style={{ padding: '5px 12px', fontSize: '0.78rem' }}
-                    disabled={isSavingArchivedRecap || !isArchivedRecapDirty || isRecapUrlInvalid}
+                    disabled={isSavingArchivedRecap || !canSaveArchivedRecap || isRecapUrlInvalid}
                     onClick={() => void handleSaveArchivedRecapClick()}
                   >
                     <Save size={13} />
@@ -619,6 +627,58 @@ export const EventRulesTab: React.FC<EventRulesTabProps> = ({
             </div>
           );
         })()}
+
+        {/* Welcome Announcement Popup (Optional — Navbar Megaphone + First-Visit Modal) */}
+        <div
+          style={{
+            padding: '0.75rem',
+            borderRadius: '8px',
+            border: '1px solid var(--border-subtle)',
+            backgroundColor: 'var(--bg-surface-elevated)',
+          }}
+        >
+          <MarkdownEditorField
+            id="event-welcome-message"
+            label={
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', fontWeight: 600, color: 'var(--text-primary)' }}>
+                <Megaphone size={14} color="var(--accent-primary)" />
+                <span>Welcome Announcement Popup (Optional)</span>
+              </span>
+            }
+            value={config.welcomeMessage || ''}
+            disabled={isReadOnly}
+            allowImages
+            resolverKey={`${config.id}:welcome`}
+            rows={3}
+            placeholder="Shown as a popup on first visit (re-opens automatically if updated mid-event)..."
+            emptyPreviewText="No welcome announcement entered yet."
+            extraToolbarAction={
+              config.welcomeMessage?.trim() ? (
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  style={{ padding: '2px 7px', fontSize: '0.7rem' }}
+                  onClick={() => setIsWelcomePreviewOpen(true)}
+                >
+                  <Eye size={11} />
+                  <span>Preview Popup</span>
+                </button>
+              ) : undefined
+            }
+            onChange={(next) =>
+              onDispatch({
+                type: 'update_config',
+                partial: { welcomeMessage: next || null },
+              })
+            }
+          />
+          <WelcomeAnnouncementModal
+            isOpen={isWelcomePreviewOpen}
+            onClose={() => setIsWelcomePreviewOpen(false)}
+            eventTitle={config.pageTitle || 'Event'}
+            message={config.welcomeMessage || ''}
+          />
+        </div>
 
         <div>
           <label style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-secondary)', marginBottom: '4px' }}>
@@ -1037,45 +1097,6 @@ export const EventRulesTab: React.FC<EventRulesTabProps> = ({
           })()}
         </div>
 
-        <div>
-          <label style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-secondary)', marginBottom: '4px' }}>
-            Evidence Label
-          </label>
-          <input
-            type="text"
-            className="input"
-            disabled={isReadOnly}
-            value={config.evidenceFieldLabel || 'Evidence links:'}
-            onChange={(e) =>
-              onDispatch({
-                type: 'update_config',
-                partial: { evidenceFieldLabel: e.target.value },
-              })
-            }
-          />
-        </div>
-
-        <div>
-          <label
-            htmlFor="event-welcome-message"
-            style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-secondary)', marginBottom: '4px' }}
-          >
-            Welcome Announcement
-          </label>
-          <AutoGrowTextarea
-            id="event-welcome-message"
-            rows={2}
-            disabled={isReadOnly}
-            value={config.welcomeMessage || ''}
-            onChange={(e) =>
-              onDispatch({
-                type: 'update_config',
-                partial: { welcomeMessage: e.target.value || null },
-              })
-            }
-          />
-        </div>
-
         <div
           style={{
             display: 'flex',
@@ -1303,12 +1324,6 @@ export const EventRulesTab: React.FC<EventRulesTabProps> = ({
                 key: 'unlockOnVerifiedOnly' as const,
                 label: 'Unlock Tile Prerequisites On Verified Only',
                 tip: 'Require moderator verification before unlocking downstream tiles on the same board.',
-                show: true,
-              },
-              {
-                key: 'captainOnlySubmissions' as const,
-                label: 'Captain-Only Submissions',
-                tip: 'Only designated team captains can submit or edit screenshots (enforced in security rules).',
                 show: true,
               },
             ]

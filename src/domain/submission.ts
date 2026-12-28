@@ -2,6 +2,7 @@ import type {
   BoardIndexEntry,
   ConditionExpression,
   EvidenceItem,
+  EvidenceLinkPolicy,
   ScoreAdjustment,
   ScoringMode,
   Submission,
@@ -13,6 +14,7 @@ import type {
   TeamRosterMember,
   TileDefinition,
 } from '../types';
+import { validateSingleEvidenceUrl } from './evidenceLinks';
 import { buildTeamProgress } from './scoring';
 
 export type CompletionTimePolicy = 'keep' | 'reset';
@@ -223,9 +225,15 @@ export type EvidenceValidationResult =
   | { ok: true; evidence: EvidenceItem[]; primaryUrl: string | null }
   | { ok: false; error: string };
 
+export interface EvidenceValidationOptions {
+  policy?: EvidenceLinkPolicy | null;
+  eventGuildId?: string | null;
+}
+
 export function validateSubmissionEvidence(
   items: EvidenceItem[],
-  targetStatus: 'partially_complete' | 'submitted'
+  targetStatus: 'partially_complete' | 'submitted',
+  options?: EvidenceValidationOptions
 ): EvidenceValidationResult {
   const cleaned = cleanEvidenceItems(items);
   const nonEmptyUrls = cleaned.filter((e) => e.url.length > 0);
@@ -239,18 +247,15 @@ export function validateSubmissionEvidence(
     }
 
     for (const item of nonEmptyUrls) {
-      try {
-        const parsed = new URL(item.url);
-        if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-          return {
-            ok: false,
-            error: `Invalid URL format: "${item.url}". Must start with http:// or https://`,
-          };
-        }
-      } catch {
+      const check = validateSingleEvidenceUrl(
+        item.url,
+        options?.policy,
+        options?.eventGuildId
+      );
+      if (!check.ok) {
         return {
           ok: false,
-          error: `Invalid URL format: "${item.url}". Must start with http:// or https://`,
+          error: check.reason,
         };
       }
     }
@@ -264,14 +269,42 @@ export function validateSubmissionEvidence(
 }
 
 export function isPreviewableImageUrl(url: string): boolean {
-  if (!url) return false;
-  return Boolean(
-    url.match(/\.(jpeg|jpg|gif|png|webp)($|\?)/i) ||
-      url.includes('imgur.com') ||
-      url.includes('gyazo.com') ||
-      url.includes('discordapp.com') ||
-      url.includes('postimg.cc')
-  );
+  const trimmed = url.trim();
+  if (!trimmed) return false;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
+    const host = parsed.hostname.toLowerCase();
+    const path = parsed.pathname.toLowerCase();
+
+    // Discord message jump links are never direct previewable images.
+    if (
+      (host === 'discord.com' ||
+        host === 'www.discord.com' ||
+        host === 'ptb.discord.com' ||
+        host === 'canary.discord.com' ||
+        host === 'discordapp.com' ||
+        host === 'www.discordapp.com') &&
+      path.startsWith('/channels/')
+    ) {
+      return false;
+    }
+
+    if (/\.(jpeg|jpg|gif|png|webp)$/i.test(path)) return true;
+
+    return (
+      host === 'cdn.discordapp.com' ||
+      host === 'media.discordapp.net' ||
+      host === 'i.imgur.com' ||
+      host === 'i.postimg.cc' ||
+      host === 'i.gyazo.com' ||
+      host === 'i.ibb.co' ||
+      host === 'i.prntscr.com' ||
+      host === 'image.prntscr.com'
+    );
+  } catch {
+    return false;
+  }
 }
 
 export function resolveContributors(
@@ -484,6 +517,8 @@ export interface PrepareTeamSubmissionParams {
   notes: string | null;
   targetStatus: 'partially_complete' | 'submitted';
   actionLabel?: string;
+  evidenceLinkPolicy?: EvidenceLinkPolicy | null;
+  eventGuildId?: string | null;
   existing: Submission | null;
   now?: number;
 }
@@ -502,7 +537,10 @@ export function prepareTeamSubmission(params: PrepareTeamSubmissionParams): Subm
     }
   }
 
-  const evidenceResult = validateSubmissionEvidence(params.evidence, targetStatus);
+  const evidenceResult = validateSubmissionEvidence(params.evidence, targetStatus, {
+    policy: params.evidenceLinkPolicy,
+    eventGuildId: params.eventGuildId,
+  });
   if (!evidenceResult.ok) {
     throw new SubmissionValidationError(evidenceResult.error);
   }
@@ -789,6 +827,8 @@ export interface SaveTeamSubmissionInput {
   actionLabel?: string;
   existingSubmissionId?: string | null;
   expectedRevision?: string;
+  evidenceLinkPolicy?: EvidenceLinkPolicy | null;
+  eventGuildId?: string | null;
 }
 
 export interface ModerateSubmissionInput {
@@ -903,6 +943,8 @@ export function createSubmissionService(
           notes: params.notes,
           targetStatus: params.targetStatus,
           actionLabel: params.actionLabel,
+          evidenceLinkPolicy: params.evidenceLinkPolicy,
+          eventGuildId: params.eventGuildId,
           existing: liveSub,
           now,
         });

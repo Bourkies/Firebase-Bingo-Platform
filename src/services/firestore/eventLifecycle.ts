@@ -12,6 +12,7 @@ import { db } from '../firebase';
 import {
   adjustmentsCollectionRef,
   appRegistryDocRef,
+  boardActivityCollectionRef,
   boardsCollectionRef,
   boardTilesDocRef,
   eventConfigDocRef,
@@ -161,6 +162,7 @@ const firestoreEventLifecycleStore: EventLifecycleStore = {
       boardsSnap,
       teamAccessSnap,
       adjustmentsSnap,
+      boardActivitySnap,
     ] = await Promise.all([
       getDocs(eventMembersCollectionRef(eventId)),
       getDocs(teamsCollectionRef(eventId)),
@@ -169,6 +171,7 @@ const firestoreEventLifecycleStore: EventLifecycleStore = {
       getDocs(boardsCollectionRef(eventId)),
       getDocs(teamAccessCollectionRef(eventId)),
       getDocs(adjustmentsCollectionRef(eventId)),
+      getDocs(boardActivityCollectionRef(eventId)),
     ]);
 
     const ops: Array<(batch: WriteBatch) => void> = [];
@@ -194,6 +197,9 @@ const firestoreEventLifecycleStore: EventLifecycleStore = {
     }
     for (const adjDoc of adjustmentsSnap.docs) {
       ops.push((batch) => batch.delete(adjDoc.ref));
+    }
+    for (const baDoc of boardActivitySnap.docs) {
+      ops.push((batch) => batch.delete(baDoc.ref));
     }
 
     ops.push((batch) => batch.delete(standingsSummaryDocRef(eventId)));

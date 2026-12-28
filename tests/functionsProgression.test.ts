@@ -1716,4 +1716,189 @@ describe('Cloud Functions Progression Sync Core', () => {
     await allSync.syncEventProgression('ev_mb_all');
     expect('currentRank' in allStore.teamAccessByEvent.get('ev_mb_all')!.t1).toBe(false);
   });
+
+  it('writes spoiler-gated per-board boardActivity docs, excludes adjustments, self-heals on team sync, and cleans up stale docs', async () => {
+    const config = {
+      boardVisibility: 'private' as const,
+      scoreboardVisibility: 'public' as const,
+      scoringMode: 'board_race' as const,
+      useTilePoints: true,
+      scoreOnVerifiedOnly: true,
+      boardUnlockOnVerifiedOnly: true,
+      boards: makeBoards(),
+      visibilityConfig: {
+        showRivalStage: true,
+        showRivalScores: true,
+        showProgressChart: true,
+        showActivityFeed: true,
+        showActivityContributors: true,
+        maskLockedBoardActivity: true,
+        standingsScope: 'all' as const,
+      },
+    };
+    const boards = [
+      { id: 'plankton', order: 0, tiles: { P1: { id: 'P1', name: 'Starter Tile', points: 10 } } },
+      { id: 'too_clever', order: 1, tiles: { T1: { id: 'T1', name: 'Secret Clever', points: 4 } } },
+      { id: 'krillion', order: 2, tiles: { K1: { id: 'K1', name: 'Secret Krill', points: 7 } } },
+    ];
+    const submissions = [
+      { id: 's1', teamId: 't1', tileId: 'P1', status: 'verified', submittedAt: 100, completedAt: 100, contributingPlayers: ['Alice'] },
+      { id: 's2', teamId: 't1', tileId: 'T1', status: 'verified', submittedAt: 200, completedAt: 200, contributingPlayers: ['Alice'] },
+      { id: 's3', teamId: 't1', tileId: 'K1', status: 'verified', submittedAt: 300, completedAt: 300, contributingPlayers: ['Alice'] },
+    ];
+    const adjustments = [
+      { id: 'adj_1', teamId: 't1', scope: 'board' as const, boardId: 'too_clever', delta: 2, reason: 'Bounty', createdAt: 250 },
+    ];
+
+    const store = createInMemoryProgressionStore({
+      configs: { ev_ba: config },
+      boards: { ev_ba: boards },
+      teamIds: { ev_ba: ['t1', 't2'] },
+      submissions: { ev_ba: submissions },
+      adjustments: { ev_ba: adjustments },
+    });
+    const sync = createProgressionSyncModule(store, { now: () => 5000 });
+    await sync.syncEventProgression('ev_ba');
+
+    // standings/summary keeps non-starter tiles masked & retains adjustment event
+    const summary = store.standingsByEvent.get('ev_ba')!;
+    const summaryT1 = summary.recentActivity!.find((a) => a.boardId === 'too_clever')!;
+    expect(summaryT1.isMasked).toBe(true);
+    expect(summaryT1.tileId).toBe('');
+    expect(summaryT1.tileName).toBe('Too Clever Tile');
+    expect(summary.timelineEvents!.some((e) => e.kind === 'adjustment' && e.delta === 2)).toBe(true);
+
+    // boardActivity holds unmasked tile-only docs for non-starter boards (never starter, never adjustments)
+    const baMap = store.boardActivityByEvent.get('ev_ba')!;
+    expect(Object.keys(baMap).sort()).toEqual(['krillion', 'too_clever']);
+    expect(baMap.too_clever.recentActivity).toHaveLength(1);
+    expect(baMap.too_clever.recentActivity[0]).toMatchObject({
+      teamId: 't1',
+      boardId: 'too_clever',
+      tileId: 'T1',
+      tileName: 'Secret Clever',
+      tilePoints: 4,
+      isMasked: false,
+      players: ['Alice'],
+    });
+    expect(baMap.too_clever.timelineEvents.every((e) => e.kind === 'tile' && !e.isMasked)).toBe(true);
+    expect(baMap.krillion.recentActivity[0].tileName).toBe('Secret Krill');
+
+    // Incremental syncTeamProgression updates boardActivity when a new submission arrives
+    submissions.push({
+      id: 's4',
+      teamId: 't2',
+      tileId: 'T1',
+      status: 'verified',
+      submittedAt: 400,
+      completedAt: 400,
+      contributingPlayers: ['Bob'],
+    });
+    await sync.syncTeamProgression('ev_ba', 't2');
+    const updatedB2 = store.boardActivityByEvent.get('ev_ba')!.too_clever;
+    expect(updatedB2.recentActivity.map((a) => a.teamId)).toEqual(['t2', 't1']);
+
+    // Legacy self-heal: if boardActivity doc is missing, syncTeamProgression falls back to full sync
+    delete store.boardActivityByEvent.get('ev_ba')!.too_clever;
+    await sync.syncTeamProgression('ev_ba', 't2');
+    expect(store.boardActivityByEvent.get('ev_ba')!.too_clever.recentActivity).toHaveLength(2);
+
+    // Turning maskLockedBoardActivity off deletes stale boardActivity docs on full sync
+    const unmaskedStore = createInMemoryProgressionStore({
+      configs: {
+        ev_ba: {
+          ...config,
+          visibilityConfig: { ...config.visibilityConfig, maskLockedBoardActivity: false },
+        },
+      },
+      boards: { ev_ba: boards },
+      teamIds: { ev_ba: ['t1'] },
+      submissions: { ev_ba: submissions },
+      boardActivity: {
+        ev_ba: {
+          too_clever: baMap.too_clever,
+          krillion: baMap.krillion,
+        },
+      },
+    });
+    const unmaskedSync = createProgressionSyncModule(unmaskedStore, { now: () => 9000 });
+    await unmaskedSync.syncEventProgression('ev_ba');
+    expect(Object.keys(unmaskedStore.boardActivityByEvent.get('ev_ba') || {})).toEqual([]);
+  });
+
+  it('persists boardActivity reads, writes, and deletes via createFirebaseAdminProgressionStore', async () => {
+    const ops: Array<{ type: 'set' | 'delete'; path: string; data?: unknown }> = [];
+    const fakeBatch = {
+      set(ref: { path: string }, data: unknown) {
+        ops.push({ type: 'set', path: ref.path, data });
+      },
+      delete(ref: { path: string }) {
+        ops.push({ type: 'delete', path: ref.path });
+      },
+      async commit() {
+        return;
+      },
+    };
+    const makeRef = (path: string) => ({
+      path,
+      collection(name: string) {
+        return {
+          doc(id: string) {
+            return makeRef(`${path}/${name}/${id}`);
+          },
+          async get() {
+            if (name === 'boardActivity') {
+              return {
+                docs: [
+                  {
+                    id: 'b2',
+                    data: () => ({
+                      eventId: 'ev_1',
+                      boardId: 'b2',
+                      recentActivity: [{ teamId: 't1', tileId: 'T1', tileName: 'T1', tilePoints: 4, status: 'verified', timestamp: 10, players: [] }],
+                      timelineEvents: [],
+                      updatedAt: 100,
+                    }),
+                  },
+                ],
+              };
+            }
+            return { docs: [] };
+          },
+        };
+      },
+    });
+    const fakeDb = {
+      collection(name: string) {
+        return {
+          doc(id: string) {
+            return makeRef(`${name}/${id}`);
+          },
+        };
+      },
+      batch: () => fakeBatch,
+    } as unknown as admin.firestore.Firestore;
+
+    const adapter = createFirebaseAdminProgressionStore(fakeDb);
+    const loaded = await adapter.listBoardActivity!('ev_1');
+    expect(loaded.b2.boardId).toBe('b2');
+    expect(loaded.b2.recentActivity[0].tileName).toBe('T1');
+
+    await adapter.commitProgressionUpdates('ev_1', {
+      teamAccessUpdates: [],
+      standingsSummary: null,
+      boardActivityUpdates: [
+        { eventId: 'ev_1', boardId: 'b2', recentActivity: [], timelineEvents: [], updatedAt: 200 },
+      ],
+      deleteBoardActivityIds: ['b3'],
+    });
+    expect(ops).toEqual([
+      {
+        type: 'set',
+        path: 'events/ev_1/boardActivity/b2',
+        data: { eventId: 'ev_1', boardId: 'b2', recentActivity: [], timelineEvents: [], updatedAt: 200 },
+      },
+      { type: 'delete', path: 'events/ev_1/boardActivity/b3' },
+    ]);
+  });
 });

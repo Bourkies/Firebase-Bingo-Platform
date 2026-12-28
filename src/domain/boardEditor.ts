@@ -39,10 +39,12 @@ import {
   applyShapeToBoardStylesAndTiles,
   getConfigDefaultShape,
   getStatusStyleDefinition,
+  mergeTileOverrides,
   normalizeShapeName,
   normalizeStatusStylesMap,
   normalizeTileOverridesMap,
   normalizeTileStatus,
+  type TileOverridesMap,
   parseStyleBoolean,
   parseStyleNumber,
 } from './tileStyle';
@@ -294,6 +296,17 @@ export type BoardEditorCommand =
       rawValue: string;
     }
   | { type: 'remove_tile_override'; tileId: string; status: string; prop: string }
+  | {
+      type: 'replace_tile_overrides';
+      tileId: string;
+      overrides: TileOverridesMap | null;
+    }
+  | {
+      type: 'apply_tile_overrides_bulk';
+      tileIds: string[];
+      overrides: TileOverridesMap | null;
+      mode: 'replace' | 'merge';
+    }
   | {
       type: 'set_tile_conditions';
       tileId: string;
@@ -2310,6 +2323,48 @@ export function applyBoardCommand(
               overrides: Object.keys(nextOverrides).length > 0 ? nextOverrides : null,
             },
           },
+        }),
+      };
+    }
+
+    case 'replace_tile_overrides': {
+      const tile = doc.tiles[command.tileId];
+      if (!tile) return { ok: true, state };
+      const normalized = normalizeTileOverridesMap(command.overrides);
+      return {
+        ok: true,
+        state: commitDocument(state, {
+          ...doc,
+          tiles: {
+            ...doc.tiles,
+            [command.tileId]: {
+              ...tile,
+              overrides: normalized,
+            },
+          },
+        }),
+      };
+    }
+
+    case 'apply_tile_overrides_bulk': {
+      const uniqueIds = Array.from(new Set(command.tileIds)).filter((id) => Boolean(doc.tiles[id]));
+      if (uniqueIds.length === 0) {
+        return { ok: false, error: 'Select at least one valid tile to update.', state };
+      }
+      const nextTiles: Record<string, TileDefinition> = { ...doc.tiles };
+      for (const id of uniqueIds) {
+        const tile = doc.tiles[id];
+        if (!tile) continue;
+        nextTiles[id] = {
+          ...tile,
+          overrides: mergeTileOverrides(tile.overrides, command.overrides, command.mode),
+        };
+      }
+      return {
+        ok: true,
+        state: commitDocument(state, {
+          ...doc,
+          tiles: nextTiles,
         }),
       };
     }

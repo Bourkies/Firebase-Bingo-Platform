@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { SvgTile } from '../../components/board/SvgTile';
 import { type BoardEditorCommand } from '../../domain/boardEditor';
 import {
+  STAMP_POSITION_OPTIONS,
   STYLE_EDITOR_STATUS_ORDER,
   TILE_STATUS_META,
   getStatusStyleDefinition,
@@ -230,11 +231,11 @@ export const StatusStylesTab: React.FC<StatusStylesTabProps> = ({
                   value={activeStyleDef.stampPosition || 'center'}
                   onChange={(e) => updateStyle({ stampPosition: e.target.value })}
                 >
-                  <option value="center">Center</option>
-                  <option value="top-left">Top Left</option>
-                  <option value="top-right">Top Right</option>
-                  <option value="bottom-left">Bottom Left</option>
-                  <option value="bottom-right">Bottom Right</option>
+                  {STAMP_POSITION_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
                 </select>
               </div>
             </div>

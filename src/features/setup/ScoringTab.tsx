@@ -719,7 +719,7 @@ export const ScoringTab: React.FC<ScoringTabProps> = ({
               <span>Show Contributor Names</span>
             </label>
 
-            {isMultiBoard && config.boardVisibility === 'private' && (
+            {isMultiBoard && (
               <label
                 style={{
                   display: 'flex',
@@ -756,7 +756,7 @@ export const ScoringTab: React.FC<ScoringTabProps> = ({
                 <span>
                   Mask Locked Board Tiles
                   <span style={{ display: 'block', fontSize: '0.69rem', color: 'var(--text-muted)' }}>
-                    Server-side masking: non-starter board completions appear as &ldquo;Board N Tile&rdquo; with no tile ID or icon.
+                    Hide rival tile names, IDs, and icons on boards your team hasn&apos;t unlocked yet (enforced server-side on private boards).
                   </span>
                 </span>
               </label>

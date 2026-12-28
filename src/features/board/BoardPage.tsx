@@ -1091,19 +1091,6 @@ export const BoardPage: React.FC = () => {
         eventFallbackTitle={config.pageTitle}
       />
 
-      {config.welcomeMessage && (
-        <p
-          style={{
-            color: 'var(--text-secondary)',
-            fontSize: '0.8rem',
-            margin: '0 0 0.75rem 0',
-            paddingInline: '2px',
-          }}
-        >
-          {config.welcomeMessage}
-        </p>
-      )}
-
       {/* Locked Board Preview OR Virtual Canvas */}
       {isMultiBoard && !isActiveBoardUnlocked ? (
         <LockedBoardView board={activeBoard} evalResult={lockedBoardEval} />

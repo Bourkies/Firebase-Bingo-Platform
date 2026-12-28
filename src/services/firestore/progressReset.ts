@@ -8,6 +8,7 @@ import {
 import {
   adjustmentDocRef,
   adjustmentsCollectionRef,
+  boardActivityCollectionRef,
   eventMetaDocRef,
   standingsSummaryDocRef,
   submissionDocRef,
@@ -123,6 +124,16 @@ const firestoreProgressResetStore: ProgressResetStore = {
 
   async applyResetPlan(eventId, plan) {
     const ops = buildResetPlanBatchOps(eventId, plan);
+    if (plan.deleteStandingsSummary) {
+      try {
+        const boardActivitySnap = await getDocs(boardActivityCollectionRef(eventId));
+        for (const d of boardActivitySnap.docs) {
+          ops.push((batch) => batch.delete(d.ref));
+        }
+      } catch (err) {
+        log.debug(`Could not clear boardActivity docs during reset for [${eventId}]:`, err);
+      }
+    }
     if (ops.length === 0) return;
     await commitInChunks(ops);
     log.info(

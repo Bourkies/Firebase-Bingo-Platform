@@ -218,6 +218,14 @@ export interface StandingsSummaryDocLike {
   updatedAt: number;
 }
 
+export interface BoardActivityDocLike {
+  eventId: string;
+  boardId: string;
+  recentActivity: StandingsActivityItemLike[];
+  timelineEvents: StandingsTimelineEventLike[];
+  updatedAt: number;
+}
+
 export interface ScoreEvent {
   points: number;
   timestamp: number;

@@ -211,3 +211,17 @@ export const StandingsSummaryDocSchema = z.object({
   updatedAt: z.number().default(() => Date.now()),
 });
 export type StandingsSummaryDoc = z.infer<typeof StandingsSummaryDocSchema>;
+
+/**
+ * Spoiler-gated per-board unmasked activity & timeline slice stored at
+ * `events/{eventId}/boardActivity/{boardId}` for private multi-board events.
+ * Read-gated in Firestore rules by `isBoardUnlockedForCaller(eventId, boardId)`.
+ */
+export const BoardActivityDocSchema = z.object({
+  eventId: z.string().default('default'),
+  boardId: z.string().min(1, 'Board ID is required'),
+  recentActivity: z.array(StandingsActivityItemSchema).optional().default([]),
+  timelineEvents: z.array(StandingsTimelineEventSchema).optional().default([]),
+  updatedAt: z.number().default(() => Date.now()),
+});
+export type BoardActivityDoc = z.infer<typeof BoardActivityDocSchema>;

@@ -11,6 +11,7 @@ import {
   Lock,
 } from 'lucide-react';
 import { TypedConfirmModal } from '@/components/ui/TypedConfirmModal';
+import { MarkdownHelpTip } from '@/components/ui/MarkdownHelpTip';
 import { slugifyEventId } from '@/domain/eventLifecycle';
 import {
   createEvent,
@@ -238,8 +239,9 @@ export const SiteEventsTab: React.FC<SiteEventsTabProps> = ({
         </div>
 
         <div>
-          <label style={{ display: 'block', fontSize: '0.78rem', color: 'var(--text-secondary)', marginBottom: '4px' }}>
-            Description (Optional — shown on Home Page event cards)
+          <label style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', fontSize: '0.78rem', color: 'var(--text-secondary)', marginBottom: '4px' }}>
+            <span>Description (Optional — shown on Home Page event cards)</span>
+            <MarkdownHelpTip allowImages={false} />
           </label>
           <textarea
             className="input"

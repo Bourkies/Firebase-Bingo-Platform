@@ -1,4 +1,4 @@
-import React, { useEffect, useId, useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import { useUIStore } from '@/stores/uiStore';
 import { navigate } from '@/stores/navigation';
 import { useAuthStore } from '@/stores/authStore';
@@ -26,6 +26,12 @@ import {
   resolveRulesEmbed,
 } from '@/utils/rulesEmbed';
 import { RulesDocModal } from '@/components/ui/RulesDocModal';
+import { WelcomeAnnouncementModal } from '@/components/ui/WelcomeAnnouncementModal';
+import {
+  hashAnnouncementMessage,
+  markWelcomeAnnouncementSeen,
+  shouldAutoOpenWelcomeAnnouncement,
+} from '@/utils/welcomeAnnouncement';
 import { isEventRoute, type AppRoute, type ThemeMode } from '@/types/ui';
 import {
   LayoutGrid,
@@ -46,6 +52,7 @@ import {
   Menu,
   X,
   Presentation,
+  Megaphone,
 } from 'lucide-react';
 
 const DevPersonaControl = import.meta.env.DEV
@@ -83,6 +90,7 @@ export const Navbar: React.FC = () => {
   const siteTitle = useEventStore((state) => state.siteTitle);
   const eventId = useEventStore((state) => state.eventId);
   const events = useEventStore((state) => state.events);
+  const isEventLoaded = useEventStore((state) => state.isLoaded);
 
   const isDbConnected = useConnectionStore((state) => state.isDbConnected);
   const isOnline = useConnectionStore((state) => state.isOnline);
@@ -94,6 +102,8 @@ export const Navbar: React.FC = () => {
   const [isRefreshingProfile, setIsRefreshingProfile] = useState(false);
   const [isRulesModalOpen, setIsRulesModalOpen] = useState(false);
   const [isRecapModalOpen, setIsRecapModalOpen] = useState(false);
+  const [isWelcomeModalOpen, setIsWelcomeModalOpen] = useState(false);
+  const autoOpenedWelcomeKeyRef = useRef<string | null>(null);
 
   const inEventView = isEventRoute(currentRoute);
   const visibleEvents = policy.nav.getVisibleEvents(events, eventId);
@@ -118,10 +128,23 @@ export const Navbar: React.FC = () => {
   const recapButtonLabel = resolveRecapButtonLabel(config.recapLabel);
   const showRecapNavButton = inEventView && policy.nav.recap && Boolean(recapEmbed);
 
+  const welcomeText = config.welcomeMessage?.trim() || '';
+  const currentEventStatus = events.find((e) => e.id === eventId)?.status ?? 'active';
+  const showWelcomeButton =
+    inEventView &&
+    Boolean(welcomeText) &&
+    !policy.eventAccess.isBlocked &&
+    !policy.board.isBlockedByAuth &&
+    !policy.board.isBlockedBySetupMode;
+
   useEffect(() => {
     setIsRulesModalOpen(false);
     setIsRecapModalOpen(false);
   }, [eventId, inEventView, currentRoute]);
+
+  useEffect(() => {
+    setIsWelcomeModalOpen(false);
+  }, [eventId, inEventView]);
 
   useEffect(() => {
     if (!pendingRecapEventId) return;
@@ -134,6 +157,52 @@ export const Navbar: React.FC = () => {
       setPendingRecapEventId(null);
     }
   }, [pendingRecapEventId, inEventView, eventId, showRecapNavButton, setPendingRecapEventId]);
+
+  useEffect(() => {
+    if (!inEventView || !welcomeText) return;
+    const hash = hashAnnouncementMessage(welcomeText);
+    const key = `${eventId}:${hash}`;
+    if (autoOpenedWelcomeKeyRef.current === key) return;
+    if (
+      shouldAutoOpenWelcomeAnnouncement({
+        eventId,
+        route: currentRoute,
+        status: currentEventStatus,
+        isLoaded: isEventLoaded,
+        welcomeMessage: welcomeText,
+        isBlockedBySetupMode: policy.board.isBlockedBySetupMode,
+        isBlockedByAuth: policy.board.isBlockedByAuth,
+        isEventAccessBlocked: policy.eventAccess.isBlocked,
+        isPreviewActive: policy.preview.isActive,
+        hasPendingRecap: Boolean(pendingRecapEventId),
+        isAnyOtherModalOpen: isRulesModalOpen || isRecapModalOpen,
+      })
+    ) {
+      autoOpenedWelcomeKeyRef.current = key;
+      setIsWelcomeModalOpen(true);
+    }
+  }, [
+    inEventView,
+    eventId,
+    currentRoute,
+    currentEventStatus,
+    isEventLoaded,
+    welcomeText,
+    policy.board.isBlockedBySetupMode,
+    policy.board.isBlockedByAuth,
+    policy.eventAccess.isBlocked,
+    policy.preview.isActive,
+    pendingRecapEventId,
+    isRulesModalOpen,
+    isRecapModalOpen,
+  ]);
+
+  const handleCloseWelcomeModal = () => {
+    setIsWelcomeModalOpen(false);
+    if (!policy.preview.isActive && welcomeText) {
+      markWelcomeAnnouncementSeen(eventId, welcomeText);
+    }
+  };
 
   const roleBadgeLabel = inEventView
     ? policy.preview.isActive
@@ -160,6 +229,7 @@ export const Navbar: React.FC = () => {
     rulesButtonLabel,
     showRecapNavButton,
     recapButtonLabel,
+    showWelcomeButton,
     hasDesktopAdminCluster,
     Boolean(userProfile),
     activeDisplayName,
@@ -183,7 +253,7 @@ export const Navbar: React.FC = () => {
     routeKey: currentRoute,
     eventId,
     inEventView,
-    isModalOpen: isRulesModalOpen || isRecapModalOpen,
+    isModalOpen: isRulesModalOpen || isRecapModalOpen || isWelcomeModalOpen,
     desktopFitSignature,
   });
 
@@ -489,17 +559,17 @@ export const Navbar: React.FC = () => {
                 <button
                   type="button"
                   onClick={toggleLowResBoards}
-                  className="btn btn-secondary btn-icon"
+                  className="btn btn-secondary btn-icon nav-tip"
+                  data-tip={
+                    preferLowResBoardImages
+                      ? 'Low-Res Boards: ON (Data Saver)'
+                      : 'Low-Res Boards: OFF (Data Saver)'
+                  }
                   aria-pressed={preferLowResBoardImages}
                   aria-label={
                     preferLowResBoardImages
                       ? 'Low-Res Boards enabled — switch to full-res'
                       : 'Enable Low-Res Boards (Data Saver)'
-                  }
-                  title={
-                    preferLowResBoardImages
-                      ? 'Low-Res Boards: ON (Data Saver)'
-                      : 'Low-Res Boards: OFF (Click for Data Saver)'
                   }
                   style={{
                     borderColor: preferLowResBoardImages ? 'var(--accent-primary)' : undefined,
@@ -510,12 +580,25 @@ export const Navbar: React.FC = () => {
                 </button>
               )}
 
+              {/* Event Announcement Popup Button */}
+              {showWelcomeButton && (
+                <button
+                  type="button"
+                  onClick={() => setIsWelcomeModalOpen(true)}
+                  className="btn btn-secondary btn-icon nav-tip"
+                  data-tip="Event Announcement"
+                  aria-label="Open event announcement"
+                >
+                  <Megaphone size={16} />
+                </button>
+              )}
+
               {/* Theme Switcher */}
               <button
                 type="button"
                 onClick={cycleTheme}
-                className="btn btn-secondary btn-icon"
-                title={`Active Theme: ${theme.toUpperCase()} (Click to toggle)`}
+                className="btn btn-secondary btn-icon nav-tip"
+                data-tip={`Theme: ${themeLabel} (Click to switch)`}
                 aria-label="Toggle theme"
               >
                 {getThemeIcon()}
@@ -731,6 +814,20 @@ export const Navbar: React.FC = () => {
                 </button>
               )}
 
+              {showWelcomeButton && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    layout.setIsMobileMenuOpen(false);
+                    setIsWelcomeModalOpen(true);
+                  }}
+                  className="btn btn-ghost mobile-nav-link"
+                >
+                  <Megaphone size={17} />
+                  <span>Announcement</span>
+                </button>
+              )}
+
               {inEventView && (
                 <button
                   type="button"
@@ -864,6 +961,15 @@ export const Navbar: React.FC = () => {
           onClose={() => setIsRecapModalOpen(false)}
           rulesUrl={effectiveRecapUrl}
           title={`${config.pageTitle || 'Event'} — ${recapButtonLabel}`}
+        />
+      )}
+
+      {showWelcomeButton && (
+        <WelcomeAnnouncementModal
+          isOpen={isWelcomeModalOpen}
+          onClose={handleCloseWelcomeModal}
+          eventTitle={config.pageTitle || 'Event'}
+          message={welcomeText}
         />
       )}
     </>

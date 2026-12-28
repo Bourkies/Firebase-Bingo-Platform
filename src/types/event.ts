@@ -42,6 +42,31 @@ export type StandingsScope = z.infer<typeof StandingsScopeSchema>;
 export const RecapVisibilitySchema = z.enum(['archived_only', 'always', 'staff_only']);
 export type RecapVisibility = z.infer<typeof RecapVisibilitySchema>;
 
+export const EvidenceImageScopeSchema = z.enum(['trusted', 'any']);
+export type EvidenceImageScope = z.infer<typeof EvidenceImageScopeSchema>;
+
+export const EvidenceLinkPolicySchema = z.object({
+  allowAny: z.boolean().default(false),
+  allowDiscord: z.boolean().default(true),
+  discordRestrictGuilds: z.boolean().default(false),
+  discordGuildIds: z.array(z.string().max(32)).max(10).default([]),
+  allowImages: z.boolean().default(true),
+  imageScope: EvidenceImageScopeSchema.default('trusted'),
+  imageHosts: z
+    .array(z.string().max(32))
+    .max(15)
+    .default(['discord_cdn', 'imgur', 'postimg', 'gyazo', 'imgbb', 'prntscr']),
+  allowGalleries: z.boolean().default(false),
+  allowClips: z.boolean().default(false),
+  clipHosts: z
+    .array(z.string().max(32))
+    .max(15)
+    .default(['medal', 'youtube', 'twitch', 'kick', 'streamable']),
+  allowCustomDomains: z.boolean().default(false),
+  customDomains: z.array(z.string().max(120)).max(20).default([]),
+});
+export type EvidenceLinkPolicy = z.infer<typeof EvidenceLinkPolicySchema>;
+
 export const VisibilityConfigSchema = z.object({
   showRivalStage: z.boolean().default(true),
   showRivalScores: z.boolean().default(true),
@@ -180,6 +205,7 @@ export const EventConfigSchema = z.object({
   maxPageWidth: z.union([z.number(), z.string()]).default(1600),
   welcomeMessage: z.string().optional().nullable(),
   evidenceFieldLabel: z.string().default('Evidence links:'),
+  evidenceLinkPolicy: EvidenceLinkPolicySchema.optional().nullable(),
   loadFirstTeamByDefault: z.boolean().default(false),
   color: z.string().default('#a0a0a0'),
   statusStyles: z

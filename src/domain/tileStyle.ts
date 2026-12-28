@@ -131,6 +131,24 @@ export const OVERRIDE_PROPERTY_KEYS = [
   'shape',
 ] as const;
 
+export const STAMP_POSITION_OPTIONS: readonly { value: string; label: string }[] = [
+  { value: 'center', label: 'Center' },
+  { value: 'top-left', label: 'Top Left' },
+  { value: 'top-center', label: 'Top Center' },
+  { value: 'top-right', label: 'Top Right' },
+  { value: 'left-center', label: 'Left Center' },
+  { value: 'right-center', label: 'Right Center' },
+  { value: 'bottom-left', label: 'Bottom Left' },
+  { value: 'bottom-center', label: 'Bottom Center' },
+  { value: 'bottom-right', label: 'Bottom Right' },
+] as const;
+
+export const TILE_OVERRIDES_EXPORT_FORMAT = 'bingo-tile-overrides' as const;
+export const TILE_OVERRIDES_EXPORT_VERSION = 1 as const;
+export type TileOverridesMap = Record<string, Record<string, unknown>>;
+
+const OVERRIDE_PROPERTY_KEY_SET = new Set<string>(OVERRIDE_PROPERTY_KEYS);
+
 export const NUMERIC_STYLE_KEYS = new Set<string>([
   'opacity',
   'borderWidth',
@@ -755,4 +773,179 @@ export function applyShapeToBoardStylesAndTiles(
     nextTiles[id] = { ...tile, shape };
   }
   return { statusStyles: nextStyles, tiles: nextTiles };
+}
+
+/**
+ * Counts total override property entries across canonical statuses.
+ */
+export function countTileOverrides(overrides?: TileOverridesMap | null): number {
+  const normalized = normalizeTileOverridesMap(overrides);
+  if (!normalized) return 0;
+  let total = 0;
+  for (const props of Object.values(normalized)) {
+    total += Object.keys(props).length;
+  }
+  return total;
+}
+
+/**
+ * Returns canonical statuses (in editor order) that currently carry at least one override.
+ */
+export function getOverriddenStatuses(
+  overrides?: TileOverridesMap | null
+): CanonicalTileStatus[] {
+  const normalized = normalizeTileOverridesMap(overrides);
+  if (!normalized) return [];
+  return STYLE_EDITOR_STATUS_ORDER.filter(
+    (st) => normalized[st] && Object.keys(normalized[st]).length > 0
+  );
+}
+
+/**
+ * Serializes a tile's overrides into a portable JSON snippet suitable for clipboard export.
+ */
+export function serializeTileOverrides(overrides?: TileOverridesMap | null): string {
+  const normalized = normalizeTileOverridesMap(overrides);
+  return JSON.stringify(
+    {
+      format: TILE_OVERRIDES_EXPORT_FORMAT,
+      version: TILE_OVERRIDES_EXPORT_VERSION,
+      overrides: normalized ?? {},
+    },
+    null,
+    2
+  );
+}
+
+export type ParseTileOverridesJsonResult =
+  | {
+      ok: true;
+      overrides: TileOverridesMap | null;
+      statusCount: number;
+      propCount: number;
+      warnings: string[];
+    }
+  | { ok: false; error: string };
+
+/**
+ * Parses either a `{ format: "bingo-tile-overrides", overrides: {...} }` snippet or raw
+ * `tile.overrides` JSON. Expands `"__ALL__"` across all 6 canonical statuses (status-specific
+ * keys win) and drops unknown statuses/properties with clear warnings.
+ */
+export function parseTileOverridesJson(raw: string): ParseTileOverridesJsonResult {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return { ok: false, error: 'Paste JSON overrides to import.' };
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(trimmed);
+  } catch (err) {
+    return {
+      ok: false,
+      error: `Invalid JSON: ${err instanceof Error ? err.message : 'could not parse input'}.`,
+    };
+  }
+
+  if (!isPlainRecord(parsed)) {
+    return { ok: false, error: 'Expected a JSON object containing status overrides.' };
+  }
+
+  let rawMap: unknown = parsed;
+  if ('overrides' in parsed && (parsed.format === TILE_OVERRIDES_EXPORT_FORMAT || isPlainRecord(parsed.overrides))) {
+    if (parsed.overrides === null) {
+      return { ok: true, overrides: null, statusCount: 0, propCount: 0, warnings: [] };
+    }
+    if (!isPlainRecord(parsed.overrides)) {
+      return { ok: false, error: 'The "overrides" field must be a JSON object.' };
+    }
+    rawMap = parsed.overrides;
+  }
+
+  const warnings: string[] = [];
+  const sourceRecord = rawMap as Record<string, unknown>;
+  const expanded: Record<string, Record<string, unknown>> = {};
+
+  const pickAllowedProps = (obj: Record<string, unknown>, label: string): Record<string, unknown> => {
+    const clean: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(obj)) {
+      if (!OVERRIDE_PROPERTY_KEY_SET.has(k)) {
+        warnings.push(`Ignored unknown property "${label}.${k}".`);
+        continue;
+      }
+      clean[k] = v;
+    }
+    return clean;
+  };
+
+  if (sourceRecord.__ALL__ !== undefined) {
+    if (isPlainRecord(sourceRecord.__ALL__)) {
+      const allClean = pickAllowedProps(sourceRecord.__ALL__, '__ALL__');
+      if (Object.keys(allClean).length > 0) {
+        for (const st of CANONICAL_TILE_STATUSES) {
+          expanded[st] = { ...allClean };
+        }
+      }
+    } else {
+      warnings.push('Ignored non-object "__ALL__" entry.');
+    }
+  }
+
+  for (const [key, val] of Object.entries(sourceRecord)) {
+    if (key === '__ALL__') continue;
+    const canonical = normalizeTileStatus(key);
+    if (!canonical) {
+      warnings.push(`Ignored unknown status "${key}".`);
+      continue;
+    }
+    if (!isPlainRecord(val)) {
+      warnings.push(`Ignored non-object entry for status "${key}".`);
+      continue;
+    }
+    const clean = pickAllowedProps(val, canonical);
+    if (Object.keys(clean).length > 0) {
+      expanded[canonical] = { ...(expanded[canonical] || {}), ...clean };
+    }
+  }
+
+  const normalized = normalizeTileOverridesMap(expanded);
+  const statusCount = normalized ? Object.keys(normalized).length : 0;
+  const propCount = countTileOverrides(normalized);
+
+  return {
+    ok: true,
+    overrides: normalized,
+    statusCount,
+    propCount,
+    warnings,
+  };
+}
+
+/**
+ * Combines incoming overrides with existing tile overrides using replace or per-status merge.
+ */
+export function mergeTileOverrides(
+  existing: TileOverridesMap | null | undefined,
+  incoming: TileOverridesMap | null | undefined,
+  mode: 'replace' | 'merge'
+): TileOverridesMap | null {
+  const cleanIncoming = normalizeTileOverridesMap(incoming);
+  if (mode === 'replace') {
+    return cleanIncoming;
+  }
+
+  const cleanExisting = normalizeTileOverridesMap(existing);
+  if (!cleanExisting) return cleanIncoming;
+  if (!cleanIncoming) return cleanExisting;
+
+  const merged: TileOverridesMap = {};
+  for (const st of CANONICAL_TILE_STATUSES) {
+    const baseProps = cleanExisting[st];
+    const nextProps = cleanIncoming[st];
+    if (baseProps || nextProps) {
+      merged[st] = { ...(baseProps || {}), ...(nextProps || {}) };
+    }
+  }
+  return Object.keys(merged).length > 0 ? merged : null;
 }

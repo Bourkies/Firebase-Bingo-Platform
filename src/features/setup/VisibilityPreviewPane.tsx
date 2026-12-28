@@ -1,10 +1,12 @@
 import React, { useMemo, useState } from 'react';
 import { Eye, Monitor, Shield, Smartphone } from 'lucide-react';
-import { resolveEventAccessPolicy, resolveScoreboardVisibility } from '../../domain/accessPolicy';
-import { resolveVisibilityConfig } from '../../domain/conditions';
+import { resolveEventAccessPolicy } from '../../domain/accessPolicy';
 import {
+  buildVisibilityMatrix,
   projectScoreboardView,
   resolveViewerUnlockedBoardIds,
+  type VisibilityMatrixCell,
+  type VisibilityMatrixTone,
 } from '../../domain/visibilityProjection';
 import { ScoreboardView } from '../../components/scoreboard/ScoreboardView';
 import { TeamPicker } from '../../components/ui/TeamPicker';
@@ -34,21 +36,7 @@ export interface VisibilityPreviewPaneProps {
   adjustments: ScoreAdjustment[];
 }
 
-type MatrixTone = 'ok' | 'warn' | 'muted' | 'locked';
-
-interface MatrixCell {
-  label: string;
-  tone: MatrixTone;
-}
-
-interface MatrixRow {
-  surface: string;
-  spectator: MatrixCell;
-  ownTeam: MatrixCell;
-  rivalTeam: MatrixCell;
-}
-
-const MATRIX_PILL_STYLES: Record<MatrixTone, React.CSSProperties> = {
+const MATRIX_PILL_STYLES: Record<VisibilityMatrixTone, React.CSSProperties> = {
   ok: {
     backgroundColor: 'rgba(16, 185, 129, 0.14)',
     color: '#34d399',
@@ -71,7 +59,7 @@ const MATRIX_PILL_STYLES: Record<MatrixTone, React.CSSProperties> = {
   },
 };
 
-const Pill: React.FC<{ cell: MatrixCell }> = ({ cell }) => (
+const Pill: React.FC<{ cell: VisibilityMatrixCell }> = ({ cell }) => (
   <span
     style={{
       display: 'inline-block',
@@ -268,158 +256,11 @@ export const VisibilityPreviewPane: React.FC<VisibilityPreviewPaneProps> = ({
     ]
   );
 
-  // Generic, team-agnostic Visibility Matrix rows
-  const matrixRows = useMemo<MatrixRow[]>(() => {
-    const boardVis = config.boardVisibility;
-    const sbVis = resolveScoreboardVisibility(config);
-    const vis = resolveVisibilityConfig(config.visibilityConfig);
-    const sbPublic = sbVis === 'public';
-    const sbMembers = sbVis === 'members_only';
-    const sbOwnOnly = sbVis === 'own_team_only';
-    const sbDisabled = sbVis === 'disabled';
-
-    const boardCell = (role: 'spectator' | 'own' | 'rival'): MatrixCell => {
-      if (boardVis === 'public') return { label: 'Visible', tone: 'ok' };
-      if (boardVis === 'members_only') {
-        return role === 'spectator'
-          ? { label: 'Sign-In', tone: 'muted' }
-          : { label: 'Visible', tone: 'ok' };
-      }
-      return role === 'own'
-        ? { label: 'Own Only', tone: 'ok' }
-        : { label: 'Hidden', tone: 'muted' };
-    };
-
-    const sbScopeCell = (role: 'spectator' | 'own' | 'rival'): MatrixCell => {
-      if (sbDisabled) return { label: 'Hidden', tone: 'muted' };
-      if (sbMembers && role === 'spectator') return { label: 'Sign-In', tone: 'muted' };
-      if (sbOwnOnly) {
-        return role === 'own'
-          ? { label: 'Own Only', tone: 'ok' }
-          : { label: 'Hidden', tone: 'muted' };
-      }
-      if (vis.standingsScope === 'top_3') {
-        return role === 'own'
-          ? { label: 'Top 3 + Own', tone: 'warn' }
-          : { label: 'Top 3 Only', tone: 'warn' };
-      }
-      return { label: 'All Teams', tone: 'ok' };
-    };
-
-    const rivalScoreCell = (role: 'spectator' | 'own' | 'rival'): MatrixCell => {
-      if (sbDisabled || (sbMembers && role === 'spectator')) return { label: 'Hidden', tone: 'muted' };
-      if (sbOwnOnly) {
-        return role === 'own' ? { label: 'Visible', tone: 'ok' } : { label: 'Hidden', tone: 'muted' };
-      }
-      if (role === 'own') return { label: 'Visible', tone: 'ok' };
-      if (vis.showRivalScores && vis.showRivalStage) return { label: 'Visible', tone: 'ok' };
-      if (vis.showRivalScores && !vis.showRivalStage) return { label: 'Scores Only', tone: 'warn' };
-      if (!vis.showRivalScores && vis.showRivalStage) return { label: 'Stage Only', tone: 'warn' };
-      return { label: 'Hidden', tone: 'muted' };
-    };
-
-    const chartCell = (role: 'spectator' | 'own' | 'rival'): MatrixCell => {
-      if (sbDisabled || (sbMembers && role === 'spectator') || !vis.showProgressChart) {
-        return { label: 'Hidden', tone: 'muted' };
-      }
-      if (sbOwnOnly || !vis.showRivalScores) {
-        return role === 'own'
-          ? { label: 'Own Only', tone: 'warn' }
-          : { label: 'Hidden', tone: 'muted' };
-      }
-      return vis.standingsScope === 'top_3'
-        ? { label: role === 'own' ? 'Top 3 + Own' : 'Top 3 Only', tone: 'warn' }
-        : { label: 'Visible', tone: 'ok' };
-    };
-
-    const feedCell = (role: 'spectator' | 'own' | 'rival'): MatrixCell => {
-      if (sbDisabled || (sbMembers && role === 'spectator') || !vis.showActivityFeed) {
-        return { label: 'Hidden', tone: 'muted' };
-      }
-      if (sbOwnOnly) {
-        return role === 'own' ? { label: 'Own Only', tone: 'warn' } : { label: 'Hidden', tone: 'muted' };
-      }
-      if (isMultiBoard && boardVis === 'private' && vis.maskLockedBoardActivity && role !== 'own') {
-        return { label: 'Masked', tone: 'locked' };
-      }
-      return vis.standingsScope === 'top_3'
-        ? { label: role === 'own' ? 'Top 3 + Own' : 'Top 3 Only', tone: 'warn' }
-        : { label: 'Visible', tone: 'ok' };
-    };
-
-    const contribCell = (role: 'spectator' | 'own' | 'rival'): MatrixCell => {
-      if (sbDisabled || (sbMembers && role === 'spectator') || !vis.showActivityFeed) {
-        return { label: 'Hidden', tone: 'muted' };
-      }
-      if (role === 'own') return { label: 'Visible', tone: 'ok' };
-      return vis.showActivityContributors
-        ? { label: 'Visible', tone: 'ok' }
-        : { label: 'Hidden', tone: 'muted' };
-    };
-
-    const rows: MatrixRow[] = [
-      {
-        surface: 'Board & Tiles',
-        spectator: boardCell('spectator'),
-        ownTeam: boardCell('own'),
-        rivalTeam: boardCell('rival'),
-      },
-    ];
-
-    if (isMultiBoard) {
-      rows.push({
-        surface: 'Locked Later Boards',
-        spectator:
-          boardVis === 'private' && vis.maskLockedBoardActivity
-            ? { label: 'Masked', tone: 'locked' }
-            : boardVis === 'public'
-              ? { label: 'Visible', tone: 'ok' }
-              : { label: 'Locked', tone: 'locked' },
-        ownTeam: { label: 'Until Unlocked', tone: 'locked' },
-        rivalTeam:
-          boardVis === 'private'
-            ? vis.maskLockedBoardActivity
-              ? { label: 'Masked', tone: 'locked' }
-              : { label: 'Hidden', tone: 'muted' }
-            : { label: 'Until Unlocked', tone: 'locked' },
-      });
-    }
-
-    rows.push(
-      {
-        surface: `Standings${sbPublic ? '' : sbMembers ? ' (Members)' : ''}`,
-        spectator: sbScopeCell('spectator'),
-        ownTeam: sbScopeCell('own'),
-        rivalTeam: sbScopeCell('rival'),
-      },
-      {
-        surface: 'Rival Scores & Stage',
-        spectator: rivalScoreCell('spectator'),
-        ownTeam: rivalScoreCell('own'),
-        rivalTeam: rivalScoreCell('rival'),
-      },
-      {
-        surface: 'Timeline Chart',
-        spectator: chartCell('spectator'),
-        ownTeam: chartCell('own'),
-        rivalTeam: chartCell('rival'),
-      },
-      {
-        surface: 'Activity Feed',
-        spectator: feedCell('spectator'),
-        ownTeam: feedCell('own'),
-        rivalTeam: feedCell('rival'),
-      },
-      {
-        surface: 'Contributor Names',
-        spectator: contribCell('spectator'),
-        ownTeam: contribCell('own'),
-        rivalTeam: contribCell('rival'),
-      }
-    );
-
-    return rows;
-  }, [config, isMultiBoard]);
+  // Generic, team-agnostic Visibility Matrix derived from shared single-source-of-truth helper
+  const matrixRows = useMemo(
+    () => buildVisibilityMatrix(config, isMultiBoard),
+    [config, isMultiBoard]
+  );
 
   const sbBlockedReason = previewPolicy.scoreboard.blockedReason;
 

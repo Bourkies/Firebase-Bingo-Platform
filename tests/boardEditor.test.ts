@@ -1097,4 +1097,83 @@ describe('Board Editor Engine', () => {
       expect(listed[1].tileOrder).toEqual(['T2']);
     });
   });
+
+  describe('replace_tile_overrides & apply_tile_overrides_bulk', () => {
+    it('replaces a single tile overrides map and clears to null when empty', () => {
+      const doc = makeDoc({ T1: makeTile('T1', { overrides: { locked: { opacity: 0.9 } } }) });
+      let state = createBoardEditorState('ev_ov', doc);
+
+      state = mustApply(state, {
+        type: 'replace_tile_overrides',
+        tileId: 'T1',
+        overrides: { unlocked: { borderColor: '#fbbf24', borderWidth: 4 } },
+      });
+      expect(state.document.tiles.T1.overrides).toEqual({
+        unlocked: { borderColor: '#fbbf24', borderWidth: 4 },
+      });
+
+      state = mustApply(state, {
+        type: 'replace_tile_overrides',
+        tileId: 'T1',
+        overrides: null,
+      });
+      expect(state.document.tiles.T1.overrides).toBeNull();
+    });
+
+    it('applies bulk overrides across multiple tiles atomically in merge and replace modes with 1-step undo', () => {
+      const doc = makeDoc({
+        B1: makeTile('B1', { overrides: null }),
+        B2: makeTile('B2', { overrides: { unlocked: { color: '#111111', borderWidth: 2 } } }),
+        B3: makeTile('B3', { overrides: { verified: { color: '#222222' } } }),
+      });
+      let state = createBoardEditorState('ev_bulk', doc);
+
+      // Merge mode preserves existing unrelated keys
+      state = mustApply(state, {
+        type: 'apply_tile_overrides_bulk',
+        tileIds: ['B2', 'B3', 'B2'],
+        overrides: { unlocked: { borderColor: '#fbbf24', borderWidth: 4 } },
+        mode: 'merge',
+      });
+      expect(state.document.tiles.B2.overrides).toEqual({
+        unlocked: { color: '#111111', borderWidth: 4, borderColor: '#fbbf24' },
+      });
+      expect(state.document.tiles.B3.overrides).toEqual({
+        verified: { color: '#222222' },
+        unlocked: { borderColor: '#fbbf24', borderWidth: 4 },
+      });
+
+      // Single undo reverts BOTH B2 and B3 simultaneously
+      state = mustApply(state, { type: 'undo' });
+      expect(state.document.tiles.B2.overrides).toEqual({
+        unlocked: { color: '#111111', borderWidth: 2 },
+      });
+      expect(state.document.tiles.B3.overrides).toEqual({
+        verified: { color: '#222222' },
+      });
+
+      // Replace mode overwrites targets completely
+      state = mustApply(state, {
+        type: 'apply_tile_overrides_bulk',
+        tileIds: ['B2', 'B3'],
+        overrides: { unlocked: { borderColor: '#ef4444' } },
+        mode: 'replace',
+      });
+      expect(state.document.tiles.B2.overrides).toEqual({
+        unlocked: { borderColor: '#ef4444' },
+      });
+      expect(state.document.tiles.B3.overrides).toEqual({
+        unlocked: { borderColor: '#ef4444' },
+      });
+
+      // Rejects when no valid tileIds exist
+      const invalid = applyBoardCommand(state, {
+        type: 'apply_tile_overrides_bulk',
+        tileIds: ['MISSING'],
+        overrides: { unlocked: { borderColor: '#ef4444' } },
+        mode: 'replace',
+      });
+      expect(invalid.ok).toBe(false);
+    });
+  });
 });
