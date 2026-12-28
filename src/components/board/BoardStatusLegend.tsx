@@ -65,8 +65,8 @@ export const TileStatusSwatch: React.FC<TileStatusSwatchProps> = ({
         alignItems: 'center',
         justifyContent: 'center',
         borderRadius: size === 'sm' ? '4px' : '5px',
-        backgroundColor: 'rgba(15, 23, 42, 0.65)',
-        border: '1px solid var(--border-subtle)',
+        backgroundColor: 'var(--bg-app)',
+        border: '1px solid var(--border-strong)',
         flexShrink: 0,
       }}
     >

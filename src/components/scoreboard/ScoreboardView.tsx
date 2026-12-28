@@ -25,6 +25,7 @@ import type {
 import { formatSmartActivityTimestamp } from '../../utils/activityTime';
 import { TeamIcon } from '../ui/TeamSwatch';
 import { TeamPicker } from '../ui/TeamPicker';
+import { StatusBanner } from '../ui/StatusBanner';
 import { TileIdentityEmblem } from '../board/TileIdentityEmblem';
 import { computeTooltipCoords } from '../ui/FloatingPopoverTooltip';
 import { ScoreboardProgressChart } from './ScoreboardProgressChart';
@@ -238,24 +239,13 @@ export const ScoreboardView: React.FC<ScoreboardViewProps> = ({
   return (
     <div className="scoreboard-container">
       {showSetupBanner && isFullMode && policy.scoreboard.showSetupModeWarning && (
-        <div
-          style={{
-            marginBottom: '1rem',
-            padding: '0.75rem 1rem',
-            borderRadius: 'var(--radius-sm)',
-            backgroundColor: 'rgba(245, 158, 11, 0.14)',
-            border: '1px solid #f59e0b',
-            color: '#fbbf24',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '8px',
-            fontWeight: 700,
-            fontSize: '0.9rem',
-          }}
+        <StatusBanner
+          tone="warning"
+          icon={<AlertTriangle size={18} />}
+          style={{ marginBottom: '1rem', fontWeight: 700, fontSize: '0.9rem' }}
         >
-          <AlertTriangle size={18} />
-          <span>SETUP MODE IS ON — Scoreboard is hidden from non-God-View users.</span>
-        </div>
+          SETUP MODE IS ON — Scoreboard is hidden from non-God-View users.
+        </StatusBanner>
       )}
 
       {/* Always Card-Free Header */}
@@ -290,25 +280,13 @@ export const ScoreboardView: React.FC<ScoreboardViewProps> = ({
       </div>
 
       {!isFullMode && projection.isUsingPreviewStandingsFallback && !isPreviewEmbed && (
-        <div
-          style={{
-            marginBottom: '1rem',
-            padding: '0.6rem 0.9rem',
-            borderRadius: 'var(--radius-sm)',
-            backgroundColor: 'rgba(56, 189, 248, 0.1)',
-            border: '1px solid rgba(56, 189, 248, 0.35)',
-            color: '#7dd3fc',
-            fontSize: '0.82rem',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '8px',
-          }}
+        <StatusBanner
+          tone="info"
+          icon={<Lock size={14} />}
+          style={{ marginBottom: '1rem', fontSize: '0.82rem' }}
         >
-          <Lock size={14} />
-          <span>
-            Preview computed live from current team progress — <code>standings/summary</code> has not synced yet.
-          </span>
-        </div>
+          Preview computed live from current team progress — <code>standings/summary</code> has not synced yet.
+        </StatusBanner>
       )}
 
       {showFullEmptyState ? (
@@ -380,7 +358,7 @@ export const ScoreboardView: React.FC<ScoreboardViewProps> = ({
                     <div
                       style={{
                         fontSize: '0.8rem',
-                        color: row.finishedAt ? '#34d399' : 'var(--text-secondary)',
+                        color: row.finishedAt ? 'var(--status-verified-text)' : 'var(--text-secondary)',
                         marginBottom: isFullMode ? '0.35rem' : undefined,
                       }}
                     >
@@ -600,7 +578,7 @@ export const ScoreboardView: React.FC<ScoreboardViewProps> = ({
                                 </td>
                               )}
                               {projection.columns.showStage && (
-                                <td style={{ fontSize: '0.8rem', color: row.finishedAt ? '#34d399' : 'var(--text-secondary)' }}>
+                                <td style={{ fontSize: '0.8rem', color: row.finishedAt ? 'var(--status-verified-text)' : 'var(--text-secondary)' }}>
                                   {row.finishedAt
                                     ? `Finished (${new Date(row.finishedAt).toLocaleString()})`
                                     : row.canSeeStage
@@ -883,7 +861,7 @@ export const ScoreboardView: React.FC<ScoreboardViewProps> = ({
                               <strong>{team?.name || adj.teamId}</strong>
                             </div>
                           </td>
-                          <td style={{ fontWeight: 700, color: adj.delta > 0 ? '#34d399' : '#f87171' }}>
+                          <td style={{ fontWeight: 700, color: adj.delta > 0 ? 'var(--status-verified-text)' : 'var(--status-rejected-text)' }}>
                             {adj.delta > 0 ? `+${adj.delta}` : adj.delta} pts
                           </td>
                           <td style={{ color: 'var(--text-secondary)' }}>{scopeLabel}</td>

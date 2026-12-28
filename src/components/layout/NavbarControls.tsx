@@ -340,11 +340,11 @@ export const ConnectionStatusPill: React.FC<{
         borderRadius: 'var(--radius-sm)',
         fontSize: '0.75rem',
         fontWeight: 500,
-        backgroundColor: connected ? 'rgba(16, 185, 129, 0.1)' : 'rgba(239, 68, 68, 0.1)',
+        backgroundColor: connected ? 'var(--status-verified-bg)' : 'var(--status-rejected-bg)',
         border: `1px solid ${
-          connected ? 'rgba(16, 185, 129, 0.25)' : 'rgba(239, 68, 68, 0.25)'
+          connected ? 'var(--status-verified-border)' : 'var(--status-rejected-border)'
         }`,
-        color: connected ? '#34d399' : '#f87171',
+        color: connected ? 'var(--status-verified-text)' : 'var(--status-rejected-text)',
       }}
       title={connected ? 'Firebase Realtime Connected' : 'Offline / Database Disconnected'}
     >
@@ -353,7 +353,7 @@ export const ConnectionStatusPill: React.FC<{
           width: '6px',
           height: '6px',
           borderRadius: '50%',
-          backgroundColor: connected ? '#10b981' : '#ef4444',
+          backgroundColor: connected ? 'var(--status-verified-border)' : 'var(--status-rejected-border)',
         }}
       />
       <span>{connected ? 'Live' : 'Offline'}</span>

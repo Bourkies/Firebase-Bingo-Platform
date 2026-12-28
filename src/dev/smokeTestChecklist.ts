@@ -430,6 +430,18 @@ export const SMOKE_TEST_ITEMS: QaCheckItem[] = [
     route: 'board',
     rateUx: true,
   },
+  {
+    id: 'player_pages_cross_theme_polish',
+    section: 'Cross-Theme & Player Polish',
+    title: 'Light/Dark/Aussie contrast, modals, locked progress bars & mobile micro-polish',
+    instructions:
+      'Cycle Dark, Light, and Australian themes across #home, #board, #overview, Submission Modal, Team Scorecard Modal, and a Locked Board. Verify: Home cards lift on hover, use 16:9 theme-aware thumbnails and show Playing/Staff pills; Submission Modal has a 2-tier header, uniform avatars (including fallback initials), inline All/Clear, and no duplicate Close button; Team Scorecard shows edge-feather hero (test with/without banner), matching left-bar highlight cards, and aligned roster names; Locked Board renders progress bars for point/tile unlock thresholds; Chart legend shows TeamIcons & smart 24h tooltip times; Toasts fit 375px width; Footer dot reflects Live/Offline status.',
+    preset: 'multiboard',
+    targetEventId: MULTI_BOARD_SEED_EVENT_ID,
+    persona: 'player_zamorak',
+    route: 'home',
+    rateUx: true,
+  },
 ];
 
 const DEFAULT_ITEM_RESULT: QaItemResult = {

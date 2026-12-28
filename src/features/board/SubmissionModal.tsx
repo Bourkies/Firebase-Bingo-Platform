@@ -4,11 +4,11 @@ import {
   Save,
   Plus,
   Trash2,
-  Image as ImageIcon,
   Users,
   ExternalLink,
   AlertCircle,
   AlertTriangle,
+  Check,
   CheckCircle,
   RotateCcw,
   WifiOff,
@@ -37,6 +37,8 @@ import {
 import { resolveContributorDisplays } from '../../domain/roster';
 import { resolveTeamColors } from '../../domain/teamColors';
 import { TeamColorSwatch } from '../../components/ui/TeamSwatch';
+import { PlayerAvatar } from '../../components/ui/PlayerAvatar';
+import { StatusBanner } from '../../components/ui/StatusBanner';
 import { ModalDialog } from '../../components/ui/ModalDialog';
 import { ImageLightboxModal } from '../../components/ui/ImageLightboxModal';
 import { TileDescriptionMarkdown } from '../../components/board/TileDescriptionMarkdown';
@@ -377,24 +379,17 @@ export const SubmissionModal: React.FC<SubmissionModalProps> = ({
             }
           : null
       }
-      title={
-        <>
+      title={`${tile.id}: ${tile.name}`}
+      subtitle={
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginTop: '0.15rem' }}>
           <span className={`badge badge-${effectiveStatus.replace('_', '-')}`}>
             {effectiveStatus.replace('_', ' ')}
-          </span>
-          <span>
-            {tile.id}: {tile.name}
           </span>
           {!hidePoints && (
             <span className="badge badge-unlocked">{tile.points} pts</span>
           )}
-        </>
-      }
-      subtitle={
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
           {hasTeam ? (
             <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
-              <span>Team:</span>
               {currentTeamColors && (
                 <TeamColorSwatch
                   primary={currentTeamColors.primary}
@@ -434,43 +429,29 @@ export const SubmissionModal: React.FC<SubmissionModalProps> = ({
         )}
 
         {hasTeam && canViewDetails && remoteConflict && (
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              gap: '10px',
-              flexWrap: 'wrap',
-              padding: '10px 12px',
-              borderRadius: '8px',
-              backgroundColor: 'rgba(245, 158, 11, 0.16)',
-              border: '1px solid #f59e0b',
-              color: '#fbbf24',
-              fontSize: '0.85rem',
-            }}
+          <StatusBanner
+            tone="warning"
+            icon={<AlertTriangle size={16} />}
+            action={
+              <button
+                type="button"
+                className="btn btn-secondary"
+                style={{ padding: '4px 10px', fontSize: '0.78rem' }}
+                onClick={handleLoadLatest}
+              >
+                <RefreshCw size={13} />
+                <span>Load Latest</span>
+              </button>
+            }
           >
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-              <AlertTriangle size={16} />
-              <span>
-                {remoteConflict.isRemoteRemoved ? (
-                  'This submission was archived or removed while you were editing.'
-                ) : (
-                  <>
-                    Updated by <strong>{remoteConflict.actorName}</strong> while you were editing.
-                  </>
-                )}
-              </span>
-            </div>
-            <button
-              type="button"
-              className="btn btn-secondary"
-              style={{ padding: '4px 10px', fontSize: '0.78rem' }}
-              onClick={handleLoadLatest}
-            >
-              <RefreshCw size={13} />
-              <span>Load Latest</span>
-            </button>
-          </div>
+            {remoteConflict.isRemoteRemoved ? (
+              'This submission was archived or removed while you were editing.'
+            ) : (
+              <>
+                Updated by <strong>{remoteConflict.actorName}</strong> while you were editing.
+              </>
+            )}
+          </StatusBanner>
         )}
 
         {hasTeam && canViewDetails && isPreviewReadOnly && allowEdit && (
@@ -485,64 +466,23 @@ export const SubmissionModal: React.FC<SubmissionModalProps> = ({
         )}
 
         {hasTeam && canViewDetails && isOffline && (
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: '8px',
-              padding: '10px 12px',
-              borderRadius: '8px',
-              backgroundColor: 'rgba(245, 158, 11, 0.14)',
-              border: '1px solid #f59e0b',
-              color: '#fbbf24',
-              fontSize: '0.85rem',
-            }}
-          >
-            <WifiOff size={16} />
-            <span>Offline Mode: Submissions are disabled until connection is restored.</span>
-          </div>
+          <StatusBanner tone="warning" icon={<WifiOff size={16} />}>
+            Offline Mode: Submissions are disabled until connection is restored.
+          </StatusBanner>
         )}
 
         {isArchived && (
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: '8px',
-              padding: '10px 12px',
-              borderRadius: '8px',
-              backgroundColor: 'rgba(100, 116, 139, 0.15)',
-              border: '1px solid var(--border-strong)',
-              color: 'var(--text-secondary)',
-              fontSize: '0.85rem',
-            }}
-          >
-            <Archive size={16} />
-            <span>This event is archived and read-only.</span>
-          </div>
+          <StatusBanner tone="neutral" icon={<Archive size={16} />}>
+            This event is archived and read-only.
+          </StatusBanner>
         )}
 
         {effectiveStatus === 'locked' && (
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: '8px',
-              padding: '10px 12px',
-              borderRadius: '8px',
-              backgroundColor: 'rgba(100, 116, 139, 0.14)',
-              border: '1px solid var(--border-subtle)',
-              color: 'var(--text-secondary)',
-              fontSize: '0.84rem',
-            }}
-          >
-            <Lock size={16} />
-            <span>
-              {hasTeam
-                ? 'Read-Only View: This tile is locked until its prerequisites are completed.'
-                : 'This tile is locked until its prerequisites are completed.'}
-            </span>
-          </div>
+          <StatusBanner tone="neutral" icon={<Lock size={16} />}>
+            {hasTeam
+              ? 'Read-Only View: This tile is locked until its prerequisites are completed.'
+              : 'This tile is locked until its prerequisites are completed.'}
+          </StatusBanner>
         )}
 
         {hasTeam &&
@@ -553,112 +493,64 @@ export const SubmissionModal: React.FC<SubmissionModalProps> = ({
           !isOffline &&
           effectiveStatus !== 'verified' &&
           effectiveStatus !== 'locked' && (
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: '8px',
-                padding: '10px 12px',
-                borderRadius: '8px',
-                backgroundColor: 'rgba(100, 116, 139, 0.14)',
-                border: '1px solid var(--border-subtle)',
-                color: 'var(--text-secondary)',
-                fontSize: '0.84rem',
-              }}
-            >
-              <AlertCircle size={16} />
-              <span>
-                {policy.board.isBlockedBySetupMode
-                  ? 'Read-Only View: Board is in Setup Mode.'
-                  : policy.board.isCensored
-                    ? 'Read-Only View: Tile details are censored before the event starts.'
-                    : config.captainOnlySubmissions && isMyTeam && !policy.isEventCaptain
-                      ? 'Captain-only submissions are enabled — ask your team captain to submit or edit screenshots.'
-                      : 'Read-Only View: Only members of this team can submit or edit evidence from the board. Use Review Queue to moderate.'}
-              </span>
-            </div>
+            <StatusBanner tone="neutral" icon={<AlertCircle size={16} />}>
+              {policy.board.isBlockedBySetupMode
+                ? 'Read-Only View: Board is in Setup Mode.'
+                : policy.board.isCensored
+                  ? 'Read-Only View: Tile details are censored before the event starts.'
+                  : config.captainOnlySubmissions && isMyTeam && !policy.isEventCaptain
+                    ? 'Captain-only submissions are enabled — ask your team captain to submit or edit screenshots.'
+                    : 'Read-Only View: Only members of this team can submit or edit evidence from the board. Use Review Queue to moderate.'}
+            </StatusBanner>
           )}
 
         {showFeedbackBanner && (
-          <div
-            style={{
-              padding: '12px 14px',
-              borderRadius: '8px',
-              backgroundColor: 'rgba(239, 68, 68, 0.14)',
-              border: '1px solid #ef4444',
-              color: '#fca5a5',
-            }}
+          <StatusBanner
+            tone="danger"
+            icon={<AlertTriangle size={18} />}
+            style={{ padding: '12px 14px' }}
           >
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: '8px',
-                fontWeight: 700,
-                marginBottom: '4px',
-              }}
-            >
-              <AlertTriangle size={18} />
-              <span>Moderator Feedback — Action Required</span>
+            <div style={{ fontWeight: 700, marginBottom: '4px' }}>
+              Moderator Feedback — Action Required
             </div>
             <div style={{ color: 'var(--text-primary)', fontSize: '0.88rem' }}>
               {activeFeedback || 'Moderator requested changes before verifying this tile.'}
             </div>
             <div
               style={{
-                marginTop: '8px',
+                marginTop: '6px',
                 fontSize: '0.78rem',
-                color: preservedCompletedAt ? '#34d399' : '#fbbf24',
+                fontWeight: 600,
+                color: preservedCompletedAt
+                  ? 'var(--status-verified-text)'
+                  : 'var(--status-partially-complete-text)',
               }}
             >
               {preservedCompletedAt
                 ? `Original Completion Time preserved (${new Date(preservedCompletedAt).toLocaleString()}).`
                 : 'Completion Time was reset — submitting again will record a new Completion Time.'}
             </div>
-          </div>
+          </StatusBanner>
         )}
 
         {isAlreadyVerified && (
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: '10px',
-              padding: '12px 14px',
-              borderRadius: '8px',
-              backgroundColor: 'rgba(16, 185, 129, 0.15)',
-              border: '1px solid #10b981',
-              color: '#34d399',
-            }}
+          <StatusBanner
+            tone="success"
+            icon={<CheckCircle size={20} />}
+            style={{ padding: '12px 14px' }}
           >
-            <CheckCircle size={20} />
-            <div>
-              <strong>Tile Verified & Locked</strong>
-              <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
-                {hidePoints ? 'Completed' : `${tile.points} points awarded`}
-                {canViewDetails && tileState?.verifiedBy ? ` • Verified by ${tileState.verifiedBy}` : ''}
-              </div>
+            <strong>Tile Verified &amp; Locked</strong>
+            <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
+              {hidePoints ? 'Completed' : `${tile.points} points awarded`}
+              {canViewDetails && tileState?.verifiedBy ? ` • Verified by ${tileState.verifiedBy}` : ''}
             </div>
-          </div>
+          </StatusBanner>
         )}
 
         {error && (
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: '8px',
-              padding: '10px 12px',
-              borderRadius: '8px',
-              backgroundColor: 'rgba(239, 68, 68, 0.15)',
-              border: '1px solid #ef4444',
-              color: '#f87171',
-              fontSize: '0.85rem',
-            }}
-          >
-            <AlertCircle size={16} />
-            <span>{error}</span>
-          </div>
+          <StatusBanner tone="danger" icon={<AlertCircle size={16} />} role="alert">
+            {error}
+          </StatusBanner>
         )}
 
         {hasTeam && !canViewDetails && creditedContributors.length > 0 && (
@@ -681,26 +573,10 @@ export const SubmissionModal: React.FC<SubmissionModalProps> = ({
               {creditedContributors.map((c) => (
                 <span
                   key={c.key}
-                  className="badge"
-                  style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: '6px',
-                    padding: '4px 10px',
-                    fontSize: '0.8rem',
-                    borderRadius: 'var(--radius-full)',
-                    backgroundColor: 'var(--bg-surface-elevated)',
-                    border: '1px solid var(--border-subtle)',
-                    color: 'var(--text-primary)',
-                  }}
+                  className="sub-contrib-pill"
+                  style={{ cursor: 'default' }}
                 >
-                  {c.avatarUrl && (
-                    <img
-                      src={c.avatarUrl}
-                      alt=""
-                      style={{ width: '18px', height: '18px', borderRadius: '50%' }}
-                    />
-                  )}
+                  <PlayerAvatar name={c.displayName} avatarUrl={c.avatarUrl} size={20} />
                   <span>{c.displayName}</span>
                 </span>
               ))}
@@ -708,13 +584,7 @@ export const SubmissionModal: React.FC<SubmissionModalProps> = ({
           </div>
         )}
 
-        {hideSubmissionSection ? (
-          <div style={{ display: 'flex', justifyContent: 'flex-end', paddingTop: '0.25rem' }}>
-            <button type="button" className="btn btn-secondary" onClick={onClose}>
-              Close
-            </button>
-          </div>
-        ) : loadingSub ? (
+        {hideSubmissionSection ? null : loadingSub ? (
           <div style={{ padding: '1rem', textAlign: 'center', color: 'var(--text-muted)' }}>
             Loading submission details...
           </div>
@@ -797,22 +667,27 @@ export const SubmissionModal: React.FC<SubmissionModalProps> = ({
                     </div>
 
                     {ev.url && isPreviewableImageUrl(ev.url) && (
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                        <ImageIcon size={14} color="var(--text-muted)" />
+                      <div>
                         <button
                           type="button"
-                          className="tile-md-image-btn"
+                          className="sub-evidence-thumb"
                           onClick={() => openLightbox(ev.url, ev.label || 'Evidence')}
                           title="Click to zoom image"
                         >
                           <img
                             src={ev.url}
                             alt={ev.label || 'Evidence'}
-                            style={{ maxHeight: '130px', maxWidth: '100%', borderRadius: '6px', display: 'block' }}
+                            style={{ maxHeight: '72px', maxWidth: '128px', borderRadius: '4px', display: 'block', objectFit: 'cover' }}
                             onError={(e) => {
                               (e.currentTarget.parentElement as HTMLElement | null)?.style.setProperty('display', 'none');
                             }}
                           />
+                          <div style={{ fontSize: '0.74rem', lineHeight: 1.35 }}>
+                            <strong style={{ color: 'var(--text-primary)', display: 'block' }}>
+                              Preview ready
+                            </strong>
+                            <span>Click thumbnail to zoom</span>
+                          </div>
                         </button>
                       </div>
                     )}
@@ -823,20 +698,65 @@ export const SubmissionModal: React.FC<SubmissionModalProps> = ({
 
             {/* Team Roster Contributors Picker */}
             <div>
-              <label
+              <div
                 style={{
                   display: 'flex',
                   alignItems: 'center',
-                  gap: '6px',
-                  fontSize: '0.85rem',
-                  fontWeight: 600,
-                  color: 'var(--text-secondary)',
+                  justifyContent: 'space-between',
+                  gap: '8px',
+                  flexWrap: 'wrap',
                   marginBottom: '8px',
                 }}
               >
-                <Users size={15} />
-                <span>Contributing Team Members</span>
-              </label>
+                <label
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '6px',
+                    fontSize: '0.85rem',
+                    fontWeight: 600,
+                    color: 'var(--text-secondary)',
+                  }}
+                >
+                  <Users size={15} />
+                  <span>
+                    Contributing Team Members
+                    {roster.length > 0 && (
+                      <span style={{ fontWeight: 500, color: 'var(--text-muted)', marginLeft: '5px' }}>
+                        ({selectedPlayerIds.length}/{roster.length})
+                      </span>
+                    )}
+                  </span>
+                </label>
+
+                {allowEdit && roster.length > 1 && (
+                  <div style={{ display: 'inline-flex', gap: '4px' }}>
+                    <button
+                      type="button"
+                      className="btn btn-secondary"
+                      style={{ padding: '2px 8px', fontSize: '0.72rem' }}
+                      onClick={() => {
+                        markDirty();
+                        setSelectedPlayerIds(roster.map((m) => m.uid));
+                      }}
+                    >
+                      All
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-ghost"
+                      style={{ padding: '2px 8px', fontSize: '0.72rem' }}
+                      disabled={selectedPlayerIds.length === 0}
+                      onClick={() => {
+                        markDirty();
+                        setSelectedPlayerIds([]);
+                      }}
+                    >
+                      Clear
+                    </button>
+                  </div>
+                )}
+              </div>
 
               {roster.length === 0 ? (
                 <div style={{ fontSize: '0.82rem', color: 'var(--text-muted)' }}>
@@ -857,24 +777,19 @@ export const SubmissionModal: React.FC<SubmissionModalProps> = ({
                         key={member.uid}
                         type="button"
                         disabled={!allowEdit}
+                        aria-pressed={checked}
                         onClick={() => togglePlayerId(member.uid)}
-                        className={`btn ${checked ? 'btn-primary' : 'btn-secondary'}`}
-                        style={{
-                          padding: '5px 10px',
-                          fontSize: '0.8rem',
-                          borderRadius: 'var(--radius-full)',
-                        }}
+                        className={`sub-contrib-pill${checked ? ' is-selected' : ''}`}
                       >
-                        {member.avatarUrl && (
-                          <img
-                            src={member.avatarUrl}
-                            alt=""
-                            style={{ width: '18px', height: '18px', borderRadius: '50%' }}
-                          />
-                        )}
+                        <PlayerAvatar name={member.displayName} avatarUrl={member.avatarUrl} size={20} />
                         <span>{member.displayName}</span>
                         {!member.hasLoggedIn && !member.isLegacyAccount && (
-                          <span style={{ fontSize: '0.68rem', opacity: 0.75 }}>(Pre-join)</span>
+                          <span style={{ fontSize: '0.68rem', opacity: 0.72 }}>(Pre-join)</span>
+                        )}
+                        {checked && (
+                          <span className="sub-contrib-check" aria-hidden="true">
+                            <Check size={12} strokeWidth={3} />
+                          </span>
                         )}
                       </button>
                     );
@@ -911,64 +826,59 @@ export const SubmissionModal: React.FC<SubmissionModalProps> = ({
             </div>
 
             {/* Action Buttons */}
-            <div
-              style={{
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'center',
-                gap: '10px',
-                flexWrap: 'wrap',
-                paddingTop: '0.5rem',
-              }}
-            >
-              <button type="button" className="btn btn-secondary" onClick={onClose}>
-                Close
-              </button>
-
-              {allowEdit && (
-                <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-                  {effectiveStatus === 'submitted' ? (
-                    <button
-                      type="button"
-                      className="btn btn-secondary"
-                      disabled={isSaving}
-                      onClick={() => handleSave('partially_complete', 'Revert to Draft')}
-                    >
-                      <RotateCcw size={15} />
-                      <span>Revert to Draft</span>
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      className="btn btn-secondary"
-                      disabled={isSaving}
-                      onClick={() => handleSave('partially_complete')}
-                    >
-                      <Save size={15} />
-                      <span>Save Draft</span>
-                    </button>
-                  )}
-
+            {allowEdit && (
+              <div
+                style={{
+                  display: 'flex',
+                  justifyContent: 'flex-end',
+                  alignItems: 'center',
+                  gap: '8px',
+                  flexWrap: 'wrap',
+                  paddingTop: '0.65rem',
+                  borderTop: '1px solid var(--border-subtle)',
+                }}
+              >
+                {effectiveStatus === 'submitted' ? (
                   <button
                     type="button"
-                    className="btn btn-primary"
+                    className="btn btn-secondary"
                     disabled={isSaving}
-                    onClick={() => handleSave('submitted')}
+                    onClick={() => handleSave('partially_complete', 'Revert to Draft')}
                   >
-                    <Send size={15} />
-                    <span>
-                      {isSaving
-                        ? 'Saving...'
-                        : isNeedsAction
-                          ? 'Resubmit for Verification'
-                          : effectiveStatus === 'submitted'
-                            ? 'Update Submission'
-                            : 'Submit for Verification'}
-                    </span>
+                    <RotateCcw size={15} />
+                    <span>Revert to Draft</span>
                   </button>
-                </div>
-              )}
-            </div>
+                ) : (
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    disabled={isSaving}
+                    onClick={() => handleSave('partially_complete')}
+                  >
+                    <Save size={15} />
+                    <span>Save Draft</span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  disabled={isSaving}
+                  onClick={() => handleSave('submitted')}
+                >
+                  <Send size={15} />
+                  <span>
+                    {isSaving
+                      ? 'Saving...'
+                      : isNeedsAction
+                        ? 'Resubmit for Verification'
+                        : effectiveStatus === 'submitted'
+                          ? 'Update Submission'
+                          : 'Submit for Verification'}
+                  </span>
+                </button>
+              </div>
+            )}
           </>
         )}
       </div>
@@ -981,25 +891,9 @@ export const SubmissionModal: React.FC<SubmissionModalProps> = ({
       title="No Contributing Members Selected"
     >
       <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'flex-start',
-            gap: '10px',
-            padding: '10px 12px',
-            borderRadius: '8px',
-            backgroundColor: 'rgba(245, 158, 11, 0.14)',
-            border: '1px solid rgba(245, 158, 11, 0.45)',
-            color: '#fbbf24',
-            fontSize: '0.88rem',
-            lineHeight: 1.5,
-          }}
-        >
-          <AlertTriangle size={18} style={{ flexShrink: 0, marginTop: '2px' }} />
-          <span>
-            No contributing team members are selected for this submission. MVP credit is split across selected contributors — are you sure you want to submit with no members selected?
-          </span>
-        </div>
+        <StatusBanner tone="warning" icon={<AlertTriangle size={18} />}>
+          No contributing team members are selected for this submission. MVP credit is split across selected contributors — are you sure you want to submit with no members selected?
+        </StatusBanner>
 
         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', flexWrap: 'wrap' }}>
           <button

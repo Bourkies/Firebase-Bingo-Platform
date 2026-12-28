@@ -1,5 +1,5 @@
 import React, { useLayoutEffect, useRef, useState } from 'react';
-import { getPlayerAvatarColor } from '../../utils/activityTime';
+import { PlayerAvatar } from '../ui/PlayerAvatar';
 
 export interface ActivityContributorPlayer {
   name: string;
@@ -13,28 +13,13 @@ export interface ActivityContributorsRowProps {
 }
 
 function renderAvatar(player: ActivityContributorPlayer, sizePx: 16 | 18) {
-  if (player.avatarUrl) {
-    return (
-      <img
-        src={player.avatarUrl}
-        alt=""
-        className="scoreboard-activity-av-img"
-        style={{ width: `${sizePx}px`, height: `${sizePx}px` }}
-      />
-    );
-  }
   return (
-    <span
-      aria-hidden="true"
-      className="scoreboard-activity-av-dot"
-      style={{
-        width: `${sizePx}px`,
-        height: `${sizePx}px`,
-        backgroundColor: getPlayerAvatarColor(player.name),
-      }}
-    >
-      {(player.name || '?').trim().charAt(0).toUpperCase()}
-    </span>
+    <PlayerAvatar
+      name={player.name}
+      avatarUrl={player.avatarUrl}
+      size={sizePx}
+      className={player.avatarUrl ? 'scoreboard-activity-av-img' : 'scoreboard-activity-av-dot'}
+    />
   );
 }
 

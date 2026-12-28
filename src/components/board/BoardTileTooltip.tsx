@@ -110,13 +110,8 @@ export const BoardTileTooltip: React.FC<BoardTileTooltipProps> = ({
                   </span>
                   {tile.isBonusTile && (
                     <span
-                      className="badge"
-                      style={{
-                        fontSize: '0.66rem',
-                        padding: '2px 6px',
-                        backgroundColor: 'rgba(245, 158, 11, 0.2)',
-                        color: '#fbbf24',
-                      }}
+                      className="badge badge-partially-complete"
+                      style={{ fontSize: '0.66rem', padding: '2px 6px' }}
                     >
                       Bonus
                     </span>
@@ -136,13 +131,8 @@ export const BoardTileTooltip: React.FC<BoardTileTooltipProps> = ({
                 </span>
                 {!isCensored && tile.isBonusTile && (
                   <span
-                    className="badge"
-                    style={{
-                      fontSize: '0.66rem',
-                      padding: '2px 6px',
-                      backgroundColor: 'rgba(245, 158, 11, 0.2)',
-                      color: '#fbbf24',
-                    }}
+                    className="badge badge-partially-complete"
+                    style={{ fontSize: '0.66rem', padding: '2px 6px' }}
                   >
                     Bonus
                   </span>

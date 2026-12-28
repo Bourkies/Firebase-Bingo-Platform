@@ -1,5 +1,5 @@
 import React from 'react';
-import { getPlayerAvatarColor } from '../../utils/activityTime';
+import { PlayerAvatar } from '../ui/PlayerAvatar';
 import { FloatingPopoverTooltip } from '../ui/FloatingPopoverTooltip';
 import type { ActivityContributorPlayer } from './ActivityContributorsRow';
 
@@ -38,26 +38,12 @@ export const ActivityContributorsTooltip: React.FC<ActivityContributorsTooltipPr
       <div className="scoreboard-activity-contrib-pop-list">
         {players.map((p, idx) => (
           <div key={`${p.name}_${idx}`} className="scoreboard-activity-contrib-pop-row">
-            {p.avatarUrl ? (
-              <img
-                src={p.avatarUrl}
-                alt=""
-                className="scoreboard-activity-av-img"
-                style={{ width: '18px', height: '18px' }}
-              />
-            ) : (
-              <span
-                aria-hidden="true"
-                className="scoreboard-activity-av-dot"
-                style={{
-                  width: '18px',
-                  height: '18px',
-                  backgroundColor: getPlayerAvatarColor(p.name),
-                }}
-              >
-                {(p.name || '?').trim().charAt(0).toUpperCase()}
-              </span>
-            )}
+            <PlayerAvatar
+              name={p.name}
+              avatarUrl={p.avatarUrl}
+              size={18}
+              className={p.avatarUrl ? 'scoreboard-activity-av-img' : 'scoreboard-activity-av-dot'}
+            />
             <span>{p.name}</span>
           </div>
         ))}

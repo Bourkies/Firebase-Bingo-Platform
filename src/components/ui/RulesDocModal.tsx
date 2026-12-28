@@ -1,6 +1,7 @@
 import React from 'react';
 import { BookOpen, ExternalLink, AlertCircle } from 'lucide-react';
 import { ModalDialog } from './ModalDialog';
+import { StatusBanner } from './StatusBanner';
 import { resolveRulesEmbed } from '../../utils/rulesEmbed';
 
 export interface RulesDocModalProps {
@@ -77,22 +78,9 @@ export const RulesDocModal: React.FC<RulesDocModalProps> = ({
           }}
         />
       ) : (
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: '8px',
-            padding: '1rem',
-            borderRadius: 'var(--radius-sm)',
-            backgroundColor: 'rgba(239, 68, 68, 0.12)',
-            border: '1px solid rgba(239, 68, 68, 0.35)',
-            color: '#fca5a5',
-            fontSize: '0.88rem',
-          }}
-        >
-          <AlertCircle size={18} />
-          <span>The configured rules URL is invalid or must start with http:// or https://.</span>
-        </div>
+        <StatusBanner tone="danger" icon={<AlertCircle size={18} />} role="alert">
+          The configured rules URL is invalid or must start with http:// or https://.
+        </StatusBanner>
       )}
     </ModalDialog>
   );

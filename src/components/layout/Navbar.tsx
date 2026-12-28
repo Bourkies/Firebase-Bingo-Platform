@@ -523,7 +523,7 @@ export const Navbar: React.FC = () => {
                       padding: '0 0.55rem',
                       borderRadius: 'var(--radius-sm)',
                       cursor: 'pointer',
-                      backgroundColor: 'rgba(255, 255, 255, 0.05)',
+                      backgroundColor: 'var(--bg-surface-elevated)',
                       border: '1px solid var(--border-subtle)',
                       whiteSpace: 'nowrap',
                     }}
