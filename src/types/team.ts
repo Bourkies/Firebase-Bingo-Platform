@@ -43,6 +43,7 @@ export const TeamRosterMemberSchema = z.object({
 export type TeamRosterMember = z.infer<typeof TeamRosterMemberSchema>;
 
 export const TEAM_ICON_EXPRESSIONS = [
+  // Faces (8)
   'classic',
   'happy',
   'grin',
@@ -51,6 +52,7 @@ export const TEAM_ICON_EXPRESSIONS = [
   'determined',
   'surprised',
   'sleepy',
+  // Shapes (8)
   'star',
   'diamond',
   'shield',
@@ -59,6 +61,33 @@ export const TEAM_ICON_EXPRESSIONS = [
   'bolt',
   'hexagon',
   'triangle',
+  // RPG & Combat (10)
+  'sword',
+  'swords',
+  'axe',
+  'bow',
+  'staff',
+  'helm',
+  'skull',
+  'potion',
+  'rune',
+  'dragon',
+  // Nature & Elements (8)
+  'flame',
+  'droplet',
+  'leaf',
+  'moon',
+  'sun',
+  'snowflake',
+  'paw',
+  'fish',
+  // Badges & Icons (6)
+  'trophy',
+  'gem',
+  'dice',
+  'anchor',
+  'compass',
+  'flag',
 ] as const;
 export const TeamIconExpressionSchema = z.enum(TEAM_ICON_EXPRESSIONS);
 export type TeamIconExpression = z.infer<typeof TeamIconExpressionSchema>;

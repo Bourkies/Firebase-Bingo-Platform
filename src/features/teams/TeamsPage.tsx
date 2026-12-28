@@ -43,12 +43,15 @@ import {
   TeamColorConflictError,
 } from '../../domain/teamColors';
 import {
+  TEAM_ICON_CATEGORIES,
   TEAM_ICON_EXPRESSION_META,
   TeamColorSwatch,
   TeamIcon,
   TeamMascotSvg,
+  getTeamIconPresetMeta,
 } from '../../components/ui/TeamSwatch';
 import { TeamImageCropEditor } from '../../components/teams/TeamImageCropEditor';
+import { TeamIconPresetModal } from '../../components/teams/TeamIconPresetModal';
 import { TypedConfirmModal } from '../../components/ui/TypedConfirmModal';
 import { resetTeamProgress } from '../../services/firestore/progressReset';
 import type { ResetCleanupMode } from '../../domain/progressReset';
@@ -99,6 +102,7 @@ export const TeamsPage: React.FC = () => {
   const [editSecondary, setEditSecondary] = useState<string | null>(null);
   const [editIconUrl, setEditIconUrl] = useState('');
   const [editIconExpression, setEditIconExpression] = useState<TeamIconExpression>('classic');
+  const [isIconPickerOpen, setIsIconPickerOpen] = useState(false);
   const [editBannerUrl, setEditBannerUrl] = useState('');
   const [editIconCrop, setEditIconCrop] = useState<TeamImageCrop>({ ...DEFAULT_TEAM_IMAGE_CROP });
   const [editBannerCrop, setEditBannerCrop] = useState<TeamImageCrop>({ ...DEFAULT_TEAM_IMAGE_CROP });
@@ -778,11 +782,11 @@ export const TeamsPage: React.FC = () => {
               )}
             </div>
 
-            {/* Default Team Icon Preset Picker (Faces & Shapes) */}
+            {/* Default Team Icon Preset Selector (opens modal browser) */}
             <div>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
                 <label style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
-                  Default Team Icon (Faces &amp; Shapes)
+                  Default Team Icon
                 </label>
                 {editIconUrl.trim() && (
                   <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>
@@ -790,78 +794,55 @@ export const TeamsPage: React.FC = () => {
                   </span>
                 )}
               </div>
-              {(
-                [
-                  { id: 'face', title: 'Faces' },
-                  { id: 'shape', title: 'Shapes' },
-                ] as const
-              ).map((group) => (
-                <div key={group.id} style={{ marginBottom: group.id === 'face' ? '8px' : 0 }}>
+              {(() => {
+                const activePreset = getTeamIconPresetMeta(editIconExpression);
+                const categoryLabel =
+                  TEAM_ICON_CATEGORIES.find((c) => c.id === activePreset.category)?.label ??
+                  activePreset.category;
+                return (
                   <div
                     style={{
-                      fontSize: '0.68rem',
-                      fontWeight: 600,
-                      color: 'var(--text-muted)',
-                      textTransform: 'uppercase',
-                      letterSpacing: '0.05em',
-                      marginBottom: '4px',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      flexWrap: 'wrap',
+                      gap: '10px',
+                      padding: '10px 12px',
+                      borderRadius: '8px',
+                      backgroundColor: 'var(--bg-surface-elevated)',
+                      border: '1px solid var(--border-subtle)',
                     }}
                   >
-                    {group.title}
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0 }}>
+                      <TeamMascotSvg
+                        primary={previewColors.primary}
+                        secondary={previewColors.secondary}
+                        expression={activePreset.id}
+                        size={40}
+                      />
+                      <div style={{ minWidth: 0 }}>
+                        <div style={{ fontWeight: 700, fontSize: '0.88rem', color: 'var(--text-primary)' }}>
+                          {activePreset.label}
+                        </div>
+                        <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>
+                          {categoryLabel} · Dual-color emblem
+                        </div>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      className="btn btn-secondary"
+                      disabled={!canEditBranding}
+                      onClick={() => setIsIconPickerOpen(true)}
+                      style={{ fontSize: '0.8rem', padding: '6px 12px' }}
+                    >
+                      Browse Icons ({TEAM_ICON_EXPRESSION_META.length})
+                    </button>
                   </div>
-                  <div
-                    style={{
-                      display: 'grid',
-                      gridTemplateColumns: 'repeat(auto-fill, minmax(76px, 1fr))',
-                      gap: '6px',
-                    }}
-                  >
-                    {TEAM_ICON_EXPRESSION_META.filter((expr) => expr.category === group.id).map(
-                      (expr) => {
-                        const selected = editIconExpression === expr.id;
-                        return (
-                          <button
-                            key={expr.id}
-                            type="button"
-                            disabled={!canEditBranding}
-                            title={expr.label}
-                            aria-pressed={selected}
-                            onClick={() => setEditIconExpression(expr.id)}
-                            style={{
-                              display: 'flex',
-                              flexDirection: 'column',
-                              alignItems: 'center',
-                              gap: '4px',
-                              padding: '6px 4px',
-                              borderRadius: '8px',
-                              cursor: canEditBranding ? 'pointer' : 'not-allowed',
-                              backgroundColor: selected
-                                ? 'color-mix(in srgb, var(--accent-primary) 16%, var(--bg-surface-elevated))'
-                                : 'var(--bg-surface-elevated)',
-                              border: selected
-                                ? '1.5px solid var(--accent-primary)'
-                                : '1px solid var(--border-subtle)',
-                              color: selected ? 'var(--text-primary)' : 'var(--text-secondary)',
-                              fontSize: '0.68rem',
-                              fontWeight: selected ? 700 : 500,
-                            }}
-                          >
-                            <TeamMascotSvg
-                              primary={previewColors.primary}
-                              secondary={previewColors.secondary}
-                              expression={expr.id}
-                              size={28}
-                            />
-                            <span>{expr.label}</span>
-                          </button>
-                        );
-                      }
-                    )}
-                  </div>
-                </div>
-              ))}
+                );
+              })()}
               <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: '4px' }}>
-                Used automatically whenever no custom Icon URL is set — pick your colours and a face or shape, or paste a custom icon URL below.
+                Used automatically whenever no custom Icon URL is set — or paste a custom icon URL below.
               </div>
             </div>
 
@@ -1493,6 +1474,15 @@ export const TeamsPage: React.FC = () => {
 
       {activeTeam && (
         <>
+          <TeamIconPresetModal
+            isOpen={isIconPickerOpen && canEditBranding}
+            onClose={() => setIsIconPickerOpen(false)}
+            value={editIconExpression}
+            onChange={setEditIconExpression}
+            colors={previewColors}
+            teamName={editName || activeTeam.name}
+          />
+
           <TypedConfirmModal
             isOpen={isResetModalOpen}
             onClose={() => setIsResetModalOpen(false)}

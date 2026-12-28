@@ -7,34 +7,89 @@ import {
 } from '@/domain/teamColors';
 import type { TeamIconExpression, TeamImageCrop } from '@/types/team';
 
-export const TEAM_ICON_EXPRESSION_META: ReadonlyArray<{
-  id: TeamIconExpression;
+export type TeamIconCategory = 'face' | 'shape' | 'rpg' | 'nature' | 'badge';
+
+export const TEAM_ICON_CATEGORIES: ReadonlyArray<{
+  id: TeamIconCategory;
   label: string;
-  category: 'face' | 'shape';
 }> = [
-  // Faces
-  { id: 'classic', label: 'Classic', category: 'face' },
-  { id: 'happy', label: 'Happy', category: 'face' },
-  { id: 'grin', label: 'Grin', category: 'face' },
-  { id: 'wink', label: 'Wink', category: 'face' },
-  { id: 'cool', label: 'Cool', category: 'face' },
-  { id: 'determined', label: 'Focused', category: 'face' },
-  { id: 'surprised', label: 'Surprised', category: 'face' },
-  { id: 'sleepy', label: 'Chill', category: 'face' },
-  // Basic Shapes
-  { id: 'star', label: 'Star', category: 'shape' },
-  { id: 'diamond', label: 'Diamond', category: 'shape' },
-  { id: 'shield', label: 'Shield', category: 'shape' },
-  { id: 'crown', label: 'Crown', category: 'shape' },
-  { id: 'heart', label: 'Heart', category: 'shape' },
-  { id: 'bolt', label: 'Bolt', category: 'shape' },
-  { id: 'hexagon', label: 'Hex', category: 'shape' },
-  { id: 'triangle', label: 'Triangle', category: 'shape' },
+  { id: 'face', label: 'Faces' },
+  { id: 'shape', label: 'Shapes' },
+  { id: 'rpg', label: 'RPG & Combat' },
+  { id: 'nature', label: 'Nature' },
+  { id: 'badge', label: 'Badges' },
 ];
 
-const SHAPE_PRESET_SET = new Set<TeamIconExpression>(
-  TEAM_ICON_EXPRESSION_META.filter((m) => m.category === 'shape').map((m) => m.id)
+export interface TeamIconPresetMeta {
+  id: TeamIconExpression;
+  label: string;
+  category: TeamIconCategory;
+  keywords: readonly string[];
+}
+
+export const TEAM_ICON_EXPRESSION_META: ReadonlyArray<TeamIconPresetMeta> = [
+  // Faces (8)
+  { id: 'classic', label: 'Classic', category: 'face', keywords: ['smiley', 'simple', 'dots', 'mascot'] },
+  { id: 'happy', label: 'Happy', category: 'face', keywords: ['smile', 'cheerful', 'friendly'] },
+  { id: 'grin', label: 'Grin', category: 'face', keywords: ['laugh', 'big smile', 'teeth', 'hype'] },
+  { id: 'wink', label: 'Wink', category: 'face', keywords: ['playful', 'cheeks', 'smirk'] },
+  { id: 'cool', label: 'Cool', category: 'face', keywords: ['sunglasses', 'shades', 'chill'] },
+  { id: 'determined', label: 'Focused', category: 'face', keywords: ['serious', 'angry', 'battle', 'lock in'] },
+  { id: 'surprised', label: 'Surprised', category: 'face', keywords: ['shock', 'wow', 'pog'] },
+  { id: 'sleepy', label: 'Chill', category: 'face', keywords: ['relaxed', 'calm', 'zen', 'afk'] },
+  // Shapes (8)
+  { id: 'star', label: 'Star', category: 'shape', keywords: ['rating', 'gold', 'spark'] },
+  { id: 'diamond', label: 'Diamond', category: 'shape', keywords: ['rhombus', 'gem', 'crystal'] },
+  { id: 'shield', label: 'Shield', category: 'shape', keywords: ['crest', 'guard', 'tank', 'defense'] },
+  { id: 'crown', label: 'Crown', category: 'shape', keywords: ['king', 'queen', 'royal', 'winner'] },
+  { id: 'heart', label: 'Heart', category: 'shape', keywords: ['hp', 'love', 'life', 'health'] },
+  { id: 'bolt', label: 'Bolt', category: 'shape', keywords: ['lightning', 'thunder', 'flash', 'speed'] },
+  { id: 'hexagon', label: 'Hex', category: 'shape', keywords: ['tile', 'polygon', 'grid'] },
+  { id: 'triangle', label: 'Triangle', category: 'shape', keywords: ['delta', 'pyramid', 'peak'] },
+  // RPG & Combat (10)
+  { id: 'sword', label: 'Sword', category: 'rpg', keywords: ['blade', 'scimitar', 'melee', 'weapon'] },
+  { id: 'swords', label: 'Swords', category: 'rpg', keywords: ['crossed', 'duel', 'pvp', 'combat', 'slayer'] },
+  { id: 'axe', label: 'Axe', category: 'rpg', keywords: ['battleaxe', 'hatchet', 'woodcut', 'wc'] },
+  { id: 'bow', label: 'Bow', category: 'rpg', keywords: ['ranged', 'arrow', 'archery', 'tbow'] },
+  { id: 'staff', label: 'Staff', category: 'rpg', keywords: ['mage', 'magic', 'wizard', 'wand', 'orb'] },
+  { id: 'helm', label: 'Helm', category: 'rpg', keywords: ['helmet', 'armor', 'knight', 'ironman'] },
+  { id: 'skull', label: 'Skull', category: 'rpg', keywords: ['pk', 'wildy', 'death', 'boss', 'reaper'] },
+  { id: 'potion', label: 'Potion', category: 'rpg', keywords: ['brew', 'herblore', 'flask', 'vial', 'elixir'] },
+  { id: 'rune', label: 'Rune', category: 'rpg', keywords: ['runecraft', 'stone', 'tablet', 'essence'] },
+  { id: 'dragon', label: 'Dragon', category: 'rpg', keywords: ['drake', 'wyrm', 'fang', 'vorkath', 'horn'] },
+  // Nature & Elements (8)
+  { id: 'flame', label: 'Flame', category: 'nature', keywords: ['fire', 'firemaking', 'inferno', 'blaze'] },
+  { id: 'droplet', label: 'Droplet', category: 'nature', keywords: ['water', 'tear', 'rain', 'ocean'] },
+  { id: 'leaf', label: 'Leaf', category: 'nature', keywords: ['farming', 'nature', 'herb', 'plant', 'forest'] },
+  { id: 'moon', label: 'Moon', category: 'nature', keywords: ['night', 'crescent', 'astral', 'lunar'] },
+  { id: 'sun', label: 'Sun', category: 'nature', keywords: ['day', 'solar', 'light', 'dawn'] },
+  { id: 'snowflake', label: 'Snowflake', category: 'nature', keywords: ['ice', 'frost', 'winter', 'barrage'] },
+  { id: 'paw', label: 'Paw', category: 'nature', keywords: ['pet', 'hunter', 'beast', 'dog', 'cat'] },
+  { id: 'fish', label: 'Fish', category: 'nature', keywords: ['fishing', 'krillion', 'ocean', 'shark'] },
+  // Badges & Icons (6)
+  { id: 'trophy', label: 'Trophy', category: 'badge', keywords: ['cup', 'win', 'champion', 'award'] },
+  { id: 'gem', label: 'Gem', category: 'badge', keywords: ['ruby', 'emerald', 'crafting', 'jewel'] },
+  { id: 'dice', label: 'Dice', category: 'badge', keywords: ['rng', 'luck', 'roll', 'spoon', 'drop'] },
+  { id: 'anchor', label: 'Anchor', category: 'badge', keywords: ['sailing', 'sea', 'ship', 'pirate'] },
+  { id: 'compass', label: 'Compass', category: 'badge', keywords: ['explore', 'quest', 'map', 'north'] },
+  { id: 'flag', label: 'Flag', category: 'badge', keywords: ['banner', 'clan', 'pennant', 'capture'] },
+];
+
+const TEAM_ICON_META_BY_ID = new Map<TeamIconExpression, TeamIconPresetMeta>(
+  TEAM_ICON_EXPRESSION_META.map((m) => [m.id, m])
 );
+
+const FACE_PRESET_SET = new Set<TeamIconExpression>(
+  TEAM_ICON_EXPRESSION_META.filter((m) => m.category === 'face').map((m) => m.id)
+);
+
+export function getTeamIconPresetMeta(
+  expression: TeamIconExpression | null | undefined
+): TeamIconPresetMeta {
+  return (
+    TEAM_ICON_META_BY_ID.get(expression ?? 'classic') ?? TEAM_ICON_EXPRESSION_META[0]
+  );
+}
 
 const PALETTE_INK_MAP: Record<string, string> = {
   '#ef4444': '#450a0a',
@@ -132,13 +187,18 @@ function renderShapeEmblem(
       return (
         <>
           <polygon
-            points="16,7 24.2,16 16,25 7.8,16"
+            points="16,6.8 24.4,16 16,25.2 7.6,16"
             fill={primary}
             stroke={ink}
             strokeWidth="1.2"
             strokeLinejoin="round"
           />
-          <polygon points="16,10.8 20.2,16 16,21.2 11.8,16" fill="#ffffff" opacity="0.22" />
+          <polygon
+            points="16,10.6 20.6,16 16,21.4 11.4,16"
+            fill={accent}
+            opacity="0.72"
+          />
+          <polygon points="16,10.6 20.6,16 16,16" fill="#ffffff" opacity="0.28" />
         </>
       );
     case 'shield':
@@ -156,14 +216,14 @@ function renderShapeEmblem(
             stroke={accent}
             strokeWidth="1.7"
             strokeLinecap="round"
-            opacity="0.7"
+            opacity="0.82"
           />
           <path
             d="M12.2 14.5H19.8"
             stroke={accent}
             strokeWidth="1.7"
             strokeLinecap="round"
-            opacity="0.7"
+            opacity="0.82"
           />
         </>
       );
@@ -177,31 +237,50 @@ function renderShapeEmblem(
             strokeWidth="1.2"
             strokeLinejoin="round"
           />
-          <rect x="8.6" y="20.4" width="14.8" height="2.6" rx="1" fill={accent} opacity="0.85" />
+          <rect x="8.6" y="20.4" width="14.8" height="2.6" rx="1" fill={accent} opacity="0.88" />
+          <circle cx="16" cy="9.2" r="1.4" fill={accent} />
         </>
       );
     case 'heart':
       return (
         <>
           <path
-            d="M16 23.8C16 23.8 7.8 18.8 7.8 13.1C7.8 10.2 10 8.2 12.6 8.2C14.3 8.2 15.4 9.1 16 10.3C16.6 9.1 17.7 8.2 19.4 8.2C22 8.2 24.2 10.2 24.2 13.1C24.2 18.8 16 23.8 16 23.8Z"
+            d="M16 24C16 24 7.6 18.8 7.6 13.1C7.6 10.1 9.9 8.1 12.6 8.1C14.3 8.1 15.4 9 16 10.2C16.6 9 17.7 8.1 19.4 8.1C22.1 8.1 24.4 10.1 24.4 13.1C24.4 18.8 16 24 16 24Z"
             fill={primary}
             stroke={ink}
             strokeWidth="1.2"
             strokeLinejoin="round"
           />
-          <circle cx="12.2" cy="12.1" r="1.4" fill="#ffffff" opacity="0.35" />
+          <path
+            d="M16 12.3C14.9 10.8 12.6 10.8 11.5 12.1C10.8 13 10.8 14.3 11.5 15.2"
+            fill="none"
+            stroke={accent}
+            strokeWidth="1.6"
+            strokeLinecap="round"
+            opacity="0.78"
+          />
         </>
       );
     case 'bolt':
       return (
-        <polygon
-          points="17.8,6.8 9.2,17.2 15.2,17.2 14.2,25.2 22.8,14.8 16.8,14.8"
-          fill={primary}
-          stroke={ink}
-          strokeWidth="1.2"
-          strokeLinejoin="round"
-        />
+        <>
+          <polygon
+            points="17.8,6.8 9.2,17.2 15.2,17.2 14.2,25.2 22.8,14.8 16.8,14.8"
+            fill={primary}
+            stroke={ink}
+            strokeWidth="1.2"
+            strokeLinejoin="round"
+          />
+          <polyline
+            points="17.1,9.7 13,15.4 16.6,15.4 15.8,21"
+            fill="none"
+            stroke={accent}
+            strokeWidth="1.35"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            opacity="0.8"
+          />
+        </>
       );
     case 'hexagon':
       return (
@@ -217,9 +296,371 @@ function renderShapeEmblem(
             points="16,11.3 20.1,13.6 20.1,18.4 16,20.7 11.9,18.4 11.9,13.6"
             fill="none"
             stroke={accent}
-            strokeWidth="1.5"
-            opacity="0.7"
+            strokeWidth="1.6"
+            opacity="0.82"
           />
+        </>
+      );
+    case 'sword':
+      return (
+        <>
+          <polygon
+            points="22.8,7.2 24.4,8.8 14.4,18.8 12.2,16.6"
+            fill={primary}
+            stroke={ink}
+            strokeWidth="1.15"
+            strokeLinejoin="round"
+          />
+          <path d="M10.4 14.8L17.2 21.6" stroke={accent} strokeWidth="2.4" strokeLinecap="round" />
+          <path d="M13 19L8.6 23.4" stroke={accent} strokeWidth="2.1" strokeLinecap="round" />
+          <circle cx="8.2" cy="23.8" r="1.4" fill={primary} stroke={ink} strokeWidth="0.9" />
+        </>
+      );
+    case 'swords':
+      return (
+        <>
+          <polygon
+            points="22.6,7.4 24.2,9 12.6,20.6 11,19"
+            fill={primary}
+            stroke={ink}
+            strokeWidth="1.05"
+            strokeLinejoin="round"
+          />
+          <path d="M10 16.8L15.2 22" stroke={accent} strokeWidth="2.1" strokeLinecap="round" />
+          <path d="M11.6 20.2L8.4 23.4" stroke={accent} strokeWidth="1.9" strokeLinecap="round" />
+          <polygon
+            points="9.4,7.4 7.8,9 19.4,20.6 21,19"
+            fill={accent}
+            stroke={ink}
+            strokeWidth="1.05"
+            strokeLinejoin="round"
+          />
+          <path d="M22 16.8L16.8 22" stroke={primary} strokeWidth="2.1" strokeLinecap="round" />
+          <path d="M20.4 20.2L23.6 23.4" stroke={primary} strokeWidth="1.9" strokeLinecap="round" />
+        </>
+      );
+    case 'axe':
+      return (
+        <>
+          <path d="M10 23.5L20.5 11.5" stroke={accent} strokeWidth="2.6" strokeLinecap="round" />
+          <path
+            d="M15.8 7.8C19.6 6.8 23.6 9.5 23.6 13.8C23.6 16.5 22 18.7 19.8 19.8L17.2 15.8C18.6 15.2 19.2 14.1 19.2 12.9C19.2 11.2 17.8 10.3 15.8 10.8Z"
+            fill={primary}
+            stroke={ink}
+            strokeWidth="1.15"
+            strokeLinejoin="round"
+          />
+          <path
+            d="M15.8 7.8L12.6 11.2L15.8 14.4"
+            fill={primary}
+            stroke={ink}
+            strokeWidth="1.1"
+            strokeLinejoin="round"
+          />
+        </>
+      );
+    case 'bow':
+      return (
+        <>
+          <path
+            d="M10.5 8.5C18.5 8.5 22.5 11.8 22.5 16C22.5 20.2 18.5 23.5 10.5 23.5"
+            fill="none"
+            stroke={primary}
+            strokeWidth="2.6"
+            strokeLinecap="round"
+          />
+          <line x1="11.2" y1="9" x2="11.2" y2="23" stroke={accent} strokeWidth="1.2" />
+          <line x1="7.8" y1="16" x2="23.4" y2="16" stroke={accent} strokeWidth="1.8" strokeLinecap="round" />
+          <polygon points="24.8,16 20.8,13.6 20.8,18.4" fill={primary} stroke={ink} strokeWidth="0.9" />
+        </>
+      );
+    case 'staff':
+      return (
+        <>
+          <line x1="10.2" y1="24" x2="19.6" y2="12.2" stroke={accent} strokeWidth="2.5" strokeLinecap="round" />
+          <circle cx="20.4" cy="10.8" r="4.1" fill={primary} stroke={ink} strokeWidth="1.15" />
+          <circle cx="19.2" cy="9.6" r="1.2" fill="#ffffff" opacity="0.5" />
+          <path d="M16.2 13.8L18.4 16" stroke={primary} strokeWidth="1.7" strokeLinecap="round" />
+        </>
+      );
+    case 'helm':
+      return (
+        <>
+          <path
+            d="M9.2 16.5C9.2 10.8 12.2 7.6 16 7.6C19.8 7.6 22.8 10.8 22.8 16.5V22.8H18.4V17.4H13.6V22.8H9.2V16.5Z"
+            fill={primary}
+            stroke={ink}
+            strokeWidth="1.2"
+            strokeLinejoin="round"
+          />
+          <path d="M16 7.6V14.2" stroke={accent} strokeWidth="2.1" strokeLinecap="round" />
+          <path d="M11.6 14.5H20.4" stroke={accent} strokeWidth="2" strokeLinecap="round" />
+        </>
+      );
+    case 'skull':
+      return (
+        <>
+          <path
+            d="M16 7.4C11.4 7.4 8.6 10.5 8.6 14.6C8.6 17.3 9.9 19.3 11.8 20.3V23.4H20.2V20.3C22.1 19.3 23.4 17.3 23.4 14.6C23.4 10.5 20.6 7.4 16 7.4Z"
+            fill={primary}
+            stroke={ink}
+            strokeWidth="1.15"
+            strokeLinejoin="round"
+          />
+          <circle cx="13.2" cy="14.9" r="2.1" fill={accent} />
+          <circle cx="18.8" cy="14.9" r="2.1" fill={accent} />
+          <path d="M14.2 21.4V23.2M17.8 21.4V23.2" stroke={ink} strokeWidth="1.2" strokeLinecap="round" />
+        </>
+      );
+    case 'potion':
+      return (
+        <>
+          <rect x="13.4" y="7.2" width="5.2" height="3.2" rx="1" fill={accent} stroke={ink} strokeWidth="1" />
+          <path
+            d="M13.8 10.4H18.2V13.4L22.6 20.4C23.5 21.9 22.4 23.8 20.6 23.8H11.4C9.6 23.8 8.5 21.9 9.4 20.4L13.8 13.4V10.4Z"
+            fill={primary}
+            stroke={ink}
+            strokeWidth="1.15"
+            strokeLinejoin="round"
+          />
+          <path
+            d="M11.6 18.8H20.4L21.5 20.6C22 21.5 21.4 22.6 20.3 22.6H11.7C10.6 22.6 10 21.5 10.5 20.6L11.6 18.8Z"
+            fill={accent}
+            opacity="0.88"
+          />
+        </>
+      );
+    case 'rune':
+      return (
+        <>
+          <path
+            d="M9.6 13.4C9.6 9.8 12.4 7.6 16 7.6C19.6 7.6 22.4 9.8 22.4 13.4L23 20.6C23 22.4 21.2 24 19 24H13C10.8 24 9 22.4 9 20.6L9.6 13.4Z"
+            fill={primary}
+            stroke={ink}
+            strokeWidth="1.2"
+            strokeLinejoin="round"
+          />
+          <path
+            d="M16 10.6L20 15.8L16 20.8L12 15.8Z"
+            fill={accent}
+            opacity="0.9"
+          />
+        </>
+      );
+    case 'dragon':
+      return (
+        <>
+          <path
+            d="M9.5 11.2L11.5 7.4L14.8 10.2H17.2L20.5 7.4L22.5 11.2L24 16.5L19.6 23.6H12.4L8 16.5L9.5 11.2Z"
+            fill={primary}
+            stroke={ink}
+            strokeWidth="1.15"
+            strokeLinejoin="round"
+          />
+          <polygon points="11.4,15.2 14.4,14.2 14,16.8" fill={accent} />
+          <polygon points="20.6,15.2 17.6,14.2 18,16.8" fill={accent} />
+          <path d="M14.2 20.6H17.8" stroke={ink} strokeWidth="1.35" strokeLinecap="round" />
+        </>
+      );
+    case 'flame':
+      return (
+        <>
+          <path
+            d="M16.6 6.8C16.6 6.8 23 11.4 23 17.4C23 21.6 19.9 24.4 16 24.4C12.1 24.4 9 21.6 9 17.4C9 14.5 10.4 12.2 11.8 10.8C11.8 12.8 12.8 13.8 12.8 13.8C12.8 10.4 16.6 6.8 16.6 6.8Z"
+            fill={primary}
+            stroke={ink}
+            strokeWidth="1.15"
+            strokeLinejoin="round"
+          />
+          <path
+            d="M16 14.6C16 14.6 19 16.8 19 19.6C19 21.5 17.7 22.8 16 22.8C14.3 22.8 13 21.5 13 19.6C13 17.6 16 14.6 16 14.6Z"
+            fill={accent}
+            opacity="0.92"
+          />
+        </>
+      );
+    case 'droplet':
+      return (
+        <>
+          <path
+            d="M16 7.2C16 7.2 23 14.5 23 18.6C23 22.2 19.9 24.6 16 24.6C12.1 24.6 9 22.2 9 18.6C9 14.5 16 7.2 16 7.2Z"
+            fill={primary}
+            stroke={ink}
+            strokeWidth="1.2"
+            strokeLinejoin="round"
+          />
+          <path
+            d="M13 19C13 20.7 14.3 22 16 22"
+            fill="none"
+            stroke={accent}
+            strokeWidth="1.9"
+            strokeLinecap="round"
+          />
+        </>
+      );
+    case 'leaf':
+      return (
+        <>
+          <path
+            d="M23.5 8.5C15.5 8.5 9.2 12.5 8.8 20.5C8.8 20.5 16.8 23.2 22.2 17.8C24.2 15.8 24.2 11.8 23.5 8.5Z"
+            fill={primary}
+            stroke={ink}
+            strokeWidth="1.15"
+            strokeLinejoin="round"
+          />
+          <path d="M8.6 23.4C11.4 18.8 15.8 14.8 21.4 11.2" stroke={accent} strokeWidth="1.8" strokeLinecap="round" />
+        </>
+      );
+    case 'moon':
+      return (
+        <>
+          <path
+            d="M20.8 19.8C15.6 19.8 12.2 16.4 12.2 11.2C12.2 9.8 12.5 8.5 13.1 7.4C9.8 8.6 7.8 11.8 7.8 15.5C7.8 20.4 11.6 24.2 16.5 24.2C20.2 24.2 23.4 22.2 24.6 18.9C23.5 19.5 22.2 19.8 20.8 19.8Z"
+            fill={primary}
+            stroke={ink}
+            strokeWidth="1.15"
+            strokeLinejoin="round"
+          />
+          <polygon points="21,8.6 21.9,10.7 24,11.2 22.3,12.6 22.7,14.7 21,13.6 19.3,14.7 19.7,12.6 18,11.2 20.1,10.7" fill={accent} />
+        </>
+      );
+    case 'sun':
+      return (
+        <>
+          <g stroke={accent} strokeWidth="2" strokeLinecap="round">
+            <line x1="16" y1="6.4" x2="16" y2="8.8" />
+            <line x1="16" y1="23.2" x2="16" y2="25.6" />
+            <line x1="6.4" y1="16" x2="8.8" y2="16" />
+            <line x1="23.2" y1="16" x2="25.6" y2="16" />
+            <line x1="9.2" y1="9.2" x2="10.9" y2="10.9" />
+            <line x1="21.1" y1="21.1" x2="22.8" y2="22.8" />
+            <line x1="22.8" y1="9.2" x2="21.1" y2="10.9" />
+            <line x1="10.9" y1="21.1" x2="9.2" y2="22.8" />
+          </g>
+          <circle cx="16" cy="16" r="5" fill={primary} stroke={ink} strokeWidth="1.2" />
+        </>
+      );
+    case 'snowflake':
+      return (
+        <>
+          <g stroke={primary} strokeWidth="2" strokeLinecap="round">
+            <line x1="16" y1="6.8" x2="16" y2="25.2" />
+            <line x1="8" y1="11.4" x2="24" y2="20.6" />
+            <line x1="24" y1="11.4" x2="8" y2="20.6" />
+          </g>
+          <circle cx="16" cy="16" r="3" fill={accent} stroke={ink} strokeWidth="1" />
+        </>
+      );
+    case 'paw':
+      return (
+        <>
+          <circle cx="10.2" cy="13.2" r="2.2" fill={accent} stroke={ink} strokeWidth="0.9" />
+          <circle cx="14" cy="9.6" r="2.2" fill={accent} stroke={ink} strokeWidth="0.9" />
+          <circle cx="18.6" cy="9.6" r="2.2" fill={accent} stroke={ink} strokeWidth="0.9" />
+          <circle cx="22.2" cy="13.2" r="2.2" fill={accent} stroke={ink} strokeWidth="0.9" />
+          <path
+            d="M16 14.2C12.8 14.2 10.6 16.8 10.6 19.6C10.6 22 12.2 23.8 14.2 23.8C15 23.8 15.6 23.4 16 23.4C16.4 23.4 17 23.8 17.8 23.8C19.8 23.8 21.4 22 21.4 19.6C21.4 16.8 19.2 14.2 16 14.2Z"
+            fill={primary}
+            stroke={ink}
+            strokeWidth="1.15"
+          />
+        </>
+      );
+    case 'fish':
+      return (
+        <>
+          <polygon points="11.2,16 6.8,11.6 6.8,20.4" fill={accent} stroke={ink} strokeWidth="1" strokeLinejoin="round" />
+          <ellipse cx="17.8" cy="16" rx="7.2" ry="5" fill={primary} stroke={ink} strokeWidth="1.15" />
+          <circle cx="21.4" cy="14.7" r="1.1" fill={ink} />
+          <path d="M16.4 13.4C15 14.8 15 17.2 16.4 18.6" fill="none" stroke={accent} strokeWidth="1.5" strokeLinecap="round" />
+        </>
+      );
+    case 'trophy':
+      return (
+        <>
+          <path
+            d="M10.4 8.2H21.6V14C21.6 17.4 19.1 19.6 16 19.6C12.9 19.6 10.4 17.4 10.4 14V8.2Z"
+            fill={primary}
+            stroke={ink}
+            strokeWidth="1.15"
+          />
+          <path d="M10.4 10H8C8 13.2 9.4 14.8 10.8 15" fill="none" stroke={accent} strokeWidth="1.8" strokeLinecap="round" />
+          <path d="M21.6 10H24C24 13.2 22.6 14.8 21.2 15" fill="none" stroke={accent} strokeWidth="1.8" strokeLinecap="round" />
+          <rect x="14.4" y="19.4" width="3.2" height="3.2" fill={accent} />
+          <rect x="11.4" y="22.2" width="9.2" height="2.4" rx="1" fill={accent} stroke={ink} strokeWidth="0.9" />
+        </>
+      );
+    case 'gem':
+      return (
+        <>
+          <polygon
+            points="11.6,8.6 20.4,8.6 24.6,14 16,24.4 7.4,14"
+            fill={primary}
+            stroke={ink}
+            strokeWidth="1.15"
+            strokeLinejoin="round"
+          />
+          <polygon points="11.6,8.6 20.4,8.6 16,14" fill={accent} opacity="0.82" />
+          <line x1="7.8" y1="14" x2="24.2" y2="14" stroke={ink} strokeWidth="0.9" opacity="0.55" />
+          <line x1="16" y1="14" x2="16" y2="23.8" stroke={accent} strokeWidth="1.3" opacity="0.85" />
+        </>
+      );
+    case 'dice':
+      return (
+        <>
+          <rect
+            x="8"
+            y="8"
+            width="16"
+            height="16"
+            rx="3.4"
+            fill={primary}
+            stroke={ink}
+            strokeWidth="1.2"
+          />
+          <circle cx="12.2" cy="12.2" r="1.45" fill={accent} />
+          <circle cx="19.8" cy="12.2" r="1.45" fill={accent} />
+          <circle cx="16" cy="16" r="1.45" fill={accent} />
+          <circle cx="12.2" cy="19.8" r="1.45" fill={accent} />
+          <circle cx="19.8" cy="19.8" r="1.45" fill={accent} />
+        </>
+      );
+    case 'anchor':
+      return (
+        <>
+          <circle cx="16" cy="9.4" r="2.2" fill="none" stroke={accent} strokeWidth="1.9" />
+          <line x1="16" y1="11.6" x2="16" y2="24" stroke={primary} strokeWidth="2.3" strokeLinecap="round" />
+          <line x1="11.2" y1="14.2" x2="20.8" y2="14.2" stroke={accent} strokeWidth="2" strokeLinecap="round" />
+          <path
+            d="M9.4 18.6C9.4 22.1 12.2 24.2 16 24.2C19.8 24.2 22.6 22.1 22.6 18.6"
+            fill="none"
+            stroke={primary}
+            strokeWidth="2.2"
+            strokeLinecap="round"
+          />
+        </>
+      );
+    case 'compass':
+      return (
+        <>
+          <circle cx="16" cy="16" r="8.4" fill={primary} stroke={ink} strokeWidth="1.2" />
+          <circle cx="16" cy="16" r="6.2" fill="var(--bg-surface-elevated)" opacity="0.28" />
+          <polygon points="16,9.4 18.4,16 16,17.2 13.6,16" fill={accent} />
+          <polygon points="16,22.6 18.4,16 16,14.8 13.6,16" fill={ink} opacity="0.65" />
+        </>
+      );
+    case 'flag':
+      return (
+        <>
+          <line x1="10.2" y1="7.4" x2="10.2" y2="24.6" stroke={accent} strokeWidth="2.2" strokeLinecap="round" />
+          <path
+            d="M11 8.4H23.2L19.8 13.4L23.2 18.4H11V8.4Z"
+            fill={primary}
+            stroke={ink}
+            strokeWidth="1.15"
+            strokeLinejoin="round"
+          />
+          <rect x="11" y="12.2" width="8.6" height="2.4" fill={accent} opacity="0.72" />
         </>
       );
     case 'triangle':
@@ -234,9 +675,9 @@ function renderShapeEmblem(
             strokeLinejoin="round"
           />
           <polygon
-            points="16,13.2 20.1,20.5 11.9,20.5"
-            fill="#ffffff"
-            opacity="0.22"
+            points="16,13 20.4,20.8 11.6,20.8"
+            fill={accent}
+            opacity="0.78"
           />
         </>
       );
@@ -382,7 +823,7 @@ export const TeamMascotSvg: React.FC<TeamMascotSvgProps> = ({
   const isSolid = primary.toLowerCase() === trim.toLowerCase();
   const ink = getMascotInkColor(primary);
   const safeExpression: TeamIconExpression = expression ?? 'classic';
-  const isShape = SHAPE_PRESET_SET.has(safeExpression);
+  const isFace = FACE_PRESET_SET.has(safeExpression);
   const svgGrad = getTeamIconSvgGradient({ primary, secondary: trim, isSolid });
 
   return (
@@ -421,13 +862,13 @@ export const TeamMascotSvg: React.FC<TeamMascotSvgProps> = ({
         stroke={isSolid ? primary : `url(#${gradId})`}
         strokeWidth="2.5"
       />
-      {isShape ? (
-        renderShapeEmblem(safeExpression, primary, trim, ink)
-      ) : (
+      {isFace ? (
         <>
           <circle cx="16" cy="16" r="8" fill={primary} opacity="0.94" />
           {renderMascotFace(safeExpression, ink)}
         </>
+      ) : (
+        renderShapeEmblem(safeExpression, primary, trim, ink)
       )}
     </svg>
   );
