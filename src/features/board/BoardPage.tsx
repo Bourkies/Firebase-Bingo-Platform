@@ -33,9 +33,10 @@ import { BoardTileTooltip } from '../../components/board/BoardTileTooltip';
 import { computeTooltipCoords } from '../../components/ui/FloatingPopoverTooltip';
 import { BoardStatusLegend } from '../../components/board/BoardStatusLegend';
 import { TeamIcon } from '../../components/ui/TeamSwatch';
+import { TeamPicker } from '../../components/ui/TeamPicker';
 import { TeamBanner } from '../../components/teams/TeamBanner';
 import { getTeamCaptainNames, resolveContributorNames } from '../../domain/roster';
-import { resolveTeamColors } from '../../domain/teamColors';
+import { buildTeamFrameStyle, resolveTeamColors } from '../../domain/teamColors';
 import {
   resolveBoardBackgroundImageUrl,
   resolveBoardLowResImageUrl,
@@ -1018,7 +1019,7 @@ export const BoardPage: React.FC = () => {
 
       {/* Board Controls & Team Selector Bar */}
       <div
-        className="card"
+        className={activeTeam ? 'card ta-frame' : 'card'}
         style={{
           display: 'flex',
           alignItems: 'center',
@@ -1026,14 +1027,7 @@ export const BoardPage: React.FC = () => {
           marginBottom: '1rem',
           flexWrap: 'wrap',
           gap: '1rem',
-          ...(activeTeam
-            ? {
-                borderLeft: `5px solid ${activeTeamColors.primary}`,
-                borderTop: activeTeamColors.isSolid
-                  ? undefined
-                  : `2px solid ${activeTeamColors.secondary}`,
-              }
-            : {}),
+          ...(activeTeam ? (buildTeamFrameStyle(activeTeamColors) as React.CSSProperties) : {}),
         }}
       >
         <div>
@@ -1120,7 +1114,7 @@ export const BoardPage: React.FC = () => {
         </div>
 
         {/* Team Selector */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0, maxWidth: '100%' }}>
           <label
             htmlFor="team-selector"
             style={{
@@ -1129,49 +1123,35 @@ export const BoardPage: React.FC = () => {
               display: 'flex',
               alignItems: 'center',
               gap: '4px',
+              flexShrink: 0,
             }}
           >
             <Users size={14} />
             <span>Team:</span>
           </label>
-          <TeamIcon team={activeTeam} size={22} />
-          <select
+          <TeamPicker
             id="team-selector"
-            className="input"
-            style={{
-              minWidth: '200px',
-              padding: '6px 12px',
-              width: 'auto',
-              ...(activeTeam
-                ? {
-                    borderColor: `color-mix(in srgb, ${activeTeamColors.primary} 42%, var(--border-subtle))`,
-                  }
-                : {}),
-            }}
+            ariaLabel="Select team board"
+            teams={Object.values(visibleTeams)}
             value={effectiveTeamId || ''}
+            onChange={(nextTeamId) => setSelectedTeamId(nextTeamId)}
+            ownTeamId={userTeamId}
             disabled={isTeamLockedToOwn}
-            onChange={(e) => setSelectedTeamId(e.target.value)}
-          >
-            {isTeamLockedToOwn && !userTeamId && (
-              <option value="">No Team Assigned (Private Board)</option>
+            emptyLabel={isTeamLockedToOwn && !userTeamId ? 'No Team Assigned' : 'No teams available'}
+            subtitleByTeamId={Object.fromEntries(
+              Object.values(visibleTeams).map((team) => {
+                const p = teamProgress[team.id];
+                const summaryLabel =
+                  isMultiBoard && showBoardPoints && !showTotalPoints
+                    ? `${p?.boardScores?.[activeBoard.id] ?? 0}${activeBoardTarget?.kind === 'points' ? `/${activeBoardTarget.target}` : ''} pts`
+                    : hidePoints || !showTotalPoints
+                      ? `${p?.completedTileCount || 0} tiles`
+                      : `${p?.totalScore || 0} pts`;
+                return [team.id, summaryLabel];
+              })
             )}
-            {Object.values(visibleTeams).map((team) => {
-              const isMine = team.id === userTeamId;
-              const p = teamProgress[team.id];
-              const summaryLabel =
-                isMultiBoard && showBoardPoints && !showTotalPoints
-                  ? `${p?.boardScores?.[activeBoard.id] ?? 0}${activeBoardTarget?.kind === 'points' ? `/${activeBoardTarget.target}` : ''} pts`
-                  : hidePoints || !showTotalPoints
-                    ? `${p?.completedTileCount || 0} tiles`
-                    : `${p?.totalScore || 0} pts`;
-              return (
-                <option key={team.id} value={team.id}>
-                  {team.name}
-                  {isMine ? ' (Your Team)' : ''} ({summaryLabel})
-                </option>
-              );
-            })}
-          </select>
+            maxTriggerWidth="260px"
+          />
         </div>
       </div>
 

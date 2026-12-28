@@ -427,5 +427,57 @@ describe('Zod Schema Validation & Multi-Event RBAC Tests', () => {
       expect(progress.boardScores).toBeUndefined();
       expect(progress.unlockedBoardIds).toBeUndefined();
     });
+
+    it('keeps legacy EventConfig.visibilityConfig, StandingsSummaryDoc, and TeamDefinition.iconExpression backward-compatible (Rule 6)', () => {
+      const legacyConfig = EventConfigSchema.parse({
+        pageTitle: 'Live Legacy Vis',
+        visibilityConfig: {
+          showRivalStage: true,
+          showRivalScores: false,
+          showProgressChart: true,
+          showActivityFeed: false,
+          standingsScope: 'top_3',
+        },
+      });
+      expect(legacyConfig.visibilityConfig?.showActivityContributors).toBe(true);
+      expect(legacyConfig.visibilityConfig?.maskLockedBoardActivity).toBe(true);
+
+      const legacySummary = StandingsSummaryDocSchema.parse({
+        eventId: 'live_ev',
+        entries: [],
+      });
+      expect(legacySummary.recentActivity).toEqual([]);
+      expect(legacySummary.timelineEvents).toEqual([]);
+
+      const legacyTeam = TeamDefinitionSchema.parse({
+        id: 't_legacy',
+        name: 'Legacy Mascot Team',
+      });
+      expect(legacyTeam.iconExpression).toBeUndefined();
+
+      const exprTeam = TeamDefinitionSchema.parse({
+        id: 't_expr',
+        name: 'Cool Mascot Team',
+        iconExpression: 'cool',
+      });
+      expect(exprTeam.iconExpression).toBe('cool');
+
+      for (const shape of ['star', 'diamond', 'shield', 'crown', 'heart', 'bolt', 'hexagon', 'triangle'] as const) {
+        const shapeTeam = TeamDefinitionSchema.parse({
+          id: `t_${shape}`,
+          name: `${shape} Team`,
+          iconExpression: shape,
+        });
+        expect(shapeTeam.iconExpression).toBe(shape);
+      }
+
+      expect(() =>
+        TeamDefinitionSchema.parse({
+          id: 't_bad',
+          name: 'Bad Mascot Team',
+          iconExpression: 'invalid_face',
+        })
+      ).toThrow();
+    });
   });
 });

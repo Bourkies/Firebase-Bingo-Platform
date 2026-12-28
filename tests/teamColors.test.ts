@@ -8,6 +8,10 @@ import {
   applyBannerPreviewPan,
   applyIconCropDrag,
   buildTeamAccentGradient,
+  buildTeamFrameStyle,
+  buildTeamGradient,
+  buildTeamIconGradient,
+  buildTeamVerticalBarGradient,
   clampBannerInnerCrop,
   colorPairKey,
   computeBannerVisibleRect,
@@ -16,7 +20,9 @@ import {
   getStartingUnassignedTrim,
   getTakenColorPairs,
   getTeamBannerMetrics,
+  getTeamIconSvgGradient,
   getTeamImageResolutionHint,
+  TEAM_ACCENT_STYLE,
   hasIndependentWideCrop,
   hitTestBannerFrame,
   normalizeTeamImageCrop,
@@ -154,6 +160,110 @@ describe('10×10 Team Colorway Palette & Uniqueness Engine', () => {
     expect(
       buildTeamAccentGradient({ primary: '#ef4444', secondary: '#eab308', isSolid: false }, '90deg')
     ).toBe('linear-gradient(90deg, #ef4444 0%, #ef4444 50%, #eab308 50%, #eab308 100%)');
+
+    // Single-source TEAM_ACCENT_STYLE invariants (allows free visual tuning without breaking tests)
+    expect(Number.isFinite(TEAM_ACCENT_STYLE.frameAngleDeg)).toBe(true);
+    expect(TEAM_ACCENT_STYLE.frameAngleDeg).toBeGreaterThanOrEqual(0);
+    expect(TEAM_ACCENT_STYLE.frameAngleDeg).toBeLessThanOrEqual(360);
+    expect(['primary_first', 'secondary_first']).toContain(TEAM_ACCENT_STYLE.colorOrder);
+    for (const pct of [
+      TEAM_ACCENT_STYLE.cardFixedPct,
+      TEAM_ACCENT_STYLE.iconFixedPct,
+      TEAM_ACCENT_STYLE.barFixedPct,
+    ]) {
+      expect(Number.isFinite(pct)).toBe(true);
+      expect(pct).toBeGreaterThanOrEqual(0);
+      expect(pct).toBeLessThanOrEqual(50);
+    }
+    expect(TEAM_ACCENT_STYLE.frameBorderWidth.trim().length).toBeGreaterThan(0);
+
+    // Default helper calls follow TEAM_ACCENT_STYLE dynamically
+    const sampleTwoTone = { primary: '#ef4444', secondary: '#eab308', isSolid: false };
+    expect(buildTeamFrameStyle(sampleTwoTone)).toEqual({
+      '--team-primary': '#ef4444',
+      '--team-secondary': '#eab308',
+      '--ta-border-gradient': buildTeamGradient(sampleTwoTone, {
+        angleDeg: TEAM_ACCENT_STYLE.frameAngleDeg,
+        fixedPct: TEAM_ACCENT_STYLE.cardFixedPct,
+        colorOrder: TEAM_ACCENT_STYLE.colorOrder,
+      }),
+      borderWidth: TEAM_ACCENT_STYLE.frameBorderWidth,
+    });
+    expect(buildTeamVerticalBarGradient(sampleTwoTone)).toBe(
+      buildTeamGradient(sampleTwoTone, {
+        angleDeg: 180,
+        fixedPct: TEAM_ACCENT_STYLE.barFixedPct,
+        colorOrder: TEAM_ACCENT_STYLE.colorOrder,
+      })
+    );
+    expect(buildTeamIconGradient(sampleTwoTone)).toBe(
+      buildTeamGradient(sampleTwoTone, {
+        angleDeg: TEAM_ACCENT_STYLE.frameAngleDeg,
+        fixedPct: TEAM_ACCENT_STYLE.iconFixedPct,
+        colorOrder: TEAM_ACCENT_STYLE.colorOrder,
+      })
+    );
+    expect(getTeamIconSvgGradient(sampleTwoTone)).toEqual(
+      getTeamIconSvgGradient(sampleTwoTone, TEAM_ACCENT_STYLE)
+    );
+
+    // Explicit config fixture verifies exact gradient formatting math
+    const fixtureStyle = {
+      frameAngleDeg: 135,
+      colorOrder: 'primary_first' as const,
+      cardFixedPct: 5,
+      iconFixedPct: 5,
+      barFixedPct: 5,
+      frameBorderWidth: '2px',
+    };
+    expect(
+      buildTeamGradient(
+        { primary: '#ef4444', secondary: '#ef4444', isSolid: true },
+        { angleDeg: 135, fixedPct: 5, colorOrder: 'primary_first' }
+      )
+    ).toBe('linear-gradient(135deg, #ef4444 0%, #ef4444 100%)');
+    expect(
+      buildTeamGradient(sampleTwoTone, {
+        angleDeg: 135,
+        fixedPct: 5,
+        colorOrder: 'primary_first',
+      })
+    ).toBe('linear-gradient(135deg, #ef4444 0%, #ef4444 5%, #eab308 95%, #eab308 100%)');
+    expect(
+      buildTeamGradient(sampleTwoTone, {
+        angleDeg: 225,
+        fixedPct: 0,
+        colorOrder: 'secondary_first',
+      })
+    ).toBe('linear-gradient(225deg, #eab308 0%, #ef4444 100%)');
+    expect(
+      buildTeamGradient(sampleTwoTone, { angleDeg: 180, fixedPct: 50 })
+    ).toBe('linear-gradient(180deg, #ef4444 0%, #ef4444 50%, #eab308 50%, #eab308 100%)');
+    expect(buildTeamFrameStyle(sampleTwoTone, fixtureStyle)).toEqual({
+      '--team-primary': '#ef4444',
+      '--team-secondary': '#eab308',
+      '--ta-border-gradient':
+        'linear-gradient(135deg, #ef4444 0%, #ef4444 5%, #eab308 95%, #eab308 100%)',
+      borderWidth: '2px',
+    });
+    expect(buildTeamVerticalBarGradient(sampleTwoTone, fixtureStyle)).toBe(
+      'linear-gradient(180deg, #ef4444 0%, #ef4444 5%, #eab308 95%, #eab308 100%)'
+    );
+    expect(buildTeamIconGradient(sampleTwoTone, fixtureStyle)).toBe(
+      'linear-gradient(135deg, #ef4444 0%, #ef4444 5%, #eab308 95%, #eab308 100%)'
+    );
+    expect(getTeamIconSvgGradient(sampleTwoTone, fixtureStyle)).toEqual({
+      x1: '0%',
+      y1: '0%',
+      x2: '100%',
+      y2: '100%',
+      stops: [
+        { offset: '0%', color: '#ef4444' },
+        { offset: '5%', color: '#ef4444' },
+        { offset: '95%', color: '#eab308' },
+        { offset: '100%', color: '#eab308' },
+      ],
+    });
 
     expect(getTeamImageResolutionHint('banner', 400, 100)).toContain('1500×300');
     expect(getTeamImageResolutionHint('banner', 1200, 200)).toBeNull();

@@ -16,8 +16,10 @@ import type {
   RankingConfigLike,
   ScoreAdjustmentLike,
   ScoringModeLike,
+  StandingsActivityItemLike,
   StandingsSummaryDocLike,
   StandingsSummaryEntryLike,
+  StandingsTimelineEventLike,
   TileDefinitionLike,
   VisibilityConfigLike,
 } from '../shared/progression';
@@ -95,6 +97,7 @@ function mapAdjustmentDoc(docSnap: admin.firestore.QueryDocumentSnapshot): Score
     scope: d.scope === 'board' ? 'board' : 'event',
     boardId: typeof d.boardId === 'string' ? d.boardId : null,
     delta: d.delta,
+    reason: typeof d.reason === 'string' ? d.reason : null,
     createdAt: toMillisLike(d.createdAt),
     isRevoked: false,
   };
@@ -154,6 +157,14 @@ export function createFirebaseAdminProgressionStore(
             typeof v.showProgressChart === 'boolean' ? v.showProgressChart : undefined,
           showActivityFeed:
             typeof v.showActivityFeed === 'boolean' ? v.showActivityFeed : undefined,
+          showActivityContributors:
+            typeof v.showActivityContributors === 'boolean'
+              ? v.showActivityContributors
+              : undefined,
+          maskLockedBoardActivity:
+            typeof v.maskLockedBoardActivity === 'boolean'
+              ? v.maskLockedBoardActivity
+              : undefined,
           standingsScope:
             v.standingsScope === 'top_3' || v.standingsScope === 'all'
               ? v.standingsScope
@@ -214,10 +225,18 @@ export function createFirebaseAdminProgressionStore(
       const entries = Array.isArray(d.entries)
         ? (d.entries as StandingsSummaryEntryLike[])
         : [];
+      const recentActivity = Array.isArray(d.recentActivity)
+        ? (d.recentActivity as StandingsActivityItemLike[])
+        : [];
+      const timelineEvents = Array.isArray(d.timelineEvents)
+        ? (d.timelineEvents as StandingsTimelineEventLike[])
+        : [];
       const summary: StandingsSummaryDocLike = {
         eventId: typeof d.eventId === 'string' ? d.eventId : eventId,
         scoringMode,
         entries,
+        recentActivity,
+        timelineEvents,
         updatedAt: toMillisLike(d.updatedAt),
       };
       return summary;
@@ -269,6 +288,37 @@ export function createFirebaseAdminProgressionStore(
         .collection('teams')
         .get();
       return snap.docs.map((d) => d.id);
+    },
+
+    async listTeamRosterNames(eventId) {
+      const snap = await db
+        .collection('events')
+        .doc(eventId)
+        .collection('teams')
+        .get();
+      const map: Record<string, Record<string, string>> = {};
+      for (const docSnap of snap.docs) {
+        const rosterMap: Record<string, string> = {};
+        const roster = docSnap.data()?.roster;
+        if (Array.isArray(roster)) {
+          for (const member of roster) {
+            if (
+              member &&
+              typeof member === 'object' &&
+              typeof (member as { uid?: unknown }).uid === 'string'
+            ) {
+              const uid = (member as { uid: string }).uid;
+              const displayName =
+                typeof (member as { displayName?: unknown }).displayName === 'string'
+                  ? (member as { displayName: string }).displayName
+                  : uid;
+              rosterMap[uid] = displayName;
+            }
+          }
+        }
+        map[docSnap.id] = rosterMap;
+      }
+      return map;
     },
 
     async listActiveSubmissions(eventId) {

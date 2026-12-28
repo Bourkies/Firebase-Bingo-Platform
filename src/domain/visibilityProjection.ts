@@ -1,12 +1,15 @@
 import type { EventAccessPolicy } from './accessPolicy';
 import {
   getDefaultSlotLabel,
+  getTileBoardId,
+  isTileStatusScored,
   rankingConfigUsesMetric,
   redactStandingsSummaryForVisibility,
   resolveBoardProgressTarget,
   resolveEffectiveRankingConfig,
   resolveShowBoardPoints,
   resolveShowTotalPoints,
+  resolveTileCompletionTime,
   resolveUseTilePoints,
 } from './conditions';
 import {
@@ -17,16 +20,21 @@ import {
   type ScoreChartPoint,
   type TeamScorecard,
 } from './scoring';
+import { resolveTeamColors } from './teamColors';
+import { resolveTileIdentityStamp } from '../utils/tileIconStamp';
 import type {
   BoardIndexEntry,
   EventConfig,
   ScoreAdjustment,
   ScoringMode,
+  StandingsActivityItem,
   StandingsSummaryDoc,
+  StandingsTimelineEvent,
   TeamAccessDoc,
   TeamDefinition,
   TeamProgress,
   TileDefinition,
+  TileProgressStatus,
 } from '../types';
 
 export type ScorecardRestrictionReason =
@@ -128,7 +136,9 @@ export interface ScoreboardViewProjection {
   totalTilesCount: number;
   modeSubtitle: string;
   isUsingPreviewStandingsFallback: boolean;
+  hasMaskedActivityItems: boolean;
   visibleTeamsRecord: Record<string, TeamDefinition>;
+  filterableTeams: TeamDefinition[];
   allRows: ProjectedScoreboardRow[];
   podiumRows: ProjectedScoreboardRow[];
   tableRows: ProjectedScoreboardRow[];
@@ -296,6 +306,157 @@ function formatHeroBadge(params: {
   return `${params.score} PTS`;
 }
 
+function buildPreviewSummaryFeedAndTimeline(params: {
+  fullSnapshot: ReturnType<typeof buildScoreboard>;
+  allowedTeamIds: Set<string>;
+  boards: BoardIndexEntry[];
+  tiles: Record<string, TileDefinition>;
+  isPrivateBoard: boolean;
+  vis: {
+    showRivalStage: boolean;
+    showRivalScores: boolean;
+    showProgressChart: boolean;
+    showActivityFeed: boolean;
+    showActivityContributors: boolean;
+    maskLockedBoardActivity: boolean;
+  };
+  useTilePoints: boolean;
+  scoreOnVerifiedOnly: boolean;
+  adjustments: ScoreAdjustment[];
+}): {
+  recentActivity: StandingsActivityItem[];
+  timelineEvents: StandingsTimelineEvent[];
+} {
+  const {
+    fullSnapshot,
+    allowedTeamIds,
+    boards,
+    tiles,
+    isPrivateBoard,
+    vis,
+    useTilePoints,
+    scoreOnVerifiedOnly,
+    adjustments,
+  } = params;
+
+  const isMultiBoard = boards.length > 1;
+  const defaultBoardId = boards[0]?.id;
+  const boardById = new Map(boards.map((b) => [b.id, b]));
+  const shouldMask = isMultiBoard && isPrivateBoard && vis.maskLockedBoardActivity;
+  const isStarter = (b: BoardIndexEntry | undefined) =>
+    !b || b.order === 0 || !b.unlockConditions || b.unlockConditions.length === 0;
+
+  const recentActivity: StandingsActivityItem[] = [];
+  const timelineEvents: StandingsTimelineEvent[] = [];
+
+  if (vis.showActivityFeed || (vis.showProgressChart && vis.showRivalScores)) {
+    for (const standing of fullSnapshot.standings) {
+      const teamId = standing.team.id;
+      if (!allowedTeamIds.has(teamId)) continue;
+      const rosterMap = new Map(
+        (standing.team.roster || []).map((m) => [m.uid, m.displayName || m.discordId || m.uid])
+      );
+
+      for (const [tileId, state] of Object.entries(standing.progress.tileStates || {})) {
+        if (!isTileStatusScored(state.status, scoreOnVerifiedOnly)) continue;
+        const tile = tiles[tileId];
+        const boardId = getTileBoardId(tile ?? { id: tileId }, defaultBoardId);
+        const board = boardById.get(boardId);
+        const isMasked = Boolean(shouldMask && !isStarter(board));
+        const compTs = resolveTileCompletionTime(state);
+        if (compTs <= 0) continue;
+
+        const pts = tile?.points ?? state.pointsAwarded ?? 0;
+        const players: string[] = [];
+        if (vis.showActivityContributors) {
+          const seen = new Set<string>();
+          if (state.playerIds?.length) {
+            state.playerIds.forEach((uid, idx) => {
+              const name = rosterMap.get(uid) || state.players?.[idx] || uid;
+              if (name && !seen.has(name)) {
+                seen.add(name);
+                players.push(name);
+              }
+            });
+          } else {
+            for (const n of state.players || []) {
+              const t = n.trim();
+              if (t && !seen.has(t)) {
+                seen.add(t);
+                players.push(t);
+              }
+            }
+          }
+        }
+
+        const maskedTitle = !vis.showRivalStage
+          ? 'Hidden Board Tile'
+          : board?.hideTitleUntilUnlocked
+            ? `Board ${board.order + 1} Tile`
+            : `${board?.title?.trim() || `Board ${(board?.order ?? 0) + 1}`} Tile`;
+        const safeTileName = isMasked ? maskedTitle : tile?.name || tileId;
+
+        if (vis.showActivityFeed) {
+          recentActivity.push({
+            teamId,
+            boardId: isMasked && !vis.showRivalStage ? null : boardId,
+            tileId: isMasked ? '' : tileId,
+            tileName: safeTileName,
+            tilePoints: vis.showRivalScores ? pts : 0,
+            status: state.status,
+            timestamp: compTs,
+            players,
+            isMasked,
+          });
+        }
+
+        const delta = useTilePoints ? pts : 1;
+        if (vis.showProgressChart && vis.showRivalScores && delta > 0) {
+          timelineEvents.push({
+            teamId,
+            timestamp: compTs,
+            kind: 'tile',
+            delta,
+            boardId: isMasked && !vis.showRivalStage ? null : boardId,
+            tileId: isMasked ? null : tileId,
+            tileName: safeTileName,
+            isBonusTile: Boolean(tile?.isBonusTile),
+            players,
+            reason: null,
+            isMasked,
+          });
+        }
+      }
+
+      if (vis.showProgressChart && vis.showRivalScores && useTilePoints) {
+        for (const adj of adjustments) {
+          if (adj.teamId !== teamId || adj.isRevoked || adj.delta === 0 || adj.createdAt <= 0) {
+            continue;
+          }
+          timelineEvents.push({
+            teamId,
+            timestamp: adj.createdAt,
+            kind: 'adjustment',
+            delta: adj.delta,
+            boardId: adj.scope === 'board' ? adj.boardId ?? null : null,
+            tileId: null,
+            tileName: null,
+            isBonusTile: false,
+            players: [],
+            reason: adj.reason,
+            isMasked: false,
+          });
+        }
+      }
+    }
+  }
+
+  return {
+    recentActivity: recentActivity.sort((a, b) => b.timestamp - a.timestamp).slice(0, 40),
+    timelineEvents: timelineEvents.sort((a, b) => a.timestamp - b.timestamp).slice(-350),
+  };
+}
+
 /**
  * Single deep in-process projection driving both Standings-Only and Full Scoreboard views,
  * Podium cards, Table columns, TeamScorecardModal, TeamHoverTooltip, Score Adjustments,
@@ -453,16 +614,28 @@ export function projectScoreboardView(
       snapshot: fullSnapshot,
       scoringMode,
     });
-    effectiveStandingsSummary =
+    const redactedEntries =
       policy.isPrivateBoard && !policy.isEffectiveGodView
-        ? {
-            ...rawSummary,
-            entries: redactStandingsSummaryForVisibility(
-              rawSummary.entries,
-              config.visibilityConfig
-            ),
-          }
-        : rawSummary;
+        ? redactStandingsSummaryForVisibility(rawSummary.entries, config.visibilityConfig)
+        : rawSummary.entries;
+    const allowedPreviewIds = new Set(redactedEntries.map((e) => e.teamId));
+    const previewFeeds = buildPreviewSummaryFeedAndTimeline({
+      fullSnapshot,
+      allowedTeamIds: allowedPreviewIds,
+      boards,
+      tiles,
+      isPrivateBoard: policy.isPrivateBoard,
+      vis,
+      useTilePoints,
+      scoreOnVerifiedOnly,
+      adjustments,
+    });
+    effectiveStandingsSummary = {
+      ...rawSummary,
+      entries: redactedEntries,
+      recentActivity: previewFeeds.recentActivity,
+      timelineEvents: previewFeeds.timelineEvents,
+    };
     isUsingPreviewStandingsFallback = true;
   }
 
@@ -704,12 +877,299 @@ export function projectScoreboardView(
               : 'Overall',
         }));
 
-  const chartTeamIds =
-    selectedFilterTeam && selectedFilterTeam !== 'all'
-      ? visibleTeamsRecord[selectedFilterTeam]
-        ? [selectedFilterTeam]
-        : []
-      : scoreboard.standings.map((r) => r.team.id);
+  const allowedScopeTeamIds = new Set<string>(tableRows.map((row) => row.teamId));
+  if (userTeamId && teams[userTeamId]) {
+    allowedScopeTeamIds.add(userTeamId);
+  }
+
+  const filterableTeams: TeamDefinition[] = [];
+  const seenFilterIds = new Set<string>();
+  const pushFilterTeam = (team: TeamDefinition | undefined) => {
+    if (!team || seenFilterIds.has(team.id)) return;
+    seenFilterIds.add(team.id);
+    filterableTeams.push(team);
+  };
+  if (isStandingsOnly) {
+    for (const row of tableRows) {
+      pushFilterTeam(teams[row.teamId]);
+    }
+    if (userTeamId && teams[userTeamId]) {
+      pushFilterTeam(teams[userTeamId]);
+    }
+  } else {
+    for (const row of tableRows) {
+      pushFilterTeam(teams[row.teamId]);
+    }
+    if (filterableTeams.length === 0) {
+      for (const team of Object.values(visibleTeamsRecord)) {
+        pushFilterTeam(team);
+      }
+    }
+  }
+
+  const shouldMaskLockedBoardForViewer = (
+    teamId: string,
+    boardId: string | null | undefined
+  ): boolean => {
+    if (policy.isEffectiveGodView || !isMultiBoard || !vis.maskLockedBoardActivity) {
+      return false;
+    }
+    if (userTeamId && teamId === userTeamId) return false;
+    if (!boardId) return true;
+    return !viewerUnlockedBoardIds.has(boardId);
+  };
+
+  const formatMaskedBoardTileName = (boardId: string | null | undefined): string => {
+    if (!vis.showRivalStage || !boardId) return 'Hidden Board Tile';
+    const b = boardById.get(boardId);
+    if (!b) return 'Later Board Tile';
+    return `${formatVisibleBoardTitle(b, viewerUnlockedBoardIds.has(boardId))} Tile`;
+  };
+
+  const defaultBoardId = boards[0]?.id;
+
+  const projectedActivityFeed: ScoreActivityItem[] = (() => {
+    if (!vis.showActivityFeed) return [];
+
+    if (!isStandingsOnly) {
+      return scoreboard.activityFeed
+        .filter(
+          (item) =>
+            allowedScopeTeamIds.has(item.teamId) &&
+            (selectedFilterTeam === 'all' || item.teamId === selectedFilterTeam)
+        )
+        .map((item) => {
+          const isOwn = Boolean(userTeamId && item.teamId === userTeamId);
+          const boardId =
+            item.boardId ?? getTileBoardId(tiles[item.tileId] ?? { id: item.tileId }, defaultBoardId);
+          const maskTile = shouldMaskLockedBoardForViewer(item.teamId, boardId);
+          const hideContrib = !policy.isEffectiveGodView && !vis.showActivityContributors && !isOwn;
+          const hidePts = !policy.isEffectiveGodView && !vis.showRivalScores && !isOwn;
+          return {
+            ...item,
+            boardId,
+            tileId: maskTile ? '' : item.tileId,
+            tileName: maskTile ? formatMaskedBoardTileName(boardId) : item.tileName,
+            tilePoints: hidePts ? 0 : item.tilePoints,
+            tileIconStamp: maskTile ? null : item.tileIconStamp,
+            players: hideContrib ? [] : item.players,
+            playerDetails: hideContrib ? [] : item.playerDetails,
+            playerIds: hideContrib ? [] : item.playerIds,
+            evidenceUrl: maskTile ? null : item.evidenceUrl,
+            isMasked: maskTile,
+          };
+        })
+        .slice(0, activityLimit);
+    }
+
+    // Standings-Only / Private Board mode: merge server-masked rival feed + own team's unmasked completions
+    const merged: ScoreActivityItem[] = [];
+    const summaryActivity = effectiveStandingsSummary?.recentActivity ?? [];
+    for (const item of summaryActivity) {
+      if (userTeamId && item.teamId === userTeamId) continue;
+      if (!allowedScopeTeamIds.has(item.teamId)) continue;
+      if (selectedFilterTeam !== 'all' && item.teamId !== selectedFilterTeam) continue;
+
+      const team = teams[item.teamId];
+      const tc = resolveTeamColors(team);
+      const rosterByAvatar = new Map(
+        (team?.roster || []).map((m) => [m.displayName, m.avatarUrl ?? null])
+      );
+      const maskTile =
+        Boolean(item.isMasked) || shouldMaskLockedBoardForViewer(item.teamId, item.boardId ?? null);
+      const safePlayers = vis.showActivityContributors ? item.players || [] : [];
+      const tileObj = !maskTile && item.tileId ? tiles[item.tileId] : undefined;
+
+      merged.push({
+        teamId: item.teamId,
+        teamName: team?.name || item.teamId,
+        teamColor: tc.primary,
+        teamSecondaryColor: tc.secondary,
+        teamIconUrl: team?.iconUrl ?? null,
+        teamIconExpression: team?.iconExpression ?? null,
+        teamIconCrop: team?.iconCrop ?? null,
+        boardId: item.boardId ?? null,
+        tileId: maskTile ? '' : item.tileId,
+        tileName: item.isMasked
+          ? item.tileName
+          : maskTile
+            ? formatMaskedBoardTileName(item.boardId ?? null)
+            : item.tileName || tileObj?.name || item.tileId,
+        tilePoints: vis.showRivalScores ? item.tilePoints : 0,
+        tileIconStamp: maskTile ? null : resolveTileIdentityStamp(tileObj),
+        status: (item.status || 'verified') as TileProgressStatus,
+        timestamp: item.timestamp,
+        players: safePlayers,
+        playerDetails: safePlayers.map((name) => ({
+          name,
+          avatarUrl: rosterByAvatar.get(name) ?? null,
+        })),
+        playerIds: [],
+        evidenceUrl: null,
+        isMasked: maskTile,
+      });
+    }
+
+    if (
+      userTeamId &&
+      allowedScopeTeamIds.has(userTeamId) &&
+      (selectedFilterTeam === 'all' || selectedFilterTeam === userTeamId)
+    ) {
+      for (const ownItem of scoreboard.activityFeed) {
+        if (ownItem.teamId !== userTeamId) continue;
+        merged.push(ownItem);
+      }
+    }
+
+    return merged.sort((a, b) => b.timestamp - a.timestamp).slice(0, activityLimit);
+  })();
+
+  const hasMaskedActivityItems = projectedActivityFeed.some((item) => item.isMasked);
+
+  const orderedScopeTeamIds = tableRows
+    .map((r) => r.teamId)
+    .filter((tid) => allowedScopeTeamIds.has(tid));
+  if (userTeamId && allowedScopeTeamIds.has(userTeamId) && !orderedScopeTeamIds.includes(userTeamId)) {
+    orderedScopeTeamIds.push(userTeamId);
+  }
+
+  const { chartSeries: projectedChartSeries, chartTeamIds: projectedChartTeamIds } = (() => {
+    if (!vis.showProgressChart) {
+      return { chartSeries: [] as ScoreChartPoint[], chartTeamIds: [] as string[] };
+    }
+
+    if (!isStandingsOnly) {
+      const baseIds =
+        selectedFilterTeam && selectedFilterTeam !== 'all'
+          ? visibleTeamsRecord[selectedFilterTeam] && allowedScopeTeamIds.has(selectedFilterTeam)
+            ? [selectedFilterTeam]
+            : []
+          : orderedScopeTeamIds.filter((tid) => Boolean(visibleTeamsRecord[tid]));
+      const activeSet = new Set(baseIds);
+      const running: Record<string, number> = {};
+      for (const tid of baseIds) running[tid] = 0;
+
+      const filteredSeries: ScoreChartPoint[] = [];
+      for (const pt of scoreboard.chartSeries) {
+        if (!activeSet.has(pt.activeTeamId)) continue;
+        const isOwn = Boolean(userTeamId && pt.activeTeamId === userTeamId);
+        const tileObj = pt.tileId ? tiles[pt.tileId] : undefined;
+        const boardId = tileObj ? getTileBoardId(tileObj, defaultBoardId) : null;
+        const maskTile =
+          pt.kind === 'tile' && shouldMaskLockedBoardForViewer(pt.activeTeamId, boardId);
+        const hideContrib = !policy.isEffectiveGodView && !vis.showActivityContributors && !isOwn;
+
+        running[pt.activeTeamId] = Math.max(0, (running[pt.activeTeamId] || 0) + pt.delta);
+        filteredSeries.push({
+          ...pt,
+          scores: { ...running },
+          tileId: maskTile ? null : pt.tileId,
+          tileName: maskTile ? formatMaskedBoardTileName(boardId) : pt.tileName,
+          tileIconStamp: maskTile ? null : pt.tileIconStamp,
+          players: hideContrib ? [] : pt.players,
+          isMasked: maskTile,
+        });
+      }
+      return { chartSeries: filteredSeries, chartTeamIds: baseIds };
+    }
+
+    // Standings-Only / Private Board mode
+    const rivalAllowed = vis.showRivalScores;
+    const baseIds =
+      selectedFilterTeam && selectedFilterTeam !== 'all'
+        ? allowedScopeTeamIds.has(selectedFilterTeam) &&
+          (rivalAllowed || selectedFilterTeam === userTeamId)
+          ? [selectedFilterTeam]
+          : []
+        : orderedScopeTeamIds.filter((tid) => rivalAllowed || tid === userTeamId);
+    const activeSet = new Set(baseIds);
+
+    type RawChartEvent = {
+      timestamp: number;
+      teamId: string;
+      kind: 'tile' | 'adjustment';
+      delta: number;
+      tileId: string | null;
+      tileName: string | null;
+      tileIconStamp: ReturnType<typeof resolveTileIdentityStamp>;
+      isBonusTile: boolean;
+      players: string[];
+      reason: string | null;
+      isMasked: boolean;
+    };
+    const combinedEvents: RawChartEvent[] = [];
+
+    if (rivalAllowed) {
+      for (const ev of effectiveStandingsSummary?.timelineEvents ?? []) {
+        if (userTeamId && ev.teamId === userTeamId) continue;
+        if (!activeSet.has(ev.teamId)) continue;
+        const maskTile =
+          ev.kind === 'tile' &&
+          (Boolean(ev.isMasked) || shouldMaskLockedBoardForViewer(ev.teamId, ev.boardId ?? null));
+        const tileObj = !maskTile && ev.tileId ? tiles[ev.tileId] : undefined;
+        combinedEvents.push({
+          timestamp: ev.timestamp,
+          teamId: ev.teamId,
+          kind: ev.kind,
+          delta: ev.delta,
+          tileId: maskTile ? null : ev.tileId,
+          tileName: ev.isMasked
+            ? ev.tileName
+            : maskTile
+              ? formatMaskedBoardTileName(ev.boardId ?? null)
+              : ev.tileName,
+          tileIconStamp: maskTile ? null : resolveTileIdentityStamp(tileObj),
+          isBonusTile: Boolean(ev.isBonusTile),
+          players: vis.showActivityContributors ? ev.players || [] : [],
+          reason: ev.reason ?? null,
+          isMasked: maskTile,
+        });
+      }
+    }
+
+    if (userTeamId && activeSet.has(userTeamId)) {
+      for (const pt of scoreboard.chartSeries) {
+        if (pt.activeTeamId !== userTeamId) continue;
+        combinedEvents.push({
+          timestamp: pt.timestamp,
+          teamId: pt.activeTeamId,
+          kind: pt.kind,
+          delta: pt.delta,
+          tileId: pt.tileId,
+          tileName: pt.tileName,
+          tileIconStamp: pt.tileIconStamp,
+          isBonusTile: pt.isBonusTile,
+          players: pt.players,
+          reason: pt.reason,
+          isMasked: false,
+        });
+      }
+    }
+
+    combinedEvents.sort((a, b) => a.timestamp - b.timestamp);
+    const running: Record<string, number> = {};
+    for (const tid of baseIds) running[tid] = 0;
+
+    const mergedSeries: ScoreChartPoint[] = combinedEvents.map((ev) => {
+      running[ev.teamId] = Math.max(0, (running[ev.teamId] || 0) + ev.delta);
+      return {
+        timestamp: ev.timestamp,
+        activeTeamId: ev.teamId,
+        scores: { ...running },
+        kind: ev.kind,
+        delta: ev.delta,
+        tileId: ev.tileId,
+        tileName: ev.tileName,
+        tileIconStamp: ev.tileIconStamp,
+        isBonusTile: ev.isBonusTile,
+        players: ev.players,
+        reason: ev.reason,
+        isMasked: ev.isMasked,
+      };
+    });
+
+    return { chartSeries: mergedSeries, chartTeamIds: baseIds };
+  })();
 
   const rowByTeamId = new Map(allRows.map((row) => [row.teamId, row]));
 
@@ -785,16 +1245,18 @@ export function projectScoreboardView(
       hidePoints,
     }),
     isUsingPreviewStandingsFallback,
+    hasMaskedActivityItems,
     visibleTeamsRecord,
+    filterableTeams,
     allRows,
     podiumRows,
     tableRows,
     ownTeamExtraCard,
     exclTop2Leader,
     columns,
-    chartSeries: scoreboard.chartSeries,
-    chartTeamIds,
-    activityFeed: scoreboard.activityFeed,
+    chartSeries: projectedChartSeries,
+    chartTeamIds: projectedChartTeamIds,
+    activityFeed: projectedActivityFeed,
     visibleAdjustments,
     resolveTeamScorecard,
   };

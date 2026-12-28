@@ -85,7 +85,7 @@ rules_version = '2';
 //
 // Subcollection: events/{eventId}/standings
 // Document ID: summary
-// Fields: StandingsSummaryDoc (eventId, scoringMode, entries list, updatedAt)
+// Fields: StandingsSummaryDoc (eventId, scoringMode, entries list, recentActivity? list <= 60, timelineEvents? list <= 500, updatedAt)
 //   1-read spoiler-free leaderboard summary (gated by scoreboardVisibility and censorTilesBeforeEvent).
 //
 // Subcollection: events/{eventId}/members
@@ -117,6 +117,7 @@ rules_version = '2';
 //   - bannerUrl: string | null (optional, <= 500 chars)
 //   - iconCrop: map | null (optional, {x: 0..100, y: 0..100, zoom: 1..3, wideX?: 0..100, wideY?: 0..100})
 //   - bannerCrop: map | null (optional, {x: 0..100, y: 0..100, zoom: 1..3, wideX?: 0..100, wideY?: 0..100})
+//   - iconExpression: string | null (optional, 'classic' | 'happy' | 'grin' | 'wink' | 'cool' | 'determined' | 'surprised' | 'sleepy' | 'star' | 'diamond' | 'shield' | 'crown' | 'heart' | 'bolt' | 'hexagon' | 'triangle')
 //   - members: list (optional, <= 100 items)
 //   - roster: list (optional, <= 100 items)
 //   - votedMvpIds: list (optional, <= 20 items) - captain/admin-voted MVP UIDs
@@ -445,15 +446,18 @@ service cloud.firestore {
       let v = data.get(field, null);
       return v == null || (
         v is map &&
-        v.size() <= 10 &&
+        v.size() <= 12 &&
         v.keys().hasOnly([
           'showRivalStage', 'showRivalScores', 'showProgressChart',
-          'showActivityFeed', 'standingsScope'
+          'showActivityFeed', 'showActivityContributors', 'maskLockedBoardActivity',
+          'standingsScope'
         ]) &&
         isOptionalBool(v, 'showRivalStage') &&
         isOptionalBool(v, 'showRivalScores') &&
         isOptionalBool(v, 'showProgressChart') &&
         isOptionalBool(v, 'showActivityFeed') &&
+        (!('showActivityContributors' in v) || v.showActivityContributors is bool) &&
+        (!('maskLockedBoardActivity' in v) || v.maskLockedBoardActivity is bool) &&
         (!('standingsScope' in v) || v.standingsScope == null || v.standingsScope in ['all', 'top_3'])
       );
     }
@@ -583,10 +587,14 @@ service cloud.firestore {
     }
 
     function isValidStandingsSummary(data, eventId) {
-      return data.keys().hasOnly(['eventId', 'scoringMode', 'entries', 'updatedAt']) &&
+      return data.keys().hasOnly([
+          'eventId', 'scoringMode', 'entries', 'recentActivity', 'timelineEvents', 'updatedAt'
+        ]) &&
         data.get('eventId', eventId) == eventId &&
         data.get('scoringMode', 'total_points') in ['total_points', 'tile_count', 'board_race'] &&
         data.get('entries', []) is list && data.get('entries', []).size() <= 200 &&
+        (!('recentActivity' in data) || (data.recentActivity is list && data.recentActivity.size() <= 60)) &&
+        (!('timelineEvents' in data) || (data.timelineEvents is list && data.timelineEvents.size() <= 500)) &&
         isOptionalTimestampOrNumber(data, 'updatedAt');
     }
 
@@ -625,7 +633,7 @@ service cloud.firestore {
       return data.keys().hasOnly([
           'id', 'name', 'color', 'primaryColor', 'secondaryColor',
           'captainId', 'captainName', 'iconUrl', 'bannerUrl',
-          'iconCrop', 'bannerCrop',
+          'iconCrop', 'bannerCrop', 'iconExpression',
           'members', 'roster', 'votedMvpIds', 'createdAt', 'updatedAt'
         ]) &&
         data.get('id', teamId) == teamId &&
@@ -639,6 +647,7 @@ service cloud.firestore {
         isOptionalString(data, 'bannerUrl', 500) &&
         isOptionalTeamImageCrop(data, 'iconCrop') &&
         isOptionalTeamImageCrop(data, 'bannerCrop') &&
+        (!('iconExpression' in data) || data.iconExpression == null || (data.iconExpression is string && data.iconExpression in ['classic', 'happy', 'grin', 'wink', 'cool', 'determined', 'surprised', 'sleepy', 'star', 'diamond', 'shield', 'crown', 'heart', 'bolt', 'hexagon', 'triangle'])) &&
         data.get('members', []) is list && data.get('members', []).size() <= 100 &&
         data.get('roster', []) is list && data.get('roster', []).size() <= 100 &&
         data.get('votedMvpIds', []) is list && data.get('votedMvpIds', []).size() <= 20 &&
@@ -979,7 +988,7 @@ service cloud.firestore {
             (
               isEventCaptainOfTeam(eventId, teamId) &&
               request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-                'name', 'color', 'primaryColor', 'secondaryColor', 'iconUrl', 'bannerUrl', 'iconCrop', 'bannerCrop', 'votedMvpIds', 'updatedAt'
+                'name', 'color', 'primaryColor', 'secondaryColor', 'iconUrl', 'bannerUrl', 'iconCrop', 'bannerCrop', 'iconExpression', 'votedMvpIds', 'updatedAt'
               ])
             )
           );

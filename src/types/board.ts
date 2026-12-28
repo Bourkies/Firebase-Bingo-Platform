@@ -171,10 +171,40 @@ export const StandingsSummaryEntrySchema = z.object({
 });
 export type StandingsSummaryEntry = z.infer<typeof StandingsSummaryEntrySchema>;
 
+export const StandingsActivityItemSchema = z.object({
+  teamId: z.string().min(1),
+  boardId: z.string().optional().nullable(),
+  tileId: z.string().default(''),
+  tileName: z.string().default(''),
+  tilePoints: z.number().default(0),
+  status: z.string().default('verified'),
+  timestamp: z.number().default(0),
+  players: z.array(z.string()).default([]),
+  isMasked: z.boolean().optional().default(false),
+});
+export type StandingsActivityItem = z.infer<typeof StandingsActivityItemSchema>;
+
+export const StandingsTimelineEventSchema = z.object({
+  teamId: z.string().min(1),
+  timestamp: z.number(),
+  kind: z.enum(['tile', 'adjustment']).default('tile'),
+  delta: z.number(),
+  boardId: z.string().optional().nullable(),
+  tileId: z.string().nullable().default(null),
+  tileName: z.string().nullable().default(null),
+  isBonusTile: z.boolean().optional().default(false),
+  players: z.array(z.string()).default([]),
+  reason: z.string().nullable().default(null),
+  isMasked: z.boolean().optional().default(false),
+});
+export type StandingsTimelineEvent = z.infer<typeof StandingsTimelineEventSchema>;
+
 export const StandingsSummaryDocSchema = z.object({
   eventId: z.string().default('default'),
   scoringMode: ScoringModeSchema.default('total_points'),
   entries: z.array(StandingsSummaryEntrySchema).default([]),
+  recentActivity: z.array(StandingsActivityItemSchema).optional().default([]),
+  timelineEvents: z.array(StandingsTimelineEventSchema).optional().default([]),
   updatedAt: z.number().default(() => Date.now()),
 });
 export type StandingsSummaryDoc = z.infer<typeof StandingsSummaryDocSchema>;

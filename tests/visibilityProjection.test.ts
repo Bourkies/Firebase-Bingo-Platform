@@ -842,4 +842,128 @@ describe('visibilityProjection', () => {
     expect(proj.tableRows[0].heroBadge).toBe('2 TILES');
     expect(proj.tableRows[1].heroBadge).toBe('#2');
   });
+
+  it('scopes Top 3 consistently across Standings, Activity Feed, and Timeline and merges own unmasked private completions', () => {
+    const boards = makeBoards();
+    const tiles = makeTiles();
+    const teams: Record<string, TeamDefinition> = {
+      team_a: makeTeam('team_a', 'Alpha', 'Alice'),
+      team_b: makeTeam('team_b', 'Beta', 'Bob'),
+      team_c: makeTeam('team_c', 'Gamma', 'Cara'),
+      team_d: makeTeam('team_d', 'Delta', 'Dan'),
+    };
+    const teamProgress: Record<string, TeamProgress> = {
+      team_a: makeProgress('team_a', ['t1', 't2'], 10, 1000),
+      team_b: makeProgress('team_b', ['t1', 't2'], 10, 2000),
+      team_c: makeProgress('team_c', ['t1', 't2'], 10, 3000),
+      team_d: makeProgress('team_d', ['t1'], 5, 4000),
+    };
+    const config: EventConfig = {
+      ...buildDefaultEventConfig('ev_scope', 'Scope Race'),
+      boardVisibility: 'public',
+      scoreboardVisibility: 'public',
+      visibilityConfig: {
+        showRivalStage: true,
+        showRivalScores: true,
+        showProgressChart: true,
+        showActivityFeed: true,
+        showActivityContributors: false,
+        maskLockedBoardActivity: true,
+        standingsScope: 'top_3',
+      },
+      boards,
+    };
+
+    const publicPolicy = resolveEventAccessPolicy({
+      userProfile: makeProfile({ uid: 'discord_team_d', discordId: 'team_d' }),
+      eventMember: makeMember({ uid: 'discord_team_d', discordId: 'team_d', role: 'player', teamId: 'team_d' }),
+      userMemberships: {},
+      privilegedViewMode: 'competitor',
+      config,
+      eventStatus: 'active',
+      isOnline: true,
+      isDbConnected: true,
+    });
+
+    const pubProj = projectScoreboardView({
+      eventId: 'ev_scope',
+      policy: publicPolicy,
+      config,
+      boards,
+      teams,
+      teamProgress,
+      tiles,
+      adjustments: [],
+      standingsSummary: null,
+      viewerUnlockedBoardIds: new Set(['board_1']),
+      selectedFilterTeam: 'all',
+    });
+
+    expect(pubProj.tableRows.map((r) => r.teamId)).toEqual(['team_a', 'team_b', 'team_c', 'team_d']);
+    expect(pubProj.chartTeamIds).toEqual(['team_a', 'team_b', 'team_c', 'team_d']);
+    // Rival contributors are hidden when showActivityContributors=false; own team stays visible
+    expect(pubProj.activityFeed.find((a) => a.teamId === 'team_a')?.players).toEqual([]);
+    expect(pubProj.activityFeed.find((a) => a.teamId === 'team_d')?.players).toEqual(['Dan']);
+
+    // Private Standings-Only mode merges rival masked summary items + own team unmasked completions
+    const privateConfig: EventConfig = {
+      ...config,
+      boardVisibility: 'private',
+      visibilityConfig: {
+        ...config.visibilityConfig!,
+        standingsScope: 'top_3',
+        showActivityContributors: false,
+      },
+    };
+    const privatePolicy = resolveEventAccessPolicy({
+      userProfile: makeProfile({ uid: 'discord_team_d', discordId: 'team_d' }),
+      eventMember: makeMember({ uid: 'discord_team_d', discordId: 'team_d', role: 'player', teamId: 'team_d' }),
+      userMemberships: {},
+      privilegedViewMode: 'competitor',
+      config: privateConfig,
+      eventStatus: 'active',
+      isOnline: true,
+      isDbConnected: true,
+    });
+    const summary: StandingsSummaryDoc = {
+      eventId: 'ev_scope',
+      scoringMode: 'total_points',
+      entries: [
+        { teamId: 'team_a', rank: 1, score: 25, completedCount: 3, furthestBoardId: 'board_2', furthestBoardOrder: 1, furthestBoardScore: 15, furthestBoardTileCount: 1, finishedAt: null, lastCompletionTime: 5000, boardScores: {}, boardTileCounts: {}, bonusTileScore: 0, adjustmentScore: 0 },
+        { teamId: 'team_b', rank: 2, score: 10, completedCount: 2, furthestBoardId: 'board_1', furthestBoardOrder: 0, furthestBoardScore: 10, furthestBoardTileCount: 2, finishedAt: null, lastCompletionTime: 2000, boardScores: {}, boardTileCounts: {}, bonusTileScore: 0, adjustmentScore: 0 },
+        { teamId: 'team_c', rank: 3, score: 10, completedCount: 2, furthestBoardId: 'board_1', furthestBoardOrder: 0, furthestBoardScore: 10, furthestBoardTileCount: 2, finishedAt: null, lastCompletionTime: 3000, boardScores: {}, boardTileCounts: {}, bonusTileScore: 0, adjustmentScore: 0 },
+      ],
+      recentActivity: [
+        { teamId: 'team_a', boardId: 'board_2', tileId: '', tileName: 'Board 2 Tile', tilePoints: 15, status: 'verified', timestamp: 5000, players: [], isMasked: true },
+        { teamId: 'team_b', boardId: 'board_1', tileId: 't1', tileName: 'Tile 1', tilePoints: 5, status: 'verified', timestamp: 2000, players: [], isMasked: false },
+      ],
+      timelineEvents: [
+        { teamId: 'team_a', timestamp: 5000, kind: 'tile', delta: 15, boardId: 'board_2', tileId: null, tileName: 'Board 2 Tile', isBonusTile: false, players: [], reason: null, isMasked: true },
+        { teamId: 'team_b', timestamp: 2000, kind: 'tile', delta: 5, boardId: 'board_1', tileId: 't1', tileName: 'Tile 1', isBonusTile: false, players: [], reason: null, isMasked: false },
+      ],
+      updatedAt: 5000,
+    };
+
+    const privProj = projectScoreboardView({
+      eventId: 'ev_scope',
+      policy: privatePolicy,
+      config: privateConfig,
+      boards,
+      teams,
+      teamProgress: { team_d: teamProgress.team_d },
+      tiles,
+      adjustments: [],
+      standingsSummary: summary,
+      viewerUnlockedBoardIds: new Set(['board_1']),
+      selectedFilterTeam: 'all',
+    });
+
+    expect(privProj.hasMaskedActivityItems).toBe(true);
+    expect(privProj.activityFeed.some((a) => a.teamId === 'team_a' && a.isMasked && a.tileName === 'Board 2 Tile')).toBe(true);
+    expect(privProj.activityFeed.some((a) => a.teamId === 'team_d' && !a.isMasked && a.tileId === 't1')).toBe(true);
+    expect(privProj.chartTeamIds).toEqual(['team_a', 'team_b', 'team_c', 'team_d']);
+    expect(privProj.chartSeries.some((p) => p.activeTeamId === 'team_d')).toBe(true);
+    expect(privProj.chartSeries.some((p) => p.activeTeamId === 'team_a' && p.isMasked)).toBe(true);
+    expect(privProj.filterableTeams.map((t) => t.id)).toEqual(['team_a', 'team_b', 'team_c', 'team_d']);
+  });
 });

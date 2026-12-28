@@ -42,6 +42,27 @@ export const TeamRosterMemberSchema = z.object({
 });
 export type TeamRosterMember = z.infer<typeof TeamRosterMemberSchema>;
 
+export const TEAM_ICON_EXPRESSIONS = [
+  'classic',
+  'happy',
+  'grin',
+  'wink',
+  'cool',
+  'determined',
+  'surprised',
+  'sleepy',
+  'star',
+  'diamond',
+  'shield',
+  'crown',
+  'heart',
+  'bolt',
+  'hexagon',
+  'triangle',
+] as const;
+export const TeamIconExpressionSchema = z.enum(TEAM_ICON_EXPRESSIONS);
+export type TeamIconExpression = z.infer<typeof TeamIconExpressionSchema>;
+
 export const TeamImageCropSchema = z.object({
   x: z.number().min(0).max(100).default(50),
   y: z.number().min(0).max(100).default(50),
@@ -61,6 +82,7 @@ export const TeamDefinitionSchema = z
     captainId: z.string().nullable().default(null),
     captainName: z.string().optional().nullable(),
     iconUrl: z.string().nullable().default(null),
+    iconExpression: TeamIconExpressionSchema.optional().nullable(),
     bannerUrl: z.string().nullable().default(null),
     iconCrop: TeamImageCropSchema.optional().nullable(),
     bannerCrop: TeamImageCropSchema.optional().nullable(),

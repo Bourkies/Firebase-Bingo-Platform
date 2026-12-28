@@ -694,6 +694,31 @@ describe('Deep Roster & Team Branding Service (In-Memory Adapter)', () => {
     expect(clearedUrls.bannerUrl).toBeNull();
     expect('iconCrop' in clearedUrls).toBe(false);
     expect('bannerCrop' in clearedUrls).toBe(false);
+
+    // iconExpression persists, preserves when omitted, and clears on explicit null
+    const withExpr = planTeamBrandingUpdate({
+      team,
+      existingTeams: [team],
+      updates: { iconExpression: 'wink' },
+      now: 400,
+    });
+    expect(withExpr.iconExpression).toBe('wink');
+
+    const preservedExpr = planTeamBrandingUpdate({
+      team: withExpr,
+      existingTeams: [withExpr],
+      updates: { name: 'Renamed' },
+      now: 500,
+    });
+    expect(preservedExpr.iconExpression).toBe('wink');
+
+    const clearedExpr = planTeamBrandingUpdate({
+      team: withExpr,
+      existingTeams: [withExpr],
+      updates: { iconExpression: null },
+      now: 600,
+    });
+    expect('iconExpression' in clearedExpr).toBe(false);
   });
 
   it('deleteTeam runs planTeamProgressReset across archive, hard_delete (draft/active), and archived events', async () => {

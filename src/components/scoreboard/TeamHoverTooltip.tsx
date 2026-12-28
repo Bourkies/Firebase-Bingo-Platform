@@ -1,4 +1,5 @@
 import React from 'react';
+import { buildTeamFrameStyle } from '../../domain/teamColors';
 import { FloatingPopoverTooltip } from '../ui/FloatingPopoverTooltip';
 import { TeamIcon } from '../ui/TeamSwatch';
 import type { TeamScorecard } from '../../domain/scoring';
@@ -47,17 +48,14 @@ export const TeamHoverTooltip: React.FC<TeamHoverTooltipProps> = ({
       tooltipRef={tooltipRef}
       initialPointerRef={initialPointerRef}
       onDismiss={onDismiss}
-      className="board-tile-tooltip team-hover-tooltip"
-      style={{
-        borderTop: `3px solid ${scorecard.teamColor}`,
-        backgroundImage: isSolid
-          ? undefined
-          : `linear-gradient(90deg, ${scorecard.teamColor} 0%, ${scorecard.teamColor} 50%, ${scorecard.teamSecondaryColor} 50%, ${scorecard.teamSecondaryColor} 100%)`,
-        backgroundSize: isSolid ? undefined : '100% 3px',
-        backgroundRepeat: isSolid ? undefined : 'no-repeat',
-        borderTopWidth: isSolid ? '3px' : '0px',
-        paddingTop: isSolid ? '10px' : '13px',
-      }}
+      className="board-tile-tooltip team-hover-tooltip ta-frame ta-frame--elevated"
+      style={
+        buildTeamFrameStyle({
+          primary: scorecard.teamColor,
+          secondary: scorecard.teamSecondaryColor,
+          isSolid,
+        }) as React.CSSProperties
+      }
     >
       <div className="team-hover-tooltip-header">
         <TeamIcon
@@ -66,6 +64,7 @@ export const TeamHoverTooltip: React.FC<TeamHoverTooltipProps> = ({
             primaryColor: scorecard.teamColor,
             secondaryColor: scorecard.teamSecondaryColor,
             iconUrl: scorecard.teamIconUrl,
+            iconExpression: scorecard.teamIconExpression,
             iconCrop: scorecard.teamIconCrop,
           }}
           size={22}

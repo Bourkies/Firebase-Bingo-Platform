@@ -47,6 +47,8 @@ export const VisibilityConfigSchema = z.object({
   showRivalScores: z.boolean().default(true),
   showProgressChart: z.boolean().default(true),
   showActivityFeed: z.boolean().default(true),
+  showActivityContributors: z.boolean().default(true),
+  maskLockedBoardActivity: z.boolean().default(true),
   standingsScope: StandingsScopeSchema.default('all'),
 });
 export type VisibilityConfig = z.infer<typeof VisibilityConfigSchema>;

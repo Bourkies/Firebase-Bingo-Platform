@@ -149,6 +149,7 @@ export interface ScoreAdjustmentLike {
   scope: 'event' | 'board';
   boardId?: string | null;
   delta: number;
+  reason?: string | null;
   createdAt: number;
   isRevoked?: boolean;
 }
@@ -182,10 +183,38 @@ export interface StandingsSummaryEntryLike {
   hardTilesCompleted?: number;
 }
 
+export interface StandingsActivityItemLike {
+  teamId: string;
+  boardId?: string | null;
+  tileId: string;
+  tileName: string;
+  tilePoints: number;
+  status: string;
+  timestamp: number;
+  players: string[];
+  isMasked?: boolean;
+}
+
+export interface StandingsTimelineEventLike {
+  teamId: string;
+  timestamp: number;
+  kind: 'tile' | 'adjustment';
+  delta: number;
+  boardId?: string | null;
+  tileId: string | null;
+  tileName: string | null;
+  isBonusTile?: boolean;
+  players: string[];
+  reason: string | null;
+  isMasked?: boolean;
+}
+
 export interface StandingsSummaryDocLike {
   eventId: string;
   scoringMode: ScoringModeLike;
   entries: StandingsSummaryEntryLike[];
+  recentActivity?: StandingsActivityItemLike[];
+  timelineEvents?: StandingsTimelineEventLike[];
   updatedAt: number;
 }
 
@@ -1861,6 +1890,8 @@ export interface VisibilityConfigLike {
   showRivalScores?: boolean;
   showProgressChart?: boolean;
   showActivityFeed?: boolean;
+  showActivityContributors?: boolean;
+  maskLockedBoardActivity?: boolean;
   standingsScope?: StandingsScopeLike;
 }
 
@@ -1872,6 +1903,8 @@ export function resolveVisibilityConfig(
     showRivalScores: raw?.showRivalScores ?? true,
     showProgressChart: raw?.showProgressChart ?? true,
     showActivityFeed: raw?.showActivityFeed ?? true,
+    showActivityContributors: raw?.showActivityContributors ?? true,
+    maskLockedBoardActivity: raw?.maskLockedBoardActivity ?? true,
     standingsScope: raw?.standingsScope === 'top_3' ? 'top_3' : 'all',
   };
 }

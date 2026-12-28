@@ -495,23 +495,23 @@ export function applyBannerPreviewPan(params: {
   const next: FullBannerCropValue =
     mode === 'narrow'
       ? {
-          ...originCrop,
-          x: roundTo(clampNumber(originCrop.x - deltaX, 0, 100, originCrop.x), 1),
-          y: roundTo(clampNumber(originCrop.y - deltaY, 0, 100, originCrop.y), 1),
-        }
+        ...originCrop,
+        x: roundTo(clampNumber(originCrop.x - deltaX, 0, 100, originCrop.x), 1),
+        y: roundTo(clampNumber(originCrop.y - deltaY, 0, 100, originCrop.y), 1),
+      }
       : mode === 'wide'
         ? {
-            ...originCrop,
-            wideX: roundTo(clampNumber(originCrop.wideX - deltaX, 0, 100, originCrop.wideX), 1),
-            wideY: roundTo(clampNumber(originCrop.wideY - deltaY, 0, 100, originCrop.wideY), 1),
-          }
+          ...originCrop,
+          wideX: roundTo(clampNumber(originCrop.wideX - deltaX, 0, 100, originCrop.wideX), 1),
+          wideY: roundTo(clampNumber(originCrop.wideY - deltaY, 0, 100, originCrop.wideY), 1),
+        }
         : {
-            x: roundTo(clampNumber(originCrop.x - deltaX, 0, 100, originCrop.x), 1),
-            y: roundTo(clampNumber(originCrop.y - deltaY, 0, 100, originCrop.y), 1),
-            wideX: roundTo(clampNumber(originCrop.wideX - deltaX, 0, 100, originCrop.wideX), 1),
-            wideY: roundTo(clampNumber(originCrop.wideY - deltaY, 0, 100, originCrop.wideY), 1),
-            zoom: originCrop.zoom,
-          };
+          x: roundTo(clampNumber(originCrop.x - deltaX, 0, 100, originCrop.x), 1),
+          y: roundTo(clampNumber(originCrop.y - deltaY, 0, 100, originCrop.y), 1),
+          wideX: roundTo(clampNumber(originCrop.wideX - deltaX, 0, 100, originCrop.wideX), 1),
+          wideY: roundTo(clampNumber(originCrop.wideY - deltaY, 0, 100, originCrop.wideY), 1),
+          zoom: originCrop.zoom,
+        };
 
   return typeof imgAr === 'number' && imgAr > 0
     ? clampBannerInnerCrop(next, imgAr, narrowAr, wideAr)
@@ -662,6 +662,185 @@ export function resolveTeamImageStyle(
     transformOrigin: pos,
     ...(resolved.zoom > 1 ? { transform: `scale(${resolved.zoom})` } : {}),
   };
+}
+
+/**
+ * Single source of truth for team-colored gradient borders, icon frames, and vertical accent bars.
+ * Change these values here to update every team-accented surface across the app simultaneously.
+ */
+export interface TeamAccentStyleConfig {
+  frameAngleDeg: number;
+  colorOrder: 'primary_first' | 'secondary_first';
+  cardFixedPct: number;
+  iconFixedPct: number;
+  barFixedPct: number;
+  frameBorderWidth: string;
+}
+
+export const TEAM_ACCENT_STYLE: Readonly<TeamAccentStyleConfig> = {
+  frameAngleDeg: 135,
+  colorOrder: 'primary_first',
+  cardFixedPct: 15,
+  iconFixedPct: 15,
+  barFixedPct: 10,
+  frameBorderWidth: '2px',
+} as const;
+
+type TeamColorStopInput = Pick<ResolvedTeamColors, 'primary' | 'secondary'> & {
+  isSolid?: boolean;
+};
+
+function orderTeamGradientColors(
+  colors: TeamColorStopInput,
+  colorOrder: TeamAccentStyleConfig['colorOrder']
+): { c1: string; c2: string } {
+  return colorOrder === 'primary_first'
+    ? { c1: colors.primary, c2: colors.secondary }
+    : { c1: colors.secondary, c2: colors.primary };
+}
+
+/**
+ * Builds a CSS `linear-gradient(...)` `<bg-image>` from resolved team colors (always valid
+ * in multi-layer `background:` shorthands, even for solid single-color teams).
+ */
+export function buildTeamGradient(
+  colors: TeamColorStopInput,
+  options?: {
+    angleDeg?: number;
+    fixedPct?: number;
+    colorOrder?: TeamAccentStyleConfig['colorOrder'];
+  }
+): string {
+  const angleDeg = options?.angleDeg ?? TEAM_ACCENT_STYLE.frameAngleDeg;
+  const colorOrder = options?.colorOrder ?? TEAM_ACCENT_STYLE.colorOrder;
+  const fixedPct = Math.max(0, Math.min(50, options?.fixedPct ?? TEAM_ACCENT_STYLE.cardFixedPct));
+  const { c1, c2 } = orderTeamGradientColors(colors, colorOrder);
+  const isSolid = colors.isSolid ?? c1.toLowerCase() === c2.toLowerCase();
+
+  if (isSolid) {
+    return `linear-gradient(${angleDeg}deg, ${c1} 0%, ${c1} 100%)`;
+  }
+  if (fixedPct <= 0) {
+    return `linear-gradient(${angleDeg}deg, ${c1} 0%, ${c2} 100%)`;
+  }
+  if (fixedPct >= 50) {
+    return `linear-gradient(${angleDeg}deg, ${c1} 0%, ${c1} 50%, ${c2} 50%, ${c2} 100%)`;
+  }
+  return `linear-gradient(${angleDeg}deg, ${c1} 0%, ${c1} ${fixedPct}%, ${c2} ${100 - fixedPct}%, ${c2} 100%)`;
+}
+
+/**
+ * Returns inline CSS custom properties & uniform border width for `.ta-frame` surfaces
+ * (podium cards, activity cards, banners, board header, hover tooltip, and modal dialogs).
+ */
+export function buildTeamFrameStyle(
+  colors: TeamColorStopInput,
+  styleConfig: TeamAccentStyleConfig = TEAM_ACCENT_STYLE
+): Record<string, string> {
+  return {
+    '--team-primary': colors.primary,
+    '--team-secondary': colors.secondary,
+    '--ta-border-gradient': buildTeamGradient(colors, {
+      angleDeg: styleConfig.frameAngleDeg,
+      fixedPct: styleConfig.cardFixedPct,
+      colorOrder: styleConfig.colorOrder,
+    }),
+    borderWidth: styleConfig.frameBorderWidth,
+  };
+}
+
+/**
+ * Builds the top-to-bottom (`180deg`) vertical bar gradient used in Standings rows,
+ * TeamPicker options, and Scorecard highlight stripes.
+ */
+export function buildTeamVerticalBarGradient(
+  colors: TeamColorStopInput,
+  styleConfig: TeamAccentStyleConfig = TEAM_ACCENT_STYLE
+): string {
+  return buildTeamGradient(colors, {
+    angleDeg: 180,
+    fixedPct: styleConfig.barFixedPct,
+    colorOrder: styleConfig.colorOrder,
+  });
+}
+
+/**
+ * Builds the CSS border gradient for custom team image icon frames.
+ */
+export function buildTeamIconGradient(
+  colors: TeamColorStopInput,
+  styleConfig: TeamAccentStyleConfig = TEAM_ACCENT_STYLE
+): string {
+  return buildTeamGradient(colors, {
+    angleDeg: styleConfig.frameAngleDeg,
+    fixedPct: styleConfig.iconFixedPct,
+    colorOrder: styleConfig.colorOrder,
+  });
+}
+
+/**
+ * Computes SVG `<linearGradient>` coordinates and `<stop>` offsets matching `TEAM_ACCENT_STYLE`.
+ */
+export function getTeamIconSvgGradient(
+  colors: TeamColorStopInput,
+  styleConfig: TeamAccentStyleConfig = TEAM_ACCENT_STYLE
+): {
+  x1: string;
+  y1: string;
+  x2: string;
+  y2: string;
+  stops: Array<{ offset: string; color: string }>;
+} {
+  const angle = ((styleConfig.frameAngleDeg % 360) + 360) % 360;
+  let coords: { x1: string; y1: string; x2: string; y2: string };
+  if (angle === 135) {
+    coords = { x1: '0%', y1: '0%', x2: '100%', y2: '100%' };
+  } else if (angle === 225) {
+    coords = { x1: '100%', y1: '0%', x2: '0%', y2: '100%' };
+  } else if (angle === 90) {
+    coords = { x1: '0%', y1: '50%', x2: '100%', y2: '50%' };
+  } else if (angle === 180) {
+    coords = { x1: '50%', y1: '0%', x2: '50%', y2: '100%' };
+  } else {
+    const rad = ((angle - 90) * Math.PI) / 180;
+    const dx = Math.cos(rad) * 50;
+    const dy = Math.sin(rad) * 50;
+    coords = {
+      x1: `${Math.round(50 - dx)}%`,
+      y1: `${Math.round(50 - dy)}%`,
+      x2: `${Math.round(50 + dx)}%`,
+      y2: `${Math.round(50 + dy)}%`,
+    };
+  }
+
+  const { c1, c2 } = orderTeamGradientColors(colors, styleConfig.colorOrder);
+  const f = Math.max(0, Math.min(50, styleConfig.iconFixedPct));
+  const stops =
+    colors.isSolid || c1.toLowerCase() === c2.toLowerCase()
+      ? [
+        { offset: '0%', color: c1 },
+        { offset: '100%', color: c1 },
+      ]
+      : f <= 0
+        ? [
+          { offset: '0%', color: c1 },
+          { offset: '100%', color: c2 },
+        ]
+        : f >= 50
+          ? [
+            { offset: '0%', color: c1 },
+            { offset: '50%', color: c1 },
+            { offset: '50%', color: c2 },
+            { offset: '100%', color: c2 },
+          ]
+          : [
+            { offset: '0%', color: c1 },
+            { offset: `${f}%`, color: c1 },
+            { offset: `${100 - f}%`, color: c2 },
+            { offset: '100%', color: c2 },
+          ];
+
+  return { ...coords, stops };
 }
 
 /**

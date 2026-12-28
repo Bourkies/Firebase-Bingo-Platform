@@ -228,6 +228,8 @@ describe('v2.1 Event Checkpoint Export & Import', () => {
           showRivalScores: true,
           showProgressChart: false,
           showActivityFeed: true,
+          showActivityContributors: false,
+          maskLockedBoardActivity: true,
           standingsScope: 'top_3',
         },
         coverImageUrl: 'https://example.com/cover.png',
@@ -375,6 +377,7 @@ describe('v2.1 Event Checkpoint Export & Import', () => {
         primaryColor: '#dc2626',
         secondaryColor: '#f59e0b',
         iconUrl: 'https://example.com/z_icon.png',
+        iconExpression: 'cool',
         bannerUrl: 'https://example.com/z_banner.png',
         iconCrop: { x: 40, y: 55, zoom: 1.4 },
         bannerCrop: { x: 50, y: 30, zoom: 1.2, wideX: 52, wideY: 45 },
@@ -531,6 +534,8 @@ describe('v2.1 Event Checkpoint Export & Import', () => {
       showRivalScores: true,
       showProgressChart: false,
       showActivityFeed: true,
+      showActivityContributors: false,
+      maskLockedBoardActivity: true,
       standingsScope: 'top_3',
     });
     expect(dstBoard.config.rankingConfig?.showTotalPoints).toBe(false);
@@ -543,6 +548,7 @@ describe('v2.1 Event Checkpoint Export & Import', () => {
     expect(dstBoard.tiles.t2.autoCompleteOnUnlock).toBe(true);
 
     const dstTeam = persistence.store.teams[dstEventId].zammy;
+    expect(dstTeam.iconExpression).toBe('cool');
     expect(dstTeam.iconCrop).toEqual({ x: 40, y: 55, zoom: 1.4 });
     expect(dstTeam.bannerCrop).toEqual({ x: 50, y: 30, zoom: 1.2, wideX: 52, wideY: 45 });
     expect(dstTeam.votedMvpIds).toEqual([PLAYER_UID]);
