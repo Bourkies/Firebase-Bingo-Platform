@@ -12,6 +12,7 @@ import {
   TileDefinitionSchema,
   PackedTilesDocSchema,
   TeamDefinitionSchema,
+  TEAM_ICON_EXPRESSIONS,
   TeamProgressSchema,
   SubmissionSchema,
   EventConfigSchema,
@@ -21,6 +22,7 @@ import {
   ScoreAdjustmentSchema,
   StandingsSummaryDocSchema,
 } from '../src/types';
+import { TEAM_ICON_EXPRESSION_META } from '../src/components/ui/TeamSwatch';
 
 describe('Zod Schema Validation & Multi-Event RBAC Tests', () => {
   describe('UserProfileSchema, Name Hierarchy & Role Helpers', () => {
@@ -462,14 +464,20 @@ describe('Zod Schema Validation & Multi-Event RBAC Tests', () => {
       });
       expect(exprTeam.iconExpression).toBe('cool');
 
-      for (const shape of ['star', 'diamond', 'shield', 'crown', 'heart', 'bolt', 'hexagon', 'triangle'] as const) {
-        const shapeTeam = TeamDefinitionSchema.parse({
-          id: `t_${shape}`,
-          name: `${shape} Team`,
-          iconExpression: shape,
+      for (const expr of TEAM_ICON_EXPRESSIONS) {
+        const presetTeam = TeamDefinitionSchema.parse({
+          id: `t_${expr}`,
+          name: `${expr} Team`,
+          iconExpression: expr,
         });
-        expect(shapeTeam.iconExpression).toBe(shape);
+        expect(presetTeam.iconExpression).toBe(expr);
       }
+
+      expect(TEAM_ICON_EXPRESSION_META.map((m) => m.id).sort()).toEqual(
+        [...TEAM_ICON_EXPRESSIONS].sort()
+      );
+      expect(TEAM_ICON_EXPRESSIONS.length).toBe(108);
+      expect(new Set(TEAM_ICON_EXPRESSIONS).size).toBe(108);
 
       expect(() =>
         TeamDefinitionSchema.parse({

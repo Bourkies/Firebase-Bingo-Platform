@@ -173,7 +173,7 @@ export const SMOKE_TEST_ITEMS: QaCheckItem[] = [
     section: 'Standard Board, Teams & Moderation',
     title: 'Captain team colorway, dual-tone accents & icon/banner framing work',
     instructions:
-      'Open #teams as Zamorak captain, tweak team colorway/name, add an Icon URL and Banner URL, test the Frame (Narrow & Wide) editor (unused-area darkening, outer box moves both, inner box adjusts independently), Narrow (3.6:1) / Medium (5.2:1) / Wide (6.8:1) preview tabs, zoom, Reset Framing, and 5:1 (~1500×300px) hints. Confirm the dual-tone TeamIcon ring, Board responsive banner (3.6:1 mobile → 6.8:1 wide desktop), Standings row color bars, Team Scorecard banner hero, and SubmissionModal accent bar reflect both colors cleanly across Dark/Light/Aussie themes.',
+      'Open #teams as Zamorak captain, tweak team colorway/name, click Browse Icons (108) to test the Default Team Icon modal (6 category tabs incl. RuneScape, keyword search, Random skipping taken icons, Taken/Used-by disabling with Classic exempt, hover multi-size preview, double-click select), verify setting a custom Icon URL resets default icon to Classic and frees it for other teams, add a Banner URL, test the Frame (Narrow & Wide) editor (unused-area darkening, outer box moves both, inner box adjusts independently), Narrow (3.6:1) / Medium (5.2:1) / Wide (6.8:1) preview tabs, zoom, Reset Framing, and 5:1 (~1500×300px) hints. Confirm the dual-tone TeamIcon ring, Board responsive banner, Standings row color bars, Team Scorecard banner hero, and SubmissionModal accent bar reflect both colors cleanly across Dark/Light/Aussie themes.',
     preset: 'standard',
     targetEventId: STANDARD_SEED_EVENT_ID,
     persona: 'captain_zamorak',
@@ -416,6 +416,18 @@ export const SMOKE_TEST_ITEMS: QaCheckItem[] = [
     preset: 'standard',
     persona: 'captain_zamorak',
     route: 'teams',
+    rateUx: true,
+  },
+  {
+    id: 'board_page_polish_hero_canvas',
+    section: 'Board Page & Mobile UX',
+    title: 'Edge-feather hero, 900px icon collapse, Ctrl+scroll & 2-row footer',
+    instructions:
+      'Open #board on both desktop (>900px) and mobile/narrow (<=900px). Verify fluid banner height transitions smoothly with no abrupt jump at 900px, mobile collapses into the frameless Team Icon (opens details + switcher) + score chip + bottom-aligned Board Picker pill, bare scroll wheel scrolls the page freely while Ctrl+scroll zooms, Auto/Compact/Tall height presets & Expand fullscreen work, session remembers viewed team/board/zoom on return within the same tab, and the single 2-row footer filters by status swatch and tile search.',
+    preset: 'multiboard',
+    targetEventId: MULTI_BOARD_SEED_EVENT_ID,
+    persona: 'player_zamorak',
+    route: 'board',
     rateUx: true,
   },
 ];

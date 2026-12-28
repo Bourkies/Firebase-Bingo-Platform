@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react';
-import { ZoomIn, ZoomOut, Maximize2, RotateCcw, Loader2 } from 'lucide-react';
+import { ZoomIn, ZoomOut, Maximize2, RotateCcw, Loader2, Minimize2 } from 'lucide-react';
 import { clamp } from '../../utils/geometry';
 import { createLogger } from '../../utils/logger';
 import { inspectPostimgUrl } from '../../services/imageResolver';
@@ -8,6 +8,11 @@ import {
   loadAndDecodeBoardImage,
   resolveProgressiveImageStrategy,
 } from '../../utils/boardImageCache';
+import {
+  computeBoardCanvasHeightPx,
+  type BoardCanvasHeightPreset,
+  type BoardViewTransform,
+} from '../../utils/boardViewport';
 
 const log = createLogger('Canvas');
 
@@ -31,6 +36,15 @@ interface VirtualCanvasProps {
   onCanvasPointerUp?: (e: React.PointerEvent) => void;
   disablePan?: boolean;
   fillHeight?: boolean;
+  sizingMode?: 'fixed' | 'aspect_tall';
+  heightPreset?: BoardCanvasHeightPreset;
+  onHeightPresetChange?: (preset: BoardCanvasHeightPreset) => void;
+  wheelZoomMode?: 'always' | 'ctrl_required';
+  enableFullscreen?: boolean;
+  showZoomHintPill?: boolean;
+  transformResetKey?: string;
+  initialTransform?: BoardViewTransform | null;
+  onTransformChange?: (transform: BoardViewTransform | null) => void;
   children: React.ReactNode;
 }
 
@@ -52,6 +66,15 @@ export const VirtualCanvas: React.FC<VirtualCanvasProps> = ({
   onCanvasPointerUp,
   disablePan = false,
   fillHeight = false,
+  sizingMode = 'fixed',
+  heightPreset = 'auto',
+  onHeightPresetChange,
+  wheelZoomMode = 'always',
+  enableFullscreen = false,
+  showZoomHintPill = false,
+  transformResetKey,
+  initialTransform = null,
+  onTransformChange,
   children,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -59,6 +82,10 @@ export const VirtualCanvas: React.FC<VirtualCanvasProps> = ({
   const panRef = useRef({ x: 0, y: 0 });
   const onImageDimensionsRef = useRef(onImageDimensions);
   const onImageStatusChangeRef = useRef(onImageStatusChange);
+  const initialTransformRef = useRef<BoardViewTransform | null>(initialTransform);
+  const onTransformChangeRef = useRef(onTransformChange);
+  const hasManualTransformRef = useRef(Boolean(initialTransform));
+  const hintTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     onImageDimensionsRef.current = onImageDimensions;
@@ -68,9 +95,26 @@ export const VirtualCanvas: React.FC<VirtualCanvasProps> = ({
     onImageStatusChangeRef.current = onImageStatusChange;
   }, [onImageStatusChange]);
 
+  useEffect(() => {
+    initialTransformRef.current = initialTransform;
+  }, [initialTransform]);
+
+  useEffect(() => {
+    onTransformChangeRef.current = onTransformChange;
+  }, [onTransformChange]);
+
   const [scale, setScale] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [isDragging, setIsDragging] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [zoomRestoredBadge, setZoomRestoredBadge] = useState(false);
+  const [showWheelHint, setShowWheelHint] = useState(false);
+  const [measuredContainerW, setMeasuredContainerW] = useState<number>(() =>
+    typeof window !== 'undefined' ? Math.max(320, Math.min(1560, window.innerWidth - 40)) : 1200
+  );
+  const [viewportH, setViewportH] = useState<number>(() =>
+    typeof window !== 'undefined' ? window.innerHeight : 900
+  );
   const [imageLoadState, setImageLoadState] = useState<'idle' | 'loading' | 'loaded' | 'error'>(
     'idle'
   );
@@ -81,11 +125,64 @@ export const VirtualCanvas: React.FC<VirtualCanvasProps> = ({
   const panStartRef = useRef({ x: 0, y: 0 });
   const didDragRef = useRef(false);
 
-  const updateTransform = useCallback((nextScale: number, nextPan: { x: number; y: number }) => {
-    scaleRef.current = nextScale;
-    panRef.current = nextPan;
-    setScale(nextScale);
-    setPan(nextPan);
+  const updateTransform = useCallback(
+    (nextScale: number, nextPan: { x: number; y: number }, persist = false) => {
+      scaleRef.current = nextScale;
+      panRef.current = nextPan;
+      setScale(nextScale);
+      setPan(nextPan);
+      if (persist) {
+        hasManualTransformRef.current = true;
+        onTransformChangeRef.current?.({ scale: nextScale, panX: nextPan.x, panY: nextPan.y });
+      }
+    },
+    []
+  );
+
+  // Track container width & window height for `aspect_tall` sizing
+  useEffect(() => {
+    if (sizingMode !== 'aspect_tall') return;
+    const node = containerRef.current;
+    const measure = () => {
+      setViewportH(window.innerHeight);
+      if (node && node.clientWidth > 0) {
+        setMeasuredContainerW((prev) =>
+          Math.abs(prev - node.clientWidth) < 2 ? prev : Math.round(node.clientWidth)
+        );
+      }
+    };
+    measure();
+    window.addEventListener('resize', measure);
+    if (typeof ResizeObserver === 'undefined' || !node) {
+      return () => window.removeEventListener('resize', measure);
+    }
+    const observer = new ResizeObserver(() => measure());
+    observer.observe(node);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('resize', measure);
+    };
+  }, [sizingMode]);
+
+  // Dismiss fullscreen with Escape
+  useEffect(() => {
+    if (!isFullscreen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setIsFullscreen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isFullscreen]);
+
+  // Clean up hint toast timer
+  useEffect(() => {
+    return () => {
+      if (hintTimerRef.current !== null) {
+        window.clearTimeout(hintTimerRef.current);
+      }
+    };
   }, []);
 
   // Probe, decode & cache background image with progressive low-res -> full-res loading
@@ -325,29 +422,74 @@ export const VirtualCanvas: React.FC<VirtualCanvasProps> = ({
     };
   }, [trimmedBgUrl, validLowResUrl, preferLowRes]);
 
-  const fitToScreen = useCallback(() => {
-    if (!containerRef.current) return;
-    const { clientWidth, clientHeight } = containerRef.current;
-    if (clientWidth <= 0 || clientHeight <= 0) return;
+  const fitToScreen = useCallback(
+    (clearSaved = false) => {
+      if (!containerRef.current) return;
+      const { clientWidth, clientHeight } = containerRef.current;
+      if (clientWidth <= 0 || clientHeight <= 0) return;
 
-    const scaleX = (clientWidth - 32) / virtualWidth;
-    const scaleY = (clientHeight - 32) / virtualHeight;
-    const initialScale = clamp(Math.min(scaleX, scaleY), 0.12, 2.5);
+      const scaleX = (clientWidth - 32) / virtualWidth;
+      const scaleY = (clientHeight - 32) / virtualHeight;
+      const initialScale = clamp(Math.min(scaleX, scaleY), 0.12, 2.5);
 
-    const initialPanX = (clientWidth - virtualWidth * initialScale) / 2;
-    const initialPanY = (clientHeight - virtualHeight * initialScale) / 2;
+      const initialPanX = (clientWidth - virtualWidth * initialScale) / 2;
+      const initialPanY = (clientHeight - virtualHeight * initialScale) / 2;
 
-    log.debug(
-      `fitToScreen: scale=${initialScale.toFixed(3)}, pan=(${initialPanX.toFixed(0)}, ${initialPanY.toFixed(0)})`
-    );
-    updateTransform(initialScale, { x: initialPanX, y: initialPanY });
-  }, [virtualWidth, virtualHeight, updateTransform]);
+      log.debug(
+        `fitToScreen: scale=${initialScale.toFixed(3)}, pan=(${initialPanX.toFixed(0)}, ${initialPanY.toFixed(0)})`
+      );
+      if (clearSaved) {
+        hasManualTransformRef.current = false;
+        setZoomRestoredBadge(false);
+        onTransformChangeRef.current?.(null);
+      }
+      updateTransform(initialScale, { x: initialPanX, y: initialPanY }, false);
+    },
+    [virtualWidth, virtualHeight, updateTransform]
+  );
+
+  // Restore saved session transform on board switch (or fit to screen when unset)
+  const lastTransformKeyRef = useRef<string | null>(null);
+  useEffect(() => {
+    const key = transformResetKey ?? `${virtualWidth}x${virtualHeight}`;
+    const keyChanged = lastTransformKeyRef.current !== key;
+    if (keyChanged) {
+      lastTransformKeyRef.current = key;
+      const saved = initialTransformRef.current;
+      if (saved && !isFullscreen) {
+        hasManualTransformRef.current = true;
+        setZoomRestoredBadge(true);
+        updateTransform(saved.scale, { x: saved.panX, y: saved.panY }, false);
+        return;
+      }
+      hasManualTransformRef.current = false;
+      setZoomRestoredBadge(false);
+    }
+
+    if (!hasManualTransformRef.current || isFullscreen) {
+      const raf = window.requestAnimationFrame(() => fitToScreen(false));
+      return () => window.cancelAnimationFrame(raf);
+    }
+    return undefined;
+  }, [transformResetKey, virtualWidth, virtualHeight, isFullscreen, fitToScreen, updateTransform]);
+
+  // Refit on window resize / height preset changes only when user hasn't manually zoomed
+  useEffect(() => {
+    const onResize = () => {
+      if (!hasManualTransformRef.current || isFullscreen) {
+        fitToScreen(false);
+      }
+    };
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, [fitToScreen, isFullscreen]);
 
   useEffect(() => {
-    fitToScreen();
-    window.addEventListener('resize', fitToScreen);
-    return () => window.removeEventListener('resize', fitToScreen);
-  }, [fitToScreen]);
+    if (sizingMode !== 'aspect_tall') return;
+    if (hasManualTransformRef.current && !isFullscreen) return;
+    const raf = window.requestAnimationFrame(() => fitToScreen(false));
+    return () => window.cancelAnimationFrame(raf);
+  }, [sizingMode, heightPreset, measuredContainerW, viewportH, isFullscreen, fitToScreen]);
 
   const handleZoom = useCallback(
     (delta: number, clientX?: number, clientY?: number) => {
@@ -364,28 +506,44 @@ export const VirtualCanvas: React.FC<VirtualCanvasProps> = ({
           x: anchorX - ((anchorX - prevPan.x) / prevScale) * newScale,
           y: anchorY - ((anchorY - prevPan.y) / prevScale) * newScale,
         };
-        updateTransform(newScale, nextPan);
+        setZoomRestoredBadge(false);
+        updateTransform(newScale, nextPan, true);
       } else {
-        updateTransform(newScale, prevPan);
+        setZoomRestoredBadge(false);
+        updateTransform(newScale, prevPan, true);
       }
     },
     [updateTransform]
   );
 
-  // Non-passive wheel listener so zooming over the canvas never scrolls the outer page
+  // Non-passive wheel listener: always zooms in Designer, or requires Ctrl/Meta/Fullscreen on BoardPage
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
 
     const onWheel = (e: WheelEvent) => {
+      const allowZoom =
+        wheelZoomMode === 'always' || e.ctrlKey || e.metaKey || isFullscreen;
+      if (!allowZoom) {
+        setShowWheelHint(true);
+        if (hintTimerRef.current !== null) {
+          window.clearTimeout(hintTimerRef.current);
+        }
+        hintTimerRef.current = window.setTimeout(() => {
+          setShowWheelHint(false);
+          hintTimerRef.current = null;
+        }, 1200);
+        return;
+      }
+
       e.preventDefault();
-      const delta = e.deltaY < 0 ? 0.12 : -0.12;
+      const delta = e.deltaY < 0 ? 0.14 : -0.12;
       handleZoom(delta, e.clientX, e.clientY);
     };
 
     el.addEventListener('wheel', onWheel, { passive: false });
     return () => el.removeEventListener('wheel', onWheel);
-  }, [handleZoom]);
+  }, [handleZoom, wheelZoomMode, isFullscreen]);
 
   const clientToVirtual = useCallback((clientX: number, clientY: number) => {
     if (!containerRef.current) return { x: 0, y: 0 };
@@ -415,15 +573,25 @@ export const VirtualCanvas: React.FC<VirtualCanvasProps> = ({
     if (Math.hypot(dx, dy) > 5) {
       didDragRef.current = true;
     }
-    updateTransform(scaleRef.current, {
-      x: panStartRef.current.x + dx,
-      y: panStartRef.current.y + dy,
-    });
+    setZoomRestoredBadge(false);
+    updateTransform(
+      scaleRef.current,
+      {
+        x: panStartRef.current.x + dx,
+        y: panStartRef.current.y + dy,
+      },
+      didDragRef.current
+    );
   };
 
   const handlePointerUp = (e: React.PointerEvent) => {
     setIsDragging(false);
     onCanvasPointerUp?.(e);
+  };
+
+  const handleDoubleClick = (e: React.MouseEvent) => {
+    if (disablePan || wheelZoomMode !== 'ctrl_required') return;
+    handleZoom(0.4, e.clientX, e.clientY);
   };
 
   const handleClickCapture = (e: React.MouseEvent) => {
@@ -434,19 +602,43 @@ export const VirtualCanvas: React.FC<VirtualCanvasProps> = ({
     }
   };
 
+  const computedAspectHeightPx =
+    sizingMode === 'aspect_tall'
+      ? computeBoardCanvasHeightPx({
+          containerWidth: measuredContainerW,
+          viewportHeight: viewportH,
+          virtualWidth,
+          virtualHeight,
+          preset: heightPreset,
+        })
+      : null;
+
+  const useEnhancedToolbar = Boolean(onHeightPresetChange) || enableFullscreen;
+
+  const containerClassName = [
+    fillHeight && !isFullscreen ? 'virtual-canvas--fill' : '',
+    isFullscreen ? 'board-canvas-fullscreen' : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+
   return (
     <div
       ref={containerRef}
-      className={fillHeight ? 'virtual-canvas--fill' : undefined}
+      className={containerClassName || undefined}
       style={{
-        position: 'relative',
-        width: '100%',
-        ...(fillHeight
+        position: isFullscreen ? 'fixed' : 'relative',
+        width: isFullscreen ? 'auto' : '100%',
+        ...(isFullscreen
           ? {}
-          : {
-              height: '75vh',
-              minHeight: '560px',
-            }),
+          : fillHeight
+            ? {}
+            : computedAspectHeightPx !== null
+              ? { height: `${computedAspectHeightPx}px` }
+              : {
+                  height: '75vh',
+                  minHeight: '560px',
+                }),
         background:
           canvasBackgroundColor?.trim() ||
           'radial-gradient(ellipse at center, var(--bg-surface-elevated) 0%, var(--bg-app) 100%)',
@@ -455,14 +647,36 @@ export const VirtualCanvas: React.FC<VirtualCanvasProps> = ({
         overflow: 'hidden',
         cursor: disablePan ? 'default' : isDragging ? 'grabbing' : 'grab',
         userSelect: 'none',
-        touchAction: 'none',
+        touchAction: wheelZoomMode === 'ctrl_required' && !isFullscreen ? 'pan-y pinch-zoom' : 'none',
       }}
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}
       onPointerLeave={handlePointerUp}
+      onDoubleClick={handleDoubleClick}
       onClickCapture={handleClickCapture}
     >
+      {/* Top-center transient hint toast when scrolling bare wheel over canvas */}
+      {wheelZoomMode === 'ctrl_required' && (
+        <div
+          className={`board-canvas-hint${showWheelHint ? ' is-visible' : ''}`}
+          role="status"
+          aria-live="polite"
+        >
+          Hold Ctrl + scroll to zoom (page scrolls freely)
+        </div>
+      )}
+
+      {/* Subtle top-left Zoom hint pill */}
+      {showZoomHintPill && !isFullscreen && (
+        <div className="board-canvas-corner-pill" aria-hidden="true">
+          <span>Ctrl + scroll to zoom</span>
+          {zoomRestoredBadge && (
+            <span className="board-canvas-restored-tag">Zoom Restored</span>
+          )}
+        </div>
+      )}
+
       {/* Floating Resolving / Loading Artwork Badge */}
       {(statusNotice || imageLoadState === 'loading' || isUpgradingFullRes) && (
         <div
@@ -502,56 +716,117 @@ export const VirtualCanvas: React.FC<VirtualCanvasProps> = ({
       <div
         onPointerDown={(e) => e.stopPropagation()}
         onClick={(e) => e.stopPropagation()}
-        style={{
-          position: 'absolute',
-          bottom: '16px',
-          right: '16px',
-          zIndex: 30,
-          display: 'flex',
-          alignItems: 'center',
-          gap: '6px',
-          background: 'rgba(15, 23, 42, 0.88)',
-          backdropFilter: 'blur(8px)',
-          padding: '6px',
-          borderRadius: '8px',
-          border: '1px solid var(--border-subtle)',
-        }}
+        onDoubleClick={(e) => e.stopPropagation()}
+        className="board-canvas-toolbar"
       >
-        <span style={{ fontSize: '0.75rem', color: '#94a3b8', padding: '0 6px' }}>
-          {Math.round(scale * 100)}%
-        </span>
-        <button
-          type="button"
-          className="btn btn-secondary btn-icon"
-          onClick={() => handleZoom(0.2)}
-          title="Zoom In"
-        >
-          <ZoomIn size={16} />
-        </button>
-        <button
-          type="button"
-          className="btn btn-secondary btn-icon"
-          onClick={() => handleZoom(-0.2)}
-          title="Zoom Out"
-        >
-          <ZoomOut size={16} />
-        </button>
-        <button
-          type="button"
-          className="btn btn-secondary btn-icon"
-          onClick={fitToScreen}
-          title="Fit to Screen"
-        >
-          <Maximize2 size={16} />
-        </button>
-        <button
-          type="button"
-          className="btn btn-secondary btn-icon"
-          onClick={fitToScreen}
-          title="Reset View"
-        >
-          <RotateCcw size={16} />
-        </button>
+        {useEnhancedToolbar ? (
+          <>
+            {onHeightPresetChange && !isFullscreen && (
+              <div className="board-canvas-preset-group" role="group" aria-label="Canvas height preset">
+                {(['auto', 'compact', 'tall'] as const).map((presetKey) => (
+                  <button
+                    key={presetKey}
+                    type="button"
+                    className={`board-canvas-toolbar-btn${heightPreset === presetKey ? ' is-active' : ''}`}
+                    aria-pressed={heightPreset === presetKey}
+                    onClick={() => onHeightPresetChange(presetKey)}
+                  >
+                    {presetKey === 'auto' ? 'Auto' : presetKey === 'compact' ? 'Compact' : 'Tall'}
+                  </button>
+                ))}
+              </div>
+            )}
+            <span className="board-canvas-zoom-readout">{Math.round(scale * 100)}%</span>
+            <button
+              type="button"
+              className="board-canvas-toolbar-btn"
+              onClick={() => handleZoom(-0.2)}
+              title="Zoom Out"
+              aria-label="Zoom out"
+            >
+              <ZoomOut size={14} />
+            </button>
+            <button
+              type="button"
+              className="board-canvas-toolbar-btn"
+              onClick={() => handleZoom(0.2)}
+              title="Zoom In"
+              aria-label="Zoom in"
+            >
+              <ZoomIn size={14} />
+            </button>
+            <button
+              type="button"
+              className="board-canvas-toolbar-btn"
+              onClick={() => fitToScreen(true)}
+              title="Fit whole board"
+            >
+              Fit
+            </button>
+            <button
+              type="button"
+              className="board-canvas-toolbar-btn"
+              onClick={() => {
+                onHeightPresetChange?.('auto');
+                fitToScreen(true);
+              }}
+              title="Reset zoom, pan, and canvas height"
+              aria-label="Reset view"
+            >
+              <RotateCcw size={13} />
+              <span>Reset</span>
+            </button>
+            {enableFullscreen && (
+              <button
+                type="button"
+                className={`board-canvas-toolbar-btn${isFullscreen ? ' is-active' : ''}`}
+                onClick={() => setIsFullscreen((prev) => !prev)}
+                title={isFullscreen ? 'Exit fullscreen (Esc)' : 'Expand board fullscreen'}
+              >
+                {isFullscreen ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
+                <span>{isFullscreen ? 'Exit' : 'Expand'}</span>
+              </button>
+            )}
+          </>
+        ) : (
+          <>
+            <span style={{ fontSize: '0.75rem', color: '#94a3b8', padding: '0 6px' }}>
+              {Math.round(scale * 100)}%
+            </span>
+            <button
+              type="button"
+              className="btn btn-secondary btn-icon"
+              onClick={() => handleZoom(0.2)}
+              title="Zoom In"
+            >
+              <ZoomIn size={16} />
+            </button>
+            <button
+              type="button"
+              className="btn btn-secondary btn-icon"
+              onClick={() => handleZoom(-0.2)}
+              title="Zoom Out"
+            >
+              <ZoomOut size={16} />
+            </button>
+            <button
+              type="button"
+              className="btn btn-secondary btn-icon"
+              onClick={() => fitToScreen(true)}
+              title="Fit to Screen"
+            >
+              <Maximize2 size={16} />
+            </button>
+            <button
+              type="button"
+              className="btn btn-secondary btn-icon"
+              onClick={() => fitToScreen(true)}
+              title="Reset View"
+            >
+              <RotateCcw size={16} />
+            </button>
+          </>
+        )}
       </div>
 
       {/* SVG Canvas Content with Transform Matrix */}

@@ -541,6 +541,65 @@ export function planMemberIdentityUpdate(params: {
   return { nextMember, nextTeam };
 }
 
+export const DEFAULT_EXEMPT_TEAM_ICON: TeamIconExpression = 'classic';
+
+export interface ClaimedTeamIconInfo {
+  teamId: string;
+  teamName: string;
+}
+
+/**
+ * Returns a map of non-`classic` default team icon presets currently claimed by other teams.
+ * Teams with a custom `iconUrl` never hold a claim on a preset icon.
+ */
+export function getClaimedTeamIconMap(
+  existingTeams: ReadonlyArray<
+    Pick<TeamDefinition, 'id' | 'name' | 'iconUrl' | 'iconExpression'>
+  >,
+  excludeTeamId?: string | null
+): Map<TeamIconExpression, ClaimedTeamIconInfo> {
+  const map = new Map<TeamIconExpression, ClaimedTeamIconInfo>();
+  for (const t of existingTeams) {
+    if (excludeTeamId && t.id === excludeTeamId) continue;
+    if (t.iconUrl?.trim()) continue;
+    const expr = t.iconExpression;
+    if (!expr || expr === DEFAULT_EXEMPT_TEAM_ICON) continue;
+    if (!map.has(expr)) {
+      map.set(expr, { teamId: t.id, teamName: t.name });
+    }
+  }
+  return map;
+}
+
+/**
+ * Enforces hard uniqueness on non-`classic` default team icons.
+ * When a custom `iconUrl` is active, automatically resets `iconExpression` to `'classic'`
+ * so the previous preset is immediately released for other teams.
+ */
+export function validateTeamIconExpression(params: {
+  iconExpression: TeamIconExpression | null;
+  iconUrl: string | null;
+  existingTeams: ReadonlyArray<
+    Pick<TeamDefinition, 'id' | 'name' | 'iconUrl' | 'iconExpression'>
+  >;
+  excludeTeamId?: string | null;
+}): TeamIconExpression | null {
+  if (params.iconUrl?.trim()) {
+    return DEFAULT_EXEMPT_TEAM_ICON;
+  }
+  if (!params.iconExpression || params.iconExpression === DEFAULT_EXEMPT_TEAM_ICON) {
+    return params.iconExpression;
+  }
+  const claimed = getClaimedTeamIconMap(params.existingTeams, params.excludeTeamId);
+  const owner = claimed.get(params.iconExpression);
+  if (owner) {
+    throw new Error(
+      `Default icon "${params.iconExpression}" is already used by ${owner.teamName}. Choose another icon or Classic.`
+    );
+  }
+  return params.iconExpression;
+}
+
 export interface TeamBrandingUpdateInput {
   name?: string;
   primaryColor?: string | null;
@@ -578,10 +637,17 @@ export function planTeamBrandingUpdate(params: {
 
   const nextIconUrl =
     updates.iconUrl !== undefined ? updates.iconUrl?.trim() || null : team.iconUrl ?? null;
-  const nextIconExpression =
-    updates.iconExpression !== undefined
+  const rawIconExpression: TeamIconExpression | null = nextIconUrl
+    ? DEFAULT_EXEMPT_TEAM_ICON
+    : updates.iconExpression !== undefined
       ? updates.iconExpression ?? null
       : team.iconExpression ?? null;
+  const nextIconExpression = validateTeamIconExpression({
+    iconExpression: rawIconExpression,
+    iconUrl: nextIconUrl,
+    existingTeams,
+    excludeTeamId: team.id,
+  });
   const nextBannerUrl =
     updates.bannerUrl !== undefined ? updates.bannerUrl?.trim() || null : team.bannerUrl ?? null;
 
@@ -1016,8 +1082,17 @@ export function createRosterService(
     async updateTeamBranding(params) {
       const isColorChange =
         'primaryColor' in params.updates || 'secondaryColor' in params.updates;
+      const isClearingIconUrl =
+        'iconUrl' in params.updates && !params.updates.iconUrl?.trim();
+      const isClaimingNonClassicIcon =
+        'iconExpression' in params.updates &&
+        params.updates.iconExpression !== null &&
+        params.updates.iconExpression !== undefined &&
+        params.updates.iconExpression !== DEFAULT_EXEMPT_TEAM_ICON;
+      const needsCrossTeamCheck =
+        isColorChange || isClaimingNonClassicIcon || isClearingIconUrl;
 
-      if (!isColorChange) {
+      if (!needsCrossTeamCheck) {
         return store.runTransaction(async (tx) => {
           const team = await tx.getTeam(params.eventId, params.teamId);
           if (!team) {

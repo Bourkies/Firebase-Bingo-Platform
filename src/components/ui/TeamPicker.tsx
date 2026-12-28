@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
-import { Check, ChevronDown } from 'lucide-react';
+import { Check, ChevronDown, Users } from 'lucide-react';
 import { buildTeamVerticalBarGradient, resolveTeamColors } from '../../domain/teamColors';
 import { TeamIcon } from './TeamSwatch';
 import type { TeamDefinition } from '../../types';
@@ -18,6 +18,12 @@ export interface TeamPickerProps {
   subtitleByTeamId?: Record<string, string>;
   emptyLabel?: string;
   maxTriggerWidth?: string;
+  triggerVariant?: 'default' | 'frosted' | 'icon';
+  popoverHeader?: React.ReactNode;
+  iconTriggerSize?: number;
+  iconBadgeCount?: number;
+  align?: 'start' | 'end';
+  closeSignal?: number;
 }
 
 interface PickerOption {
@@ -43,6 +49,12 @@ export const TeamPicker: React.FC<TeamPickerProps> = ({
   subtitleByTeamId,
   emptyLabel = 'No teams available',
   maxTriggerWidth = '240px',
+  triggerVariant = 'default',
+  popoverHeader = null,
+  iconTriggerSize = 40,
+  iconBadgeCount = 0,
+  align = 'start',
+  closeSignal = 0,
 }) => {
   const autoId = useId();
   const listboxId = `${id || autoId}-listbox`;
@@ -110,13 +122,16 @@ export const TeamPicker: React.FC<TeamPickerProps> = ({
     const vw = window.innerWidth;
     const vh = window.innerHeight;
     const pad = 10;
-    const menuWidth = Math.min(Math.max(rect.width, 240), Math.min(340, vw - pad * 2));
-    const maxHeight = Math.min(340, vh - pad * 2);
+    const menuWidth = Math.min(
+      Math.max(rect.width, popoverHeader ? 296 : 240),
+      Math.min(340, vw - pad * 2)
+    );
+    const maxHeight = Math.min(popoverHeader ? 440 : 340, vh - pad * 2);
 
     popEl.style.width = `${menuWidth}px`;
     popEl.style.maxHeight = `${maxHeight}px`;
 
-    let left = rect.left;
+    let left = align === 'end' ? rect.right - menuWidth : rect.left;
     if (left + menuWidth > vw - pad) {
       left = Math.max(pad, vw - pad - menuWidth);
     }
@@ -135,7 +150,10 @@ export const TeamPicker: React.FC<TeamPickerProps> = ({
 
     popEl.style.left = `${Math.round(left)}px`;
     popEl.style.top = `${Math.round(top)}px`;
-  }, []);
+  }, [align, popoverHeader]);
+
+  const canOpenPopover = Boolean(popoverHeader) || (!disabled && orderedOptions.length > 0);
+  const canSwitchTeam = !disabled && orderedOptions.length > 0;
 
   const closeMenu = useCallback(() => {
     const popEl = popoverRef.current as (HTMLDivElement & { hidePopover?: () => void }) | null;
@@ -152,7 +170,7 @@ export const TeamPicker: React.FC<TeamPickerProps> = ({
   }, []);
 
   const openMenu = useCallback(() => {
-    if (disabled || orderedOptions.length === 0) return;
+    if (!canOpenPopover) return;
     const popEl = popoverRef.current as (HTMLDivElement & { showPopover?: () => void }) | null;
     const selIdx = Math.max(
       0,
@@ -173,7 +191,15 @@ export const TeamPicker: React.FC<TeamPickerProps> = ({
       setUseFallbackFixed(true);
     }
     setIsOpen(true);
-  }, [disabled, orderedOptions, value]);
+  }, [canOpenPopover, orderedOptions, value]);
+
+  const lastCloseSignalRef = useRef(closeSignal);
+  useEffect(() => {
+    if (closeSignal !== lastCloseSignalRef.current) {
+      lastCloseSignalRef.current = closeSignal;
+      closeMenu();
+    }
+  }, [closeSignal, closeMenu]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -241,11 +267,22 @@ export const TeamPicker: React.FC<TeamPickerProps> = ({
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLElement>) => {
-    if (disabled || orderedOptions.length === 0) return;
+    if (!canOpenPopover) return;
     if (!isOpen) {
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'Enter' || e.key === ' ') {
         e.preventDefault();
         openMenu();
+      }
+      return;
+    }
+
+    if (!canSwitchTeam) {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        closeMenu();
+        triggerRef.current?.focus();
+      } else if (e.key === 'Tab') {
+        closeMenu();
       }
       return;
     }
@@ -318,98 +355,162 @@ export const TeamPicker: React.FC<TeamPickerProps> = ({
 
   return (
     <div className="team-picker-wrap">
-      <button
-        ref={triggerRef}
-        id={id}
-        type="button"
-        className={`team-picker-trigger${selectedOption?.isOwn ? ' is-own' : ''}`}
-        style={triggerStyle}
-        disabled={disabled || orderedOptions.length === 0}
-        aria-haspopup="listbox"
-        aria-expanded={isOpen}
-        aria-controls={listboxId}
-        aria-label={ariaLabel}
-        onClick={() => (isOpen ? closeMenu() : openMenu())}
-        onKeyDown={handleKeyDown}
-      >
-        <span className="team-picker-trigger-main">
+      {triggerVariant === 'icon' ? (
+        <button
+          ref={triggerRef}
+          id={id}
+          type="button"
+          className="bp-icon-trigger"
+          disabled={!canOpenPopover}
+          aria-expanded={isOpen}
+          aria-controls={listboxId}
+          aria-label={ariaLabel}
+          title={selectedOption ? `${selectedOption.label} — Tap for details` : ariaLabel}
+          onClick={() => (isOpen ? closeMenu() : openMenu())}
+          onKeyDown={handleKeyDown}
+        >
           {selectedOption?.team ? (
-            <TeamIcon team={selectedOption.team} size={18} />
-          ) : selectedOption?.isAll ? (
-            <span className="team-picker-all-dot" aria-hidden="true" />
-          ) : null}
-          <span className="team-picker-trigger-label">
-            {selectedOption ? selectedOption.label : emptyLabel}
+            <TeamIcon team={selectedOption.team} size={iconTriggerSize} />
+          ) : (
+            <span
+              style={{
+                width: `${iconTriggerSize}px`,
+                height: `${iconTriggerSize}px`,
+                borderRadius: '10px',
+                background: 'var(--bg-surface-elevated)',
+                border: '1px solid var(--border-strong)',
+                color: 'var(--text-primary)',
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}
+            >
+              <Users size={18} />
+            </span>
+          )}
+          <span className="bp-icon-caret" aria-hidden="true">
+            <ChevronDown
+              size={10}
+              style={{
+                transform: isOpen ? 'rotate(180deg)' : undefined,
+                transition: 'transform 0.14s ease',
+              }}
+            />
           </span>
-        </span>
-        <ChevronDown
-          size={14}
-          style={{
-            flexShrink: 0,
-            color: 'var(--text-muted)',
-            transform: isOpen ? 'rotate(180deg)' : undefined,
-            transition: 'transform 0.14s ease',
-          }}
-        />
-      </button>
+          {iconBadgeCount > 0 && (
+            <span
+              className="bp-icon-alert-dot"
+              aria-label={`${iconBadgeCount} needs action`}
+            >
+              {iconBadgeCount}
+            </span>
+          )}
+        </button>
+      ) : (
+        <button
+          ref={triggerRef}
+          id={id}
+          type="button"
+          className={`team-picker-trigger${triggerVariant === 'frosted' ? ' team-picker-trigger--frosted' : ''}${selectedOption?.isOwn ? ' is-own' : ''}`}
+          style={triggerStyle}
+          disabled={!canOpenPopover}
+          aria-haspopup={popoverHeader ? undefined : 'listbox'}
+          aria-expanded={isOpen}
+          aria-controls={listboxId}
+          aria-label={ariaLabel}
+          onClick={() => (isOpen ? closeMenu() : openMenu())}
+          onKeyDown={handleKeyDown}
+        >
+          <span className="team-picker-trigger-main">
+            {selectedOption?.team ? (
+              <TeamIcon team={selectedOption.team} size={18} />
+            ) : selectedOption?.isAll ? (
+              <span className="team-picker-all-dot" aria-hidden="true" />
+            ) : null}
+            <span className="team-picker-trigger-label">
+              {selectedOption ? selectedOption.label : emptyLabel}
+            </span>
+          </span>
+          <ChevronDown
+            size={14}
+            style={{
+              flexShrink: 0,
+              color: 'var(--text-muted)',
+              transform: isOpen ? 'rotate(180deg)' : undefined,
+              transition: 'transform 0.14s ease',
+            }}
+          />
+        </button>
+      )}
 
       <div
         ref={popoverRef}
         id={listboxId}
         {...({ popover: 'auto' } as React.HTMLAttributes<HTMLDivElement>)}
-        role="listbox"
+        role={popoverHeader ? undefined : 'listbox'}
         aria-label={ariaLabel}
         className={`team-picker-popover${useFallbackFixed && isOpen ? ' is-fallback-open' : ''}`}
         onKeyDown={handleKeyDown}
       >
-        {orderedOptions.map((opt, idx) => {
-          const isSelected = opt.value === value;
-          const isActive = idx === activeIndex;
-          const tc = opt.team ? resolveTeamColors(opt.team) : null;
-          return (
-            <React.Fragment key={opt.value}>
-              <button
-                type="button"
-                role="option"
-                data-opt-idx={idx}
-                aria-selected={isSelected}
-                tabIndex={-1}
-                className={`team-picker-option${opt.isOwn ? ' is-own-option' : ''}${isActive ? ' is-active' : ''}${isSelected ? ' is-selected' : ''}`}
-                style={
-                  tc
-                    ? ({
-                        '--own-primary': tc.primary,
-                        '--own-secondary': tc.secondary,
-                      } as React.CSSProperties)
-                    : undefined
-                }
-                onMouseEnter={() => setActiveIndex(idx)}
-                onClick={() => selectOption(opt)}
-              >
-                {tc && (
-                  <span
-                    aria-hidden="true"
-                    className="team-picker-option-stripe"
-                    style={{ background: buildTeamVerticalBarGradient(tc) }}
-                  />
-                )}
-                <span className="team-picker-option-main">
-                  {opt.team ? (
-                    <TeamIcon team={opt.team} size={18} />
-                  ) : (
-                    <span className="team-picker-all-dot" aria-hidden="true" />
-                  )}
-                  <span className="team-picker-option-label">{opt.label}</span>
-                </span>
-                <span className="team-picker-option-end">
-                  {opt.meta && <span className="team-picker-option-meta">{opt.meta}</span>}
-                  {isSelected && <Check size={14} color="var(--accent-primary)" />}
-                </span>
-              </button>
-              {opt.isOwn && hasOtherAfterOwn && <div className="team-picker-divider" />}
-            </React.Fragment>
-          );
-        })}
+        {popoverHeader && (
+          <div className="team-picker-header-section">{popoverHeader}</div>
+        )}
+
+        {canSwitchTeam && orderedOptions.length > 0 && (
+          <>
+            {popoverHeader && (
+              <div className="team-picker-section-label">Switch Team</div>
+            )}
+            {orderedOptions.map((opt, idx) => {
+              const isSelected = opt.value === value;
+              const isActive = idx === activeIndex;
+              const tc = opt.team ? resolveTeamColors(opt.team) : null;
+              return (
+                <React.Fragment key={opt.value}>
+                  <button
+                    type="button"
+                    role={popoverHeader ? undefined : 'option'}
+                    data-opt-idx={idx}
+                    aria-selected={popoverHeader ? undefined : isSelected}
+                    tabIndex={popoverHeader ? 0 : -1}
+                    className={`team-picker-option${opt.isOwn ? ' is-own-option' : ''}${isActive ? ' is-active' : ''}${isSelected ? ' is-selected' : ''}`}
+                    style={
+                      tc
+                        ? ({
+                            '--own-primary': tc.primary,
+                            '--own-secondary': tc.secondary,
+                          } as React.CSSProperties)
+                        : undefined
+                    }
+                    onMouseEnter={() => setActiveIndex(idx)}
+                    onClick={() => selectOption(opt)}
+                  >
+                    {tc && (
+                      <span
+                        aria-hidden="true"
+                        className="team-picker-option-stripe"
+                        style={{ background: buildTeamVerticalBarGradient(tc) }}
+                      />
+                    )}
+                    <span className="team-picker-option-main">
+                      {opt.team ? (
+                        <TeamIcon team={opt.team} size={18} />
+                      ) : (
+                        <span className="team-picker-all-dot" aria-hidden="true" />
+                      )}
+                      <span className="team-picker-option-label">{opt.label}</span>
+                    </span>
+                    <span className="team-picker-option-end">
+                      {opt.meta && <span className="team-picker-option-meta">{opt.meta}</span>}
+                      {isSelected && <Check size={14} color="var(--accent-primary)" />}
+                    </span>
+                  </button>
+                  {opt.isOwn && hasOtherAfterOwn && <div className="team-picker-divider" />}
+                </React.Fragment>
+              );
+            })}
+          </>
+        )}
       </div>
     </div>
   );
