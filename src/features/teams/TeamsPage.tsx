@@ -25,8 +25,10 @@ import { useActiveEventMember } from '../../hooks/useActiveEventMember';
 import { usePreviewMutationGuard } from '../../hooks/usePreviewMutationGuard';
 import { PreviewReadOnlyBanner } from '../../components/layout/ViewAsControls';
 import {
+  DEFAULT_EXEMPT_TEAM_ICON,
   buildTeamAssignableUserGroups,
   extractEventIdentityConfig,
+  getClaimedTeamIconMap,
   getTeamCaptainNames,
   type TeamAssignableUserOption,
 } from '../../domain/roster';
@@ -184,6 +186,11 @@ export const TeamsPage: React.FC = () => {
     [allTeamsList, activeTeam?.id]
   );
 
+  const claimedIcons = useMemo(
+    () => getClaimedTeamIconMap(allTeamsList, activeTeam?.id),
+    [allTeamsList, activeTeam?.id]
+  );
+
   if (!hasAccess) {
     return (
       <div style={{ padding: '3rem 1.5rem', maxWidth: '800px', margin: '0 auto', textAlign: 'center' }}>
@@ -206,6 +213,12 @@ export const TeamsPage: React.FC = () => {
   const isSelectedPairTaken = Boolean(
     editPrimary && takenPairs.has(colorPairKey(editPrimary, editSecondary ?? editPrimary))
   );
+
+  const hasCustomIconUrl = Boolean(editIconUrl.trim());
+  const takenIconOwner =
+    !hasCustomIconUrl && editIconExpression !== DEFAULT_EXEMPT_TEAM_ICON
+      ? claimedIcons.get(editIconExpression) ?? null
+      : null;
 
   const handleSelectPrimary = (hex: string) => {
     if (!canEditBranding) return;
@@ -234,7 +247,7 @@ export const TeamsPage: React.FC = () => {
           primaryColor: editPrimary,
           secondaryColor: editPrimary ? editSecondary ?? editPrimary : editSecondary,
           iconUrl: editIconUrl.trim() || null,
-          iconExpression: editIconExpression,
+          iconExpression: editIconUrl.trim() ? DEFAULT_EXEMPT_TEAM_ICON : editIconExpression,
           bannerUrl: editBannerUrl.trim() || null,
           iconCrop: editIconUrl.trim() ? editIconCrop : null,
           bannerCrop: editBannerUrl.trim() ? editBannerCrop : null,
@@ -841,8 +854,15 @@ export const TeamsPage: React.FC = () => {
                   </div>
                 );
               })()}
+              {takenIconOwner && (
+                <div style={{ fontSize: '0.76rem', color: 'var(--danger)', marginTop: '6px' }}>
+                  This default icon is already used by <strong>{takenIconOwner.teamName}</strong>. Pick another icon or Classic.
+                </div>
+              )}
               <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: '4px' }}>
-                Used automatically whenever no custom Icon URL is set — or paste a custom icon URL below.
+                {hasCustomIconUrl
+                  ? 'Custom Icon URL active — default icon reset to Classic so presets stay free for other teams.'
+                  : 'Each non-Classic icon is unique per team (first-come, first-served). Classic can always be shared.'}
               </div>
             </div>
 
@@ -860,7 +880,9 @@ export const TeamsPage: React.FC = () => {
                 onChange={(e) => {
                   const nextUrl = e.target.value;
                   setEditIconUrl(nextUrl);
-                  if (!nextUrl.trim()) {
+                  if (nextUrl.trim()) {
+                    setEditIconExpression(DEFAULT_EXEMPT_TEAM_ICON);
+                  } else {
                     setEditIconCrop({ ...DEFAULT_TEAM_IMAGE_CROP });
                   }
                 }}
@@ -944,7 +966,7 @@ export const TeamsPage: React.FC = () => {
                 <button
                   type="submit"
                   className="btn btn-primary"
-                  disabled={isSavingTeam || isSelectedPairTaken}
+                  disabled={isSavingTeam || isSelectedPairTaken || Boolean(takenIconOwner)}
                 >
                   <Save size={15} />
                   <span>{isSavingTeam ? 'Saving...' : 'Save Branding'}</span>
@@ -1481,6 +1503,12 @@ export const TeamsPage: React.FC = () => {
             onChange={setEditIconExpression}
             colors={previewColors}
             teamName={editName || activeTeam.name}
+            claimedIcons={claimedIcons}
+            selectionDisabledReason={
+              hasCustomIconUrl
+                ? 'Clear your Custom Icon URL to select a default emblem.'
+                : null
+            }
           />
 
           <TypedConfirmModal

@@ -8,6 +8,10 @@ import {
   getTeamIconPresetMeta,
   type TeamIconCategory,
 } from '../ui/TeamSwatch';
+import {
+  DEFAULT_EXEMPT_TEAM_ICON,
+  type ClaimedTeamIconInfo,
+} from '@/domain/roster';
 import type { ResolvedTeamColors } from '@/domain/teamColors';
 import type { TeamIconExpression } from '@/types/team';
 
@@ -18,6 +22,8 @@ export interface TeamIconPresetModalProps {
   onChange: (next: TeamIconExpression) => void;
   colors: ResolvedTeamColors;
   teamName?: string;
+  claimedIcons?: ReadonlyMap<TeamIconExpression, ClaimedTeamIconInfo>;
+  selectionDisabledReason?: string | null;
 }
 
 const CATEGORY_LABELS: Record<TeamIconCategory, string> = Object.fromEntries(
@@ -31,7 +37,10 @@ export const TeamIconPresetModal: React.FC<TeamIconPresetModalProps> = ({
   onChange,
   colors,
   teamName,
+  claimedIcons,
+  selectionDisabledReason = null,
 }) => {
+  const isReadOnlyBrowse = Boolean(selectionDisabledReason);
   const [categoryFilter, setCategoryFilter] = useState<'all' | TeamIconCategory>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [hoveredId, setHoveredId] = useState<TeamIconExpression | null>(null);
@@ -40,6 +49,7 @@ export const TeamIconPresetModal: React.FC<TeamIconPresetModalProps> = ({
     const counts: Record<TeamIconCategory, number> = {
       face: 0,
       shape: 0,
+      osrs: 0,
       rpg: 0,
       nature: 0,
       badge: 0,
@@ -49,6 +59,12 @@ export const TeamIconPresetModal: React.FC<TeamIconPresetModalProps> = ({
     }
     return counts;
   }, []);
+
+  const availableTotal = useMemo(() => {
+    return TEAM_ICON_EXPRESSION_META.filter(
+      (p) => p.id === DEFAULT_EXEMPT_TEAM_ICON || !claimedIcons?.has(p.id)
+    ).length;
+  }, [claimedIcons]);
 
   const filteredPresets = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -67,13 +83,21 @@ export const TeamIconPresetModal: React.FC<TeamIconPresetModalProps> = ({
   }, [categoryFilter, searchQuery]);
 
   const previewPreset = getTeamIconPresetMeta(hoveredId ?? value);
+  const previewOwner =
+    previewPreset.id !== DEFAULT_EXEMPT_TEAM_ICON
+      ? claimedIcons?.get(previewPreset.id) ?? null
+      : null;
 
   const handlePickRandom = () => {
-    if (filteredPresets.length === 0) return;
+    if (isReadOnlyBrowse) return;
+    const unclaimed = filteredPresets.filter(
+      (p) => p.id === DEFAULT_EXEMPT_TEAM_ICON || !claimedIcons?.has(p.id)
+    );
+    const nonClassic = unclaimed.filter((p) => p.id !== DEFAULT_EXEMPT_TEAM_ICON);
+    const poolBase = nonClassic.length > 0 ? nonClassic : unclaimed;
+    if (poolBase.length === 0) return;
     const pool =
-      filteredPresets.length > 1
-        ? filteredPresets.filter((p) => p.id !== value)
-        : filteredPresets;
+      poolBase.length > 1 ? poolBase.filter((p) => p.id !== value) : poolBase;
     const pick = pool[Math.floor(Math.random() * pool.length)];
     if (pick) onChange(pick.id);
   };
@@ -82,16 +106,33 @@ export const TeamIconPresetModal: React.FC<TeamIconPresetModalProps> = ({
     <ModalDialog
       isOpen={isOpen}
       onClose={onClose}
-      maxWidth="680px"
+      maxWidth="720px"
       accentColors={colors}
       title="Choose Default Team Icon"
       subtitle={
         teamName
-          ? `Dual-color emblems styled for ${teamName}`
-          : 'Used automatically whenever no custom Icon URL is set'
+          ? `${availableTotal} of ${TEAM_ICON_EXPRESSION_META.length} available · Dual-color emblems for ${teamName}`
+          : `${availableTotal} of ${TEAM_ICON_EXPRESSION_META.length} available · Classic can always be shared`
       }
     >
       <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
+        {isReadOnlyBrowse && (
+          <div
+            role="note"
+            style={{
+              padding: '8px 12px',
+              borderRadius: '8px',
+              backgroundColor: 'rgba(56, 189, 248, 0.1)',
+              border: '1px solid rgba(56, 189, 248, 0.35)',
+              color: 'var(--text-secondary)',
+              fontSize: '0.78rem',
+            }}
+          >
+            <strong style={{ color: 'var(--text-primary)' }}>Browse only:</strong>{' '}
+            {selectionDisabledReason}
+          </div>
+        )}
+
         {/* Live multi-size preview strip */}
         <div
           style={{
@@ -131,9 +172,17 @@ export const TeamIconPresetModal: React.FC<TeamIconPresetModalProps> = ({
             <div style={{ fontWeight: 700, fontSize: '0.95rem', color: 'var(--text-primary)' }}>
               {previewPreset.label}
             </div>
-            <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>
+            <div style={{ fontSize: '0.74rem', color: previewOwner ? 'var(--danger)' : 'var(--text-muted)' }}>
               {CATEGORY_LABELS[previewPreset.category]}
-              {hoveredId && hoveredId !== value ? ' · Previewing' : ' · Selected'}
+              {previewPreset.id === DEFAULT_EXEMPT_TEAM_ICON
+                ? ' · Always available'
+                : previewOwner
+                  ? ` · Used by ${previewOwner.teamName}`
+                  : isReadOnlyBrowse
+                    ? ' · Preview only'
+                    : hoveredId && hoveredId !== value
+                      ? ' · Previewing'
+                      : ' · Selected'}
             </div>
           </div>
         </div>
@@ -215,29 +264,49 @@ export const TeamIconPresetModal: React.FC<TeamIconPresetModalProps> = ({
             >
               {filteredPresets.map((preset) => {
                 const selected = value === preset.id;
+                const owner =
+                  preset.id !== DEFAULT_EXEMPT_TEAM_ICON
+                    ? claimedIcons?.get(preset.id) ?? null
+                    : null;
+                const isTaken = Boolean(owner);
                 return (
                   <button
                     key={preset.id}
                     type="button"
+                    disabled={isTaken}
                     aria-pressed={selected}
-                    title={`${preset.label} (${CATEGORY_LABELS[preset.category]}) — Double-click to select & close`}
+                    title={
+                      owner
+                        ? `Used by ${owner.teamName}`
+                        : isReadOnlyBrowse
+                          ? `${preset.label} (${CATEGORY_LABELS[preset.category]}) — Clear Custom Icon URL to select`
+                          : preset.id === DEFAULT_EXEMPT_TEAM_ICON
+                            ? `${preset.label} (Always available for any team)`
+                            : `${preset.label} (${CATEGORY_LABELS[preset.category]}) — Double-click to select & close`
+                    }
                     onMouseEnter={() => setHoveredId(preset.id)}
                     onMouseLeave={() => setHoveredId(null)}
                     onFocus={() => setHoveredId(preset.id)}
                     onBlur={() => setHoveredId(null)}
-                    onClick={() => onChange(preset.id)}
+                    onClick={() => {
+                      if (!isTaken && !isReadOnlyBrowse) onChange(preset.id);
+                    }}
                     onDoubleClick={() => {
-                      onChange(preset.id);
-                      onClose();
+                      if (!isTaken && !isReadOnlyBrowse) {
+                        onChange(preset.id);
+                        onClose();
+                      }
                     }}
                     style={{
+                      position: 'relative',
                       display: 'flex',
                       flexDirection: 'column',
                       alignItems: 'center',
                       gap: '5px',
                       padding: '8px 4px',
                       borderRadius: '8px',
-                      cursor: 'pointer',
+                      cursor: isTaken ? 'not-allowed' : isReadOnlyBrowse ? 'default' : 'pointer',
+                      opacity: isTaken ? 0.38 : 1,
                       backgroundColor: selected
                         ? 'color-mix(in srgb, var(--accent-primary) 16%, var(--bg-surface-elevated))'
                         : 'var(--bg-surface-elevated)',
@@ -250,6 +319,26 @@ export const TeamIconPresetModal: React.FC<TeamIconPresetModalProps> = ({
                       transition: 'border-color 0.12s ease, background-color 0.12s ease',
                     }}
                   >
+                    {isTaken && (
+                      <span
+                        style={{
+                          position: 'absolute',
+                          top: '3px',
+                          right: '3px',
+                          fontSize: '0.55rem',
+                          fontWeight: 700,
+                          textTransform: 'uppercase',
+                          padding: '1px 3px',
+                          borderRadius: '3px',
+                          backgroundColor: 'var(--bg-app)',
+                          color: 'var(--text-muted)',
+                          border: '1px solid var(--border-subtle)',
+                          lineHeight: 1,
+                        }}
+                      >
+                        Taken
+                      </span>
+                    )}
                     <TeamMascotSvg
                       primary={colors.primary}
                       secondary={colors.secondary}
@@ -262,6 +351,7 @@ export const TeamIconPresetModal: React.FC<TeamIconPresetModalProps> = ({
                         overflow: 'hidden',
                         textOverflow: 'ellipsis',
                         whiteSpace: 'nowrap',
+                        textDecoration: isTaken ? 'line-through' : 'none',
                       }}
                     >
                       {preset.label}
@@ -288,7 +378,8 @@ export const TeamIconPresetModal: React.FC<TeamIconPresetModalProps> = ({
           <button
             type="button"
             className="btn btn-secondary"
-            disabled={filteredPresets.length === 0}
+            disabled={isReadOnlyBrowse || filteredPresets.length === 0}
+            title={selectionDisabledReason || undefined}
             onClick={handlePickRandom}
             style={{ fontSize: '0.8rem', padding: '6px 12px' }}
           >
@@ -298,7 +389,9 @@ export const TeamIconPresetModal: React.FC<TeamIconPresetModalProps> = ({
 
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
             <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
-              Click to preview · Remember to Save Branding
+              {isReadOnlyBrowse
+                ? 'Preview only · Clear Custom Icon URL to select'
+                : 'Click to preview · Remember to Save Branding'}
             </span>
             <button
               type="button"

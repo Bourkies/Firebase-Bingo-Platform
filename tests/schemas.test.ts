@@ -476,7 +476,8 @@ describe('Zod Schema Validation & Multi-Event RBAC Tests', () => {
       expect(TEAM_ICON_EXPRESSION_META.map((m) => m.id).sort()).toEqual(
         [...TEAM_ICON_EXPRESSIONS].sort()
       );
-      expect(TEAM_ICON_EXPRESSIONS.length).toBe(40);
+      expect(TEAM_ICON_EXPRESSIONS.length).toBe(108);
+      expect(new Set(TEAM_ICON_EXPRESSIONS).size).toBe(108);
 
       expect(() =>
         TeamDefinitionSchema.parse({

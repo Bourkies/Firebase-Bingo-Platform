@@ -695,10 +695,10 @@ describe('Deep Roster & Team Branding Service (In-Memory Adapter)', () => {
     expect('iconCrop' in clearedUrls).toBe(false);
     expect('bannerCrop' in clearedUrls).toBe(false);
 
-    // iconExpression persists, preserves when omitted, and clears on explicit null
+    // iconExpression persists when no custom iconUrl is set, preserves when omitted, and clears on explicit null
     const withExpr = planTeamBrandingUpdate({
-      team,
-      existingTeams: [team],
+      team: clearedUrls,
+      existingTeams: [clearedUrls],
       updates: { iconExpression: 'wink' },
       now: 400,
     });
@@ -719,6 +719,76 @@ describe('Deep Roster & Team Branding Service (In-Memory Adapter)', () => {
       now: 600,
     });
     expect('iconExpression' in clearedExpr).toBe(false);
+
+    // Hard uniqueness: non-classic icon claimed by another team throws
+    const teamB: TeamDefinition = {
+      ...team,
+      id: 'team_b',
+      name: 'Bravo',
+      primaryColor: '#3b82f6',
+      secondaryColor: '#06b6d4',
+      color: '#3b82f6',
+      iconUrl: null,
+      iconExpression: 'classic',
+    };
+    expect(() =>
+      planTeamBrandingUpdate({
+        team: teamB,
+        existingTeams: [withExpr, teamB],
+        updates: { iconExpression: 'wink' },
+        now: 700,
+      })
+    ).toThrow(/already used by/i);
+
+    // 'classic' is exempt and can be shared by multiple teams
+    const sharedClassic = planTeamBrandingUpdate({
+      team: teamB,
+      existingTeams: [{ ...withExpr, iconExpression: 'classic' }, teamB],
+      updates: { iconExpression: 'classic' },
+      now: 750,
+    });
+    expect(sharedClassic.iconExpression).toBe('classic');
+
+    // Setting a custom iconUrl resets iconExpression to 'classic' and releases the preset
+    const withCustomIcon = planTeamBrandingUpdate({
+      team: withExpr,
+      existingTeams: [withExpr, teamB],
+      updates: { iconUrl: 'https://i.imgur.com/custom.png' },
+      now: 800,
+    });
+    expect(withCustomIcon.iconUrl).toBe('https://i.imgur.com/custom.png');
+    expect(withCustomIcon.iconExpression).toBe('classic');
+
+    const claimedWink = planTeamBrandingUpdate({
+      team: teamB,
+      existingTeams: [withCustomIcon, teamB],
+      updates: { iconExpression: 'wink' },
+      now: 850,
+    });
+    expect(claimedWink.iconExpression).toBe('wink');
+
+    // Team with existing iconUrl does not block its legacy iconExpression
+    const legacyCustomTeam: TeamDefinition = {
+      ...withExpr,
+      iconUrl: 'https://i.imgur.com/legacy.png',
+      iconExpression: 'dragon',
+    };
+    const claimedDragon = planTeamBrandingUpdate({
+      team: teamB,
+      existingTeams: [legacyCustomTeam, teamB],
+      updates: { iconExpression: 'dragon' },
+      now: 900,
+    });
+    expect(claimedDragon.iconExpression).toBe('dragon');
+
+    // Updating a team's own name preserves its claimed iconExpression without self-conflict
+    const renamedSelf = planTeamBrandingUpdate({
+      team: claimedDragon,
+      existingTeams: [claimedDragon],
+      updates: { name: 'Bravo Renamed' },
+      now: 950,
+    });
+    expect(renamedSelf.iconExpression).toBe('dragon');
   });
 
   it('deleteTeam runs planTeamProgressReset across archive, hard_delete (draft/active), and archived events', async () => {

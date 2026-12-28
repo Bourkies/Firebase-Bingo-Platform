@@ -117,7 +117,7 @@ rules_version = '2';
 //   - bannerUrl: string | null (optional, <= 500 chars)
 //   - iconCrop: map | null (optional, {x: 0..100, y: 0..100, zoom: 1..3, wideX?: 0..100, wideY?: 0..100})
 //   - bannerCrop: map | null (optional, {x: 0..100, y: 0..100, zoom: 1..3, wideX?: 0..100, wideY?: 0..100})
-//   - iconExpression: string | null (optional, 40 values matching TEAM_ICON_EXPRESSIONS: Faces ['classic'..'sleepy'], Shapes ['star'..'triangle'], RPG ['sword'..'dragon'], Nature ['flame'..'fish'], Badges ['trophy'..'flag'])
+//   - iconExpression: string | null (optional, slug matching ^[a-z][a-z0-9_]{1,31}$ for TEAM_ICON_EXPRESSIONS)
 //   - members: list (optional, <= 100 items)
 //   - roster: list (optional, <= 100 items)
 //   - votedMvpIds: list (optional, <= 20 items) - captain/admin-voted MVP UIDs
@@ -647,18 +647,7 @@ service cloud.firestore {
         isOptionalString(data, 'bannerUrl', 500) &&
         isOptionalTeamImageCrop(data, 'iconCrop') &&
         isOptionalTeamImageCrop(data, 'bannerCrop') &&
-        (!('iconExpression' in data) || data.iconExpression == null || (data.iconExpression is string && data.iconExpression in [
-          // Faces (8)
-          'classic', 'happy', 'grin', 'wink', 'cool', 'determined', 'surprised', 'sleepy',
-          // Shapes (8)
-          'star', 'diamond', 'shield', 'crown', 'heart', 'bolt', 'hexagon', 'triangle',
-          // RPG & Combat (10)
-          'sword', 'swords', 'axe', 'bow', 'staff', 'helm', 'skull', 'potion', 'rune', 'dragon',
-          // Nature & Elements (8)
-          'flame', 'droplet', 'leaf', 'moon', 'sun', 'snowflake', 'paw', 'fish',
-          // Badges & Icons (6)
-          'trophy', 'gem', 'dice', 'anchor', 'compass', 'flag'
-        ])) &&
+        (!('iconExpression' in data) || data.iconExpression == null || (data.iconExpression is string && data.iconExpression.matches('^[a-z][a-z0-9_]{1,31}$'))) &&
         data.get('members', []) is list && data.get('members', []).size() <= 100 &&
         data.get('roster', []) is list && data.get('roster', []).size() <= 100 &&
         data.get('votedMvpIds', []) is list && data.get('votedMvpIds', []).size() <= 20 &&
