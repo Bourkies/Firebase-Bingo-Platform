@@ -4319,3 +4319,63 @@ progress.cond-progress::-moz-progress-bar {
   padding-top: 10px;
   border-top: 1px solid var(--border-subtle);
 }
+
+/* Cross-Board Needs Action Badges & Tile-Fill Attention Pulse Ring */
+.board-picker-action-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background-color: var(--status-rejected-border);
+  box-shadow: 0 0 0 2px color-mix(in oklab, var(--status-rejected-border) 28%, transparent);
+  flex-shrink: 0;
+}
+
+.board-picker-action-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: var(--radius-full);
+  font-size: 0.66rem;
+  font-weight: 700;
+  line-height: 1;
+  background-color: var(--status-rejected-bg);
+  border: 1px solid var(--status-rejected-border);
+  color: var(--status-rejected-text);
+  flex-shrink: 0;
+}
+
+@keyframes svgTileAttentionPulse {
+  0% {
+    transform: scale(1);
+    opacity: 0.95;
+  }
+  70% {
+    transform: scale(1.24);
+    opacity: 0.18;
+  }
+  100% {
+    transform: scale(1.3);
+    opacity: 0;
+  }
+}
+
+.svg-tile-pulse-ring {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: svgTileAttentionPulse 1.15s ease-out 2 forwards;
+}
+
+.svg-tile-pulse-ring--delayed {
+  animation-delay: 0.35s;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .svg-tile-pulse-ring {
+    animation: none;
+    transform: scale(1.06);
+    opacity: 0.85;
+  }
+}

@@ -32,6 +32,10 @@ import { StatusBanner } from '../../components/ui/StatusBanner';
 import { getTeamCaptainNames, resolveContributorNames } from '../../domain/roster';
 import { resolveTeamColors } from '../../domain/teamColors';
 import {
+  pickNextNeedsActionBoard,
+  summarizeTeamNeedsAction,
+} from '../../domain/boardNeedsAction';
+import {
   resolveBoardBackgroundImageUrl,
   resolveBoardLowResImageUrl,
 } from '../../domain/eventLifecycle';
@@ -147,6 +151,9 @@ export const BoardPage: React.FC = () => {
   const [showTooltipImagesOverride, setShowTooltipImagesOverride] = useState<boolean | null>(null);
   const [hoveredTile, setHoveredTile] = useState<TileDefinition | null>(null);
   const [submissionModalTile, setSubmissionModalTile] = useState<TileDefinition | null>(null);
+  const [needsActionFlashNonce, setNeedsActionFlashNonce] = useState<number>(0);
+  const [isNeedsActionFlashActive, setIsNeedsActionFlashActive] = useState<boolean>(false);
+  const needsActionFlashTimerRef = useRef<number | null>(null);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
   const persistSessionUpdate = useCallback(
@@ -646,7 +653,74 @@ export const BoardPage: React.FC = () => {
     return counts;
   }, [computedTiles]);
 
-  const needsActionCount = statusCounts.needs_action ?? 0;
+  const allKnownTiles = useMemo(() => {
+    if (!isMultiBoard) return tiles;
+    const merged: Record<string, TileDefinition> = { ...tiles };
+    for (const doc of Object.values(boardDocsById)) {
+      if (doc?.tiles) {
+        Object.assign(merged, doc.tiles);
+      }
+    }
+    return merged;
+  }, [isMultiBoard, tiles, boardDocsById]);
+
+  const needsActionSummary = useMemo(
+    () =>
+      summarizeTeamNeedsAction({
+        tileStates: progression.tileStates,
+        boards,
+        knownTiles: allKnownTiles,
+        defaultBoardId,
+      }),
+    [progression.tileStates, boards, allKnownTiles, defaultBoardId]
+  );
+
+  // Lazy rules-safe discovery: ONLY subscribe to other unlocked boards when own team has
+  // unresolved `needs_action` tile(s) whose board doc hasn't been cached yet.
+  useEffect(() => {
+    if (!isOwnTeam || !isMultiBoard || needsActionSummary.unresolvedTileIds.length === 0) {
+      return;
+    }
+    for (const b of boards) {
+      if (boardDocsById[b.id]) continue;
+      const isStarter =
+        b.order === 0 && (!b.unlockConditions || b.unlockConditions.length === 0);
+      const isReadable =
+        subscriptionScope.isStaff || isStarter || callerUnlockedBoardIds.includes(b.id);
+      if (isReadable && subscriptionScope.canSubscribeBoardDoc(b.id, isReadable)) {
+        ensureBoardDocSubscription(eventId, b.id, subscriptionScope.listenerScopeKey);
+      }
+    }
+  }, [
+    isOwnTeam,
+    isMultiBoard,
+    needsActionSummary.unresolvedTileIds.length,
+    boards,
+    boardDocsById,
+    subscriptionScope,
+    callerUnlockedBoardIds,
+    eventId,
+    ensureBoardDocSubscription,
+  ]);
+
+  // Clear flash state on unmount or when switching events/teams
+  useEffect(() => {
+    setIsNeedsActionFlashActive(false);
+    if (needsActionFlashTimerRef.current !== null) {
+      window.clearTimeout(needsActionFlashTimerRef.current);
+      needsActionFlashTimerRef.current = null;
+    }
+  }, [eventId, effectiveTeamId]);
+
+  useEffect(() => {
+    return () => {
+      if (needsActionFlashTimerRef.current !== null) {
+        window.clearTimeout(needsActionFlashTimerRef.current);
+      }
+    };
+  }, []);
+
+  const crossBoardNeedsActionCount = isOwnTeam ? needsActionSummary.totalCount : 0;
 
   const hoveredPrereqIds = useMemo(() => {
     if (!hoveredTile) return new Set<string>();
@@ -681,10 +755,19 @@ export const BoardPage: React.FC = () => {
         tilesDone: progression.boardTileCounts[b.id] ?? 0,
         target: target ? { kind: target.kind, target: target.target } : null,
         hasSavedZoom: Boolean(boardSession.transformsByBoardId[b.id]),
+        needsActionCount: isOwnTeam ? (needsActionSummary.countsByBoardId[b.id] ?? 0) : 0,
       };
     }
     return out;
-  }, [boards, boardTargetsById, progression.boardScores, progression.boardTileCounts, boardSession.transformsByBoardId]);
+  }, [
+    boards,
+    boardTargetsById,
+    progression.boardScores,
+    progression.boardTileCounts,
+    boardSession.transformsByBoardId,
+    isOwnTeam,
+    needsActionSummary.countsByBoardId,
+  ]);
 
   const teamSubtitleById = useMemo(() => {
     const map: Record<string, string> = {};
@@ -716,9 +799,38 @@ export const BoardPage: React.FC = () => {
     [policy.preview.isActive, persistSessionUpdate, activeBoard.id]
   );
 
-  const handleToggleNeedsActionFilter = useCallback(() => {
-    setActiveFilter((prev) => (prev === 'needs_action' ? 'all' : 'needs_action'));
-  }, []);
+  const handleJumpToNeedsAction = useCallback(() => {
+    if (!isOwnTeam || needsActionSummary.totalCount === 0) return;
+
+    // Never filter the board down to needs_action — only clear unrelated filters/search
+    // so the flagged tile(s) are guaranteed not to be hidden when jumping.
+    setActiveFilter((prev) => (prev !== 'all' && prev !== 'needs_action' ? 'all' : prev));
+    setSearchQuery((prev) => (prev.trim().length > 0 ? '' : prev));
+
+    const targetBoardId = pickNextNeedsActionBoard(
+      needsActionSummary.boardIdsWithAction,
+      activeBoard.id
+    );
+    if (targetBoardId && targetBoardId !== activeBoard.id) {
+      handleSelectBoard(targetBoardId);
+    }
+
+    setNeedsActionFlashNonce((n) => n + 1);
+    setIsNeedsActionFlashActive(true);
+    if (needsActionFlashTimerRef.current !== null) {
+      window.clearTimeout(needsActionFlashTimerRef.current);
+    }
+    needsActionFlashTimerRef.current = window.setTimeout(() => {
+      setIsNeedsActionFlashActive(false);
+      needsActionFlashTimerRef.current = null;
+    }, 2600);
+  }, [
+    isOwnTeam,
+    needsActionSummary.totalCount,
+    needsActionSummary.boardIdsWithAction,
+    activeBoard.id,
+    handleSelectBoard,
+  ]);
 
   // Direct-access gate for Draft or Hidden Archived events (non-staff)
   if (policy.eventAccess.isBlocked) {
@@ -1086,8 +1198,8 @@ export const BoardPage: React.FC = () => {
         compactScoreText={compactScoreText}
         isAdminGodView={isAdminGodView}
         countdownBanner={countdownBanner}
-        needsActionCount={needsActionCount}
-        onFilterNeedsAction={handleToggleNeedsActionFilter}
+        needsActionCount={crossBoardNeedsActionCount}
+        onFilterNeedsAction={handleJumpToNeedsAction}
         eventFallbackTitle={config.pageTitle}
       />
 
@@ -1122,6 +1234,11 @@ export const BoardPage: React.FC = () => {
               isPrereqHighlighted={hoveredPrereqIds.has(tile.id)}
               isCensored={isCensored}
               allowLockedClick={policy.board.canClickLockedTiles}
+              attentionPulseKey={
+                isOwnTeam && isNeedsActionFlashActive && status === 'needs_action'
+                  ? needsActionFlashNonce
+                  : 0
+              }
               labelDisplayMode={effectiveLabelMode}
               showPointsBadgeOverride={showPointsBadgeOverride}
               onClick={handleTileClick}

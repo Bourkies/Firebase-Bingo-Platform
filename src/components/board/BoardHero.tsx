@@ -29,6 +29,7 @@ export interface BoardHeroBoardMeta {
   tilesDone: number;
   target: { kind: 'points' | 'tiles'; target: number } | null;
   hasSavedZoom: boolean;
+  needsActionCount?: number;
 }
 
 export interface BoardHeroProps {
@@ -88,6 +89,9 @@ const BoardPickerPill: React.FC<BoardPickerPillProps> = ({
   const [useFallbackFixed, setUseFallbackFixed] = useState(false);
 
   const isActiveUnlocked = unlockedBoardIdsSet.has(activeBoard.id);
+  const hasOtherBoardNeedsAction = boards.some(
+    (b) => b.id !== activeBoard.id && (boardMetaById[b.id]?.needsActionCount ?? 0) > 0
+  );
 
   const positionMenu = useCallback(() => {
     const triggerEl = triggerRef.current;
@@ -219,6 +223,13 @@ const BoardPickerPill: React.FC<BoardPickerPillProps> = ({
         <span className="bp-board-pill-label">
           {activeBoard.order + 1}. {activeBoardTitle}
         </span>
+        {hasOtherBoardNeedsAction && (
+          <span
+            className="board-picker-action-dot"
+            title="Another board has tiles requiring action"
+            aria-label="Another board has tiles requiring action"
+          />
+        )}
         <ChevronDown
           size={13}
           style={{
@@ -278,6 +289,15 @@ const BoardPickerPill: React.FC<BoardPickerPillProps> = ({
                 )}
               </span>
               <span className="team-picker-option-end">
+                {(meta?.needsActionCount ?? 0) > 0 && (
+                  <span
+                    className="board-picker-action-badge"
+                    title={`${meta!.needsActionCount} Needs Action on this board`}
+                    aria-label={`${meta!.needsActionCount} needs action on this board`}
+                  >
+                    {meta!.needsActionCount}
+                  </span>
+                )}
                 {isCurrent ? (
                   <span className="board-picker-active-badge">Active</span>
                 ) : !isUnlocked ? (
@@ -467,7 +487,7 @@ export const BoardHero: React.FC<BoardHeroProps> = ({
           }}
         >
           <AlertTriangle size={13} />
-          <span>{needsActionCount} Needs Action — Filter Board</span>
+          <span>{needsActionCount} Needs Action</span>
         </button>
       )}
     </div>

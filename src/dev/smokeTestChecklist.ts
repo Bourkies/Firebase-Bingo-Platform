@@ -148,9 +148,9 @@ export const SMOKE_TEST_ITEMS: QaCheckItem[] = [
   {
     id: 'std_resubmit_feedback',
     section: 'Standard Board, Teams & Moderation',
-    title: 'Needs Action feedback banner & resubmit loop works',
+    title: 'Needs Action feedback banner, cross-board jump & resubmit loop works',
     instructions:
-      'Open Saradomin\'s flagged tile on Gielinor Championship 2026 (or Cowhide Stack on Expedition Race), verify moderator feedback shows, and resubmit.',
+      'Open Saradomin\'s flagged tile on Gielinor Championship 2026 (or a multi-board event with Needs Action on a different board). Verify the banner count totals across all boards only when viewing your own team (hidden on rival boards), the board selector pill shows a dot and per-board red count badge, clicking the banner jumps/cycles to flagged board(s) without filtering or changing zoom and pulses a tile-fill-colored ring around the Needs Action tile(s), moderator feedback shows, and resubmitting works.',
     preset: 'standard',
     targetEventId: STANDARD_SEED_EVENT_ID,
     persona: 'player_saradomin',
