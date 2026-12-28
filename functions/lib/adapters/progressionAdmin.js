@@ -216,6 +216,30 @@ function createFirebaseAdminProgressionStore(db) {
             };
             return summary;
         },
+        async listBoardActivity(eventId) {
+            const snap = await db
+                .collection('events')
+                .doc(eventId)
+                .collection('boardActivity')
+                .get();
+            const result = {};
+            for (const docSnap of snap.docs) {
+                const d = docSnap.data() || {};
+                const boardId = typeof d.boardId === 'string' && d.boardId ? d.boardId : docSnap.id;
+                result[docSnap.id] = {
+                    eventId: typeof d.eventId === 'string' ? d.eventId : eventId,
+                    boardId,
+                    recentActivity: Array.isArray(d.recentActivity)
+                        ? d.recentActivity
+                        : [],
+                    timelineEvents: Array.isArray(d.timelineEvents)
+                        ? d.timelineEvents
+                        : [],
+                    updatedAt: (0, progressionSync_1.toMillisLike)(d.updatedAt),
+                };
+            }
+            return result;
+        },
         async getTeamAccess(eventId, teamId) {
             const snap = await db
                 .collection('events')
@@ -377,6 +401,14 @@ function createFirebaseAdminProgressionStore(db) {
                 const summaryRef = eventRef.collection('standings').doc('summary');
                 const summaryDoc = payload.standingsSummary;
                 ops.push((batch) => batch.set(summaryRef, summaryDoc));
+            }
+            for (const activityDoc of payload.boardActivityUpdates || []) {
+                const ref = eventRef.collection('boardActivity').doc(activityDoc.boardId);
+                ops.push((batch) => batch.set(ref, activityDoc));
+            }
+            for (const boardId of payload.deleteBoardActivityIds || []) {
+                const ref = eventRef.collection('boardActivity').doc(boardId);
+                ops.push((batch) => batch.delete(ref));
             }
             if (ops.length === 0)
                 return;

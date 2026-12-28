@@ -90,6 +90,11 @@ rules_version = '2';
 // Fields: StandingsSummaryDoc (eventId, scoringMode, entries list, recentActivity? list <= 60, timelineEvents? list <= 500, updatedAt)
 //   1-read spoiler-free leaderboard summary (gated by scoreboardVisibility and censorTilesBeforeEvent).
 //
+// Subcollection: events/{eventId}/boardActivity
+// Document ID: {boardId}
+// Fields: BoardActivityDoc (eventId, boardId, recentActivity? list <= 60, timelineEvents? list <= 500, updatedAt)
+//   Spoiler-gated per-board activity & timeline slice (gated by scoreboardVisibility, censorTilesBeforeEvent, and board unlock state).
+//
 // Subcollection: events/{eventId}/members
 // Document ID: {memberUid}
 // Fields:
@@ -611,6 +616,17 @@ service cloud.firestore {
         isOptionalTimestampOrNumber(data, 'updatedAt');
     }
 
+    function isValidBoardActivity(data, eventId, boardId) {
+      return data.keys().hasOnly([
+          'eventId', 'boardId', 'recentActivity', 'timelineEvents', 'updatedAt'
+        ]) &&
+        data.get('eventId', eventId) == eventId &&
+        data.get('boardId', boardId) == boardId &&
+        isOptionalList(data, 'recentActivity', 60) &&
+        isOptionalList(data, 'timelineEvents', 500) &&
+        isOptionalTimestampOrNumber(data, 'updatedAt');
+    }
+
     function isValidEventMember(data, eventId, memberUid) {
       return data.keys().hasOnly([
           'uid', 'discordId', 'eventId', 'role', 'teamId',
@@ -985,6 +1001,22 @@ service cloud.firestore {
           isEventAdmin(eventId) &&
           docId == 'summary' &&
           isValidStandingsSummary(request.resource.data, eventId);
+        allow delete: if (isSiteAdmin() && isEventDraft(eventId)) ||
+          (!isEventArchived(eventId) && isEventAdmin(eventId));
+      }
+
+      // Spoiler-Gated Per-Board Activity & Timeline (`events/{eventId}/boardActivity/{boardId}`)
+      match /boardActivity/{boardId} {
+        allow read: if isEventMod(eventId) ||
+          (isSiteAdmin() && isEventDraft(eventId)) || (
+          !isEventRestrictedFromPublic(eventId) &&
+          !isCensored(eventId) &&
+          canCallerReadStandingsSummary(eventId) &&
+          (isPublicStarterBoard(eventId, boardId) || isBoardUnlockedForCaller(eventId, boardId))
+        );
+        allow create, update: if !isEventArchived(eventId) &&
+          isEventAdmin(eventId) &&
+          isValidBoardActivity(request.resource.data, eventId, boardId);
         allow delete: if (isSiteAdmin() && isEventDraft(eventId)) ||
           (!isEventArchived(eventId) && isEventAdmin(eventId));
       }

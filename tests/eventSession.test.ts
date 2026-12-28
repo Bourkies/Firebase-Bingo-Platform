@@ -1039,4 +1039,114 @@ describe('resolveEventSubscriptionScope (firestore.rules mirror)', () => {
     expect(gateway.getListenerCounts().boardDocs).toBe(1);
     expect(gateway.getListenerCounts().teamAccess).toBe(1);
   });
+
+  it('enforces canSubscribeBoardActivity across spectator, locked/unlocked, members_only, censored, and staff', () => {
+    const baseMeta = makeEventMeta({ id: 'ev_ba', status: 'active' });
+    const privatePublicSb = buildDefaultEventConfig({
+      id: 'ev_ba',
+      boardVisibility: 'private',
+      scoreboardVisibility: 'public',
+      censorTilesBeforeEvent: false,
+    });
+    const privateMembersSb = buildDefaultEventConfig({
+      id: 'ev_ba',
+      boardVisibility: 'private',
+      scoreboardVisibility: 'members_only',
+      censorTilesBeforeEvent: false,
+    });
+    const censoredConfig = buildDefaultEventConfig({
+      id: 'ev_ba',
+      boardVisibility: 'private',
+      scoreboardVisibility: 'public',
+      censorTilesBeforeEvent: true,
+    });
+
+    const spectatorScope = resolveEventSubscriptionScope({
+      userProfile: null,
+      activeEventMember: null,
+      eventMeta: baseMeta,
+      config: privatePublicSb,
+      isConfigLoaded: true,
+      isEventLoaded: true,
+      isMembershipsReady: true,
+    });
+    expect(
+      spectatorScope.canSubscribeBoardActivity({
+        boardId: 'board_2',
+        isStandingsOnly: true,
+        isScoreboardUnblocked: true,
+        isUnlockedForCaller: false,
+      })
+    ).toBe(false);
+    expect(
+      spectatorScope.canSubscribeBoardActivity({
+        boardId: 'board_2',
+        isStandingsOnly: true,
+        isScoreboardUnblocked: true,
+        isUnlockedForCaller: true,
+      })
+    ).toBe(true);
+
+    const spectatorMembersScope = resolveEventSubscriptionScope({
+      userProfile: null,
+      activeEventMember: null,
+      eventMeta: baseMeta,
+      config: privateMembersSb,
+      isConfigLoaded: true,
+      isEventLoaded: true,
+      isMembershipsReady: true,
+    });
+    expect(
+      spectatorMembersScope.canSubscribeBoardActivity({
+        boardId: 'board_2',
+        isStandingsOnly: true,
+        isScoreboardUnblocked: true,
+        isUnlockedForCaller: true,
+      })
+    ).toBe(false);
+
+    const censoredPlayerScope = resolveEventSubscriptionScope({
+      userProfile: makeProfile({ uid: 'discord_p1' }),
+      activeEventMember: makeMember({ uid: 'discord_p1', eventId: 'ev_ba', role: 'player', teamId: 't1' }),
+      eventMeta: baseMeta,
+      config: censoredConfig,
+      isConfigLoaded: true,
+      isEventLoaded: true,
+      isMembershipsReady: true,
+    });
+    expect(
+      censoredPlayerScope.canSubscribeBoardActivity({
+        boardId: 'board_2',
+        isStandingsOnly: true,
+        isScoreboardUnblocked: true,
+        isUnlockedForCaller: true,
+      })
+    ).toBe(false);
+
+    const staffScope = resolveEventSubscriptionScope({
+      userProfile: makeProfile({ uid: 'discord_admin' }),
+      activeEventMember: makeMember({ uid: 'discord_admin', eventId: 'ev_ba', role: 'event_admin', teamId: null }),
+      eventMeta: baseMeta,
+      config: censoredConfig,
+      isConfigLoaded: true,
+      isEventLoaded: true,
+      isMembershipsReady: true,
+    });
+    expect(
+      staffScope.canSubscribeBoardActivity({
+        boardId: 'board_2',
+        isStandingsOnly: true,
+        isScoreboardUnblocked: true,
+        isUnlockedForCaller: true,
+      })
+    ).toBe(true);
+    expect(
+      staffScope.canSubscribeBoardActivity({
+        boardId: 'board_2',
+        isStandingsOnly: false,
+        isScoreboardUnblocked: true,
+        isUnlockedForCaller: true,
+      })
+    ).toBe(false);
+  });
 });

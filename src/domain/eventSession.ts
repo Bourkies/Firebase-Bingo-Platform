@@ -1,5 +1,6 @@
 import type {
   AppRegistryConfig,
+  BoardActivityDoc,
   BoardDoc,
   EventConfig,
   EventMember,
@@ -53,6 +54,12 @@ export interface EventSubscriptionScope {
   canSubscribeStandingsSummary: (params: {
     isStandingsOnly: boolean;
     isScoreboardUnblocked: boolean;
+  }) => boolean;
+  canSubscribeBoardActivity: (params: {
+    boardId: string | null | undefined;
+    isStandingsOnly: boolean;
+    isScoreboardUnblocked: boolean;
+    isUnlockedForCaller: boolean;
   }) => boolean;
 }
 
@@ -143,6 +150,25 @@ export function resolveEventSubscriptionScope(
       if (config.censorTilesBeforeEvent) return false;
       return scoreboardVis === 'public' || (scoreboardVis === 'members_only' && hasMembership);
     },
+    canSubscribeBoardActivity: ({
+      boardId,
+      isStandingsOnly,
+      isScoreboardUnblocked,
+      isUnlockedForCaller,
+    }) => {
+      if (
+        !canReadProtectedBoardData ||
+        !isStandingsOnly ||
+        !isScoreboardUnblocked ||
+        !boardId ||
+        !isUnlockedForCaller
+      ) {
+        return false;
+      }
+      if (isStaff) return true;
+      if (config.censorTilesBeforeEvent) return false;
+      return scoreboardVis === 'public' || (scoreboardVis === 'members_only' && hasMembership);
+    },
   };
 }
 
@@ -205,6 +231,12 @@ export interface EventSessionGateway {
     onUpdate: (summary: StandingsSummaryDoc | null) => void,
     onError: (error: Error) => void
   ): EventSessionUnsubscribe;
+  subscribeBoardActivity?(
+    eventId: string,
+    boardId: string,
+    onUpdate: (activityDoc: BoardActivityDoc | null) => void,
+    onError: (error: Error) => void
+  ): EventSessionUnsubscribe;
   subscribeAdjustments?(
     eventId: string,
     teamIdFilter: string | null | undefined,
@@ -229,6 +261,7 @@ export interface InMemoryEventSessionOptions {
   initialBoardDocs?: Record<string, BoardDoc | null>;
   initialTeamAccess?: Record<string, TeamAccessDoc | null>;
   initialStandingsSummaries?: Record<string, StandingsSummaryDoc | null>;
+  initialBoardActivity?: Record<string, BoardActivityDoc | null>;
   initialAdjustments?: Record<string, ScoreAdjustment[]>;
   deferInitialEmissions?: boolean;
 }
@@ -449,6 +482,9 @@ export function createInMemoryEventSessionGateway(
   const standingsSummaryMap = new Map<string, StandingsSummaryDoc | null>(
     Object.entries(options.initialStandingsSummaries ?? {})
   );
+  const boardActivityMap = new Map<string, BoardActivityDoc | null>(
+    Object.entries(options.initialBoardActivity ?? {})
+  );
   const adjustmentsMap = new Map<string, ScoreAdjustment[]>(
     Object.entries(options.initialAdjustments ?? {})
   );
@@ -472,6 +508,10 @@ export function createInMemoryEventSessionGateway(
   const standingsSummaryListeners = new Map<
     string,
     Set<ListenerEntry<StandingsSummaryDoc | null>>
+  >();
+  const boardActivityListeners = new Map<
+    string,
+    Set<ListenerEntry<BoardActivityDoc | null>>
   >();
   const adjustmentsListeners = new Map<string, Set<ListenerEntry<ScoreAdjustment[]>>>();
 
@@ -579,6 +619,16 @@ export function createInMemoryEventSessionGateway(
       const unsub = addMapListener(standingsSummaryListeners, eventId, entry);
       if (!defer && standingsSummaryMap.has(eventId)) {
         onUpdate(standingsSummaryMap.get(eventId) ?? null);
+      }
+      return unsub;
+    },
+
+    subscribeBoardActivity(eventId, boardId, onUpdate, onError) {
+      const key = `${eventId}::${boardId}`;
+      const entry: ListenerEntry<BoardActivityDoc | null> = { onUpdate, onError };
+      const unsub = addMapListener(boardActivityListeners, key, entry);
+      if (!defer && boardActivityMap.has(key)) {
+        onUpdate(boardActivityMap.get(key) ?? null);
       }
       return unsub;
     },

@@ -2455,7 +2455,8 @@ dialog.modal-dialog::backdrop {
 }
 
 .board-legend-pill-count {
-  font-family: var(--font-mono);
+  font-family: inherit;
+  font-variant-numeric: tabular-nums;
   font-size: 0.7rem;
   opacity: 0.78;
 }

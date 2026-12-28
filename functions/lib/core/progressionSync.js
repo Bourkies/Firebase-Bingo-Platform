@@ -7,6 +7,7 @@ exports.hasProgressionBoardDocChanged = hasProgressionBoardDocChanged;
 exports.needsTeamAccessSync = needsTeamAccessSync;
 exports.needsStandingsSummarySync = needsStandingsSummarySync;
 exports.needsServerProgressionSync = needsServerProgressionSync;
+exports.needsBoardActivityDocs = needsBoardActivityDocs;
 exports.toMillisLike = toMillisLike;
 exports.toOptionalMillisLike = toOptionalMillisLike;
 exports.isLegacyImportedSubmission = isLegacyImportedSubmission;
@@ -177,6 +178,17 @@ function needsStandingsSummarySync(config) {
 function needsServerProgressionSync(config) {
     return needsTeamAccessSync(config) || needsStandingsSummarySync(config);
 }
+/**
+ * Returns `true` when private multi-board masking is active and at least one feed/chart
+ * needs per-board spoiler-gated `events/{eventId}/boardActivity/{boardId}` docs.
+ */
+function needsBoardActivityDocs(config, boards, vis) {
+    return (needsStandingsSummarySync(config) &&
+        boards.length > 1 &&
+        config.boardVisibility === 'private' &&
+        vis.maskLockedBoardActivity &&
+        (vis.showActivityFeed || (vis.showProgressChart && vis.showRivalScores)));
+}
 function toMillisLike(val) {
     if (typeof val === 'number' && Number.isFinite(val))
         return val;
@@ -340,7 +352,7 @@ function buildTeamSpoilerSafeFeedAndTimeline(params) {
     const needActivity = vis.showActivityFeed;
     const needTimeline = vis.showProgressChart && vis.showRivalScores;
     if (!needActivity && !needTimeline) {
-        return { activity: [], timeline: [] };
+        return { activity: [], timeline: [], unmaskedByBoard: {} };
     }
     const isMultiBoard = boards.length > 1;
     const defaultBoardId = boards[0]?.id;
@@ -348,6 +360,13 @@ function buildTeamSpoilerSafeFeedAndTimeline(params) {
     const shouldMaskNonStarter = isMultiBoard && config.boardVisibility === 'private' && vis.maskLockedBoardActivity;
     const activity = [];
     const timeline = [];
+    const unmaskedByBoard = {};
+    const ensureBoardBucket = (bid) => {
+        if (!unmaskedByBoard[bid]) {
+            unmaskedByBoard[bid] = { activity: [], timeline: [] };
+        }
+        return unmaskedByBoard[bid];
+    };
     for (const [tileId, state] of Object.entries(tileStates || {})) {
         if (!(0, progression_1.isTileStatusScored)(state.status, scoreOnVerifiedOnly))
             continue;
@@ -363,7 +382,8 @@ function buildTeamSpoilerSafeFeedAndTimeline(params) {
             : board?.hideTitleUntilUnlocked
                 ? `Board ${board.order + 1} Tile`
                 : `${board?.title?.trim() || `Board ${(board?.order ?? 0) + 1}`} Tile`;
-        const safeTileName = isMasked ? maskedTitle : tile?.name || tileId;
+        const realTileName = tile?.name || tileId;
+        const safeTileName = isMasked ? maskedTitle : realTileName;
         if (needActivity && compTs > 0) {
             activity.push({
                 teamId,
@@ -376,6 +396,19 @@ function buildTeamSpoilerSafeFeedAndTimeline(params) {
                 players,
                 isMasked,
             });
+            if (isMasked) {
+                ensureBoardBucket(boardId).activity.push({
+                    teamId,
+                    boardId,
+                    tileId,
+                    tileName: realTileName,
+                    tilePoints: vis.showRivalScores ? pts : 0,
+                    status: state.status,
+                    timestamp: compTs,
+                    players,
+                    isMasked: false,
+                });
+            }
         }
         const delta = useTilePoints ? pts : 1;
         if (needTimeline && compTs > 0 && delta > 0) {
@@ -392,6 +425,22 @@ function buildTeamSpoilerSafeFeedAndTimeline(params) {
                 reason: null,
                 isMasked,
             });
+            if (isMasked) {
+                // Never duplicate adjustment events here; adjustments remain unmasked on `standings/summary`.
+                ensureBoardBucket(boardId).timeline.push({
+                    teamId,
+                    timestamp: compTs,
+                    kind: 'tile',
+                    delta,
+                    boardId,
+                    tileId,
+                    tileName: realTileName,
+                    isBonusTile: Boolean(tile?.isBonusTile),
+                    players,
+                    reason: null,
+                    isMasked: false,
+                });
+            }
         }
     }
     if (needTimeline && useTilePoints) {
@@ -413,7 +462,7 @@ function buildTeamSpoilerSafeFeedAndTimeline(params) {
             });
         }
     }
-    return { activity, timeline };
+    return { activity, timeline, unmaskedByBoard };
 }
 function createProgressionSyncModule(store, options) {
     const getNow = options?.now ?? Date.now;
@@ -522,12 +571,15 @@ function createProgressionSyncModule(store, options) {
         if (status === 'draft' && teamIds.length === 0) {
             return { skipped: true, reason: 'not_required' };
         }
-        const [boardDocs, activeSubmissions, activeAdjustments, existingAccess] = await Promise.all([
+        const [boardDocs, activeSubmissions, activeAdjustments, existingAccess, existingBoardActivity] = await Promise.all([
             store.listBoards(eventId),
             store.listActiveSubmissions(eventId),
             store.listActiveAdjustments(eventId),
             needAccess || needAccessRank
                 ? store.listTeamAccess(eventId)
+                : Promise.resolve({}),
+            needSummary && store.listBoardActivity
+                ? store.listBoardActivity(eventId)
                 : Promise.resolve({}),
         ]);
         const boards = (0, progression_1.resolveEventBoards)(config.boards, config.boardTitle || 'Main Board');
@@ -594,6 +646,8 @@ function createProgressionSyncModule(store, options) {
         }
         let standingsSummary = null;
         let standingsCount = 0;
+        const boardActivityUpdates = [];
+        const deleteBoardActivityIds = [];
         if (needSummary) {
             const rankedEntries = (0, progression_1.rankStandingsWithConfig)(entries, effectiveRanking, useTilePoints);
             if (needAccessRank) {
@@ -637,6 +691,11 @@ function createProgressionSyncModule(store, options) {
             const allowedTeamIds = new Set(summaryEntries.map((e) => e.teamId));
             const allActivity = [];
             const allTimeline = [];
+            const needBoardActivity = needsBoardActivityDocs(config, boards, vis);
+            const nonStarterBoards = boards.filter((b) => !isStarterBoard(b));
+            const nonStarterBoardIds = new Set(nonStarterBoards.map((b) => b.id));
+            const unmaskedActivityByBoard = new Map();
+            const unmaskedTimelineByBoard = new Map();
             for (const teamId of allowedTeamIds) {
                 const built = buildTeamSpoilerSafeFeedAndTimeline({
                     teamId,
@@ -652,6 +711,57 @@ function createProgressionSyncModule(store, options) {
                 });
                 allActivity.push(...built.activity);
                 allTimeline.push(...built.timeline);
+                if (needBoardActivity) {
+                    for (const [bid, bucket] of Object.entries(built.unmaskedByBoard)) {
+                        if (!nonStarterBoardIds.has(bid))
+                            continue;
+                        if (bucket.activity.length > 0) {
+                            const list = unmaskedActivityByBoard.get(bid);
+                            if (list)
+                                list.push(...bucket.activity);
+                            else
+                                unmaskedActivityByBoard.set(bid, [...bucket.activity]);
+                        }
+                        if (bucket.timeline.length > 0) {
+                            const list = unmaskedTimelineByBoard.get(bid);
+                            if (list)
+                                list.push(...bucket.timeline);
+                            else
+                                unmaskedTimelineByBoard.set(bid, [...bucket.timeline]);
+                        }
+                    }
+                }
+            }
+            if (needBoardActivity) {
+                for (const board of nonStarterBoards) {
+                    const bAct = vis.showActivityFeed
+                        ? (unmaskedActivityByBoard.get(board.id) || [])
+                            .sort((a, b) => b.timestamp - a.timestamp)
+                            .slice(0, MAX_SUMMARY_ACTIVITY_ITEMS)
+                        : [];
+                    const bTime = vis.showProgressChart && vis.showRivalScores
+                        ? (unmaskedTimelineByBoard.get(board.id) || [])
+                            .sort((a, b) => a.timestamp - b.timestamp)
+                            .slice(-MAX_SUMMARY_TIMELINE_EVENTS)
+                        : [];
+                    boardActivityUpdates.push({
+                        eventId,
+                        boardId: board.id,
+                        recentActivity: bAct,
+                        timelineEvents: bTime,
+                        updatedAt: now,
+                    });
+                }
+                for (const existingId of Object.keys(existingBoardActivity)) {
+                    if (!nonStarterBoardIds.has(existingId)) {
+                        deleteBoardActivityIds.push(existingId);
+                    }
+                }
+            }
+            else {
+                for (const existingId of Object.keys(existingBoardActivity)) {
+                    deleteBoardActivityIds.push(existingId);
+                }
             }
             const recentActivity = vis.showActivityFeed
                 ? allActivity
@@ -678,10 +788,15 @@ function createProgressionSyncModule(store, options) {
                 teamAccessUpdates.push(accessUpdate);
             }
         }
-        if (teamAccessUpdates.length > 0 || standingsSummary !== null) {
+        if (teamAccessUpdates.length > 0 ||
+            standingsSummary !== null ||
+            boardActivityUpdates.length > 0 ||
+            deleteBoardActivityIds.length > 0) {
             await store.commitProgressionUpdates(eventId, {
                 teamAccessUpdates,
                 standingsSummary,
+                ...(boardActivityUpdates.length > 0 ? { boardActivityUpdates } : {}),
+                ...(deleteBoardActivityIds.length > 0 ? { deleteBoardActivityIds } : {}),
             });
         }
         return {
@@ -722,21 +837,36 @@ function createProgressionSyncModule(store, options) {
                 return { skipped: true, reason: 'not_required' };
             }
         }
+        const boards = (0, progression_1.resolveEventBoards)(config.boards, config.boardTitle || 'Main Board');
+        const vis = (0, progression_1.resolveVisibilityConfig)(config.visibilityConfig);
+        const needBoardActivity = needSummary && needsBoardActivityDocs(config, boards, vis);
+        const nonStarterBoards = boards.filter((b) => !isStarterBoard(b));
         // Redacted or top-3-scoped summaries strip data needed for incremental re-ranking,
         // so fall back to a clean full recompute reusing the already-loaded status & config.
         let existingSummary = null;
+        let existingBoardActivity = {};
         if (needSummary) {
-            const vis = (0, progression_1.resolveVisibilityConfig)(config.visibilityConfig);
             if (config.boardVisibility === 'private' &&
                 (!vis.showRivalStage || !vis.showRivalScores || vis.standingsScope === 'top_3')) {
                 return syncEventProgression(eventId, { status, config });
             }
-            existingSummary = await store.getStandingsSummary(eventId);
+            const [loadedSummary, loadedBoardActivity] = await Promise.all([
+                store.getStandingsSummary(eventId),
+                needBoardActivity && store.listBoardActivity
+                    ? store.listBoardActivity(eventId)
+                    : Promise.resolve({}),
+            ]);
+            existingSummary = loadedSummary;
+            existingBoardActivity = loadedBoardActivity;
             if (!existingSummary || !existingSummary.entries.some((e) => e.teamId === teamId)) {
                 return syncEventProgression(eventId, { status, config });
             }
+            if (needBoardActivity &&
+                store.listBoardActivity &&
+                nonStarterBoards.some((b) => !existingBoardActivity[b.id])) {
+                return syncEventProgression(eventId, { status, config });
+            }
         }
-        const vis = (0, progression_1.resolveVisibilityConfig)(config.visibilityConfig);
         const needRosterNames = needSummary &&
             vis.showActivityContributors &&
             (vis.showActivityFeed || (vis.showProgressChart && vis.showRivalScores));
@@ -749,7 +879,6 @@ function createProgressionSyncModule(store, options) {
                 ? store.listTeamRosterNames(eventId)
                 : Promise.resolve({}),
         ]);
-        const boards = (0, progression_1.resolveEventBoards)(config.boards, config.boardTitle || 'Main Board');
         const defaultBoardId = boards[0]?.id;
         const scoringMode = config.scoringMode ?? 'total_points';
         const useTilePoints = (0, progression_1.resolveUseTilePoints)(config);
@@ -775,6 +904,7 @@ function createProgressionSyncModule(store, options) {
         const teamAccessUpdates = needAccess && accessUpdate ? [accessUpdate] : [];
         let standingsSummary = null;
         let standingsCount = 0;
+        const boardActivityUpdates = [];
         if (needSummary && existingSummary) {
             const mergedEntries = existingSummary.entries.map((existing) => existing.teamId === teamId ? entry : existing);
             const rankedEntries = (0, progression_1.rankStandingsWithConfig)(mergedEntries, effectiveRanking, useTilePoints);
@@ -815,11 +945,43 @@ function createProgressionSyncModule(store, options) {
                 updatedAt: now,
             };
             standingsCount = rankedEntries.length;
+            if (needBoardActivity) {
+                for (const board of nonStarterBoards) {
+                    const prevDoc = existingBoardActivity[board.id];
+                    const bucket = teamBuilt.unmaskedByBoard[board.id];
+                    const nextActivity = vis.showActivityFeed
+                        ? [
+                            ...(prevDoc?.recentActivity || []).filter((item) => item.teamId !== teamId),
+                            ...(bucket?.activity || []),
+                        ]
+                            .sort((a, b) => b.timestamp - a.timestamp)
+                            .slice(0, MAX_SUMMARY_ACTIVITY_ITEMS)
+                        : [];
+                    const nextTimeline = vis.showProgressChart && vis.showRivalScores
+                        ? [
+                            ...(prevDoc?.timelineEvents || []).filter((ev) => ev.teamId !== teamId),
+                            ...(bucket?.timeline || []),
+                        ]
+                            .sort((a, b) => a.timestamp - b.timestamp)
+                            .slice(-MAX_SUMMARY_TIMELINE_EVENTS)
+                        : [];
+                    boardActivityUpdates.push({
+                        eventId,
+                        boardId: board.id,
+                        recentActivity: nextActivity,
+                        timelineEvents: nextTimeline,
+                        updatedAt: now,
+                    });
+                }
+            }
         }
-        if (teamAccessUpdates.length > 0 || standingsSummary !== null) {
+        if (teamAccessUpdates.length > 0 ||
+            standingsSummary !== null ||
+            boardActivityUpdates.length > 0) {
             await store.commitProgressionUpdates(eventId, {
                 teamAccessUpdates,
                 standingsSummary,
+                ...(boardActivityUpdates.length > 0 ? { boardActivityUpdates } : {}),
             });
         }
         return {
@@ -836,16 +998,22 @@ function createProgressionSyncModule(store, options) {
 }
 function createInMemoryProgressionStore(initial = {}) {
     const standingsByEvent = new Map();
+    const boardActivityByEvent = new Map();
+    for (const [eventId, map] of Object.entries(initial.boardActivity || {})) {
+        boardActivityByEvent.set(eventId, structuredClone(map));
+    }
     const teamAccessByEvent = new Map();
     for (const [eventId, accessMap] of Object.entries(initial.teamAccess || {})) {
         teamAccessByEvent.set(eventId, structuredClone(accessMap));
     }
     const store = {
         standingsByEvent,
+        boardActivityByEvent,
         teamAccessByEvent,
         commitCount: 0,
         teamAccessWrites: 0,
         standingsWrites: 0,
+        boardActivityWrites: 0,
         configReads: 0,
         fullSubmissionListReads: 0,
         teamSubmissionListReads: 0,
@@ -860,6 +1028,9 @@ function createInMemoryProgressionStore(initial = {}) {
         async getStandingsSummary(eventId) {
             const summary = standingsByEvent.get(eventId) ?? null;
             return summary ? structuredClone(summary) : null;
+        },
+        async listBoardActivity(eventId) {
+            return structuredClone(boardActivityByEvent.get(eventId) || {});
         },
         async getTeamAccess(eventId, teamId) {
             const doc = teamAccessByEvent.get(eventId)?.[teamId] ?? null;
@@ -902,6 +1073,18 @@ function createInMemoryProgressionStore(initial = {}) {
             if (payload.standingsSummary !== null) {
                 standingsByEvent.set(eventId, structuredClone(payload.standingsSummary));
                 store.standingsWrites += 1;
+            }
+            if ((payload.boardActivityUpdates && payload.boardActivityUpdates.length > 0) ||
+                (payload.deleteBoardActivityIds && payload.deleteBoardActivityIds.length > 0)) {
+                const nextActivityMap = { ...(boardActivityByEvent.get(eventId) || {}) };
+                for (const id of payload.deleteBoardActivityIds || []) {
+                    delete nextActivityMap[id];
+                }
+                for (const doc of payload.boardActivityUpdates || []) {
+                    nextActivityMap[doc.boardId] = structuredClone(doc);
+                    store.boardActivityWrites += 1;
+                }
+                boardActivityByEvent.set(eventId, nextActivityMap);
             }
         },
     };
