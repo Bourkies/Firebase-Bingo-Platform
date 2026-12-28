@@ -399,9 +399,9 @@ export const SMOKE_TEST_ITEMS: QaCheckItem[] = [
   {
     id: 'scoreboard_polish_and_2d_timeline',
     section: 'Lifecycle, Views & Responsive UX',
-    title: 'Scoreboard gradient frames, B2 own-team wash, TeamPicker & 2D Timeline',
+    title: 'Scoreboard gradient frames, Activity Feed polish, TeamPicker & 2D Timeline',
     instructions:
-      'On #overview (Scoreboard), verify card-free "Championship Scoreboard" header (no subtitle), static "Standings" / "Activity Feed" / "Timeline" headings with icons, Gradient Frame borders on podium & activity cards (both solid and multi-color teams), B2 dual-color wash for your own team (no "YOU" badge), dashed rank-gap divider in Top 3 (+ Own Team) mode, scrollbar gutter clear of Activity Feed right borders, and Popover TeamPicker truncation on 390px mobile with your team pinned at top. Test Timeline 2D X+Y zoom/pan (Ctrl+scroll, double-click, drag when zoomed) and the expandable "Teams & Legend (X/Y)" checklist panel.',
+      'On #overview (Scoreboard), verify card-free "Championship Scoreboard" header (no subtitle), static "Standings" / "Activity Feed" / "Timeline" headings with icons, Gradient Frame borders on podium & activity cards (both solid and multi-color teams), B2 dual-color wash for your own team (no "YOU" badge), dashed rank-gap divider in Top 3 (+ Own Team) mode, and Popover TeamPicker truncation on 390px mobile with your team pinned at top. In Activity Feed, verify uniform 55/45 grid with hairline divider (switches uniformly to 2-row stacked at <= 470px feed width), strong team-colored clickable/hoverable team name & icon opening Team Scorecard, themed accent tile name with status-free visibility-aware hover tooltip (no VERIFIED/SUBMITTED badge; locked boards stay masked), smart timestamps (Just now / Xm / Xh Ym / Xh / short date), and individual contributor pills collapsing dynamically into an overlapping "N members" avatar stack popover. Test Timeline 2D X+Y zoom/pan (Ctrl+scroll, double-click, drag when zoomed) and the expandable "Teams & Legend (X/Y)" checklist panel.',
     preset: 'any',
     persona: 'player_saradomin',
     route: 'overview',

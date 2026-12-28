@@ -18,7 +18,11 @@ import {
 } from '../../domain/teamColors';
 import { getTeamCaptainNames } from '../../domain/roster';
 import type { EventAccessPolicy } from '../../domain/accessPolicy';
-import type { ScoreboardViewProjection } from '../../domain/visibilityProjection';
+import type {
+  ActivityTileTooltipData,
+  ScoreboardViewProjection,
+} from '../../domain/visibilityProjection';
+import { formatSmartActivityTimestamp } from '../../utils/activityTime';
 import { TeamIcon } from '../ui/TeamSwatch';
 import { TeamPicker } from '../ui/TeamPicker';
 import { TileIdentityEmblem } from '../board/TileIdentityEmblem';
@@ -26,6 +30,12 @@ import { computeTooltipCoords } from '../ui/FloatingPopoverTooltip';
 import { ScoreboardProgressChart } from './ScoreboardProgressChart';
 import { TeamHoverTooltip } from './TeamHoverTooltip';
 import { TeamScorecardModal } from './TeamScorecardModal';
+import { ActivityTileTooltip } from './ActivityTileTooltip';
+import {
+  ActivityContributorsRow,
+  type ActivityContributorPlayer,
+} from './ActivityContributorsRow';
+import { ActivityContributorsTooltip } from './ActivityContributorsTooltip';
 import type { TeamDefinition } from '../../types';
 
 export interface ScoreboardViewProps {
@@ -59,25 +69,80 @@ export const ScoreboardView: React.FC<ScoreboardViewProps> = ({
   const teamTooltipRef = useRef<HTMLDivElement | null>(null);
   const teamPointerRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
 
-  const positionTeamTooltip = useCallback((clientX: number, clientY: number) => {
-    teamPointerRef.current = { x: clientX, y: clientY };
-    const el = teamTooltipRef.current;
-    if (!el) return;
-    const coords = computeTooltipCoords(
-      clientX,
-      clientY,
-      el.offsetWidth,
-      el.offsetHeight,
-      window.innerWidth,
-      window.innerHeight
-    );
-    el.style.left = `${coords.left}px`;
-    el.style.top = `${coords.top}px`;
+  const [hoveredActivityTile, setHoveredActivityTile] = useState<ActivityTileTooltipData | null>(null);
+  const tileTooltipRef = useRef<HTMLDivElement | null>(null);
+  const tilePointerRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+
+  const [hoveredContributors, setHoveredContributors] = useState<ActivityContributorPlayer[] | null>(null);
+  const contribTooltipRef = useRef<HTMLDivElement | null>(null);
+  const contribPointerRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setNowMs(Date.now()), 60_000);
+    return () => window.clearInterval(timer);
   }, []);
+
+  const positionTooltipEl = useCallback(
+    (
+      el: HTMLDivElement | null,
+      pointerRef: React.MutableRefObject<{ x: number; y: number }>,
+      clientX: number,
+      clientY: number
+    ) => {
+      pointerRef.current = { x: clientX, y: clientY };
+      if (!el) return;
+      const coords = computeTooltipCoords(
+        clientX,
+        clientY,
+        el.offsetWidth,
+        el.offsetHeight,
+        window.innerWidth,
+        window.innerHeight
+      );
+      el.style.left = `${coords.left}px`;
+      el.style.top = `${coords.top}px`;
+    },
+    []
+  );
+
+  const positionTeamTooltip = useCallback(
+    (clientX: number, clientY: number) =>
+      positionTooltipEl(teamTooltipRef.current, teamPointerRef, clientX, clientY),
+    [positionTooltipEl]
+  );
+
+  const positionTileTooltip = useCallback(
+    (clientX: number, clientY: number) =>
+      positionTooltipEl(tileTooltipRef.current, tilePointerRef, clientX, clientY),
+    [positionTooltipEl]
+  );
+
+  const showContributorsPopover = useCallback(
+    (players: ActivityContributorPlayer[], anchorRect: DOMRect) => {
+      setHoveredScorecardTeamId(null);
+      setHoveredActivityTile(null);
+      setHoveredContributors(players);
+      positionTooltipEl(
+        contribTooltipRef.current,
+        contribPointerRef,
+        anchorRect.left,
+        anchorRect.bottom - 4
+      );
+    },
+    [positionTooltipEl]
+  );
+
+  const hideContributorsPopover = useCallback(() => setHoveredContributors(null), []);
+  const hideActivityTileTooltip = useCallback(() => setHoveredActivityTile(null), []);
+  const hideTeamTooltip = useCallback(() => setHoveredScorecardTeamId(null), []);
 
   useEffect(() => {
     setSelectedScorecardTeamId(null);
     setHoveredScorecardTeamId(null);
+    setHoveredActivityTile(null);
+    setHoveredContributors(null);
   }, [eventId]);
 
   const rankByTeamId = useMemo(() => {
@@ -626,6 +691,43 @@ export const ScoreboardView: React.FC<ScoreboardViewProps> = ({
                       ) : (
                         projection.activityFeed.map((item, i) => {
                           const isOwn = Boolean(userTeamId && item.teamId === userTeamId);
+                          const timeLabel = formatSmartActivityTimestamp(item.timestamp, nowMs);
+                          const canShowContribs =
+                            (policy.scoreboard.canSeeContributorNames || isOwn) &&
+                            item.playerDetails.length > 0;
+                          const handleTeamEnter = (e: React.MouseEvent<HTMLButtonElement>) => {
+                            setHoveredActivityTile(null);
+                            setHoveredContributors(null);
+                            teamPointerRef.current = { x: e.clientX, y: e.clientY };
+                            setHoveredScorecardTeamId(item.teamId);
+                            positionTeamTooltip(e.clientX, e.clientY);
+                          };
+                          const handleTeamClick = () => {
+                            setHoveredScorecardTeamId(null);
+                            setHoveredActivityTile(null);
+                            setHoveredContributors(null);
+                            setSelectedScorecardTeamId(item.teamId);
+                          };
+                          const handleTileEnter = (e: React.MouseEvent<HTMLDivElement>) => {
+                            const tipData = projection.resolveActivityTileTooltip(item);
+                            if (!tipData) return;
+                            setHoveredScorecardTeamId(null);
+                            setHoveredContributors(null);
+                            tilePointerRef.current = { x: e.clientX, y: e.clientY };
+                            setHoveredActivityTile(tipData);
+                            positionTileTooltip(e.clientX, e.clientY);
+                          };
+                          const handleTileFocus = (e: React.FocusEvent<HTMLDivElement>) => {
+                            const tipData = projection.resolveActivityTileTooltip(item);
+                            if (!tipData) return;
+                            const rect = e.currentTarget.getBoundingClientRect();
+                            setHoveredScorecardTeamId(null);
+                            setHoveredContributors(null);
+                            tilePointerRef.current = { x: rect.left, y: rect.bottom };
+                            setHoveredActivityTile(tipData);
+                            positionTileTooltip(rect.left, rect.bottom);
+                          };
+
                           return (
                             <div
                               key={`${item.teamId}_${item.tileId || 'masked'}_${item.timestamp}_${i}`}
@@ -638,103 +740,95 @@ export const ScoreboardView: React.FC<ScoreboardViewProps> = ({
                               }
                             >
                               <div className="scoreboard-activity-r4c-team">
-                                <TeamIcon
-                                  team={{
-                                    name: item.teamName,
-                                    primaryColor: item.teamColor,
-                                    secondaryColor: item.teamSecondaryColor,
-                                    iconUrl: item.teamIconUrl,
-                                    iconExpression: item.teamIconExpression,
-                                    iconCrop: item.teamIconCrop,
-                                  }}
-                                  size={40}
-                                />
-                                <div style={{ minWidth: 0 }}>
-                                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
-                                    <strong style={{ color: 'var(--text-primary)', fontSize: '0.85rem' }}>
+                                <button
+                                  type="button"
+                                  className="scoreboard-activity-team-icon-btn"
+                                  aria-label={`View scorecard for ${item.teamName}`}
+                                  onClick={handleTeamClick}
+                                  onMouseEnter={handleTeamEnter}
+                                  onMouseMove={(e) => positionTeamTooltip(e.clientX, e.clientY)}
+                                  onMouseLeave={hideTeamTooltip}
+                                >
+                                  <TeamIcon
+                                    team={{
+                                      name: item.teamName,
+                                      primaryColor: item.teamColor,
+                                      secondaryColor: item.teamSecondaryColor,
+                                      iconUrl: item.teamIconUrl,
+                                      iconExpression: item.teamIconExpression,
+                                      iconCrop: item.teamIconCrop,
+                                    }}
+                                    size={40}
+                                  />
+                                </button>
+                                <div className="scoreboard-activity-r4c-team-body">
+                                  <button
+                                    type="button"
+                                    className="scoreboard-activity-team-name-btn"
+                                    onClick={handleTeamClick}
+                                    onMouseEnter={handleTeamEnter}
+                                    onMouseMove={(e) => positionTeamTooltip(e.clientX, e.clientY)}
+                                    onMouseLeave={hideTeamTooltip}
+                                  >
+                                    <span className="scoreboard-activity-team-name">
                                       {item.teamName}
-                                    </strong>
-                                    {item.timestamp > 0 && (
-                                      <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>
-                                        • {new Date(item.timestamp).toLocaleString()}
-                                      </span>
-                                    )}
-                                  </div>
-                                  {(policy.scoreboard.canSeeContributorNames || isOwn) &&
-                                    item.playerDetails.length > 0 && (
-                                      <div className="scoreboard-activity-inline-contrib">
-                                        {item.playerDetails.map((p, pIdx) => (
-                                          <React.Fragment key={`${p.name}_${pIdx}`}>
-                                            {pIdx > 0 && (
-                                              <span aria-hidden="true" style={{ color: 'var(--text-muted)' }}>
-                                                •
-                                              </span>
-                                            )}
-                                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
-                                              {p.avatarUrl ? (
-                                                <img
-                                                  src={p.avatarUrl}
-                                                  alt=""
-                                                  style={{ width: '14px', height: '14px', borderRadius: '50%', flexShrink: 0 }}
-                                                />
-                                              ) : (
-                                                <span
-                                                  aria-hidden="true"
-                                                  className="scoreboard-activity-avatar-fallback"
-                                                  style={{ backgroundColor: item.teamColor }}
-                                                >
-                                                  {(p.name || '?').trim().charAt(0).toUpperCase()}
-                                                </span>
-                                              )}
-                                              <span>{p.name}</span>
-                                            </span>
-                                          </React.Fragment>
-                                        ))}
-                                      </div>
-                                    )}
+                                    </span>
+                                  </button>
+                                  {timeLabel && (
+                                    <div
+                                      className="scoreboard-activity-time"
+                                      title={new Date(item.timestamp).toLocaleString()}
+                                    >
+                                      {timeLabel}
+                                    </div>
+                                  )}
+                                  {canShowContribs && (
+                                    <ActivityContributorsRow
+                                      players={item.playerDetails}
+                                      onShowPopover={showContributorsPopover}
+                                      onHidePopover={hideContributorsPopover}
+                                    />
+                                  )}
                                 </div>
                               </div>
 
-                              <div className="scoreboard-activity-r4c-tile">
-                                <div style={{ textAlign: 'right', minWidth: 0 }}>
-                                  <div style={{ fontWeight: 700, fontSize: '0.85rem', color: item.isMasked ? 'var(--text-secondary)' : 'var(--text-primary)' }}>
+                              <div
+                                className="scoreboard-activity-r4c-tile"
+                                tabIndex={0}
+                                onMouseEnter={handleTileEnter}
+                                onMouseMove={(e) => positionTileTooltip(e.clientX, e.clientY)}
+                                onMouseLeave={hideActivityTileTooltip}
+                                onFocus={handleTileFocus}
+                                onBlur={hideActivityTileTooltip}
+                              >
+                                <div className="scoreboard-activity-r4c-tile-body">
+                                  <div
+                                    className={`scoreboard-activity-tile-name${item.isMasked ? ' is-masked' : ''}`}
+                                  >
                                     {item.tileName}
                                   </div>
-                                  <div
-                                    className="scoreboard-activity-r4c-tile-meta"
-                                    style={{
-                                      display: 'flex',
-                                      alignItems: 'center',
-                                      justifyContent: 'flex-end',
-                                      gap: '5px',
-                                      flexWrap: 'wrap',
-                                      marginTop: '2px',
-                                    }}
-                                  >
-                                    {!item.isMasked && item.tileId && (
-                                      <span style={{ fontFamily: 'var(--font-mono)', fontSize: '0.7rem', color: 'var(--text-muted)' }}>
-                                        {item.tileId}
-                                      </span>
-                                    )}
-                                    {!projection.hidePoints && item.tilePoints > 0 && (
-                                      <span className="badge badge-unlocked" style={{ fontSize: '0.64rem', padding: '1px 6px' }}>
-                                        {item.tilePoints} pts
-                                      </span>
-                                    )}
-                                    <span
-                                      className={`badge badge-${item.status.replace('_', '-')}`}
-                                      style={{ fontSize: '0.65rem', padding: '1px 6px' }}
-                                    >
-                                      {item.status}
-                                    </span>
-                                  </div>
+                                  {((!item.isMasked && item.tileId) ||
+                                    (!projection.hidePoints && item.tilePoints > 0)) && (
+                                    <div className="scoreboard-activity-r4c-tile-meta">
+                                      {!item.isMasked && item.tileId && (
+                                        <span style={{ fontFamily: 'var(--font-mono)', fontSize: '0.68rem', color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>
+                                          {item.tileId}
+                                        </span>
+                                      )}
+                                      {!projection.hidePoints && item.tilePoints > 0 && (
+                                        <span className="badge badge-unlocked" style={{ fontSize: '0.62rem', padding: '1px 6px' }}>
+                                          {item.tilePoints} pts
+                                        </span>
+                                      )}
+                                    </div>
+                                  )}
                                 </div>
                                 {item.isMasked ? (
                                   <span className="sb-masked-emblem" aria-label="Masked locked board tile">
                                     <Lock size={18} />
                                   </span>
                                 ) : (
-                                  <TileIdentityEmblem stamp={item.tileIconStamp} size={40} />
+                                  <TileIdentityEmblem stamp={item.tileIconStamp} size={38} />
                                 )}
                               </div>
                             </div>
@@ -814,7 +908,21 @@ export const ScoreboardView: React.FC<ScoreboardViewProps> = ({
         isSpoilerRestricted={Boolean(hoveredScorecardInfo?.isSpoilerRestricted)}
         tooltipRef={teamTooltipRef}
         initialPointerRef={teamPointerRef}
-        onDismiss={() => setHoveredScorecardTeamId(null)}
+        onDismiss={hideTeamTooltip}
+      />
+
+      <ActivityTileTooltip
+        tooltip={hoveredActivityTile}
+        tooltipRef={tileTooltipRef}
+        initialPointerRef={tilePointerRef}
+        onDismiss={hideActivityTileTooltip}
+      />
+
+      <ActivityContributorsTooltip
+        players={hoveredContributors}
+        tooltipRef={contribTooltipRef}
+        initialPointerRef={contribPointerRef}
+        onDismiss={hideContributorsPopover}
       />
 
       <TeamScorecardModal

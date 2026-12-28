@@ -34,6 +34,7 @@ import type {
   TeamDefinition,
   TeamProgress,
   TileDefinition,
+  TileIconStamp,
   TileProgressStatus,
 } from '../types';
 
@@ -41,6 +42,22 @@ export type ScorecardRestrictionReason =
   | 'standings_only'
   | 'rival_scores_hidden'
   | null;
+
+export type ActivityTileTooltipData =
+  | {
+      kind: 'masked';
+      title: string;
+      points: number | null;
+    }
+  | {
+      kind: 'tile';
+      tileId: string;
+      name: string;
+      description: string;
+      isBonusTile: boolean;
+      points: number | null;
+      stamp: TileIconStamp | null;
+    };
 
 export interface ProjectedTeamScorecard {
   scorecard: TeamScorecard;
@@ -145,6 +162,7 @@ export interface ScoreboardViewProjection {
   activityFeed: ScoreActivityItem[];
   visibleAdjustments: ProjectedAdjustmentItem[];
   resolveTeamScorecard: (teamId: string | null) => ProjectedTeamScorecard | null;
+  resolveActivityTileTooltip: (item: ScoreActivityItem) => ActivityTileTooltipData | null;
 }
 
 /**
@@ -1298,6 +1316,36 @@ export function projectScoreboardView(
     };
   };
 
+  const resolveActivityTileTooltip = (
+    item: ScoreActivityItem
+  ): ActivityTileTooltipData | null => {
+    const isOwn = Boolean(userTeamId && item.teamId === userTeamId);
+    const canShowPts =
+      !hidePoints &&
+      (policy.isEffectiveGodView || vis.showRivalScores || isOwn) &&
+      item.tilePoints > 0;
+    const points = canShowPts ? item.tilePoints : null;
+
+    if (item.isMasked || shouldMaskLockedBoardForViewer(item.teamId, item.boardId ?? null)) {
+      return {
+        kind: 'masked',
+        title: item.tileName,
+        points,
+      };
+    }
+
+    const tile = item.tileId ? tiles[item.tileId] : undefined;
+    return {
+      kind: 'tile',
+      tileId: item.tileId,
+      name: tile?.name || item.tileName,
+      description: tile?.description || '',
+      isBonusTile: Boolean(tile?.isBonusTile),
+      points,
+      stamp: item.tileIconStamp ?? resolveTileIdentityStamp(tile),
+    };
+  };
+
   return {
     mode,
     isMultiBoard,
@@ -1331,5 +1379,6 @@ export function projectScoreboardView(
     activityFeed: projectedActivityFeed,
     visibleAdjustments,
     resolveTeamScorecard,
+    resolveActivityTileTooltip,
   };
 }
