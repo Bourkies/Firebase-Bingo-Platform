@@ -100,7 +100,7 @@ export const AdminPage: React.FC = () => {
   const [activeAdjustmentsCount, setActiveAdjustmentsCount] = useState<number>(0);
 
   const [sortCol, setSortCol] = useState<ReviewSortColumn>('lastEdited');
-  const [sortDir, setSortDir] = useState<ReviewSortDirection>('descending');
+  const [sortDir, setSortDir] = useState<ReviewSortDirection>('ascending');
 
   // Active review modal state (live-synced with dirty-guard)
   const [reviewSubId, setReviewSubId] = useState<string | null>(null);
@@ -240,7 +240,7 @@ export const AdminPage: React.FC = () => {
       setSortDir((prev) => (prev === 'ascending' ? 'descending' : 'ascending'));
     } else {
       setSortCol(col);
-      setSortDir(col === 'submittedAt' || col === 'lastEdited' ? 'descending' : 'ascending');
+      setSortDir('ascending');
     }
   };
 
