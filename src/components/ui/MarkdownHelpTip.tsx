@@ -49,6 +49,8 @@ export const MarkdownHelpTip: React.FC<MarkdownHelpTipProps> = ({
             <span>bullet list (or <code>1. item</code>)</span>
             <code>[text](url)</code>
             <span>clickable link</span>
+            <code>{'<t:unix:R>'}</code>
+            <span>Discord timestamp (auto local time — use the Time button)</span>
             {allowImages && (
               <>
                 <code>![alt](url)</code>

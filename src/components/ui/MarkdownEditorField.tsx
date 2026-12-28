@@ -1,10 +1,18 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { Edit3, Eye, ImagePlus, Link2, Loader2 } from 'lucide-react';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { Check, Clock, Copy, Edit3, Eye, ImagePlus, Link2, Loader2 } from 'lucide-react';
 import { AutoGrowTextarea } from './AutoGrowTextarea';
 import { ImageLightboxModal } from './ImageLightboxModal';
 import { MarkdownHelpTip } from './MarkdownHelpTip';
 import { TileDescriptionMarkdown } from '../board/TileDescriptionMarkdown';
-import { sanitizeMarkdownUrl } from '../../utils/tileMarkdown';
+import {
+  DISCORD_TIMESTAMP_STYLES,
+  buildDiscordTimestampTag,
+  formatDiscordTimestamp,
+  fromLocalDateTimeInputValue,
+  sanitizeMarkdownUrl,
+  toLocalDateTimeInputValue,
+  type DiscordTimestampStyle,
+} from '../../utils/tileMarkdown';
 import { usePostimgResolver } from '../../features/setup/usePostimgResolver';
 
 export interface MarkdownEditorFieldProps {
@@ -43,14 +51,41 @@ export const MarkdownEditorField: React.FC<MarkdownEditorFieldProps> = ({
   emptyPreviewText = 'Nothing entered yet.',
 }) => {
   const [mode, setMode] = useState<'edit' | 'preview'>('edit');
-  const [insertPanel, setInsertPanel] = useState<'none' | 'link' | 'image'>('none');
+  const [insertPanel, setInsertPanel] = useState<'none' | 'link' | 'image' | 'timestamp'>('none');
   const [linkTextInput, setLinkTextInput] = useState('');
   const [linkUrlInput, setLinkUrlInput] = useState('');
   const [imageAltInput, setImageAltInput] = useState('');
   const [imageUrlInput, setImageUrlInput] = useState('');
+  const [tsDateTimeInput, setTsDateTimeInput] = useState<string>(() => {
+    const d = new Date();
+    d.setMinutes(0, 0, 0);
+    d.setHours(d.getHours() + 1);
+    return toLocalDateTimeInputValue(d);
+  });
+  const [tsStyle, setTsStyle] = useState<DiscordTimestampStyle>('R');
+  const [tsCopied, setTsCopied] = useState(false);
   const [insertError, setInsertError] = useState<string | null>(null);
   const [isResolvingImage, setIsResolvingImage] = useState(false);
   const [previewLightbox, setPreviewLightbox] = useState<{ url: string; alt: string } | null>(null);
+  const tsInputId = useId();
+  const tsStyleId = useId();
+
+  const tsUnixSeconds = useMemo(
+    () => fromLocalDateTimeInputValue(tsDateTimeInput),
+    [tsDateTimeInput]
+  );
+  const tsNowMs = useMemo(() => Date.now(), [insertPanel, tsDateTimeInput, tsStyle]);
+  const tsPreview = useMemo(
+    () =>
+      tsUnixSeconds !== null
+        ? formatDiscordTimestamp(tsUnixSeconds, tsStyle, tsNowMs)
+        : null,
+    [tsUnixSeconds, tsStyle, tsNowMs]
+  );
+  const tsTag = useMemo(
+    () => (tsUnixSeconds !== null ? buildDiscordTimestampTag(tsUnixSeconds, tsStyle) : null),
+    [tsUnixSeconds, tsStyle]
+  );
 
   const selectionRef = useRef<{ start: number; end: number } | null>(null);
   const valueRef = useRef(value);
@@ -152,6 +187,34 @@ export const MarkdownEditorField: React.FC<MarkdownEditorFieldProps> = ({
     });
   };
 
+  const handleInsertTimestamp = () => {
+    setInsertError(null);
+    if (!tsTag) {
+      setInsertError('Pick a valid date and time.');
+      return;
+    }
+    insertSnippet(tsTag);
+    setInsertPanel('none');
+    setMode('edit');
+  };
+
+  const handleCopyTimestampTag = async () => {
+    if (!tsTag) return;
+    try {
+      await navigator.clipboard.writeText(tsTag);
+      setTsCopied(true);
+      window.setTimeout(() => setTsCopied(false), 1800);
+    } catch {
+      // Ignore clipboard failure in unsupported contexts
+    }
+  };
+
+  const applyTimestampPreset = (offsetHours: number) => {
+    const d = new Date(Date.now() + offsetHours * 3_600_000);
+    setTsDateTimeInput(toLocalDateTimeInputValue(d));
+    setInsertError(null);
+  };
+
   const countId = id && showCharCount && maxLength !== undefined ? `${id}-count` : undefined;
 
   return (
@@ -227,6 +290,22 @@ export const MarkdownEditorField: React.FC<MarkdownEditorFieldProps> = ({
                   <span>Image</span>
                 </button>
               )}
+              <button
+                type="button"
+                className={`btn ${insertPanel === 'timestamp' ? 'btn-primary' : 'btn-secondary'}`}
+                style={{ padding: '2px 7px', fontSize: '0.7rem' }}
+                title="Insert a Discord timestamp (<t:unix:R>) that auto-converts to each viewer's local time"
+                onClick={() => {
+                  setInsertError(null);
+                  setIsResolvingImage(false);
+                  setTsCopied(false);
+                  insertImageResolver.cancelField('mdImage');
+                  setInsertPanel((p) => (p === 'timestamp' ? 'none' : 'timestamp'));
+                }}
+              >
+                <Clock size={11} />
+                <span>Time</span>
+              </button>
             </>
           )}
         </div>
@@ -342,6 +421,149 @@ export const MarkdownEditorField: React.FC<MarkdownEditorFieldProps> = ({
             >
               {isResolvingImage && <Loader2 size={12} className="spin-icon" />}
               <span>{isResolvingImage ? 'Resolving...' : 'Insert Image'}</span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {!disabled && insertPanel === 'timestamp' && (
+        <div
+          style={{
+            padding: '10px',
+            borderRadius: '6px',
+            backgroundColor: 'var(--bg-surface-elevated)',
+            border: '1px solid var(--border-subtle)',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '8px',
+          }}
+        >
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px', flexWrap: 'wrap' }}>
+              <label htmlFor={tsInputId} style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-secondary)' }}>
+                Date &amp; Time (your local time)
+              </label>
+              <div style={{ display: 'inline-flex', gap: '4px' }}>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  style={{ padding: '1px 6px', fontSize: '0.68rem' }}
+                  onClick={() => applyTimestampPreset(0)}
+                >
+                  Now
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  style={{ padding: '1px 6px', fontSize: '0.68rem' }}
+                  onClick={() => applyTimestampPreset(1)}
+                >
+                  +1h
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  style={{ padding: '1px 6px', fontSize: '0.68rem' }}
+                  onClick={() => applyTimestampPreset(24)}
+                >
+                  +24h
+                </button>
+              </div>
+            </div>
+            <input
+              id={tsInputId}
+              type="datetime-local"
+              className="input"
+              value={tsDateTimeInput}
+              onChange={(e) => {
+                setTsDateTimeInput(e.target.value);
+                setInsertError(null);
+              }}
+            />
+          </div>
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+            <label htmlFor={tsStyleId} style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-secondary)' }}>
+              Display Format
+            </label>
+            <select
+              id={tsStyleId}
+              className="input"
+              value={tsStyle}
+              onChange={(e) => setTsStyle(e.target.value as DiscordTimestampStyle)}
+            >
+              {DISCORD_TIMESTAMP_STYLES.map((opt) => {
+                const sample =
+                  tsUnixSeconds !== null
+                    ? formatDiscordTimestamp(tsUnixSeconds, opt.code, tsNowMs).text
+                    : '';
+                return (
+                  <option key={opt.code} value={opt.code}>
+                    {opt.label}
+                    {sample ? ` — ${sample}` : ''}
+                  </option>
+                );
+              })}
+            </select>
+          </div>
+
+          {tsPreview && tsTag && (
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                flexWrap: 'wrap',
+                gap: '6px',
+                padding: '6px 8px',
+                borderRadius: '6px',
+                backgroundColor: 'var(--bg-surface)',
+                border: '1px solid var(--border-subtle)',
+                fontSize: '0.75rem',
+              }}
+            >
+              <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                <time dateTime={tsPreview.iso} title={tsPreview.fullTitle} className="tile-md-timestamp">
+                  {tsPreview.text}
+                </time>
+                <code style={{ fontSize: '0.7rem', color: 'var(--text-secondary)' }}>{tsTag}</code>
+              </div>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                style={{ padding: '2px 7px', fontSize: '0.68rem' }}
+                onClick={() => void handleCopyTimestampTag()}
+              >
+                {tsCopied ? <Check size={11} /> : <Copy size={11} />}
+                <span>{tsCopied ? 'Copied' : 'Copy Tag'}</span>
+              </button>
+            </div>
+          )}
+
+          {insertError && (
+            <div style={{ fontSize: '0.72rem', color: 'var(--danger)' }}>{insertError}</div>
+          )}
+
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '6px' }}>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              style={{ padding: '3px 8px', fontSize: '0.72rem' }}
+              onClick={() => {
+                setInsertPanel('none');
+                setInsertError(null);
+              }}
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              className="btn btn-primary"
+              disabled={!tsTag}
+              style={{ padding: '3px 8px', fontSize: '0.72rem' }}
+              onClick={handleInsertTimestamp}
+            >
+              Insert Timestamp
             </button>
           </div>
         </div>

@@ -1,5 +1,12 @@
 import { describe, it, expect } from 'vitest';
-import { parseTileMarkdown, sanitizeMarkdownUrl } from '../src/utils/tileMarkdown';
+import {
+  buildDiscordTimestampTag,
+  formatDiscordTimestamp,
+  fromLocalDateTimeInputValue,
+  parseTileMarkdown,
+  sanitizeMarkdownUrl,
+  toLocalDateTimeInputValue,
+} from '../src/utils/tileMarkdown';
 
 describe('sanitizeMarkdownUrl', () => {
   it('allows http and https URLs and rejects unsafe schemes', () => {
@@ -23,12 +30,14 @@ describe('parseTileMarkdown', () => {
       hasLinks: false,
       hasImages: false,
       imageUrls: [],
+      hasRelativeTimestamps: false,
     });
     expect(parseTileMarkdown('   \n\t  ')).toEqual({
       blocks: [],
       hasLinks: false,
       hasImages: false,
       imageUrls: [],
+      hasRelativeTimestamps: false,
     });
   });
 
@@ -219,5 +228,62 @@ describe('parseTileMarkdown', () => {
         ],
       },
     ]);
+  });
+
+  it('parses Discord timestamps with all 7 styles and defaults omitted style to f', () => {
+    const input =
+      '<t:1798467000:t> <t:1798467000:T> <t:1798467000:d> <t:1798467000:D> <t:1798467000:f> <t:1798467000:F> <t:1798467000:R> <t:1798467000>';
+    const res = parseTileMarkdown(input);
+    expect(res.hasRelativeTimestamps).toBe(true);
+    const para = res.blocks[0];
+    expect(para.type).toBe('paragraph');
+    if (para.type !== 'paragraph') return;
+    const timestamps = para.inlines.filter((n) => n.type === 'timestamp');
+    expect(timestamps).toEqual([
+      { type: 'timestamp', unixSeconds: 1798467000, style: 't' },
+      { type: 'timestamp', unixSeconds: 1798467000, style: 'T' },
+      { type: 'timestamp', unixSeconds: 1798467000, style: 'd' },
+      { type: 'timestamp', unixSeconds: 1798467000, style: 'D' },
+      { type: 'timestamp', unixSeconds: 1798467000, style: 'f' },
+      { type: 'timestamp', unixSeconds: 1798467000, style: 'F' },
+      { type: 'timestamp', unixSeconds: 1798467000, style: 'R' },
+      { type: 'timestamp', unixSeconds: 1798467000, style: 'f' },
+    ]);
+
+    expect(parseTileMarkdown('Event starts <t:1798467000:f>').hasRelativeTimestamps).toBe(false);
+  });
+
+  it('keeps invalid/out-of-range tags and inline code timestamps as literal text', () => {
+    const input = '<t:abc:R> <t:123:Z> <t:99999999999999:R> `<t:1798467000:R>` **<t:1798467000:R>**';
+    const res = parseTileMarkdown(input);
+    const para = res.blocks[0];
+    expect(para.type).toBe('paragraph');
+    if (para.type !== 'paragraph') return;
+    expect(para.inlines).toEqual([
+      { type: 'text', value: '<t:abc:R> <t:123:Z> <t:99999999999999:R> ' },
+      { type: 'code', value: '<t:1798467000:R>' },
+      { type: 'text', value: ' ' },
+      { type: 'bold', children: [{ type: 'timestamp', unixSeconds: 1798467000, style: 'R' }] },
+    ]);
+  });
+
+  it('formats Discord timestamps and round-trips local datetime-local values', () => {
+    const baseMs = 1_798_467_000_000;
+    const tag = buildDiscordTimestampTag(1_798_467_000, 'R');
+    expect(tag).toBe('<t:1798467000:R>');
+
+    const inTwoHours = formatDiscordTimestamp(1_798_467_000 + 7200, 'R', baseMs, 'en-US');
+    expect(inTwoHours.text).toBe('in 2 hours');
+    expect(inTwoHours.fullTitle.length).toBeGreaterThan(5);
+    expect(inTwoHours.iso).toBe(new Date((1_798_467_000 + 7200) * 1000).toISOString());
+
+    const threeDaysAgo = formatDiscordTimestamp(1_798_467_000 - 3 * 86_400, 'R', baseMs, 'en-US');
+    expect(threeDaysAgo.text).toBe('3 days ago');
+
+    const localDate = new Date(2026, 11, 29, 14, 30, 0);
+    const inputVal = toLocalDateTimeInputValue(localDate);
+    expect(inputVal).toBe('2026-12-29T14:30');
+    expect(fromLocalDateTimeInputValue(inputVal)).toBe(Math.floor(localDate.getTime() / 1000));
+    expect(fromLocalDateTimeInputValue('bad')).toBeNull();
   });
 });
