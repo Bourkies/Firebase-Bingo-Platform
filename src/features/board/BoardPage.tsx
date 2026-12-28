@@ -98,7 +98,6 @@ export const BoardPage: React.FC = () => {
     tileOrder,
     boardDocsById,
     ensureBoardDocSubscription,
-    selectedTileId,
     setSelectedTileId,
   } = useEventStore();
   const {
@@ -1000,7 +999,6 @@ export const BoardPage: React.FC = () => {
 
   const handleTileClick = (tile: TileDefinition) => {
     setHoveredTile(null);
-    setSelectedTileId(tile.id);
 
     const status = computeTileStatus(tile, {
       teamTileStates: progression.tileStates,
@@ -1009,7 +1007,10 @@ export const BoardPage: React.FC = () => {
     });
 
     if (policy.board.canOpenTileModal(status)) {
+      setSelectedTileId(tile.id);
       setSubmissionModalTile(tile);
+    } else {
+      setSelectedTileId(null);
     }
   };
 
@@ -1230,7 +1231,7 @@ export const BoardPage: React.FC = () => {
               tile={tile}
               status={status}
               eventConfig={config}
-              isSelected={selectedTileId === tile.id}
+              isSelected={submissionModalTile?.id === tile.id}
               isPrereqHighlighted={hoveredPrereqIds.has(tile.id)}
               isCensored={isCensored}
               allowLockedClick={policy.board.canClickLockedTiles}
@@ -1394,7 +1395,10 @@ export const BoardPage: React.FC = () => {
             conditionContext: tileConditionContext,
           })}
           isOpen={Boolean(submissionModalTile)}
-          onClose={() => setSubmissionModalTile(null)}
+          onClose={() => {
+            setSubmissionModalTile(null);
+            setSelectedTileId(null);
+          }}
         />
       )}
     </div>

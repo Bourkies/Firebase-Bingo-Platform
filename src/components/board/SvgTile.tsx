@@ -264,6 +264,9 @@ export const SvgTile: React.FC<SvgTileProps> = ({
 
   const handleClick = (e: React.MouseEvent) => {
     e.stopPropagation();
+    if (!isEditable) {
+      setIsHovered(false);
+    }
     log.trace(`Tile clicked: [${tile.id}] (${tile.name || 'Unnamed'}), status: ${status}`);
     onClick?.(tile);
   };
