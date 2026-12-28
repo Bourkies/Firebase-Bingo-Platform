@@ -683,7 +683,7 @@ export const TEAM_ACCENT_STYLE: Readonly<TeamAccentStyleConfig> = {
   cardFixedPct: 15,
   iconFixedPct: 15,
   barFixedPct: 10,
-  frameBorderWidth: '2px',
+  frameBorderWidth: '1px',
 } as const;
 
 type TeamColorStopInput = Pick<ResolvedTeamColors, 'primary' | 'secondary'> & {
