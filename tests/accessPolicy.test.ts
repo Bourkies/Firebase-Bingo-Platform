@@ -783,9 +783,29 @@ describe('Event Access Policy', () => {
       );
       expect(spectator.scoreboard.visibility).toBe('public');
       expect(spectator.scoreboard.isStandingsOnly).toBe(true);
-      expect(spectator.scoreboard.canSeeContributorNames).toBe(false);
+      expect(spectator.scoreboard.canSeeContributorNames).toBe(true);
       expect(spectator.scoreboard.blockedReason).toBeNull();
       expect(spectator.nav.scoreboard).toBe(true);
+
+      const spectatorNoContrib = resolveEventAccessPolicy(
+        baseInput({
+          config: {
+            ...baseConfig,
+            boardVisibility: 'private',
+            scoreboardVisibility: 'public',
+            visibilityConfig: {
+              showRivalStage: true,
+              showRivalScores: true,
+              showProgressChart: true,
+              showActivityFeed: true,
+              showActivityContributors: false,
+              maskLockedBoardActivity: true,
+              standingsScope: 'all',
+            },
+          },
+        })
+      );
+      expect(spectatorNoContrib.scoreboard.canSeeContributorNames).toBe(false);
 
       const spectatorMembersOnly = resolveEventAccessPolicy(
         baseInput({
@@ -812,7 +832,7 @@ describe('Event Access Policy', () => {
       );
       expect(memberMembersOnly.scoreboard.blockedReason).toBeNull();
       expect(memberMembersOnly.scoreboard.isStandingsOnly).toBe(true);
-      expect(memberMembersOnly.scoreboard.canSeeContributorNames).toBe(false);
+      expect(memberMembersOnly.scoreboard.canSeeContributorNames).toBe(true);
       expect(memberMembersOnly.nav.scoreboard).toBe(true);
     });
 
@@ -1199,6 +1219,8 @@ describe('Event Access Policy', () => {
         showRivalScores: false,
         showProgressChart: false,
         showActivityFeed: false,
+        showActivityContributors: false,
+        maskLockedBoardActivity: true,
         standingsScope: 'top_3' as const,
       };
       const player = resolveEventAccessPolicy(
@@ -1209,6 +1231,7 @@ describe('Event Access Policy', () => {
         })
       );
       expect(player.scoreboard.visibilityConfig).toEqual(visCfg);
+      expect(player.scoreboard.canSeeContributorNames).toBe(false);
 
       const godAdmin = resolveEventAccessPolicy(
         baseInput({
@@ -1223,8 +1246,11 @@ describe('Event Access Policy', () => {
         showRivalScores: true,
         showProgressChart: true,
         showActivityFeed: true,
+        showActivityContributors: true,
+        maskLockedBoardActivity: false,
         standingsScope: 'all',
       });
+      expect(godAdmin.scoreboard.canSeeContributorNames).toBe(true);
     });
 
     it('gates nav.recap across archived_only, always, and staff_only', () => {

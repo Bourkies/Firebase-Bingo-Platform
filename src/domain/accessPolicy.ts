@@ -472,6 +472,8 @@ export function resolveEventAccessPolicy(input: EventAccessPolicyInput): EventAc
         showRivalScores: true,
         showProgressChart: true,
         showActivityFeed: true,
+        showActivityContributors: true,
+        maskLockedBoardActivity: false,
         standingsScope: 'all',
       }
     : resolveVisibilityConfig(config.visibilityConfig);
@@ -570,7 +572,9 @@ export function resolveEventAccessPolicy(input: EventAccessPolicyInput): EventAc
       canViewAllTeams,
       isTeamLockedToOwn,
       filterVisibleTeams,
-      canSeeContributorNames: scoreboardBlockedReason === null && !isStandingsOnly,
+      canSeeContributorNames:
+        scoreboardBlockedReason === null &&
+        (isEffectiveGodView || effectiveVisibilityConfig.showActivityContributors),
     },
 
     submission: {

@@ -14,7 +14,7 @@ import {
   UNASSIGNED_TEAM_COLOR,
   validateTeamColorPair,
 } from './teamColors';
-import type { TeamImageCrop } from '../types/team';
+import type { TeamIconExpression, TeamImageCrop } from '../types/team';
 import type {
   EventConfig,
   EventMember,
@@ -546,6 +546,7 @@ export interface TeamBrandingUpdateInput {
   primaryColor?: string | null;
   secondaryColor?: string | null;
   iconUrl?: string | null;
+  iconExpression?: TeamIconExpression | null;
   bannerUrl?: string | null;
   iconCrop?: TeamImageCrop | null;
   bannerCrop?: TeamImageCrop | null;
@@ -577,6 +578,10 @@ export function planTeamBrandingUpdate(params: {
 
   const nextIconUrl =
     updates.iconUrl !== undefined ? updates.iconUrl?.trim() || null : team.iconUrl ?? null;
+  const nextIconExpression =
+    updates.iconExpression !== undefined
+      ? updates.iconExpression ?? null
+      : team.iconExpression ?? null;
   const nextBannerUrl =
     updates.bannerUrl !== undefined ? updates.bannerUrl?.trim() || null : team.bannerUrl ?? null;
 
@@ -621,6 +626,12 @@ export function planTeamBrandingUpdate(params: {
     votedMvpIds: nextVotedMvpIds,
     updatedAt: now,
   };
+
+  if (nextIconExpression) {
+    nextTeam.iconExpression = nextIconExpression;
+  } else if (updates.iconExpression === null) {
+    delete nextTeam.iconExpression;
+  }
 
   if (nextIconCrop) {
     nextTeam.iconCrop = nextIconCrop;

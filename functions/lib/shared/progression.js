@@ -1223,6 +1223,8 @@ function resolveVisibilityConfig(raw) {
         showRivalScores: raw?.showRivalScores ?? true,
         showProgressChart: raw?.showProgressChart ?? true,
         showActivityFeed: raw?.showActivityFeed ?? true,
+        showActivityContributors: raw?.showActivityContributors ?? true,
+        maskLockedBoardActivity: raw?.maskLockedBoardActivity ?? true,
         standingsScope: raw?.standingsScope === 'top_3' ? 'top_3' : 'all',
     };
 }

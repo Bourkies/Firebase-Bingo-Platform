@@ -1,5 +1,6 @@
 import React from 'react';
 import { Award, Crown, Flame, Shield, Star, Users } from 'lucide-react';
+import { buildTeamVerticalBarGradient } from '../../domain/teamColors';
 import { ModalDialog } from '../ui/ModalDialog';
 import { TeamIcon } from '../ui/TeamSwatch';
 import { TeamBanner } from '../teams/TeamBanner';
@@ -57,6 +58,7 @@ export const TeamScorecardModal: React.FC<TeamScorecardModalProps> = ({
               primaryColor: scorecard.teamColor,
               secondaryColor: scorecard.teamSecondaryColor,
               iconUrl: scorecard.teamIconUrl,
+              iconExpression: scorecard.teamIconExpression,
               iconCrop: scorecard.teamIconCrop,
             }}
             size={28}
@@ -105,14 +107,30 @@ export const TeamScorecardModal: React.FC<TeamScorecardModalProps> = ({
         >
           <div
             style={{
-              padding: '8px 10px',
+              position: 'relative',
+              overflow: 'hidden',
+              padding: '8px 10px 8px 14px',
               borderRadius: 'var(--radius-sm)',
               backgroundColor: 'var(--bg-surface-elevated)',
               border: '1px solid var(--border-subtle)',
-              borderLeft: `3px solid ${scorecard.teamColor}`,
               fontSize: '0.8rem',
             }}
           >
+            <span
+              aria-hidden="true"
+              style={{
+                position: 'absolute',
+                left: 0,
+                top: 0,
+                bottom: 0,
+                width: '3px',
+                background: buildTeamVerticalBarGradient({
+                  primary: scorecard.teamColor,
+                  secondary: scorecard.teamSecondaryColor,
+                  isSolid,
+                }),
+              }}
+            />
             <div style={{ display: 'flex', alignItems: 'center', gap: '5px', color: 'var(--text-muted)', fontSize: '0.72rem', marginBottom: '2px' }}>
               <Shield size={12} />
               <span>{scorecard.captains.length > 1 ? 'Captains' : 'Captain'}</span>

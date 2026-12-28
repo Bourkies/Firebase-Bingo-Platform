@@ -390,10 +390,32 @@ export const SMOKE_TEST_ITEMS: QaCheckItem[] = [
     section: 'Lifecycle, Views & Responsive UX',
     title: 'Granular visibility controls, hidden board title masking & Presentation modal',
     instructions:
-      'In #setup -> Event Rules, test Board Visibility = Members Only (blocked for logged-out spectators, open to event members), Rival Standings toggles (Show Rival Stage/Scores — confirming rival hover/click Team Scorecards and Score Adjustments mask while own team shows real scores, Top 3 Only + Own Team, Chart/Activity toggles on open boards), and optional Event Presentation / Recap link (Archived Only vs Always vs Staff Only — confirming Fair-Play Admins and Event Mods cannot preview pre-archive Archived Only recaps). On a multi-board event with hideTitleUntilUnlocked, confirm Scoreboard masks rival locked board titles as "Board N" and omits "/ target" thresholds.',
+      'In #setup -> Scoring & Visibility, test Board Visibility = Members Only (blocked for logged-out spectators, open to event members), Rival Standings & Scoreboard Panels (Show Rival Stage/Scores, decoupled Timeline Chart & Activity Feed on Private Boards, Show Contributor Names, Option 1 Mask Locked Board Tiles), and verify the generic Who Sees What matrix (Spectator | Own Team | Rival Team) + Live Scoreboard Preview (Live Event Data vs Sample Data (15), Desktop vs Mobile 390px, Viewing As). Also verify Presentation / Recap modal rules.',
     preset: 'multiboard',
     persona: 'event_admin',
     route: 'setup',
+    rateUx: true,
+  },
+  {
+    id: 'scoreboard_polish_and_2d_timeline',
+    section: 'Lifecycle, Views & Responsive UX',
+    title: 'Scoreboard gradient frames, B2 own-team wash, TeamPicker & 2D Timeline',
+    instructions:
+      'On #overview (Scoreboard), verify card-free "Championship Scoreboard" header (no subtitle), static "Standings" / "Activity Feed" / "Timeline" headings with icons, Gradient Frame borders on podium & activity cards (both solid and multi-color teams), B2 dual-color wash for your own team (no "YOU" badge), dashed rank-gap divider in Top 3 (+ Own Team) mode, scrollbar gutter clear of Activity Feed right borders, and Popover TeamPicker truncation on 390px mobile with your team pinned at top. Test Timeline 2D X+Y zoom/pan (Ctrl+scroll, double-click, drag when zoomed) and the expandable "Teams & Legend (X/Y)" checklist panel.',
+    preset: 'any',
+    persona: 'player_saradomin',
+    route: 'overview',
+    rateUx: true,
+  },
+  {
+    id: 'teams_default_mascot_expressions',
+    section: 'Standard Board, Teams & Moderation',
+    title: 'Default team icon presets (8 faces & 8 shapes) & unified gradient borders',
+    instructions:
+      'On #teams as Captain or Event Admin, clear the custom Icon URL and test both Faces (Classic, Happy, Grin, Wink, Cool, Focused, Surprised, Chill) and Shapes (Star, Diamond, Shield, Crown, Heart, Bolt, Hex, Triangle). Confirm the uniform 2px 135deg gradient outline (5% fixed corner zone) and top-to-bottom vertical bar gradient render consistently across #board header & banner, #overview Podium/Standings/Activity Feed (including on hover!), TeamPicker, hover tooltip, and Team Scorecard modal.',
+    preset: 'standard',
+    persona: 'captain_zamorak',
+    route: 'teams',
     rateUx: true,
   },
 ];

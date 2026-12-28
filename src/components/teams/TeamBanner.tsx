@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  buildTeamFrameStyle,
   hasIndependentWideCrop,
   resolveTeamImageStyle,
   type ResolvedTeamColors,
@@ -83,30 +84,27 @@ export const TeamBanner: React.FC<TeamBannerProps> = ({
     >
       <div
         ref={frameRef}
-        className={`team-banner-frame ${isBoard ? 'team-banner-frame--board' : 'team-banner-frame--scorecard'}`}
-        style={{
-          border: `2px solid ${colors.primary}`,
-          boxShadow: colors.isSolid
-            ? 'none'
-            : `0 0 0 ${isBoard ? '2px' : '1px'} ${colors.secondary}`,
-        }}
+        className={`team-banner-frame ta-frame ta-frame--banner ${isBoard ? 'team-banner-frame--board' : 'team-banner-frame--scorecard'}`}
+        style={buildTeamFrameStyle(colors) as React.CSSProperties}
       >
-        <img
-          src={trimmedUrl}
-          alt={`${teamName} banner`}
-          onError={() => setImgFailed(true)}
-          className="team-banner-img"
-          style={imgStyle}
-        />
-
-        {isBoard ? (
-          <div className="team-banner-overlay">{children}</div>
-        ) : (
-          <div
-            aria-hidden="true"
-            className="team-banner-scrim"
+        <div className="team-banner-media">
+          <img
+            src={trimmedUrl}
+            alt={`${teamName} banner`}
+            onError={() => setImgFailed(true)}
+            className="team-banner-img"
+            style={imgStyle}
           />
-        )}
+
+          {isBoard ? (
+            <div className="team-banner-overlay">{children}</div>
+          ) : (
+            <div
+              aria-hidden="true"
+              className="team-banner-scrim"
+            />
+          )}
+        </div>
       </div>
     </div>
   );

@@ -21,6 +21,7 @@ import {
 import { useAuthStore } from '../../stores/authStore';
 import { useConnectionStore } from '../../stores/connectionStore';
 import { useEventStore } from '../../stores/eventStore';
+import { useTeamStore } from '../../stores/teamStore';
 import { useUIStore } from '../../stores/uiStore';
 import { useActiveEventMember } from '../../hooks/useActiveEventMember';
 import { useEventAccessPolicy } from '../../hooks/useEventAccessPolicy';
@@ -59,6 +60,7 @@ import { useBoardEditor } from './useBoardEditor';
 import { useCheckpointWorkflow } from './useCheckpointWorkflow';
 import { EventRulesTab } from './EventRulesTab';
 import { ScoringTab } from './ScoringTab';
+import { VisibilityPreviewPane } from './VisibilityPreviewPane';
 import { TileEditorTab } from './TileEditorTab';
 import { StatusStylesTab } from './StatusStylesTab';
 import { ImportExportTab } from './ImportExportTab';
@@ -80,6 +82,7 @@ export const SetupPage: React.FC = () => {
   const userProfile = useAuthStore((s) => s.userProfile);
   const eventMember = useActiveEventMember();
   const isDbConnected = useConnectionStore((s) => s.isDbConnected);
+  const { teams, teamProgress, adjustments } = useTeamStore();
   const addToast = useUIStore((s) => s.addToast);
   const theme = useUIStore((s) => s.theme);
   const preferLowResBoardImages = useUIStore((s) => s.preferLowResBoardImages);
@@ -403,7 +406,7 @@ export const SetupPage: React.FC = () => {
             {(
               [
                 { id: 'rules', label: 'Event Rules', icon: <Settings size={14} /> },
-                { id: 'scoring', label: 'Scoring', icon: <Trophy size={14} /> },
+                { id: 'scoring', label: 'Scoring & Visibility', icon: <Trophy size={14} /> },
                 { id: 'tiles', label: 'Tile Editor', icon: <Layers size={14} /> },
                 { id: 'styles', label: 'Tile Status', icon: <Palette size={14} /> },
                 { id: 'export', label: 'Import / Export', icon: <Download size={14} /> },
@@ -599,7 +602,7 @@ export const SetupPage: React.FC = () => {
 
       {/* Main Split Layout */}
       <div className="setup-designer-split-wrap">
-        <div className="setup-designer-split">
+        <div className={`setup-designer-split${activeTab === 'scoring' ? ' setup-designer-split--flowing' : ''}`}>
           {/* Left Settings Panel */}
           <div className="setup-designer-sidebar">
           {activeTab === 'rules' && (
@@ -676,8 +679,22 @@ export const SetupPage: React.FC = () => {
           )}
         </div>
 
-          {/* Right Side: Live Interactive Designer Canvas */}
+          {/* Right Side: Live Visibility Preview (Scoring tab) or Interactive Designer Canvas */}
           <div className="setup-designer-canvas-col">
+          {activeTab === 'scoring' ? (
+            <VisibilityPreviewPane
+              eventId={eventId}
+              eventMeta={eventMeta}
+              eventStatus={eventStatus}
+              config={draftConfig}
+              boards={boards}
+              tiles={draftTiles}
+              teams={teams}
+              teamProgress={teamProgress}
+              adjustments={adjustments}
+            />
+          ) : (
+          <>
           <div
             className="card"
             style={{
@@ -807,6 +824,8 @@ export const SetupPage: React.FC = () => {
               );
             })}
           </VirtualCanvas>
+          </>
+          )}
           </div>
         </div>
       </div>

@@ -1404,4 +1404,188 @@ describe('Cloud Functions Progression Sync Core', () => {
     expect('progressionReachedTileId' in fnSummary.entries[0]).toBe(false);
     expect('progressionReachedTileId' in clientSummary.entries[0]).toBe(false);
   });
+
+  it('maintains decoupled spoiler-safe recentActivity & timelineEvents with Option 1 masking, contributors, Top-3 scope, and incremental sync', async () => {
+    const baseBoards: BoardIndexEntryLike[] = [
+      {
+        id: 'plankton',
+        order: 0,
+        title: 'Plankton',
+        hideTitleUntilUnlocked: false,
+        coverImageUrl: null,
+        censoredBoardImageUrl: null,
+        unlockConditions: [],
+      },
+      {
+        id: 'too_clever',
+        order: 1,
+        title: 'Too Clever',
+        hideTitleUntilUnlocked: false,
+        coverImageUrl: null,
+        censoredBoardImageUrl: null,
+        unlockConditions: [{ allOf: [{ type: 'board_points', boardIds: ['plankton'], minPoints: 10 }] }],
+      },
+      {
+        id: 'hidden_peak',
+        order: 2,
+        title: 'Secret Summit',
+        hideTitleUntilUnlocked: true,
+        coverImageUrl: null,
+        censoredBoardImageUrl: null,
+        unlockConditions: [{ allOf: [{ type: 'board_points', boardIds: ['too_clever'], minPoints: 5 }] }],
+      },
+    ];
+
+    const boardTiles = [
+      {
+        id: 'plankton',
+        order: 0,
+        tiles: {
+          P1: { id: 'P1', name: 'Goblin Mail', points: 10, boardId: 'plankton' },
+        },
+      },
+      {
+        id: 'too_clever',
+        order: 1,
+        tiles: {
+          T1: { id: 'T1', name: 'Blood Shard', points: 5, boardId: 'too_clever' },
+        },
+      },
+      {
+        id: 'hidden_peak',
+        order: 2,
+        tiles: {
+          H1: { id: 'H1', name: 'Final Crown', points: 8, boardId: 'hidden_peak' },
+        },
+      },
+    ];
+
+    const subs = [
+      { id: 's1', teamId: 't1', tileId: 'P1', status: 'verified', submittedAt: 100, completedAt: 100, contributingPlayerIds: ['u1'], contributingPlayers: ['Alch'] },
+      { id: 's2', teamId: 't1', tileId: 'T1', status: 'verified', submittedAt: 200, completedAt: 200, contributingPlayerIds: ['u1'], contributingPlayers: ['Alch'] },
+      { id: 's3', teamId: 't1', tileId: 'H1', status: 'verified', submittedAt: 300, completedAt: 300, contributingPlayerIds: ['u1'], contributingPlayers: ['Alch'] },
+      { id: 's4', teamId: 't2', tileId: 'P1', status: 'verified', submittedAt: 150, completedAt: 150, contributingPlayerIds: ['u2'], contributingPlayers: ['Bob'] },
+      { id: 's5', teamId: 't3', tileId: 'P1', status: 'verified', submittedAt: 180, completedAt: 180, contributingPlayerIds: ['u3'], contributingPlayers: ['Cat'] },
+      { id: 's6', teamId: 't4', tileId: 'P1', status: 'verified', submittedAt: 190, completedAt: 190, contributingPlayerIds: ['u4'], contributingPlayers: ['Dan'] },
+    ];
+
+    // 1. Default decoupled: Option 1 masks non-starter boards & includes contributors
+    const store1 = createInMemoryProgressionStore({
+      configs: {
+        ev_d: {
+          boardVisibility: 'private',
+          scoreboardVisibility: 'public',
+          visibilityConfig: {
+            showRivalStage: true,
+            showRivalScores: true,
+            showProgressChart: true,
+            showActivityFeed: true,
+            showActivityContributors: true,
+            maskLockedBoardActivity: true,
+            standingsScope: 'all',
+          },
+          scoringMode: 'total_points',
+          useTilePoints: true,
+          scoreOnVerifiedOnly: true,
+          boardUnlockOnVerifiedOnly: true,
+          boards: baseBoards,
+        },
+      },
+      boards: { ev_d: boardTiles },
+      teamIds: { ev_d: ['t1', 't2', 't3', 't4'] },
+      submissions: { ev_d: subs },
+    });
+
+    const sync1 = createProgressionSyncModule(store1, { now: () => 5000 });
+    await sync1.syncEventProgression('ev_d');
+    const sum1 = store1.standingsByEvent.get('ev_d')!;
+    const p1Item = sum1.recentActivity!.find((a) => a.teamId === 't1' && a.tileId === 'P1');
+    const t1Masked = sum1.recentActivity!.find((a) => a.teamId === 't1' && a.timestamp === 200);
+    const h1Masked = sum1.recentActivity!.find((a) => a.teamId === 't1' && a.timestamp === 300);
+    expect(p1Item?.isMasked).toBe(false);
+    expect(p1Item?.tileName).toBe('Goblin Mail');
+    expect(p1Item?.players).toEqual(['Alch']);
+    expect(t1Masked?.isMasked).toBe(true);
+    expect(t1Masked?.tileId).toBe('');
+    expect(t1Masked?.tileName).toBe('Too Clever Tile');
+    expect(h1Masked?.isMasked).toBe(true);
+    expect(h1Masked?.tileName).toBe('Board 3 Tile');
+
+    // Incremental syncTeamProgression does NOT perform extra full-submission list scans
+    const fullReadsBefore = store1.fullSubmissionListReads;
+    const teamReadsBefore = store1.teamSubmissionListReads;
+    await sync1.syncTeamProgression('ev_d', 't2', {
+      submissionHint: { beforeStatus: 'submitted', afterStatus: 'verified' },
+    });
+    expect(store1.fullSubmissionListReads).toBe(fullReadsBefore);
+    expect(store1.teamSubmissionListReads).toBe(teamReadsBefore + 1);
+
+    // 2. Hidden contributors, disabled panels, showRivalStage=false masking, and Top-3 scoping
+    const store2 = createInMemoryProgressionStore({
+      configs: {
+        ev_d: {
+          boardVisibility: 'private',
+          scoreboardVisibility: 'public',
+          visibilityConfig: {
+            showRivalStage: false,
+            showRivalScores: true,
+            showProgressChart: true,
+            showActivityFeed: true,
+            showActivityContributors: false,
+            maskLockedBoardActivity: true,
+            standingsScope: 'top_3',
+          },
+          scoringMode: 'total_points',
+          useTilePoints: true,
+          scoreOnVerifiedOnly: true,
+          boardUnlockOnVerifiedOnly: true,
+          boards: baseBoards,
+        },
+      },
+      boards: { ev_d: boardTiles },
+      teamIds: { ev_d: ['t1', 't2', 't3', 't4'] },
+      submissions: { ev_d: subs },
+    });
+    const sync2 = createProgressionSyncModule(store2, { now: () => 5000 });
+    await sync2.syncEventProgression('ev_d');
+    const sum2 = store2.standingsByEvent.get('ev_d')!;
+    expect(sum2.entries.map((e) => e.teamId)).toEqual(['t1', 't2', 't3']);
+    expect(sum2.recentActivity!.every((a) => a.teamId !== 't4')).toBe(true);
+    expect(sum2.recentActivity!.every((a) => a.players.length === 0)).toBe(true);
+    expect(sum2.recentActivity!.find((a) => a.timestamp === 200)?.tileName).toBe('Hidden Board Tile');
+    expect(sum2.timelineEvents!.every((ev) => ev.teamId !== 't4')).toBe(true);
+    expect(sum2.timelineEvents!.find((ev) => ev.timestamp === 300)?.tileId).toBeNull();
+
+    // 3. Disabled feed & hidden rival scores clear recentActivity / timelineEvents
+    const store3 = createInMemoryProgressionStore({
+      configs: {
+        ev_d: {
+          boardVisibility: 'private',
+          scoreboardVisibility: 'public',
+          visibilityConfig: {
+            showRivalStage: true,
+            showRivalScores: false,
+            showProgressChart: true,
+            showActivityFeed: false,
+            showActivityContributors: true,
+            maskLockedBoardActivity: true,
+            standingsScope: 'all',
+          },
+          scoringMode: 'total_points',
+          useTilePoints: true,
+          scoreOnVerifiedOnly: true,
+          boardUnlockOnVerifiedOnly: true,
+          boards: baseBoards,
+        },
+      },
+      boards: { ev_d: boardTiles },
+      teamIds: { ev_d: ['t1', 't2'] },
+      submissions: { ev_d: subs },
+    });
+    const sync3 = createProgressionSyncModule(store3, { now: () => 5000 });
+    await sync3.syncEventProgression('ev_d');
+    const sum3 = store3.standingsByEvent.get('ev_d')!;
+    expect(sum3.recentActivity).toEqual([]);
+    expect(sum3.timelineEvents).toEqual([]);
+  });
 });

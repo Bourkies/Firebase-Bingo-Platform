@@ -11,6 +11,7 @@ import {
   type Submission,
   type TeamAccessDoc,
   type TeamDefinition,
+  type TeamIconExpression,
   type TeamImageCrop,
   type TeamProgress,
   type TileDefinition,
@@ -86,6 +87,7 @@ export interface ScoreChartPoint {
   isBonusTile: boolean;
   players: string[];
   reason: string | null;
+  isMasked?: boolean;
 }
 
 export interface MvpLeader {
@@ -114,6 +116,7 @@ export interface TeamScorecard {
   teamColor: string;
   teamSecondaryColor: string;
   teamIconUrl: string | null;
+  teamIconExpression?: TeamIconExpression | null;
   teamIconCrop: TeamImageCrop | null;
   teamBannerUrl: string | null;
   teamBannerCrop: TeamImageCrop | null;
@@ -135,6 +138,7 @@ export interface ScoreActivityItem {
   teamColor: string;
   teamSecondaryColor: string;
   teamIconUrl: string | null;
+  teamIconExpression?: TeamIconExpression | null;
   teamIconCrop: TeamImageCrop | null;
   tileId: string;
   tileName: string;
@@ -146,6 +150,8 @@ export interface ScoreActivityItem {
   playerDetails: ActivityPlayerDetail[];
   playerIds: string[];
   evidenceUrl: string | null;
+  boardId?: string | null;
+  isMasked?: boolean;
 }
 
 export interface ScoreboardSnapshot {
@@ -208,6 +214,7 @@ export function buildRosterOnlyTeamScorecard(team: TeamDefinition): TeamScorecar
     teamColor: teamColors.primary,
     teamSecondaryColor: teamColors.secondary,
     teamIconUrl: team.iconUrl ?? null,
+    teamIconExpression: team.iconExpression ?? null,
     teamIconCrop: team.iconCrop ?? null,
     teamBannerUrl: team.bannerUrl ?? null,
     teamBannerCrop: team.bannerCrop ?? null,
@@ -537,6 +544,7 @@ export function buildScoreboard(params: BuildScoreboardParams): ScoreboardSnapsh
           teamColor: teamColors.primary,
           teamSecondaryColor: teamColors.secondary,
           teamIconUrl: team.iconUrl ?? null,
+          teamIconExpression: team.iconExpression ?? null,
           teamIconCrop: team.iconCrop ?? null,
           tileId,
           tileName: tile?.name || tileId,
@@ -548,6 +556,7 @@ export function buildScoreboard(params: BuildScoreboardParams): ScoreboardSnapsh
           playerDetails,
           playerIds: state.playerIds || [],
           evidenceUrl: state.evidenceUrl || state.evidence?.[0]?.url || null,
+          boardId: tile?.boardId ?? defaultBoardId,
         });
       }
     }
@@ -640,6 +649,7 @@ export function buildScoreboard(params: BuildScoreboardParams): ScoreboardSnapsh
       teamColor: teamColors.primary,
       teamSecondaryColor: teamColors.secondary,
       teamIconUrl: team.iconUrl ?? null,
+      teamIconExpression: team.iconExpression ?? null,
       teamIconCrop: team.iconCrop ?? null,
       teamBannerUrl: team.bannerUrl ?? null,
       teamBannerCrop: team.bannerCrop ?? null,
@@ -733,6 +743,8 @@ export function buildStandingsSummary(params: {
     eventId: params.eventId,
     scoringMode: params.scoringMode ?? 'total_points',
     entries,
+    recentActivity: [],
+    timelineEvents: [],
     updatedAt: params.updatedAt ?? Date.now(),
   };
 }

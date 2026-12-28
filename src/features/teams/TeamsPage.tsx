@@ -42,13 +42,18 @@ import {
   resolveTeamImageCrop,
   TeamColorConflictError,
 } from '../../domain/teamColors';
-import { TeamColorSwatch, TeamIcon } from '../../components/ui/TeamSwatch';
+import {
+  TEAM_ICON_EXPRESSION_META,
+  TeamColorSwatch,
+  TeamIcon,
+  TeamMascotSvg,
+} from '../../components/ui/TeamSwatch';
 import { TeamImageCropEditor } from '../../components/teams/TeamImageCropEditor';
 import { TypedConfirmModal } from '../../components/ui/TypedConfirmModal';
 import { resetTeamProgress } from '../../services/firestore/progressReset';
 import type { ResetCleanupMode } from '../../domain/progressReset';
 import { isValidDiscordSnowflake, type EventMember } from '../../types/user';
-import type { TeamDefinition, TeamImageCrop } from '../../types';
+import type { TeamDefinition, TeamIconExpression, TeamImageCrop } from '../../types';
 import {
   subscribeEventMembers,
   createTeam,
@@ -93,6 +98,7 @@ export const TeamsPage: React.FC = () => {
   const [editPrimary, setEditPrimary] = useState<string | null>(null);
   const [editSecondary, setEditSecondary] = useState<string | null>(null);
   const [editIconUrl, setEditIconUrl] = useState('');
+  const [editIconExpression, setEditIconExpression] = useState<TeamIconExpression>('classic');
   const [editBannerUrl, setEditBannerUrl] = useState('');
   const [editIconCrop, setEditIconCrop] = useState<TeamImageCrop>({ ...DEFAULT_TEAM_IMAGE_CROP });
   const [editBannerCrop, setEditBannerCrop] = useState<TeamImageCrop>({ ...DEFAULT_TEAM_IMAGE_CROP });
@@ -153,6 +159,7 @@ export const TeamsPage: React.FC = () => {
     setEditPrimary(activeTeam.primaryColor ?? null);
     setEditSecondary(activeTeam.secondaryColor ?? null);
     setEditIconUrl(activeTeam.iconUrl || '');
+    setEditIconExpression(activeTeam.iconExpression ?? 'classic');
     setEditBannerUrl(activeTeam.bannerUrl || '');
     setEditIconCrop(resolveTeamImageCrop(activeTeam.iconCrop));
     setEditBannerCrop(resolveTeamImageCrop(activeTeam.bannerCrop));
@@ -162,6 +169,7 @@ export const TeamsPage: React.FC = () => {
     activeTeam?.primaryColor,
     activeTeam?.secondaryColor,
     activeTeam?.iconUrl,
+    activeTeam?.iconExpression,
     activeTeam?.bannerUrl,
     activeTeam?.iconCrop,
     activeTeam?.bannerCrop,
@@ -222,6 +230,7 @@ export const TeamsPage: React.FC = () => {
           primaryColor: editPrimary,
           secondaryColor: editPrimary ? editSecondary ?? editPrimary : editSecondary,
           iconUrl: editIconUrl.trim() || null,
+          iconExpression: editIconExpression,
           bannerUrl: editBannerUrl.trim() || null,
           iconCrop: editIconUrl.trim() ? editIconCrop : null,
           bannerCrop: editBannerUrl.trim() ? editBannerCrop : null,
@@ -622,6 +631,7 @@ export const TeamsPage: React.FC = () => {
                     primaryColor: editPrimary,
                     secondaryColor: editSecondary,
                     iconUrl: editIconUrl || null,
+                    iconExpression: editIconExpression,
                     iconCrop: editIconCrop,
                   }}
                   size={24}
@@ -766,6 +776,93 @@ export const TeamsPage: React.FC = () => {
                   This (Primary, Secondary) pair is already claimed by another team. Choose a different trim or primary color.
                 </div>
               )}
+            </div>
+
+            {/* Default Team Icon Preset Picker (Faces & Shapes) */}
+            <div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
+                <label style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
+                  Default Team Icon (Faces &amp; Shapes)
+                </label>
+                {editIconUrl.trim() && (
+                  <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>
+                    Shown as fallback if custom URL fails
+                  </span>
+                )}
+              </div>
+              {(
+                [
+                  { id: 'face', title: 'Faces' },
+                  { id: 'shape', title: 'Shapes' },
+                ] as const
+              ).map((group) => (
+                <div key={group.id} style={{ marginBottom: group.id === 'face' ? '8px' : 0 }}>
+                  <div
+                    style={{
+                      fontSize: '0.68rem',
+                      fontWeight: 600,
+                      color: 'var(--text-muted)',
+                      textTransform: 'uppercase',
+                      letterSpacing: '0.05em',
+                      marginBottom: '4px',
+                    }}
+                  >
+                    {group.title}
+                  </div>
+                  <div
+                    style={{
+                      display: 'grid',
+                      gridTemplateColumns: 'repeat(auto-fill, minmax(76px, 1fr))',
+                      gap: '6px',
+                    }}
+                  >
+                    {TEAM_ICON_EXPRESSION_META.filter((expr) => expr.category === group.id).map(
+                      (expr) => {
+                        const selected = editIconExpression === expr.id;
+                        return (
+                          <button
+                            key={expr.id}
+                            type="button"
+                            disabled={!canEditBranding}
+                            title={expr.label}
+                            aria-pressed={selected}
+                            onClick={() => setEditIconExpression(expr.id)}
+                            style={{
+                              display: 'flex',
+                              flexDirection: 'column',
+                              alignItems: 'center',
+                              gap: '4px',
+                              padding: '6px 4px',
+                              borderRadius: '8px',
+                              cursor: canEditBranding ? 'pointer' : 'not-allowed',
+                              backgroundColor: selected
+                                ? 'color-mix(in srgb, var(--accent-primary) 16%, var(--bg-surface-elevated))'
+                                : 'var(--bg-surface-elevated)',
+                              border: selected
+                                ? '1.5px solid var(--accent-primary)'
+                                : '1px solid var(--border-subtle)',
+                              color: selected ? 'var(--text-primary)' : 'var(--text-secondary)',
+                              fontSize: '0.68rem',
+                              fontWeight: selected ? 700 : 500,
+                            }}
+                          >
+                            <TeamMascotSvg
+                              primary={previewColors.primary}
+                              secondary={previewColors.secondary}
+                              expression={expr.id}
+                              size={28}
+                            />
+                            <span>{expr.label}</span>
+                          </button>
+                        );
+                      }
+                    )}
+                  </div>
+                </div>
+              ))}
+              <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: '4px' }}>
+                Used automatically whenever no custom Icon URL is set — pick your colours and a face or shape, or paste a custom icon URL below.
+              </div>
             </div>
 
             {/* Icon URL */}

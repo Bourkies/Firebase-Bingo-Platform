@@ -5,6 +5,7 @@ import {
   ArrowUp,
   ChevronDown,
   ChevronUp,
+  Eye,
   Flag,
   Layers,
   ListOrdered,
@@ -15,6 +16,7 @@ import {
   X,
 } from 'lucide-react';
 import { HelpTip } from '../../components/ui/HelpTip';
+import { resolveScoreboardVisibility } from '../../domain/accessPolicy';
 import {
   getDefaultTieBreakers,
   rankingConfigUsesMetric,
@@ -23,6 +25,7 @@ import {
   resolveShowBoardPoints,
   resolveShowTotalPoints,
   resolveUseTilePoints,
+  resolveVisibilityConfig,
 } from '../../domain/conditions';
 import {
   diagnoseRankingHiddenMetricConflicts,
@@ -30,11 +33,15 @@ import {
 } from '../../domain/rankingEditor';
 import type { BoardEditorCommand } from '../../domain/boardEditor';
 import type {
+  AdminPrivateViewPolicy,
+  BoardVisibility,
   EventConfig,
   RankingMetric,
   RankingPreset,
   RankingSlot,
   RankingTieBreaker,
+  ScoreboardVisibility,
+  StandingsScope,
   TileDefinition,
 } from '../../types';
 import { ConditionBuilder } from './ConditionBuilder';
@@ -403,9 +410,375 @@ export const ScoringTab: React.FC<ScoringTabProps> = ({
 
   const showLadderCard =
     usesTileProgression || tiers.length > 0 || showLadderManual;
+  const scoreboardVisibility: ScoreboardVisibility = resolveScoreboardVisibility(config);
+  const visibilityConfig = resolveVisibilityConfig(config.visibilityConfig);
+  const showPanelsConfig =
+    scoreboardVisibility !== 'disabled' && scoreboardVisibility !== 'own_team_only';
+
+  const visibilitySummary = useMemo(() => {
+    const boardLabel =
+      config.boardVisibility === 'private'
+        ? 'Private boards'
+        : config.boardVisibility === 'members_only'
+          ? 'Members-only boards'
+          : 'Public boards';
+    if (scoreboardVisibility === 'disabled') return `${boardLabel} • Scoreboard disabled (staff only).`;
+    if (scoreboardVisibility === 'own_team_only') return `${boardLabel} • Full fog-of-war (own team only).`;
+    const parts: string[] = [
+      `${visibilityConfig.standingsScope === 'top_3' ? 'Top 3 (+ own)' : 'All teams'} standings`,
+    ];
+    if (visibilityConfig.showProgressChart) {
+      parts.push(visibilityConfig.showRivalScores ? 'Timeline' : 'Timeline (own only)');
+    }
+    if (visibilityConfig.showActivityFeed) {
+      parts.push(
+        `Activity Feed${
+          isMultiBoard && config.boardVisibility === 'private' && visibilityConfig.maskLockedBoardActivity
+            ? ' (later boards masked)'
+            : ''
+        }${visibilityConfig.showActivityContributors ? '' : ' (no names)'}`
+      );
+    }
+    return `${boardLabel} • ${scoreboardVisibility === 'members_only' ? 'Members' : 'Public'} scoreboard: ${parts.join(', ')}.`;
+  }, [config.boardVisibility, scoreboardVisibility, visibilityConfig, isMultiBoard]);
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+      {/* Card 0: Visibility & Privacy (moved from Event Rules, decoupled Scoreboard panels) */}
+      <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+        <h2 style={{ fontSize: '1.05rem', margin: 0, display: 'flex', alignItems: 'center', gap: '6px' }}>
+          <Eye size={16} color="var(--accent-primary)" />
+          <span>Visibility &amp; Privacy</span>
+        </h2>
+
+        <div>
+          <label
+            htmlFor="scoring-board-visibility"
+            style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-secondary)', marginBottom: '4px' }}
+          >
+            Board Visibility
+            <HelpTip
+              label="About Board Visibility"
+              text="Public lets everyone view every team's board progress. Private isolates each team to their own board in Firestore rules."
+            />
+          </label>
+          <select
+            id="scoring-board-visibility"
+            className="input"
+            disabled={isReadOnly}
+            value={config.boardVisibility}
+            onChange={(e) =>
+              onDispatch({
+                type: 'update_config',
+                partial: { boardVisibility: e.target.value as BoardVisibility },
+              })
+            }
+          >
+            <option value="public">Public (All teams visible)</option>
+            <option value="members_only">Members Only (All teams visible to members)</option>
+            <option value="private">Private (Teams only see own progress)</option>
+          </select>
+        </div>
+
+        {config.boardVisibility === 'private' && (
+          <div>
+            <label
+              htmlFor="admin-private-view-policy"
+              style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-secondary)', marginBottom: '4px' }}
+            >
+              Admin Private Board View Policy
+            </label>
+            <select
+              id="admin-private-view-policy"
+              className="input"
+              disabled={isReadOnly}
+              value={config.adminPrivateViewPolicy || 'allow_toggle'}
+              onChange={(e) =>
+                onDispatch({
+                  type: 'update_config',
+                  partial: {
+                    adminPrivateViewPolicy: e.target.value as AdminPrivateViewPolicy,
+                  },
+                })
+              }
+            >
+              <option value="allow_toggle">Allow Toggle (Fair Play ↔ God View)</option>
+              <option value="force_own_team_if_player">Force Own Team If Admin Is Playing</option>
+              <option value="all_teams">Always Show All Teams To Admins</option>
+            </select>
+            <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: '4px' }}>
+              Applies to Event Admins only. Event Mods always view only their own team on private boards.
+            </div>
+          </div>
+        )}
+
+        <div>
+          <label
+            htmlFor="scoreboard-visibility-select"
+            style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-secondary)', marginBottom: '4px' }}
+          >
+            Scoreboard Visibility
+            <HelpTip
+              label="About Scoreboard Visibility"
+              text="Even when boards are private, Public and Members Only can independently show Standings, Timeline, and Activity Feed via the 1-read server-projected summary."
+            />
+          </label>
+          <select
+            id="scoreboard-visibility-select"
+            className="input"
+            disabled={isReadOnly}
+            value={scoreboardVisibility}
+            onChange={(e) =>
+              onDispatch({
+                type: 'update_config',
+                partial: { scoreboardVisibility: e.target.value as ScoreboardVisibility },
+              })
+            }
+          >
+            {config.boardVisibility === 'private' ? (
+              <>
+                <option value="public">Public (Everyone — Decoupled Panels)</option>
+                <option value="members_only">Event Members Only (Decoupled Panels)</option>
+                <option value="own_team_only">Own Team Only (Full Fog-of-War)</option>
+                <option value="disabled">Disabled (Staff / God View Only)</option>
+              </>
+            ) : (
+              <>
+                <option value="public">Public (Everyone)</option>
+                <option value="members_only">Event Members Only</option>
+                <option value="disabled">Disabled (Staff / God View Only)</option>
+              </>
+            )}
+          </select>
+        </div>
+
+        {showPanelsConfig && (
+          <div
+            style={{
+              padding: '0.75rem',
+              borderRadius: '8px',
+              border: '1px solid var(--border-subtle)',
+              backgroundColor: 'var(--bg-surface-elevated)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '0.55rem',
+            }}
+          >
+            <div style={{ fontSize: '0.82rem', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '6px' }}>
+              <span>Standings &amp; Scoreboard Panels</span>
+              <HelpTip
+                label="About Decoupled Scoreboard Panels"
+                text="These toggles work independently of Board Visibility. On private boards, hidden fields and locked-board tiles are stripped server-side before saving standings/summary."
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="standings-scope-select"
+                style={{ display: 'block', fontSize: '0.75rem', color: 'var(--text-secondary)', marginBottom: '3px' }}
+              >
+                Standings Scope
+              </label>
+              <select
+                id="standings-scope-select"
+                className="input"
+                disabled={isReadOnly}
+                value={visibilityConfig.standingsScope}
+                onChange={(e) =>
+                  onDispatch({
+                    type: 'update_config',
+                    partial: {
+                      visibilityConfig: {
+                        ...visibilityConfig,
+                        standingsScope: e.target.value as StandingsScope,
+                      },
+                    },
+                  })
+                }
+              >
+                <option value="all">All Teams</option>
+                <option value="top_3">Top 3 Only (+ Own Team)</option>
+              </select>
+              <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', marginTop: '3px' }}>
+                Applies consistently to Standings, Activity Feed, and Timeline.
+              </div>
+            </div>
+
+            <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.78rem', cursor: isReadOnly ? 'not-allowed' : 'pointer' }}>
+              <input
+                type="checkbox"
+                disabled={isReadOnly}
+                checked={visibilityConfig.showRivalStage}
+                onChange={(e) =>
+                  onDispatch({
+                    type: 'update_config',
+                    partial: {
+                      visibilityConfig: {
+                        ...visibilityConfig,
+                        showRivalStage: e.target.checked,
+                      },
+                    },
+                  })
+                }
+              />
+              <span>Show Rival Current Stage / Board</span>
+            </label>
+
+            <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.78rem', cursor: isReadOnly ? 'not-allowed' : 'pointer' }}>
+              <input
+                type="checkbox"
+                disabled={isReadOnly}
+                checked={visibilityConfig.showRivalScores}
+                onChange={(e) =>
+                  onDispatch({
+                    type: 'update_config',
+                    partial: {
+                      visibilityConfig: {
+                        ...visibilityConfig,
+                        showRivalScores: e.target.checked,
+                      },
+                    },
+                  })
+                }
+              />
+              <span>Show Rival Scores &amp; Tile Counts</span>
+            </label>
+
+            <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.78rem', cursor: isReadOnly ? 'not-allowed' : 'pointer' }}>
+              <input
+                type="checkbox"
+                disabled={isReadOnly}
+                checked={visibilityConfig.showProgressChart}
+                onChange={(e) =>
+                  onDispatch({
+                    type: 'update_config',
+                    partial: {
+                      visibilityConfig: {
+                        ...visibilityConfig,
+                        showProgressChart: e.target.checked,
+                      },
+                    },
+                  })
+                }
+              />
+              <span>Show Timeline Chart</span>
+            </label>
+            {visibilityConfig.showProgressChart && !visibilityConfig.showRivalScores && (
+              <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', marginLeft: '24px', marginTop: '-4px' }}>
+                Rival scores are hidden, so Timeline displays own team only.
+              </div>
+            )}
+
+            <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.78rem', cursor: isReadOnly ? 'not-allowed' : 'pointer' }}>
+              <input
+                type="checkbox"
+                disabled={isReadOnly}
+                checked={visibilityConfig.showActivityFeed}
+                onChange={(e) =>
+                  onDispatch({
+                    type: 'update_config',
+                    partial: {
+                      visibilityConfig: {
+                        ...visibilityConfig,
+                        showActivityFeed: e.target.checked,
+                      },
+                    },
+                  })
+                }
+              />
+              <span>Show Activity Feed</span>
+            </label>
+
+            <label
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: '8px',
+                fontSize: '0.78rem',
+                marginLeft: '18px',
+                opacity: visibilityConfig.showActivityFeed ? 1 : 0.5,
+                cursor: isReadOnly || !visibilityConfig.showActivityFeed ? 'not-allowed' : 'pointer',
+              }}
+            >
+              <input
+                type="checkbox"
+                disabled={isReadOnly || !visibilityConfig.showActivityFeed}
+                checked={visibilityConfig.showActivityContributors}
+                onChange={(e) =>
+                  onDispatch({
+                    type: 'update_config',
+                    partial: {
+                      visibilityConfig: {
+                        ...visibilityConfig,
+                        showActivityContributors: e.target.checked,
+                      },
+                    },
+                  })
+                }
+              />
+              <span>Show Contributor Names</span>
+            </label>
+
+            {isMultiBoard && config.boardVisibility === 'private' && (
+              <label
+                style={{
+                  display: 'flex',
+                  alignItems: 'flex-start',
+                  gap: '8px',
+                  fontSize: '0.78rem',
+                  marginLeft: '18px',
+                  opacity: visibilityConfig.showActivityFeed || visibilityConfig.showProgressChart ? 1 : 0.5,
+                  cursor:
+                    isReadOnly || (!visibilityConfig.showActivityFeed && !visibilityConfig.showProgressChart)
+                      ? 'not-allowed'
+                      : 'pointer',
+                }}
+              >
+                <input
+                  type="checkbox"
+                  style={{ marginTop: '2px' }}
+                  disabled={
+                    isReadOnly || (!visibilityConfig.showActivityFeed && !visibilityConfig.showProgressChart)
+                  }
+                  checked={visibilityConfig.maskLockedBoardActivity}
+                  onChange={(e) =>
+                    onDispatch({
+                      type: 'update_config',
+                      partial: {
+                        visibilityConfig: {
+                          ...visibilityConfig,
+                          maskLockedBoardActivity: e.target.checked,
+                        },
+                      },
+                    })
+                  }
+                />
+                <span>
+                  Mask Locked Board Tiles
+                  <span style={{ display: 'block', fontSize: '0.69rem', color: 'var(--text-muted)' }}>
+                    Server-side masking: non-starter board completions appear as &ldquo;Board N Tile&rdquo; with no tile ID or icon.
+                  </span>
+                </span>
+              </label>
+            )}
+          </div>
+        )}
+
+        <div
+          style={{
+            padding: '0.55rem 0.75rem',
+            borderRadius: '6px',
+            backgroundColor: 'rgba(56, 189, 248, 0.08)',
+            border: '1px solid rgba(56, 189, 248, 0.25)',
+            fontSize: '0.75rem',
+            color: 'var(--text-secondary)',
+            lineHeight: 1.4,
+          }}
+        >
+          <strong style={{ color: 'var(--text-primary)' }}>Summary:</strong> {visibilitySummary}
+        </div>
+      </div>
+
       {/* Card 1: Points & Verification Rules */}
       <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
         <h2 style={{ fontSize: '1.05rem', margin: 0, display: 'flex', alignItems: 'center', gap: '6px' }}>

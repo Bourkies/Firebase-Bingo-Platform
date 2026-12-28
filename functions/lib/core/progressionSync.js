@@ -301,6 +301,120 @@ function shouldRunAdjustmentProgressionSync(before, after) {
         bDelta !== aDelta ||
         bCreatedAt !== aCreatedAt);
 }
+const MAX_SUMMARY_ACTIVITY_ITEMS = 40;
+const MAX_SUMMARY_TIMELINE_EVENTS = 350;
+function isStarterBoard(board) {
+    if (!board)
+        return true;
+    return board.order === 0 || !board.unlockConditions || board.unlockConditions.length === 0;
+}
+function resolveEventPlayers(state, rosterNames, includeContributors) {
+    if (!includeContributors)
+        return [];
+    const names = [];
+    const seen = new Set();
+    const playerIds = Array.isArray(state.playerIds) ? state.playerIds : [];
+    const fallbackNames = Array.isArray(state.players) ? state.players : [];
+    if (playerIds.length > 0) {
+        playerIds.forEach((uid, idx) => {
+            const resolved = rosterNames?.[uid] || fallbackNames[idx] || uid;
+            if (resolved && !seen.has(resolved)) {
+                seen.add(resolved);
+                names.push(resolved);
+            }
+        });
+    }
+    else {
+        for (const rawName of fallbackNames) {
+            const trimmed = rawName.trim();
+            if (trimmed && !seen.has(trimmed)) {
+                seen.add(trimmed);
+                names.push(trimmed);
+            }
+        }
+    }
+    return names;
+}
+function buildTeamSpoilerSafeFeedAndTimeline(params) {
+    const { teamId, tileStates, teamAdjustments, boards, mergedTiles, config, vis, useTilePoints, scoreOnVerifiedOnly, rosterNames, } = params;
+    const needActivity = vis.showActivityFeed;
+    const needTimeline = vis.showProgressChart && vis.showRivalScores;
+    if (!needActivity && !needTimeline) {
+        return { activity: [], timeline: [] };
+    }
+    const isMultiBoard = boards.length > 1;
+    const defaultBoardId = boards[0]?.id;
+    const boardById = new Map(boards.map((b) => [b.id, b]));
+    const shouldMaskNonStarter = isMultiBoard && config.boardVisibility === 'private' && vis.maskLockedBoardActivity;
+    const activity = [];
+    const timeline = [];
+    for (const [tileId, state] of Object.entries(tileStates || {})) {
+        if (!(0, progression_1.isTileStatusScored)(state.status, scoreOnVerifiedOnly))
+            continue;
+        const tile = mergedTiles[tileId];
+        const boardId = (0, progression_1.getTileBoardId)(tile ?? { id: tileId }, defaultBoardId);
+        const board = boardById.get(boardId);
+        const isMasked = Boolean(shouldMaskNonStarter && !isStarterBoard(board));
+        const pts = tile?.points ?? state.pointsAwarded ?? 0;
+        const compTs = (0, progression_1.resolveTileCompletionTime)(state);
+        const players = resolveEventPlayers(state, rosterNames, vis.showActivityContributors);
+        const maskedTitle = !vis.showRivalStage
+            ? 'Hidden Board Tile'
+            : board?.hideTitleUntilUnlocked
+                ? `Board ${board.order + 1} Tile`
+                : `${board?.title?.trim() || `Board ${(board?.order ?? 0) + 1}`} Tile`;
+        const safeTileName = isMasked ? maskedTitle : tile?.name || tileId;
+        if (needActivity && compTs > 0) {
+            activity.push({
+                teamId,
+                boardId: isMasked && !vis.showRivalStage ? null : boardId,
+                tileId: isMasked ? '' : tileId,
+                tileName: safeTileName,
+                tilePoints: vis.showRivalScores ? pts : 0,
+                status: state.status,
+                timestamp: compTs,
+                players,
+                isMasked,
+            });
+        }
+        const delta = useTilePoints ? pts : 1;
+        if (needTimeline && compTs > 0 && delta > 0) {
+            timeline.push({
+                teamId,
+                timestamp: compTs,
+                kind: 'tile',
+                delta,
+                boardId: isMasked && !vis.showRivalStage ? null : boardId,
+                tileId: isMasked ? null : tileId,
+                tileName: safeTileName,
+                isBonusTile: Boolean(tile?.isBonusTile),
+                players,
+                reason: null,
+                isMasked,
+            });
+        }
+    }
+    if (needTimeline && useTilePoints) {
+        for (const adj of teamAdjustments) {
+            if (adj.isRevoked || adj.delta === 0 || adj.createdAt <= 0)
+                continue;
+            timeline.push({
+                teamId,
+                timestamp: adj.createdAt,
+                kind: 'adjustment',
+                delta: adj.delta,
+                boardId: adj.scope === 'board' ? adj.boardId ?? null : null,
+                tileId: null,
+                tileName: null,
+                isBonusTile: false,
+                players: [],
+                reason: adj.reason ?? null,
+                isMasked: false,
+            });
+        }
+    }
+    return { activity, timeline };
+}
 function createProgressionSyncModule(store, options) {
     const getNow = options?.now ?? Date.now;
     async function loadMergedTiles(eventId, boardDocs, defaultBoardId) {
@@ -335,7 +449,7 @@ function createProgressionSyncModule(store, options) {
             latestByTile: teamSubs,
             tiles: mergedTiles,
             scoreOnVerifiedOnly,
-            includeDisplayFields: false,
+            includeDisplayFields: true,
         });
         const manualUnlockedBoardIds = normalizeStringList(currentAccess?.manualUnlockedBoardIds);
         const manualLockedBoardIds = normalizeStringList(currentAccess?.manualLockedBoardIds);
@@ -367,7 +481,11 @@ function createProgressionSyncModule(store, options) {
             : null;
         // Spoiler-safe entry: intentionally omits `progressionReachedTileId`
         const entry = (0, progression_1.toSpoilerSafeStandingsEntry)(evaluated, { rank: 1 });
-        return { entry, accessUpdate };
+        return {
+            entry,
+            accessUpdate,
+            tileStates: evaluated.progression.tileStates,
+        };
     }
     async function syncEventProgression(eventId, preloaded) {
         const [status, config] = preloaded
@@ -387,7 +505,19 @@ function createProgressionSyncModule(store, options) {
         if (!needAccess && !needSummary) {
             return { skipped: true, reason: 'not_required' };
         }
-        const teamIds = await store.listTeamIds(eventId);
+        const vis = (0, progression_1.resolveVisibilityConfig)(config.visibilityConfig);
+        const needRosterNames = needSummary &&
+            vis.showActivityContributors &&
+            (vis.showActivityFeed || (vis.showProgressChart && vis.showRivalScores));
+        let teamIds;
+        let rosterNamesByTeam = {};
+        if (needRosterNames && store.listTeamRosterNames) {
+            rosterNamesByTeam = await store.listTeamRosterNames(eventId);
+            teamIds = Object.keys(rosterNamesByTeam);
+        }
+        else {
+            teamIds = await store.listTeamIds(eventId);
+        }
         if (status === 'draft' && teamIds.length === 0) {
             return { skipped: true, reason: 'not_required' };
         }
@@ -435,8 +565,9 @@ function createProgressionSyncModule(store, options) {
         const now = getNow();
         const teamAccessUpdates = [];
         const entries = [];
+        const teamStatesByTeam = new Map();
         for (const teamId of teamIds) {
-            const { entry, accessUpdate } = evaluateTeamProgressionEntry({
+            const { entry, accessUpdate, tileStates } = evaluateTeamProgressionEntry({
                 teamId,
                 boards,
                 mergedTiles,
@@ -453,6 +584,9 @@ function createProgressionSyncModule(store, options) {
                 teamAccessUpdates.push(accessUpdate);
             }
             entries.push(entry);
+            if (needSummary) {
+                teamStatesByTeam.set(teamId, tileStates);
+            }
         }
         let standingsSummary = null;
         let standingsCount = 0;
@@ -461,10 +595,41 @@ function createProgressionSyncModule(store, options) {
             const summaryEntries = config.boardVisibility === 'private'
                 ? (0, progression_1.redactStandingsSummaryForVisibility)(rankedEntries, config.visibilityConfig)
                 : rankedEntries;
+            const allowedTeamIds = new Set(summaryEntries.map((e) => e.teamId));
+            const allActivity = [];
+            const allTimeline = [];
+            for (const teamId of allowedTeamIds) {
+                const built = buildTeamSpoilerSafeFeedAndTimeline({
+                    teamId,
+                    tileStates: teamStatesByTeam.get(teamId) || {},
+                    teamAdjustments: adjustmentsByTeam.get(teamId) || [],
+                    boards,
+                    mergedTiles,
+                    config,
+                    vis,
+                    useTilePoints,
+                    scoreOnVerifiedOnly,
+                    rosterNames: rosterNamesByTeam[teamId],
+                });
+                allActivity.push(...built.activity);
+                allTimeline.push(...built.timeline);
+            }
+            const recentActivity = vis.showActivityFeed
+                ? allActivity
+                    .sort((a, b) => b.timestamp - a.timestamp)
+                    .slice(0, MAX_SUMMARY_ACTIVITY_ITEMS)
+                : [];
+            const timelineEvents = vis.showProgressChart && vis.showRivalScores
+                ? allTimeline
+                    .sort((a, b) => a.timestamp - b.timestamp)
+                    .slice(-MAX_SUMMARY_TIMELINE_EVENTS)
+                : [];
             standingsSummary = {
                 eventId,
                 scoringMode,
                 entries: summaryEntries,
+                recentActivity,
+                timelineEvents,
                 updatedAt: now,
             };
             standingsCount = summaryEntries.length;
@@ -527,11 +692,18 @@ function createProgressionSyncModule(store, options) {
                 return syncEventProgression(eventId, { status, config });
             }
         }
-        const [boardDocs, teamSubmissions, teamAdjustments, currentAccess] = await Promise.all([
+        const vis = (0, progression_1.resolveVisibilityConfig)(config.visibilityConfig);
+        const needRosterNames = needSummary &&
+            vis.showActivityContributors &&
+            (vis.showActivityFeed || (vis.showProgressChart && vis.showRivalScores));
+        const [boardDocs, teamSubmissions, teamAdjustments, currentAccess, rosterNamesByTeam] = await Promise.all([
             store.listBoards(eventId),
             store.listTeamActiveSubmissions(eventId, teamId),
             store.listTeamActiveAdjustments(eventId, teamId),
             needAccess ? store.getTeamAccess(eventId, teamId) : Promise.resolve(null),
+            needRosterNames && store.listTeamRosterNames
+                ? store.listTeamRosterNames(eventId)
+                : Promise.resolve({}),
         ]);
         const boards = (0, progression_1.resolveEventBoards)(config.boards, config.boardTitle || 'Main Board');
         const defaultBoardId = boards[0]?.id;
@@ -543,7 +715,7 @@ function createProgressionSyncModule(store, options) {
         const latestTeamSubs = (0, progression_1.selectLatestSubmissionsByTile)(teamSubmissions);
         const activeTeamAdjustments = teamAdjustments.filter((adj) => !adj.isRevoked);
         const now = getNow();
-        const { entry, accessUpdate } = evaluateTeamProgressionEntry({
+        const { entry, accessUpdate, tileStates } = evaluateTeamProgressionEntry({
             teamId,
             boards,
             mergedTiles,
@@ -562,10 +734,40 @@ function createProgressionSyncModule(store, options) {
         if (needSummary && existingSummary) {
             const mergedEntries = existingSummary.entries.map((existing) => existing.teamId === teamId ? entry : existing);
             const rankedEntries = (0, progression_1.rankStandingsWithConfig)(mergedEntries, effectiveRanking, useTilePoints);
+            const teamBuilt = buildTeamSpoilerSafeFeedAndTimeline({
+                teamId,
+                tileStates,
+                teamAdjustments: activeTeamAdjustments,
+                boards,
+                mergedTiles,
+                config,
+                vis,
+                useTilePoints,
+                scoreOnVerifiedOnly,
+                rosterNames: rosterNamesByTeam[teamId],
+            });
+            const recentActivity = vis.showActivityFeed
+                ? [
+                    ...(existingSummary.recentActivity || []).filter((item) => item.teamId !== teamId),
+                    ...teamBuilt.activity,
+                ]
+                    .sort((a, b) => b.timestamp - a.timestamp)
+                    .slice(0, MAX_SUMMARY_ACTIVITY_ITEMS)
+                : [];
+            const timelineEvents = vis.showProgressChart && vis.showRivalScores
+                ? [
+                    ...(existingSummary.timelineEvents || []).filter((ev) => ev.teamId !== teamId),
+                    ...teamBuilt.timeline,
+                ]
+                    .sort((a, b) => a.timestamp - b.timestamp)
+                    .slice(-MAX_SUMMARY_TIMELINE_EVENTS)
+                : [];
             standingsSummary = {
                 eventId,
                 scoringMode,
                 entries: rankedEntries,
+                recentActivity,
+                timelineEvents,
                 updatedAt: now,
             };
             standingsCount = rankedEntries.length;

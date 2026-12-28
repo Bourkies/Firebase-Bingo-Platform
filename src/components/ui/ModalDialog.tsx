@@ -1,5 +1,6 @@
 import React, { useEffect, useId, useRef } from 'react';
 import { X } from 'lucide-react';
+import { buildTeamFrameStyle } from '../../domain/teamColors';
 
 interface ModalAccentColors {
   primary: string;
@@ -119,7 +120,7 @@ export const ModalDialog: React.FC<ModalDialogProps> = ({
       ref={dialogRef}
       aria-labelledby={titleId}
       {...({ closedby: dismissible ? 'any' : 'none' } as Record<string, string>)}
-      className="modal-dialog card rune-glow"
+      className={accentColors ? 'modal-dialog card ta-frame' : 'modal-dialog card rune-glow'}
       style={{
         width: 'min(94vw, ' + maxWidth + ')',
         maxWidth,
@@ -130,26 +131,16 @@ export const ModalDialog: React.FC<ModalDialogProps> = ({
         borderRadius: 'var(--radius-lg)',
         backgroundColor: 'var(--bg-surface)',
         color: 'var(--text-primary)',
-        border: accentColors
-          ? `1px solid color-mix(in srgb, ${accentColors.primary} 38%, var(--border-subtle))`
-          : '1px solid var(--border-subtle)',
         boxShadow: '0 24px 60px rgba(0, 0, 0, 0.7)',
+        ...(accentColors
+          ? (buildTeamFrameStyle({
+              primary: accentColors.primary,
+              secondary: accentColors.secondary,
+              isSolid: Boolean(accentColors.isSolid),
+            }) as React.CSSProperties)
+          : { border: '1px solid var(--border-subtle)' }),
       }}
     >
-      {accentColors && (
-        <div
-          aria-hidden="true"
-          style={{
-            height: '4px',
-            margin: '-1.5rem -1.5rem 1.15rem -1.5rem',
-            borderTopLeftRadius: 'var(--radius-lg)',
-            borderTopRightRadius: 'var(--radius-lg)',
-            background: accentColors.isSolid
-              ? accentColors.primary
-              : `linear-gradient(90deg, ${accentColors.primary} 0%, ${accentColors.primary} 50%, ${accentColors.secondary} 50%, ${accentColors.secondary} 100%)`,
-          }}
-        />
-      )}
       <div
         style={{
           display: 'flex',

@@ -3,11 +3,14 @@ import { commitBufferedNumber } from '../src/components/ui/BufferedNumberInput';
 import {
   buildChartTimeTicks,
   clampChartWindow,
+  clampChartYWindow,
   computeScoreboardChartDimensions,
   computeVisibleMaxScore,
   MIN_CHART_WINDOW_MS,
   panChartWindow,
+  panChartYWindow,
   zoomChartWindow,
+  zoomChartYWindow,
 } from '../src/components/scoreboard/ScoreboardProgressChart';
 import type { ScoreChartPoint } from '../src/domain/scoring';
 import { hasTruncatedOverflow } from '../src/features/home/HomePage';
@@ -248,6 +251,36 @@ describe('ScoreboardProgressChart window helpers', () => {
     expect(computeVisibleMaxScore(series, ['team_a', 'team_b'], minTs + day, minTs + 3 * day)).toBe(25);
     expect(computeVisibleMaxScore(series, ['team_a'], minTs + day, minTs + 3 * day)).toBe(10);
     expect(computeVisibleMaxScore(series, ['team_a', 'team_b'], minTs, maxTs)).toBe(200);
+  });
+
+  it('supports 2D Y-axis zoom, pan, and clamping inside [0, fullMaxVal]', () => {
+    const zoomed = zoomChartYWindow({
+      currentWindow: null,
+      fullMaxVal: 100,
+      factor: 2,
+      anchorFracFromBottom: 0.4,
+    });
+    expect(zoomed).not.toBeNull();
+    expect(zoomed!.maxVal - zoomed!.minVal).toBeCloseTo(50, 5);
+    expect(zoomed!.minVal + 50 * 0.4).toBeCloseTo(40, 5);
+
+    const pannedUp = panChartYWindow({
+      currentWindow: zoomed!,
+      fullMaxVal: 100,
+      deltaFrac: 2,
+    });
+    expect(pannedUp.maxVal).toBe(100);
+    expect(pannedUp.minVal).toBe(50);
+
+    const clampedLow = clampChartYWindow({ minVal: -20, maxVal: 30 }, 100);
+    expect(clampedLow).toEqual({ minVal: 0, maxVal: 50 });
+
+    const reset = zoomChartYWindow({
+      currentWindow: zoomed,
+      fullMaxVal: 100,
+      factor: 0.3,
+    });
+    expect(reset).toBeNull();
   });
 });
 

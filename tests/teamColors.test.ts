@@ -8,6 +8,10 @@ import {
   applyBannerPreviewPan,
   applyIconCropDrag,
   buildTeamAccentGradient,
+  buildTeamFrameStyle,
+  buildTeamGradient,
+  buildTeamIconGradient,
+  buildTeamVerticalBarGradient,
   clampBannerInnerCrop,
   colorPairKey,
   computeBannerVisibleRect,
@@ -16,7 +20,9 @@ import {
   getStartingUnassignedTrim,
   getTakenColorPairs,
   getTeamBannerMetrics,
+  getTeamIconSvgGradient,
   getTeamImageResolutionHint,
+  TEAM_ACCENT_STYLE,
   hasIndependentWideCrop,
   hitTestBannerFrame,
   normalizeTeamImageCrop,
@@ -154,6 +160,66 @@ describe('10×10 Team Colorway Palette & Uniqueness Engine', () => {
     expect(
       buildTeamAccentGradient({ primary: '#ef4444', secondary: '#eab308', isSolid: false }, '90deg')
     ).toBe('linear-gradient(90deg, #ef4444 0%, #ef4444 50%, #eab308 50%, #eab308 100%)');
+
+    // Single-source TEAM_ACCENT_STYLE defaults & gradient helpers
+    expect(TEAM_ACCENT_STYLE).toEqual({
+      frameAngleDeg: 135,
+      colorOrder: 'primary_first',
+      cardFixedPct: 5,
+      iconFixedPct: 5,
+      barFixedPct: 5,
+      frameBorderWidth: '2px',
+    });
+
+    expect(
+      buildTeamGradient({ primary: '#ef4444', secondary: '#ef4444', isSolid: true })
+    ).toBe('linear-gradient(135deg, #ef4444 0%, #ef4444 100%)');
+    expect(
+      buildTeamGradient({ primary: '#ef4444', secondary: '#eab308', isSolid: false })
+    ).toBe('linear-gradient(135deg, #ef4444 0%, #ef4444 5%, #eab308 95%, #eab308 100%)');
+    expect(
+      buildTeamGradient(
+        { primary: '#ef4444', secondary: '#eab308', isSolid: false },
+        { angleDeg: 225, fixedPct: 0, colorOrder: 'secondary_first' }
+      )
+    ).toBe('linear-gradient(225deg, #eab308 0%, #ef4444 100%)');
+    expect(
+      buildTeamGradient(
+        { primary: '#ef4444', secondary: '#eab308', isSolid: false },
+        { angleDeg: 180, fixedPct: 50 }
+      )
+    ).toBe('linear-gradient(180deg, #ef4444 0%, #ef4444 50%, #eab308 50%, #eab308 100%)');
+
+    expect(
+      buildTeamFrameStyle({ primary: '#ef4444', secondary: '#eab308', isSolid: false })
+    ).toEqual({
+      '--team-primary': '#ef4444',
+      '--team-secondary': '#eab308',
+      '--ta-border-gradient':
+        'linear-gradient(135deg, #ef4444 0%, #ef4444 5%, #eab308 95%, #eab308 100%)',
+      borderWidth: '2px',
+    });
+    expect(
+      buildTeamVerticalBarGradient({ primary: '#ef4444', secondary: '#eab308', isSolid: false })
+    ).toBe('linear-gradient(180deg, #ef4444 0%, #ef4444 5%, #eab308 95%, #eab308 100%)');
+    expect(
+      buildTeamIconGradient({ primary: '#ef4444', secondary: '#eab308', isSolid: false })
+    ).toBe('linear-gradient(135deg, #ef4444 0%, #ef4444 5%, #eab308 95%, #eab308 100%)');
+
+    expect(
+      getTeamIconSvgGradient({ primary: '#ef4444', secondary: '#eab308', isSolid: false })
+    ).toEqual({
+      x1: '0%',
+      y1: '0%',
+      x2: '100%',
+      y2: '100%',
+      stops: [
+        { offset: '0%', color: '#ef4444' },
+        { offset: '5%', color: '#ef4444' },
+        { offset: '95%', color: '#eab308' },
+        { offset: '100%', color: '#eab308' },
+      ],
+    });
 
     expect(getTeamImageResolutionHint('banner', 400, 100)).toContain('1500×300');
     expect(getTeamImageResolutionHint('banner', 1200, 200)).toBeNull();

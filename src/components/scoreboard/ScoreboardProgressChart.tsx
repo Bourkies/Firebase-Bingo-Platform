@@ -1,8 +1,15 @@
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
-import { RotateCcw, TrendingUp, ZoomIn, ZoomOut } from 'lucide-react';
+import {
+  ChevronDown,
+  ChevronUp,
+  RotateCcw,
+  SlidersHorizontal,
+  TrendingUp,
+  ZoomIn,
+  ZoomOut,
+} from 'lucide-react';
 import type { ScoreChartPoint } from '../../domain/scoring';
 import { resolveTeamColors } from '../../domain/teamColors';
-import { TeamColorSwatch } from '../ui/TeamSwatch';
 import { computeTooltipCoords } from '../ui/FloatingPopoverTooltip';
 import { ChartPointTooltip } from './ChartPointTooltip';
 import type { TeamDefinition } from '../../types';
@@ -17,6 +24,11 @@ export interface ChartTimeWindow {
   endTs: number;
 }
 
+export interface ChartYWindow {
+  minVal: number;
+  maxVal: number;
+}
+
 export interface ScoreboardChartTick {
   ts: number;
   frac: number;
@@ -25,7 +37,7 @@ export interface ScoreboardChartTick {
 }
 
 /**
- * Computes responsive SVG viewBox dimensions for the Points/Tiles Over Time chart so it
+ * Computes responsive SVG viewBox dimensions for the Timeline chart so it
  * stretches across wide desktop cards while fitting narrow mobile screens without forced overflow.
  */
 export function computeScoreboardChartDimensions(containerWidth: number): {
@@ -194,6 +206,68 @@ export function panChartWindow(params: {
   );
 }
 
+export function clampChartYWindow(window: ChartYWindow, fullMaxVal: number): ChartYWindow {
+  const safeMax = Math.max(1, fullMaxVal);
+  const minSpan = Math.min(safeMax, Math.max(1, safeMax / MAX_CHART_ZOOM));
+  const reqSpan = Number.isFinite(window.maxVal - window.minVal)
+    ? window.maxVal - window.minVal
+    : safeMax;
+  const span = Math.max(minSpan, Math.min(safeMax, reqSpan));
+  let minVal = Number.isFinite(window.minVal) ? window.minVal : 0;
+  if (minVal < 0) minVal = 0;
+  if (minVal + span > safeMax) minVal = safeMax - span;
+  return { minVal, maxVal: minVal + span };
+}
+
+/**
+ * Zooms the visible Y-axis window around `anchorFracFromBottom` (0 = bottom edge, 1 = top edge).
+ * Returns `null` when zoomed all the way back out to `[0, fullMaxVal]`.
+ */
+export function zoomChartYWindow(params: {
+  currentWindow: ChartYWindow | null;
+  fullMaxVal: number;
+  factor: number;
+  anchorFracFromBottom?: number;
+}): ChartYWindow | null {
+  const { currentWindow, fullMaxVal, factor, anchorFracFromBottom = 0.5 } = params;
+  const safeMax = Math.max(1, fullMaxVal);
+  if (!Number.isFinite(factor) || factor <= 0 || safeMax <= 1) return null;
+
+  const clampedAnchor = Math.max(0, Math.min(1, anchorFracFromBottom));
+  const active = currentWindow
+    ? clampChartYWindow(currentWindow, safeMax)
+    : { minVal: 0, maxVal: safeMax };
+  const currentSpan = active.maxVal - active.minVal;
+  const minSpan = Math.min(safeMax, Math.max(1, safeMax / MAX_CHART_ZOOM));
+  const nextSpan = Math.max(minSpan, Math.min(safeMax, currentSpan / factor));
+
+  if (nextSpan >= safeMax * 0.999) {
+    return null;
+  }
+
+  const anchorVal = active.minVal + currentSpan * clampedAnchor;
+  const nextMinVal = anchorVal - nextSpan * clampedAnchor;
+  return clampChartYWindow({ minVal: nextMinVal, maxVal: nextMinVal + nextSpan }, safeMax);
+}
+
+/**
+ * Shifts the visible Y-axis window by `deltaFrac` of the current window height (positive shifts up).
+ */
+export function panChartYWindow(params: {
+  currentWindow: ChartYWindow;
+  fullMaxVal: number;
+  deltaFrac: number;
+}): ChartYWindow {
+  const { currentWindow, fullMaxVal, deltaFrac } = params;
+  const active = clampChartYWindow(currentWindow, fullMaxVal);
+  const span = active.maxVal - active.minVal;
+  const shift = span * deltaFrac;
+  return clampChartYWindow(
+    { minVal: active.minVal + shift, maxVal: active.maxVal + shift },
+    fullMaxVal
+  );
+}
+
 /**
  * Returns the maximum score visible inside `[viewStartTs, viewEndTs]`, including each team's
  * baseline score carried in from the last event at or before `viewStartTs` (floor 1).
@@ -237,8 +311,10 @@ export interface ScoreboardProgressChartProps {
   teams: Record<string, TeamDefinition>;
   hidePoints: boolean;
   canSeeContributors: boolean;
-  showProgressionHint: boolean;
+  showProgressionHint?: boolean;
   resetKey: string;
+  ownTeamId?: string | null;
+  rankByTeamId?: Record<string, number>;
 }
 
 export const ScoreboardProgressChart: React.FC<ScoreboardProgressChartProps> = ({
@@ -247,16 +323,22 @@ export const ScoreboardProgressChart: React.FC<ScoreboardProgressChartProps> = (
   teams,
   hidePoints,
   canSeeContributors,
-  showProgressionHint,
   resetKey,
+  ownTeamId = null,
+  rankByTeamId = {},
 }) => {
   const clipId = useId().replace(/:/g, '');
   const [chartContainerEl, setChartContainerEl] = useState<HTMLDivElement | null>(null);
   const [chartContainerWidth, setChartContainerWidth] = useState<number>(1100);
   const [viewWindow, setViewWindow] = useState<ChartTimeWindow | null>(null);
+  const [viewYWindow, setViewYWindow] = useState<ChartYWindow | null>(null);
   const [activePoints, setActivePoints] = useState<ScoreChartPoint[]>([]);
   const [isPinnedTouch, setIsPinnedTouch] = useState(false);
   const [isPanning, setIsPanning] = useState(false);
+
+  const [isLegendOpen, setIsLegendOpen] = useState(false);
+  const [teamSearch, setTeamSearch] = useState('');
+  const [enabledIds, setEnabledIds] = useState<Set<string>>(() => new Set(chartTeamIds));
 
   const svgRef = useRef<SVGSVGElement | null>(null);
   const tooltipRef = useRef<HTMLDivElement | null>(null);
@@ -265,19 +347,54 @@ export const ScoreboardProgressChart: React.FC<ScoreboardProgressChartProps> = (
   const dragStateRef = useRef<{
     pointerId: number;
     startClientX: number;
+    startClientY: number;
     startWindow: ChartTimeWindow;
+    startYWindow: ChartYWindow;
     moved: boolean;
   } | null>(null);
   const pinchStateRef = useRef<{
     initialDistance: number;
     initialWindow: ChartTimeWindow;
-    anchorFrac: number;
+    initialYWindow: ChartYWindow;
+    anchorFracX: number;
+    anchorFracY: number;
   } | null>(null);
+
+  const chartTeamIdsKey = chartTeamIds.join(',');
+  useEffect(() => {
+    setEnabledIds(new Set(chartTeamIds));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [resetKey, chartTeamIdsKey]);
+
+  const activeTeamIds = useMemo(
+    () => chartTeamIds.filter((id) => enabledIds.has(id)),
+    [chartTeamIds, enabledIds]
+  );
+
+  const orderedChecklistTeamIds = useMemo(() => {
+    const sorted = [...chartTeamIds].sort((a, b) => {
+      const aOwn = ownTeamId && a === ownTeamId ? 1 : 0;
+      const bOwn = ownTeamId && b === ownTeamId ? 1 : 0;
+      if (aOwn !== bOwn) return bOwn - aOwn;
+      const ra = rankByTeamId[a] ?? 9999;
+      const rb = rankByTeamId[b] ?? 9999;
+      if (ra !== rb) return ra - rb;
+      return (teams[a]?.name || a).localeCompare(teams[b]?.name || b);
+    });
+    const q = teamSearch.trim().toLowerCase();
+    if (!q) return sorted;
+    return sorted.filter((id) => (teams[id]?.name || id).toLowerCase().includes(q));
+  }, [chartTeamIds, ownTeamId, rankByTeamId, teams, teamSearch]);
 
   const minTs = chartSeries[0]?.timestamp ?? 0;
   const maxTs = chartSeries[chartSeries.length - 1]?.timestamp ?? minTs + 86400000;
   const fullSpan = Math.max(0, maxTs - minTs);
-  const canZoom = chartSeries.length > 1 && fullSpan > MIN_CHART_WINDOW_MS;
+  const canZoom = chartSeries.length > 0 && (fullSpan > MIN_CHART_WINDOW_MS || activeTeamIds.length > 0);
+
+  const fullMaxScore = useMemo(
+    () => computeVisibleMaxScore(chartSeries, activeTeamIds, minTs, maxTs),
+    [chartSeries, activeTeamIds, minTs, maxTs]
+  );
 
   const effectiveWindow = useMemo<ChartTimeWindow>(() => {
     if (!viewWindow || fullSpan <= 0) {
@@ -289,16 +406,36 @@ export const ScoreboardProgressChart: React.FC<ScoreboardProgressChartProps> = (
       : clamped;
   }, [viewWindow, minTs, maxTs, fullSpan]);
 
-  const isZoomed =
+  const effectiveYWindow = useMemo<ChartYWindow>(() => {
+    if (!viewYWindow || fullMaxScore <= 1) {
+      return { minVal: 0, maxVal: fullMaxScore };
+    }
+    const clamped = clampChartYWindow(viewYWindow, fullMaxScore);
+    return clamped.maxVal - clamped.minVal >= fullMaxScore * 0.999
+      ? { minVal: 0, maxVal: fullMaxScore }
+      : clamped;
+  }, [viewYWindow, fullMaxScore]);
+
+  const isXZoomed =
     fullSpan > 0 && effectiveWindow.endTs - effectiveWindow.startTs < fullSpan * 0.999;
-  const zoomFactor =
-    isZoomed && effectiveWindow.endTs > effectiveWindow.startTs
+  const isYZoomed =
+    fullMaxScore > 1 && effectiveYWindow.maxVal - effectiveYWindow.minVal < fullMaxScore * 0.999;
+  const isZoomed = isXZoomed || isYZoomed;
+
+  const zoomFactorX =
+    isXZoomed && effectiveWindow.endTs > effectiveWindow.startTs
       ? fullSpan / (effectiveWindow.endTs - effectiveWindow.startTs)
       : 1;
+  const zoomFactorY =
+    isYZoomed && effectiveYWindow.maxVal > effectiveYWindow.minVal
+      ? fullMaxScore / (effectiveYWindow.maxVal - effectiveYWindow.minVal)
+      : 1;
+  const zoomFactor = Math.max(zoomFactorX, zoomFactorY);
 
   // Reset zoom/pan and dismiss tooltip whenever event or team filter changes
   useEffect(() => {
     setViewWindow(null);
+    setViewYWindow(null);
     setActivePoints([]);
     setIsPinnedTouch(false);
     setIsPanning(false);
@@ -331,13 +468,13 @@ export const ScoreboardProgressChart: React.FC<ScoreboardProgressChartProps> = (
   const viewStartTs = effectiveWindow.startTs;
   const viewEndTs = effectiveWindow.endTs;
   const viewSpanTs = Math.max(1, viewEndTs - viewStartTs);
-  const maxScore = useMemo(
-    () => computeVisibleMaxScore(chartSeries, chartTeamIds, viewStartTs, viewEndTs),
-    [chartSeries, chartTeamIds, viewStartTs, viewEndTs]
-  );
+  const viewMinVal = effectiveYWindow.minVal;
+  const viewMaxVal = effectiveYWindow.maxVal;
+  const viewSpanVal = Math.max(1e-6, viewMaxVal - viewMinVal);
+
   const timeTicks = useMemo(
-    () => buildChartTimeTicks(viewStartTs, viewEndTs, chartW),
-    [viewStartTs, viewEndTs, chartW]
+    () => buildChartTimeTicks(viewStartTs, viewEndTs, chartContainerWidth < 340 ? 320 : chartW),
+    [viewStartTs, viewEndTs, chartW, chartContainerWidth]
   );
 
   const toX = useCallback(
@@ -345,8 +482,8 @@ export const ScoreboardProgressChart: React.FC<ScoreboardProgressChartProps> = (
     [padL, viewStartTs, viewSpanTs, plotW]
   );
   const toY = useCallback(
-    (val: number) => padT + plotH - (val / maxScore) * plotH,
-    [padT, plotH, maxScore]
+    (val: number) => padT + plotH - ((val - viewMinVal) / viewSpanVal) * plotH,
+    [padT, plotH, viewMinVal, viewSpanVal]
   );
 
   const pointRadius = chartSeries.length > 100 ? 3.2 : 4.2;
@@ -372,34 +509,42 @@ export const ScoreboardProgressChart: React.FC<ScoreboardProgressChartProps> = (
     el.style.top = `${coords.top}px`;
   }, []);
 
-  const clientXToPlotFrac = useCallback(
-    (clientX: number): number => {
+  const clientToPlotFracs = useCallback(
+    (clientX: number, clientY: number): { fracX: number; fracYFromBottom: number } => {
       const svg = svgRef.current;
-      if (!svg) return 0.5;
+      if (!svg) return { fracX: 0.5, fracYFromBottom: 0.5 };
       const rect = svg.getBoundingClientRect();
-      if (rect.width <= 0) return 0.5;
+      if (rect.width <= 0 || rect.height <= 0) return { fracX: 0.5, fracYFromBottom: 0.5 };
       const svgX = ((clientX - rect.left) / rect.width) * chartW;
-      return Math.max(0, Math.min(1, (svgX - padL) / plotW));
+      const svgY = ((clientY - rect.top) / rect.height) * chartH;
+      const fracX = Math.max(0, Math.min(1, (svgX - padL) / plotW));
+      const fracYFromBottom = Math.max(0, Math.min(1, 1 - (svgY - padT) / plotH));
+      return { fracX, fracYFromBottom };
     },
-    [chartW, padL, plotW]
+    [chartW, chartH, padL, padT, plotW, plotH]
   );
 
   // Convert visible points to plotted coordinates once for cluster lookup
   const visibleDotEntries = useMemo(() => {
+    const activeSet = new Set(activeTeamIds);
     const entries: Array<{ point: ScoreChartPoint; cx: number; cy: number; key: string }> = [];
     for (let i = 0; i < chartSeries.length; i += 1) {
       const pt = chartSeries[i];
       if (pt.timestamp < viewStartTs || pt.timestamp > viewEndTs) continue;
-      if (!chartTeamIds.includes(pt.activeTeamId)) continue;
+      if (!activeSet.has(pt.activeTeamId)) continue;
+      const val = pt.scores[pt.activeTeamId] || 0;
+      if (val < viewMinVal - viewSpanVal * 0.05 || val > viewMaxVal + viewSpanVal * 0.05) {
+        continue;
+      }
       entries.push({
         point: pt,
         cx: toX(pt.timestamp),
-        cy: toY(pt.scores[pt.activeTeamId] || 0),
+        cy: toY(val),
         key: `${pt.activeTeamId}_${pt.timestamp}_${pt.kind}_${pt.tileId ?? i}`,
       });
     }
     return entries;
-  }, [chartSeries, chartTeamIds, viewStartTs, viewEndTs, toX, toY]);
+  }, [chartSeries, activeTeamIds, viewStartTs, viewEndTs, viewMinVal, viewMaxVal, viewSpanVal, toX, toY]);
 
   const findClusterAt = useCallback(
     (target: ScoreChartPoint): ScoreChartPoint[] => {
@@ -419,7 +564,7 @@ export const ScoreboardProgressChart: React.FC<ScoreboardProgressChartProps> = (
     [visibleDotEntries, toX, toY]
   );
 
-  // Non-passive wheel handler: zooms ONLY when Ctrl/Meta is held (leaves normal scrolling free)
+  // Non-passive wheel handler: zooms BOTH X & Y ONLY when Ctrl/Meta is held
   useEffect(() => {
     const el = chartContainerEl;
     if (!el || !canZoom) return;
@@ -427,21 +572,31 @@ export const ScoreboardProgressChart: React.FC<ScoreboardProgressChartProps> = (
       if (!e.ctrlKey && !e.metaKey) return;
       e.preventDefault();
       dismissTooltip();
-      const anchorFrac = clientXToPlotFrac(e.clientX);
+      const { fracX, fracYFromBottom } = clientToPlotFracs(e.clientX, e.clientY);
       const factor = e.deltaY < 0 ? 1.25 : 0.8;
-      setViewWindow((prev) =>
-        zoomChartWindow({
+      if (fullSpan > MIN_CHART_WINDOW_MS) {
+        setViewWindow((prev) =>
+          zoomChartWindow({
+            currentWindow: prev,
+            minTs,
+            maxTs,
+            factor,
+            anchorFrac: fracX,
+          })
+        );
+      }
+      setViewYWindow((prev) =>
+        zoomChartYWindow({
           currentWindow: prev,
-          minTs,
-          maxTs,
+          fullMaxVal: fullMaxScore,
           factor,
-          anchorFrac,
+          anchorFracFromBottom: fracYFromBottom,
         })
       );
     };
     el.addEventListener('wheel', onWheel, { passive: false });
     return () => el.removeEventListener('wheel', onWheel);
-  }, [chartContainerEl, canZoom, clientXToPlotFrac, dismissTooltip, minTs, maxTs]);
+  }, [chartContainerEl, canZoom, clientToPlotFracs, dismissTooltip, minTs, maxTs, fullSpan, fullMaxScore]);
 
   // Dismiss pinned touch tooltip when tapping outside the chart
   useEffect(() => {
@@ -457,13 +612,23 @@ export const ScoreboardProgressChart: React.FC<ScoreboardProgressChartProps> = (
   const handleZoomBy = (factor: number) => {
     if (!canZoom) return;
     dismissTooltip();
-    setViewWindow((prev) =>
-      zoomChartWindow({
+    if (fullSpan > MIN_CHART_WINDOW_MS) {
+      setViewWindow((prev) =>
+        zoomChartWindow({
+          currentWindow: prev,
+          minTs,
+          maxTs,
+          factor,
+          anchorFrac: 0.5,
+        })
+      );
+    }
+    setViewYWindow((prev) =>
+      zoomChartYWindow({
         currentWindow: prev,
-        minTs,
-        maxTs,
+        fullMaxVal: fullMaxScore,
         factor,
-        anchorFrac: 0.5,
+        anchorFracFromBottom: 0.5,
       })
     );
   };
@@ -471,6 +636,7 @@ export const ScoreboardProgressChart: React.FC<ScoreboardProgressChartProps> = (
   const handleReset = () => {
     dismissTooltip();
     setViewWindow(null);
+    setViewYWindow(null);
   };
 
   const handlePointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
@@ -480,10 +646,16 @@ export const ScoreboardProgressChart: React.FC<ScoreboardProgressChartProps> = (
         const pts = Array.from(touchPointsRef.current.values());
         const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
         if (dist > 10) {
+          const { fracX, fracYFromBottom } = clientToPlotFracs(
+            (pts[0].x + pts[1].x) / 2,
+            (pts[0].y + pts[1].y) / 2
+          );
           pinchStateRef.current = {
             initialDistance: dist,
             initialWindow: effectiveWindow,
-            anchorFrac: clientXToPlotFrac((pts[0].x + pts[1].x) / 2),
+            initialYWindow: effectiveYWindow,
+            anchorFracX: fracX,
+            anchorFracY: fracYFromBottom,
           };
           dragStateRef.current = null;
           dismissTooltip();
@@ -498,7 +670,9 @@ export const ScoreboardProgressChart: React.FC<ScoreboardProgressChartProps> = (
     dragStateRef.current = {
       pointerId: e.pointerId,
       startClientX: e.clientX,
+      startClientY: e.clientY,
       startWindow: effectiveWindow,
+      startYWindow: effectiveYWindow,
       moved: false,
     };
     try {
@@ -517,13 +691,23 @@ export const ScoreboardProgressChart: React.FC<ScoreboardProgressChartProps> = (
       const pts = Array.from(touchPointsRef.current.values());
       const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
       const scaleRatio = dist / Math.max(1, pinchStateRef.current.initialDistance);
-      setViewWindow(
-        zoomChartWindow({
-          currentWindow: pinchStateRef.current.initialWindow,
-          minTs,
-          maxTs,
+      if (fullSpan > MIN_CHART_WINDOW_MS) {
+        setViewWindow(
+          zoomChartWindow({
+            currentWindow: pinchStateRef.current.initialWindow,
+            minTs,
+            maxTs,
+            factor: scaleRatio,
+            anchorFrac: pinchStateRef.current.anchorFracX,
+          })
+        );
+      }
+      setViewYWindow(
+        zoomChartYWindow({
+          currentWindow: pinchStateRef.current.initialYWindow,
+          fullMaxVal: fullMaxScore,
           factor: scaleRatio,
-          anchorFrac: pinchStateRef.current.anchorFrac,
+          anchorFracFromBottom: pinchStateRef.current.anchorFracY,
         })
       );
       return;
@@ -532,8 +716,9 @@ export const ScoreboardProgressChart: React.FC<ScoreboardProgressChartProps> = (
     const drag = dragStateRef.current;
     if (!drag || drag.pointerId !== e.pointerId) return;
 
-    const deltaPx = e.clientX - drag.startClientX;
-    if (!drag.moved && Math.abs(deltaPx) > 4) {
+    const deltaPxX = e.clientX - drag.startClientX;
+    const deltaPxY = e.clientY - drag.startClientY;
+    if (!drag.moved && Math.hypot(deltaPxX, deltaPxY) > 4) {
       drag.moved = true;
       setIsPanning(true);
       dismissTooltip();
@@ -541,16 +726,27 @@ export const ScoreboardProgressChart: React.FC<ScoreboardProgressChartProps> = (
     if (!drag.moved) return;
 
     const rect = e.currentTarget.getBoundingClientRect();
-    const plotPx = rect.width > 0 ? (plotW / chartW) * rect.width : plotW;
-    const deltaFrac = -deltaPx / Math.max(1, plotPx);
-    setViewWindow(
-      panChartWindow({
-        currentWindow: drag.startWindow,
-        minTs,
-        maxTs,
-        deltaFrac,
-      })
-    );
+    const plotPxW = rect.width > 0 ? (plotW / chartW) * rect.width : plotW;
+    const plotPxH = rect.height > 0 ? (plotH / chartH) * rect.height : plotH;
+    if (isXZoomed) {
+      setViewWindow(
+        panChartWindow({
+          currentWindow: drag.startWindow,
+          minTs,
+          maxTs,
+          deltaFrac: -deltaPxX / Math.max(1, plotPxW),
+        })
+      );
+    }
+    if (isYZoomed) {
+      setViewYWindow(
+        panChartYWindow({
+          currentWindow: drag.startYWindow,
+          fullMaxVal: fullMaxScore,
+          deltaFrac: deltaPxY / Math.max(1, plotPxH),
+        })
+      );
+    }
   };
 
   const handlePointerUpOrCancel = (e: React.PointerEvent<SVGSVGElement>) => {
@@ -574,14 +770,24 @@ export const ScoreboardProgressChart: React.FC<ScoreboardProgressChartProps> = (
   const handleDoubleClick = (e: React.MouseEvent<SVGSVGElement>) => {
     if (!canZoom) return;
     dismissTooltip();
-    const anchorFrac = clientXToPlotFrac(e.clientX);
-    setViewWindow((prev) =>
-      zoomChartWindow({
+    const { fracX, fracYFromBottom } = clientToPlotFracs(e.clientX, e.clientY);
+    if (fullSpan > MIN_CHART_WINDOW_MS) {
+      setViewWindow((prev) =>
+        zoomChartWindow({
+          currentWindow: prev,
+          minTs,
+          maxTs,
+          factor: 2,
+          anchorFrac: fracX,
+        })
+      );
+    }
+    setViewYWindow((prev) =>
+      zoomChartYWindow({
         currentWindow: prev,
-        minTs,
-        maxTs,
+        fullMaxVal: fullMaxScore,
         factor: 2,
-        anchorFrac,
+        anchorFracFromBottom: fracYFromBottom,
       })
     );
   };
@@ -592,9 +798,43 @@ export const ScoreboardProgressChart: React.FC<ScoreboardProgressChartProps> = (
     }
   };
 
+  const applyPreset = (preset: 'all' | 'top3' | 'mine' | 'clear') => {
+    if (preset === 'all') {
+      setEnabledIds(new Set(chartTeamIds));
+    } else if (preset === 'clear') {
+      setEnabledIds(new Set());
+    } else if (preset === 'mine') {
+      setEnabledIds(ownTeamId && chartTeamIds.includes(ownTeamId) ? new Set([ownTeamId]) : new Set());
+    } else {
+      const next = new Set<string>();
+      for (const tid of chartTeamIds) {
+        const r = rankByTeamId[tid];
+        if ((r !== undefined && r <= 3) || (ownTeamId && tid === ownTeamId)) {
+          next.add(tid);
+        }
+      }
+      if (next.size === 0) {
+        for (const tid of chartTeamIds.slice(0, 3)) next.add(tid);
+      }
+      setEnabledIds(next);
+    }
+  };
+
+  const toggleTeamId = (tid: string) => {
+    setEnabledIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(tid)) {
+        next.delete(tid);
+      } else {
+        next.add(tid);
+      }
+      return next;
+    });
+  };
+
   const activePointSet = useMemo(() => new Set(activePoints), [activePoints]);
   const isAtMaxZoom =
-    isZoomed && effectiveWindow.endTs - effectiveWindow.startTs <= getMinChartSpan(fullSpan) * 1.01;
+    isXZoomed && effectiveWindow.endTs - effectiveWindow.startTs <= getMinChartSpan(fullSpan) * 1.01;
   const lineEndX = toX(Math.min(viewEndTs, maxTs));
 
   return (
@@ -603,101 +843,174 @@ export const ScoreboardProgressChart: React.FC<ScoreboardProgressChartProps> = (
         style={{
           display: 'flex',
           justifyContent: 'space-between',
-          alignItems: 'flex-start',
+          alignItems: 'center',
           flexWrap: 'wrap',
-          gap: '0.75rem',
+          gap: '0.65rem',
           marginBottom: '0.65rem',
         }}
       >
-        <div>
-          <h2
-            style={{
-              fontSize: '1.15rem',
-              margin: 0,
-              display: 'flex',
-              alignItems: 'center',
-              gap: '8px',
-            }}
-          >
-            <TrendingUp size={18} color="var(--accent-primary)" />
-            <span>{hidePoints ? 'Tiles Over Time' : 'Points Over Time'}</span>
-          </h2>
-          {showProgressionHint && (
-            <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)', marginTop: '2px' }}>
-              Chart tracks cumulative {hidePoints ? 'tiles' : 'points'}; podium ranks follow
-              configured progression slots.
+        <h2
+          style={{
+            fontSize: '1.15rem',
+            margin: 0,
+            display: 'flex',
+            alignItems: 'center',
+            gap: '8px',
+          }}
+        >
+          <TrendingUp size={18} color="var(--accent-primary)" />
+          <span>Timeline</span>
+        </h2>
+
+        <div className="tl-toolbar">
+          {chartTeamIds.length > 0 && (
+            <button
+              type="button"
+              className={`btn ${isLegendOpen ? 'btn-primary' : 'btn-secondary'}`}
+              style={{ padding: '4px 10px', fontSize: '0.76rem', height: '30px' }}
+              aria-expanded={isLegendOpen}
+              onClick={() => setIsLegendOpen((v) => !v)}
+            >
+              <SlidersHorizontal size={13} />
+              <span>
+                Teams &amp; Legend ({activeTeamIds.length}/{chartTeamIds.length})
+              </span>
+              {isLegendOpen ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+            </button>
+          )}
+
+          {chartSeries.length > 0 && (
+            <div className="tl-zoom-group" aria-label="Chart zoom controls">
+              <button
+                type="button"
+                className="btn btn-secondary btn-icon"
+                onClick={() => handleZoomBy(0.65)}
+                disabled={!isZoomed}
+                title="Zoom out"
+                aria-label="Zoom out chart"
+                style={{ width: '30px', height: '30px', padding: 0 }}
+              >
+                <ZoomOut size={15} />
+              </button>
+              <span className="scoreboard-chart-zoom-badge" aria-live="polite">
+                {zoomFactor >= 10
+                  ? `${Math.round(zoomFactor)}x`
+                  : `${zoomFactor.toFixed(zoomFactor === 1 ? 0 : 1)}x`}
+              </span>
+              <button
+                type="button"
+                className="btn btn-secondary btn-icon"
+                onClick={() => handleZoomBy(1.6)}
+                disabled={!canZoom || isAtMaxZoom}
+                title="Zoom in"
+                aria-label="Zoom in chart"
+                style={{ width: '30px', height: '30px', padding: 0 }}
+              >
+                <ZoomIn size={15} />
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={handleReset}
+                disabled={!isZoomed}
+                title="Reset chart zoom and pan"
+                style={{ padding: '4px 10px', fontSize: '0.76rem', height: '30px' }}
+              >
+                <RotateCcw size={13} />
+                <span>Reset</span>
+              </button>
             </div>
           )}
         </div>
-
-        {chartSeries.length > 0 && (
-          <div className="scoreboard-chart-toolbar" aria-label="Chart zoom controls">
-            <button
-              type="button"
-              className="btn btn-secondary btn-icon"
-              onClick={() => handleZoomBy(0.65)}
-              disabled={!isZoomed}
-              title="Zoom out"
-              aria-label="Zoom out chart"
-              style={{ width: '30px', height: '30px', padding: 0 }}
-            >
-              <ZoomOut size={15} />
-            </button>
-            <span className="scoreboard-chart-zoom-badge" aria-live="polite">
-              {zoomFactor >= 10 ? `${Math.round(zoomFactor)}x` : `${zoomFactor.toFixed(zoomFactor === 1 ? 0 : 1)}x`}
-            </span>
-            <button
-              type="button"
-              className="btn btn-secondary btn-icon"
-              onClick={() => handleZoomBy(1.6)}
-              disabled={!canZoom || isAtMaxZoom}
-              title="Zoom in"
-              aria-label="Zoom in chart"
-              style={{ width: '30px', height: '30px', padding: 0 }}
-            >
-              <ZoomIn size={15} />
-            </button>
-            <button
-              type="button"
-              className="btn btn-secondary"
-              onClick={handleReset}
-              disabled={!isZoomed}
-              title="Reset chart zoom and pan"
-              style={{ padding: '4px 10px', fontSize: '0.76rem', height: '30px' }}
-            >
-              <RotateCcw size={13} />
-              <span>Reset</span>
-            </button>
-          </div>
-        )}
       </div>
 
-      {chartTeamIds.length > 0 && (
-        <div
-          style={{
-            display: 'flex',
-            gap: '12px',
-            flexWrap: 'wrap',
-            marginBottom: '0.6rem',
-          }}
-        >
-          {chartTeamIds.map((tid) => {
-            const tc = resolveTeamColors(teams[tid]);
-            return (
-              <span
-                key={tid}
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '6px',
-                  fontSize: '0.78rem',
-                }}
+      {/* Expandable Combined Teams & Legend Panel */}
+      {isLegendOpen && chartTeamIds.length > 0 && (
+        <div className="tl-filter-panel">
+          <div className="tl-filter-top">
+            <div className="tl-preset-group">
+              <button
+                type="button"
+                className="btn btn-secondary"
+                style={{ padding: '3px 8px', fontSize: '0.74rem' }}
+                onClick={() => applyPreset('all')}
               >
-                <TeamColorSwatch primary={tc.primary} secondary={tc.secondary} size={11} />
-                <span>{teams[tid]?.name || tid}</span>
-              </span>
-            );
-          })}
+                All
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                style={{ padding: '3px 8px', fontSize: '0.74rem' }}
+                onClick={() => applyPreset('top3')}
+              >
+                {ownTeamId && chartTeamIds.includes(ownTeamId) ? 'Top 3 + Mine' : 'Top 3'}
+              </button>
+              {ownTeamId && chartTeamIds.includes(ownTeamId) && (
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  style={{ padding: '3px 8px', fontSize: '0.74rem' }}
+                  onClick={() => applyPreset('mine')}
+                >
+                  Mine
+                </button>
+              )}
+              <button
+                type="button"
+                className="btn btn-ghost"
+                style={{ padding: '3px 8px', fontSize: '0.74rem' }}
+                onClick={() => applyPreset('clear')}
+              >
+                Clear
+              </button>
+            </div>
+            <input
+              type="search"
+              className="input tl-search-input"
+              placeholder="Search teams..."
+              value={teamSearch}
+              onChange={(e) => setTeamSearch(e.target.value)}
+            />
+          </div>
+
+          <div className="tl-filter-grid">
+            {orderedChecklistTeamIds.map((tid) => {
+              const tc = resolveTeamColors(teams[tid]);
+              const isOwn = Boolean(ownTeamId && tid === ownTeamId);
+              const rank = rankByTeamId[tid];
+              const swatchBg = tc.isSolid
+                ? tc.primary
+                : `linear-gradient(90deg, ${tc.primary} 0%, ${tc.primary} 50%, ${tc.secondary} 50%, ${tc.secondary} 100%)`;
+              return (
+                <label
+                  key={tid}
+                  className={`tl-filter-row${isOwn ? ' is-own-row' : ''}`}
+                  style={
+                    isOwn
+                      ? ({
+                          '--own-primary': tc.primary,
+                          '--own-secondary': tc.secondary,
+                        } as React.CSSProperties)
+                      : undefined
+                  }
+                >
+                  <input
+                    type="checkbox"
+                    checked={enabledIds.has(tid)}
+                    onChange={() => toggleTeamId(tid)}
+                  />
+                  <span className="tl-line-swatch" style={{ background: swatchBg }} />
+                  <span className="tl-filter-row-name">{teams[tid]?.name || tid}</span>
+                  {rank !== undefined && <span className="tl-filter-row-rank">#{rank}</span>}
+                </label>
+              );
+            })}
+            {orderedChecklistTeamIds.length === 0 && (
+              <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)', padding: '0.25rem' }}>
+                No matching teams.
+              </div>
+            )}
+          </div>
         </div>
       )}
 
@@ -721,7 +1034,7 @@ export const ScoreboardProgressChart: React.FC<ScoreboardProgressChartProps> = (
               width: '100%',
               height: `${chartH}px`,
               display: 'block',
-              touchAction: 'pan-y',
+              touchAction: isZoomed ? 'none' : 'pan-y',
               cursor: isPanning ? 'grabbing' : isZoomed ? 'grab' : 'default',
               userSelect: 'none',
             }}
@@ -741,7 +1054,8 @@ export const ScoreboardProgressChart: React.FC<ScoreboardProgressChartProps> = (
             {/* Horizontal grid lines & Y ticks */}
             {[0, 0.25, 0.5, 0.75, 1].map((frac) => {
               const y = padT + plotH * (1 - frac);
-              const val = Math.round(maxScore * frac);
+              const rawVal = viewMinVal + viewSpanVal * frac;
+              const val = Math.round(rawVal);
               return (
                 <g key={frac}>
                   <line
@@ -798,7 +1112,7 @@ export const ScoreboardProgressChart: React.FC<ScoreboardProgressChartProps> = (
 
             {/* Clipped stepped team lines */}
             <g clipPath={`url(#${clipId})`}>
-              {chartTeamIds.map((tid) => {
+              {activeTeamIds.map((tid) => {
                 const tc = resolveTeamColors(teams[tid]);
 
                 let baselineScore = 0;
@@ -899,7 +1213,7 @@ export const ScoreboardProgressChart: React.FC<ScoreboardProgressChartProps> = (
 
           {canZoom && (
             <div className="scoreboard-chart-hint">
-              Ctrl+scroll or double-click to zoom • {isZoomed ? 'Drag horizontally to pan' : 'Pinch or use + / − on touch'}
+              Ctrl + scroll or double-click • Drag to pan when zoomed
             </div>
           )}
 
