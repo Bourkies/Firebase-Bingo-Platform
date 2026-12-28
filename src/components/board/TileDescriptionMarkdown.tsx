@@ -1,6 +1,7 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { ExternalLink, Image as ImageIcon, ZoomIn } from 'lucide-react';
 import {
+  formatDiscordTimestamp,
   parseTileMarkdown,
   type TileMarkdownInline,
 } from '../../utils/tileMarkdown';
@@ -100,12 +101,44 @@ const MarkdownImage: React.FC<MarkdownImageProps> = ({
   );
 };
 
+function hasCloseRelativeTimestamp(
+  blocks: ReturnType<typeof parseTileMarkdown>['blocks'],
+  nowMs: number
+): boolean {
+  const checkInlines = (nodes: TileMarkdownInline[]): boolean => {
+    for (const node of nodes) {
+      if (node.type === 'timestamp' && node.style === 'R') {
+        if (Math.abs(node.unixSeconds * 1000 - nowMs) <= 120_000) return true;
+      } else if (
+        node.type === 'bold' ||
+        node.type === 'italic' ||
+        node.type === 'strike' ||
+        node.type === 'link'
+      ) {
+        if (checkInlines(node.children)) return true;
+      }
+    }
+    return false;
+  };
+  for (const b of blocks) {
+    if (b.type === 'paragraph') {
+      if (checkInlines(b.inlines)) return true;
+    } else {
+      for (const item of b.items) {
+        if (checkInlines(item)) return true;
+      }
+    }
+  }
+  return false;
+}
+
 function renderInlines(
   nodes: TileMarkdownInline[],
   opts: {
     variant: 'tooltip' | 'modal' | 'preview';
     showImages: boolean;
     allowImages: boolean;
+    nowMs: number;
     onImageClick?: (url: string, alt: string) => void;
     onImageLoad?: () => void;
   },
@@ -142,6 +175,19 @@ function renderInlines(
             {node.value}
           </code>
         );
+      case 'timestamp': {
+        const formatted = formatDiscordTimestamp(node.unixSeconds, node.style, opts.nowMs);
+        return (
+          <time
+            key={key}
+            dateTime={formatted.iso}
+            title={formatted.fullTitle}
+            className="tile-md-timestamp"
+          >
+            {formatted.text}
+          </time>
+        );
+      }
       case 'link':
         if (opts.variant === 'tooltip') {
           return (
@@ -213,12 +259,28 @@ export const TileDescriptionMarkdown: React.FC<TileDescriptionMarkdownProps> = (
   className,
 }) => {
   const parsed = useMemo(() => parseTileMarkdown(content), [content]);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+
+  const hasCloseRelative = useMemo(
+    () =>
+      parsed.hasRelativeTimestamps
+        ? hasCloseRelativeTimestamp(parsed.blocks, nowMs)
+        : false,
+    [parsed, nowMs]
+  );
+
+  useEffect(() => {
+    if (!parsed.hasRelativeTimestamps) return;
+    const intervalMs = hasCloseRelative ? 1000 : 15_000;
+    const timer = window.setInterval(() => setNowMs(Date.now()), intervalMs);
+    return () => window.clearInterval(timer);
+  }, [parsed.hasRelativeTimestamps, hasCloseRelative]);
 
   if (parsed.blocks.length === 0) {
     return null;
   }
 
-  const inlineOpts = { variant, showImages, allowImages, onImageClick, onImageLoad };
+  const inlineOpts = { variant, showImages, allowImages, nowMs, onImageClick, onImageLoad };
 
   return (
     <div className={`tile-md tile-md--${variant}${className ? ` ${className}` : ''}`}>

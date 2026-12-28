@@ -1,9 +1,25 @@
+export type DiscordTimestampStyle = 't' | 'T' | 'd' | 'D' | 'f' | 'F' | 'R';
+
+export const DISCORD_TIMESTAMP_STYLES: readonly {
+  code: DiscordTimestampStyle;
+  label: string;
+}[] = [
+  { code: 'R', label: 'Relative (:R)' },
+  { code: 'f', label: 'Short Date/Time (:f)' },
+  { code: 'F', label: 'Long Date/Time (:F)' },
+  { code: 'd', label: 'Short Date (:d)' },
+  { code: 'D', label: 'Long Date (:D)' },
+  { code: 't', label: 'Short Time (:t)' },
+  { code: 'T', label: 'Long Time (:T)' },
+] as const;
+
 export type TileMarkdownInline =
   | { type: 'text'; value: string }
   | { type: 'bold'; children: TileMarkdownInline[] }
   | { type: 'italic'; children: TileMarkdownInline[] }
   | { type: 'strike'; children: TileMarkdownInline[] }
   | { type: 'code'; value: string }
+  | { type: 'timestamp'; unixSeconds: number; style: DiscordTimestampStyle }
   | { type: 'link'; label: string; url: string; children: TileMarkdownInline[] }
   | { type: 'image'; alt: string; url: string }
   | { type: 'break' };
@@ -18,6 +34,7 @@ export interface ParsedTileMarkdown {
   hasLinks: boolean;
   hasImages: boolean;
   imageUrls: string[];
+  hasRelativeTimestamps: boolean;
 }
 
 const UNORDERED_LIST_RE = /^\s*[-*]\s+(.+)$/;
@@ -25,6 +42,104 @@ const ORDERED_LIST_RE = /^\s*\d+\.\s+(.+)$/;
 const BLANK_LINE_RE = /^\s*$/;
 const WORD_CHAR_RE = /[A-Za-z0-9_]/;
 const TRAILING_URL_PUNCT = new Set(['.', ',', ';', ':', '!', '?']);
+const DISCORD_TIMESTAMP_RE = /^<t:(-?\d{1,13})(?::([tTdDfFR]))?>/;
+const MAX_UNIX_SECONDS = 8_640_000_000;
+
+export function buildDiscordTimestampTag(
+  unixSeconds: number,
+  style: DiscordTimestampStyle
+): string {
+  return `<t:${Math.trunc(unixSeconds)}:${style}>`;
+}
+
+export function formatDiscordTimestamp(
+  unixSeconds: number,
+  style: DiscordTimestampStyle,
+  nowMs: number = Date.now(),
+  locale?: string
+): { text: string; fullTitle: string; iso: string } {
+  const safeSeconds = Math.trunc(unixSeconds);
+  const date = new Date(safeSeconds * 1000);
+  const iso = date.toISOString();
+
+  let fullTitle: string;
+  try {
+    fullTitle = new Intl.DateTimeFormat(locale, {
+      dateStyle: 'full',
+      timeStyle: 'short',
+    }).format(date);
+  } catch {
+    fullTitle = date.toLocaleString();
+  }
+
+  let text: string;
+  if (style === 'R') {
+    const diffSec = Math.round((safeSeconds * 1000 - nowMs) / 1000);
+    const absSec = Math.abs(diffSec);
+    try {
+      const rtf = new Intl.RelativeTimeFormat(locale, { numeric: 'auto' });
+      if (absSec < 60) {
+        text = rtf.format(diffSec, 'second');
+      } else if (absSec < 3600) {
+        text = rtf.format(Math.round(diffSec / 60), 'minute');
+      } else if (absSec < 86_400) {
+        text = rtf.format(Math.round(diffSec / 3600), 'hour');
+      } else if (absSec < 86_400 * 30) {
+        text = rtf.format(Math.round(diffSec / 86_400), 'day');
+      } else if (absSec < 86_400 * 365) {
+        text = rtf.format(Math.round(diffSec / (86_400 * 30)), 'month');
+      } else {
+        text = rtf.format(Math.round(diffSec / (86_400 * 365)), 'year');
+      }
+    } catch {
+      text = fullTitle;
+    }
+  } else {
+    const fmtOpts: Intl.DateTimeFormatOptions =
+      style === 't'
+        ? { timeStyle: 'short' }
+        : style === 'T'
+          ? { timeStyle: 'medium' }
+          : style === 'd'
+            ? { dateStyle: 'short' }
+            : style === 'D'
+              ? { dateStyle: 'long' }
+              : style === 'F'
+                ? { dateStyle: 'full', timeStyle: 'short' }
+                : { dateStyle: 'long', timeStyle: 'short' };
+    try {
+      text = new Intl.DateTimeFormat(locale, fmtOpts).format(date);
+    } catch {
+      text = date.toLocaleString();
+    }
+  }
+
+  return { text, fullTitle, iso };
+}
+
+export function toLocalDateTimeInputValue(date: Date): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+export function fromLocalDateTimeInputValue(raw: string): number | null {
+  const match = raw.trim().match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?$/);
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const hour = Number(match[4]);
+  const minute = Number(match[5]);
+  const second = match[6] ? Number(match[6]) : 0;
+  const d = new Date(year, month - 1, day, hour, minute, second);
+  const ms = d.getTime();
+  if (!Number.isFinite(ms)) return null;
+  const unixSeconds = Math.floor(ms / 1000);
+  if (!Number.isSafeInteger(unixSeconds) || Math.abs(unixSeconds) > MAX_UNIX_SECONDS) {
+    return null;
+  }
+  return unixSeconds;
+}
 
 /**
  * Validates and normalizes an external Markdown URL.
@@ -52,6 +167,7 @@ interface ParseContext {
   hasLinks: boolean;
   hasImages: boolean;
   imageUrls: string[];
+  hasRelativeTimestamps: boolean;
 }
 
 function appendText(out: TileMarkdownInline[], value: string): void {
@@ -243,6 +359,26 @@ function parseInline(
       continue;
     }
 
+    // Discord timestamp tag: <t:1798467000:R> or <t:1798467000>
+    if (ch === '<' && src[i + 1] === 't' && src[i + 2] === ':') {
+      const match = DISCORD_TIMESTAMP_RE.exec(src.slice(i));
+      if (match) {
+        const unixSeconds = Number(match[1]);
+        if (Number.isSafeInteger(unixSeconds) && Math.abs(unixSeconds) <= MAX_UNIX_SECONDS) {
+          const style = (match[2] as DiscordTimestampStyle | undefined) ?? 'f';
+          out.push({ type: 'timestamp', unixSeconds, style });
+          if (style === 'R') {
+            ctx.hasRelativeTimestamps = true;
+          }
+          i += match[0].length;
+          continue;
+        }
+      }
+      appendText(out, ch);
+      i += 1;
+      continue;
+    }
+
     // Image syntax: ![alt](url)
     if (ch === '!' && src[i + 1] === '[') {
       const closeBracket = findMatchingBracket(src, i + 1);
@@ -411,6 +547,7 @@ export function parseTileMarkdown(raw: string): ParsedTileMarkdown {
     hasLinks: false,
     hasImages: false,
     imageUrls: [],
+    hasRelativeTimestamps: false,
   };
 
   if (!raw || BLANK_LINE_RE.test(raw)) {
