@@ -158,6 +158,7 @@ export const NUMERIC_STYLE_KEYS = new Set<string>([
 ]);
 
 export interface ResolvedTileStyle {
+  rawFillColor: string;
   fillColor: string;
   fillOpacity: number;
   strokeColor: string;
@@ -716,6 +717,7 @@ export function resolveTileStyle(
       : rawBorderColor || (safeBorderWidth > 0 ? 'rgba(100, 116, 139, 0.4)' : 'transparent');
 
   return {
+    rawFillColor: rawColor || '#ef4444',
     fillColor: hexToRgba(rawColor, safeOpacity),
     fillOpacity: safeOpacity,
     strokeColor: resolvedStrokeColor,

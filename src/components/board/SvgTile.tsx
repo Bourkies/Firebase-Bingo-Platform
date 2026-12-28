@@ -141,6 +141,7 @@ interface SvgTileProps {
   isEditable?: boolean;
   allowLockedClick?: boolean;
   forceHover?: boolean;
+  attentionPulseKey?: number;
   labelDisplayMode?: TileLabelMode;
   showPointsBadgeOverride?: boolean | null;
   onClick?: (tile: TileDefinition) => void;
@@ -172,6 +173,7 @@ export const SvgTile: React.FC<SvgTileProps> = ({
   isEditable = false,
   allowLockedClick = false,
   forceHover = false,
+  attentionPulseKey = 0,
   labelDisplayMode,
   showPointsBadgeOverride,
   onClick,
@@ -262,6 +264,9 @@ export const SvgTile: React.FC<SvgTileProps> = ({
 
   const handleClick = (e: React.MouseEvent) => {
     e.stopPropagation();
+    if (!isEditable) {
+      setIsHovered(false);
+    }
     log.trace(`Tile clicked: [${tile.id}] (${tile.name || 'Unnamed'}), status: ${status}`);
     onClick?.(tile);
   };
@@ -331,6 +336,63 @@ export const SvgTile: React.FC<SvgTileProps> = ({
           strokeDasharray={isPrereqHighlighted ? '8 4' : undefined}
           filter={filterId}
         />
+      )}
+
+      {/* Expanding Attention Pulse Ring (triggered by Needs Action alert jump) */}
+      {attentionPulseKey > 0 && (
+        <g
+          key={attentionPulseKey}
+          className="svg-tile-attention-pulse"
+          style={{ pointerEvents: 'none' }}
+          aria-hidden="true"
+        >
+          {([false, true] as const).map((delayed) => {
+            const ringClass = `svg-tile-pulse-ring${delayed ? ' svg-tile-pulse-ring--delayed' : ''}`;
+            const ringStroke = resolved.rawFillColor || resolved.strokeColor;
+            if (effectiveShape === 'rectangle') {
+              return (
+                <rect
+                  key={delayed ? 'd' : 'p'}
+                  x={0}
+                  y={0}
+                  width={width}
+                  height={height}
+                  rx={8}
+                  fill="none"
+                  stroke={ringStroke}
+                  strokeWidth={6}
+                  className={ringClass}
+                />
+              );
+            }
+            if (effectiveShape === 'circle') {
+              return (
+                <ellipse
+                  key={delayed ? 'd' : 'p'}
+                  cx={width / 2}
+                  cy={height / 2}
+                  rx={width / 2}
+                  ry={height / 2}
+                  fill="none"
+                  stroke={ringStroke}
+                  strokeWidth={6}
+                  className={ringClass}
+                />
+              );
+            }
+            return (
+              <polygon
+                key={delayed ? 'd' : 'p'}
+                points={polygonPointsStr}
+                fill="none"
+                stroke={ringStroke}
+                strokeWidth={6}
+                strokeLinejoin="round"
+                className={ringClass}
+              />
+            );
+          })}
+        </g>
       )}
 
       {/* Optional Tile Icon */}
