@@ -423,7 +423,7 @@ export const SMOKE_TEST_ITEMS: QaCheckItem[] = [
     section: 'Board Page & Mobile UX',
     title: 'Edge-feather hero, 900px icon collapse, Ctrl+scroll & 2-row footer',
     instructions:
-      'Open #board on both desktop (>900px) and mobile/narrow (<=900px). Verify fluid banner height transitions smoothly with no abrupt jump at 900px, mobile collapses into the frameless Team Icon (opens details + switcher) + score chip + bottom-aligned Board Picker pill, bare scroll wheel scrolls the page freely while Ctrl+scroll zooms, Auto/Compact/Tall height presets & Expand fullscreen work, session remembers viewed team/board/zoom on return within the same tab, and the single 2-row footer filters by status swatch and tile search.',
+      'Open #board on both desktop (>900px) and mobile/narrow (<=900px). Verify fluid banner height transitions smoothly with no abrupt jump at 900px, mobile collapses into the frameless Team Icon (opens details + switcher) + score chip + bottom-aligned Board Picker pill, bare scroll wheel scrolls the page freely while Ctrl+scroll zooms, Auto/Compact/Tall height presets & Expand fullscreen work, session remembers viewed team/board/zoom on return within the same tab, and the single 2-row footer filters by status swatch. Test Find tile... search: confirm typing keeps board tiles visible, searches ID/Name/Description/Status across all unlocked boards in an upward dropdown, hovering highlights on-board, clicking opens the tile modal, and clicking Locate pans/centers the canvas and pulses the tile in its style color.',
     preset: 'multiboard',
     targetEventId: MULTI_BOARD_SEED_EVENT_ID,
     persona: 'player_zamorak',

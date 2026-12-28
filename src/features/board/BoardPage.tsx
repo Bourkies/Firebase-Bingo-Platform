@@ -7,7 +7,6 @@ import {
   Archive,
   Home,
   RotateCcw,
-  Search,
 } from 'lucide-react';
 import { useEventStore } from '../../stores/eventStore';
 import { useTeamStore } from '../../stores/teamStore';
@@ -27,6 +26,7 @@ import {
 import { BoardTileTooltip } from '../../components/board/BoardTileTooltip';
 import { computeTooltipCoords } from '../../components/ui/FloatingPopoverTooltip';
 import { BoardStatusLegend } from '../../components/board/BoardStatusLegend';
+import { BoardTileSearch } from '../../components/board/BoardTileSearch';
 import { BoardHero, type BoardHeroBoardMeta } from '../../components/board/BoardHero';
 import { StatusBanner } from '../../components/ui/StatusBanner';
 import { getTeamCaptainNames, resolveContributorNames } from '../../domain/roster';
@@ -59,6 +59,8 @@ import { LockedBoardView } from './LockedBoardView';
 import { computeTileStatus, getDirectPrerequisiteIds } from '../../utils/prerequisites';
 import {
   BOARD_FILTER_STATUS_ORDER,
+  TILE_STATUS_META,
+  normalizeTileStatus,
   type CanonicalTileStatus,
 } from '../../domain/tileStyle';
 import {
@@ -67,8 +69,10 @@ import {
   loadBoardSessionState,
   resolveInitialBoardTeamId,
   saveBoardSessionState,
+  searchVisibleBoardTiles,
   type BoardCanvasHeightPreset,
   type BoardSessionState,
+  type BoardTileSearchResult,
   type BoardViewTransform,
 } from '../../utils/boardViewport';
 import type {
@@ -153,6 +157,20 @@ export const BoardPage: React.FC = () => {
   const [needsActionFlashNonce, setNeedsActionFlashNonce] = useState<number>(0);
   const [isNeedsActionFlashActive, setIsNeedsActionFlashActive] = useState<boolean>(false);
   const needsActionFlashTimerRef = useRef<number | null>(null);
+  const [hasActivatedSearch, setHasActivatedSearch] = useState<boolean>(false);
+  const [hoveredSearchTileId, setHoveredSearchTileId] = useState<string | null>(null);
+  const [locatedTilePulse, setLocatedTilePulse] = useState<{
+    tileId: string;
+    nonce: number;
+  } | null>(null);
+  const locatePulseTimerRef = useRef<number | null>(null);
+  const [canvasFocusTarget, setCanvasFocusTarget] = useState<{
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+    nonce: number;
+  } | null>(null);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
   const persistSessionUpdate = useCallback(
@@ -634,10 +652,10 @@ export const BoardPage: React.FC = () => {
     () =>
       filterBoardTilesBySearch(computedTiles, {
         activeFilter,
-        searchQuery,
+        searchQuery: '',
         isCensored,
       }),
-    [computedTiles, activeFilter, searchQuery, isCensored]
+    [computedTiles, activeFilter, isCensored]
   );
 
   const statusCounts = useMemo(() => {
@@ -720,6 +738,170 @@ export const BoardPage: React.FC = () => {
   }, []);
 
   const crossBoardNeedsActionCount = isOwnTeam ? needsActionSummary.totalCount : 0;
+
+  // Lazy rules-safe discovery for search: once the user focuses/types in Find tile...,
+  // load any other caller-readable unlocked boards so search covers all visible tiles.
+  useEffect(() => {
+    if (!hasActivatedSearch || !isMultiBoard) return;
+    for (const b of boards) {
+      if (boardDocsById[b.id]) continue;
+      if (!unlockedBoardIdsSet.has(b.id)) continue;
+      const isStarter =
+        b.order === 0 && (!b.unlockConditions || b.unlockConditions.length === 0);
+      const isReadable =
+        subscriptionScope.isStaff || isStarter || callerUnlockedBoardIds.includes(b.id);
+      if (isReadable && subscriptionScope.canSubscribeBoardDoc(b.id, isReadable)) {
+        ensureBoardDocSubscription(eventId, b.id, subscriptionScope.listenerScopeKey);
+      }
+    }
+  }, [
+    hasActivatedSearch,
+    isMultiBoard,
+    boards,
+    boardDocsById,
+    unlockedBoardIdsSet,
+    subscriptionScope,
+    callerUnlockedBoardIds,
+    eventId,
+    ensureBoardDocSubscription,
+  ]);
+
+  const searchableTiles = useMemo(() => {
+    if (!searchQuery.trim()) return [];
+    const items: Array<{
+      tile: TileDefinition;
+      status: CanonicalTileStatus;
+      boardId: string;
+      boardTitle: string;
+      boardOrder: number;
+    }> = [];
+    const seen = new Set<string>();
+
+    const pushTile = (tile: TileDefinition, boardId: string, boardTitle: string, boardOrder: number) => {
+      const key = `${boardId}:${tile.id}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      const status = computeTileStatus(tile, {
+        teamTileStates: progression.tileStates,
+        unlockOnVerifiedOnly,
+        conditionContext: tileConditionContext,
+      });
+      items.push({
+        tile,
+        status: (normalizeTileStatus(status) ?? 'locked') as CanonicalTileStatus,
+        boardId,
+        boardTitle,
+        boardOrder,
+      });
+    };
+
+    for (const b of boards) {
+      const isUnlocked = !isMultiBoard || unlockedBoardIdsSet.has(b.id);
+      if (!isUnlocked) continue;
+      const title = formatVisibleBoardTitle(b, true);
+      const bDoc = isMultiBoard ? boardDocsById[b.id] : null;
+      if (bDoc && bDoc.id === b.id) {
+        for (const id of bDoc.tileOrder) {
+          const t = bDoc.tiles[id];
+          if (t) pushTile(t, b.id, title, b.order);
+        }
+      } else {
+        for (const id of tileOrder) {
+          const t = tiles[id];
+          if (!t) continue;
+          if (!isMultiBoard || getTileBoardId(t, defaultBoardId) === b.id) {
+            pushTile(t, b.id, title, b.order);
+          }
+        }
+      }
+    }
+    return items;
+  }, [
+    searchQuery,
+    boards,
+    isMultiBoard,
+    unlockedBoardIdsSet,
+    boardDocsById,
+    tileOrder,
+    tiles,
+    defaultBoardId,
+    progression.tileStates,
+    unlockOnVerifiedOnly,
+    tileConditionContext,
+  ]);
+
+  const searchResults = useMemo(
+    () =>
+      searchVisibleBoardTiles(searchableTiles, {
+        query: searchQuery,
+        isCensored,
+        getStatusLabel: (st) => TILE_STATUS_META[st].label,
+      }),
+    [searchableTiles, searchQuery, isCensored]
+  );
+
+  useEffect(() => {
+    setLocatedTilePulse(null);
+    setHoveredSearchTileId(null);
+    setCanvasFocusTarget(null);
+    if (locatePulseTimerRef.current !== null) {
+      window.clearTimeout(locatePulseTimerRef.current);
+      locatePulseTimerRef.current = null;
+    }
+  }, [eventId, effectiveTeamId]);
+
+  useEffect(() => {
+    return () => {
+      if (locatePulseTimerRef.current !== null) {
+        window.clearTimeout(locatePulseTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleOpenSearchResult = useCallback(
+    (result: BoardTileSearchResult<TileDefinition, CanonicalTileStatus>) => {
+      setHoveredTile(null);
+      setHoveredSearchTileId(null);
+      if (result.boardId !== activeBoard.id) {
+        handleSelectBoard(result.boardId);
+      }
+      if (policy.board.canOpenTileModal(result.status)) {
+        setSelectedTileId(result.tile.id);
+        setSubmissionModalTile(result.tile);
+      }
+      setSearchQuery('');
+    },
+    [activeBoard.id, handleSelectBoard, policy.board, setSelectedTileId]
+  );
+
+  const handleLocateSearchResult = useCallback(
+    (result: BoardTileSearchResult<TileDefinition, CanonicalTileStatus>) => {
+      setHoveredTile(null);
+      setHoveredSearchTileId(null);
+      setActiveFilter((prev) => (prev !== 'all' && prev !== result.status ? 'all' : prev));
+      if (result.boardId !== activeBoard.id) {
+        handleSelectBoard(result.boardId);
+      }
+      const nextNonce = Date.now();
+      const { x, y, width, height } = result.tile.bounds;
+      setCanvasFocusTarget({
+        x: x + width / 2,
+        y: y + height / 2,
+        width,
+        height,
+        nonce: nextNonce,
+      });
+      setLocatedTilePulse({ tileId: result.tile.id, nonce: nextNonce });
+      if (locatePulseTimerRef.current !== null) {
+        window.clearTimeout(locatePulseTimerRef.current);
+      }
+      locatePulseTimerRef.current = window.setTimeout(() => {
+        setLocatedTilePulse(null);
+        locatePulseTimerRef.current = null;
+      }, 2600);
+    },
+    [activeBoard.id, handleSelectBoard]
+  );
 
   const hoveredPrereqIds = useMemo(() => {
     if (!hoveredTile) return new Set<string>();
@@ -1224,6 +1406,7 @@ export const BoardPage: React.FC = () => {
           transformResetKey={`${eventId}:${activeBoard.id}`}
           initialTransform={boardSession.transformsByBoardId[activeBoard.id] ?? null}
           onTransformChange={handleBoardTransformChange}
+          focusTarget={canvasFocusTarget}
         >
           {filteredTiles.map(({ tile, status }) => (
             <SvgTile
@@ -1233,12 +1416,15 @@ export const BoardPage: React.FC = () => {
               eventConfig={config}
               isSelected={submissionModalTile?.id === tile.id}
               isPrereqHighlighted={hoveredPrereqIds.has(tile.id)}
+              forceHover={hoveredSearchTileId === tile.id}
               isCensored={isCensored}
               allowLockedClick={policy.board.canClickLockedTiles}
               attentionPulseKey={
-                isOwnTeam && isNeedsActionFlashActive && status === 'needs_action'
-                  ? needsActionFlashNonce
-                  : 0
+                locatedTilePulse?.tileId === tile.id
+                  ? locatedTilePulse.nonce
+                  : isOwnTeam && isNeedsActionFlashActive && status === 'needs_action'
+                    ? needsActionFlashNonce
+                    : 0
               }
               labelDisplayMode={effectiveLabelMode}
               showPointsBadgeOverride={showPointsBadgeOverride}
@@ -1269,17 +1455,21 @@ export const BoardPage: React.FC = () => {
 
           <div className="board-footer-row-2">
             <div className="board-footer-controls">
-              <div className="board-footer-search-wrap">
-                <Search size={13} className="board-footer-search-icon" aria-hidden="true" />
-                <input
-                  type="search"
-                  className="input board-footer-search-input"
-                  aria-label={isCensored ? 'Find tile by ID' : 'Find tile'}
-                  placeholder={isCensored ? 'Find tile ID...' : 'Find tile...'}
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                />
-              </div>
+              <BoardTileSearch
+                query={searchQuery}
+                onQueryChange={setSearchQuery}
+                results={searchResults}
+                config={config}
+                isMultiBoard={isMultiBoard}
+                activeBoardId={activeBoard.id}
+                isCensored={isCensored}
+                hidePoints={hidePoints}
+                canClickLockedTiles={policy.board.canClickLockedTiles}
+                onFocusSearch={() => setHasActivatedSearch(true)}
+                onOpenTile={handleOpenSearchResult}
+                onLocateTile={handleLocateSearchResult}
+                onHoverTileId={setHoveredSearchTileId}
+              />
 
               <select
                 className="input"

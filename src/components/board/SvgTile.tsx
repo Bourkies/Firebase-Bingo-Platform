@@ -348,7 +348,10 @@ export const SvgTile: React.FC<SvgTileProps> = ({
         >
           {([false, true] as const).map((delayed) => {
             const ringClass = `svg-tile-pulse-ring${delayed ? ' svg-tile-pulse-ring--delayed' : ''}`;
-            const ringStroke = resolved.rawFillColor || resolved.strokeColor;
+            const ringStroke =
+              resolved.fillOpacity > 0.05
+                ? resolved.rawFillColor || resolved.strokeColor
+                : resolved.hoverStrokeColor || resolved.strokeColor || resolved.rawFillColor;
             if (effectiveShape === 'rectangle') {
               return (
                 <rect
