@@ -466,6 +466,18 @@ export const SMOKE_TEST_ITEMS: QaCheckItem[] = [
     route: 'board',
     rateUx: true,
   },
+  {
+    id: 'submissions_tab_and_evidence_validation',
+    section: 'Submissions & Link Validation',
+    title: 'Dedicated Submissions Designer tab & live evidence link validation',
+    instructions:
+      'Open Designer → Submissions. Confirm Evidence Field Label and Captain-Only Submissions moved out of Event Rules while the main Event Discord Server (Guild) ID stayed in Event Rules. Test Quick Presets (Discord Only, Discord + Images, Discord + Images + Clips, Any Valid Link), Discord server restriction with comma-separated Override Server IDs, Trusted vs Any-domain images + gallery toggle, Video & Clip chips (incl. Kick), and Custom Domains. Use the Live Submission Modal Preview (Desktop & 375px Mobile) and the separate Quick Link Tester below it. Then open a tile Submission Modal as a player: confirm the dynamic "?" Accepted Evidence Links tip matches settings, inline ✓/✕ badges appear (no broken thumbnail for Discord jump links), Save Draft succeeds with a warning on invalid URLs, and Submit blocks invalid URLs (including https://sgfsdg) with a clear error.',
+    preset: 'standard',
+    targetEventId: STANDARD_SEED_EVENT_ID,
+    persona: 'event_admin',
+    route: 'setup',
+    rateUx: true,
+  },
 ];
 
 const DEFAULT_ITEM_RESULT: QaItemResult = {

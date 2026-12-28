@@ -240,6 +240,20 @@ describe('v2.1 Event Checkpoint Export & Import', () => {
         useTilePoints: true,
         scoreboardVisibility: 'members_only',
         captainOnlySubmissions: true,
+        evidenceLinkPolicy: {
+          allowAny: false,
+          allowDiscord: true,
+          discordRestrictGuilds: true,
+          discordGuildIds: ['1292097775319908364', '2222222222222222222'],
+          allowImages: true,
+          imageScope: 'trusted',
+          imageHosts: ['discord_cdn', 'imgur', 'postimg'],
+          allowGalleries: true,
+          allowClips: true,
+          clipHosts: ['medal', 'kick', 'youtube'],
+          allowCustomDomains: true,
+          customDomains: ['wiseoldman.net'],
+        },
         boardUnlockOnVerifiedOnly: true,
         rankingConfig: {
           preset: 'board_race',
@@ -537,6 +551,20 @@ describe('v2.1 Event Checkpoint Export & Import', () => {
       showActivityContributors: false,
       maskLockedBoardActivity: true,
       standingsScope: 'top_3',
+    });
+    expect(dstBoard.config.evidenceLinkPolicy).toEqual({
+      allowAny: false,
+      allowDiscord: true,
+      discordRestrictGuilds: true,
+      discordGuildIds: ['1292097775319908364', '2222222222222222222'],
+      allowImages: true,
+      imageScope: 'trusted',
+      imageHosts: ['discord_cdn', 'imgur', 'postimg'],
+      allowGalleries: true,
+      allowClips: true,
+      clipHosts: ['medal', 'kick', 'youtube'],
+      allowCustomDomains: true,
+      customDomains: ['wiseoldman.net'],
     });
     expect(dstBoard.config.rankingConfig?.showTotalPoints).toBe(false);
     expect(dstBoard.config.themeOverrides?.['--accent-primary']).toBe('#f59e0b');

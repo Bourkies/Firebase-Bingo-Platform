@@ -17,6 +17,7 @@ import {
   AlertCircle,
   Trophy,
   Eye,
+  FileCheck2,
 } from 'lucide-react';
 import { useAuthStore } from '../../stores/authStore';
 import { useConnectionStore } from '../../stores/connectionStore';
@@ -63,6 +64,8 @@ import { useBoardEditor } from './useBoardEditor';
 import { useCheckpointWorkflow } from './useCheckpointWorkflow';
 import { EventRulesTab } from './EventRulesTab';
 import { ScoringTab } from './ScoringTab';
+import { SubmissionsTab } from './SubmissionsTab';
+import { SubmissionsPreviewPane } from './SubmissionsPreviewPane';
 import { VisibilityPreviewPane } from './VisibilityPreviewPane';
 import { TileEditorTab } from './TileEditorTab';
 import { StatusStylesTab } from './StatusStylesTab';
@@ -143,7 +146,7 @@ export const SetupPage: React.FC = () => {
     [config, privateBoardImageUrl, privateBoardImageLowResUrl, privateRulesUrl, privateRecapUrl]
   );
 
-  const [activeTab, setActiveTab] = useState<'rules' | 'scoring' | 'tiles' | 'styles' | 'export'>('rules');
+  const [activeTab, setActiveTab] = useState<'rules' | 'scoring' | 'submissions' | 'tiles' | 'styles' | 'export'>('rules');
   const [previewStatus, setPreviewStatus] = useState<TileProgressStatus | 'default'>('default');
   const [labelMode, setLabelMode] = useState<TileLabelMode>('both');
   const [isTileDragLocked, setIsTileDragLocked] = useState<boolean>(true);
@@ -436,6 +439,7 @@ export const SetupPage: React.FC = () => {
               [
                 { id: 'rules', label: 'Event Rules', icon: <Settings size={14} /> },
                 { id: 'scoring', label: 'Scoring & Visibility', icon: <Trophy size={14} /> },
+                { id: 'submissions', label: 'Submissions', icon: <FileCheck2 size={14} /> },
                 { id: 'tiles', label: 'Tile Editor', icon: <Layers size={14} /> },
                 { id: 'styles', label: 'Tile Status', icon: <Palette size={14} /> },
                 { id: 'export', label: 'Import / Export', icon: <Download size={14} /> },
@@ -631,7 +635,13 @@ export const SetupPage: React.FC = () => {
 
       {/* Main Split Layout */}
       <div className="setup-designer-split-wrap">
-        <div className={`setup-designer-split${activeTab === 'scoring' ? ' setup-designer-split--flowing' : ''}`}>
+        <div
+          className={`setup-designer-split${
+            activeTab === 'scoring' || activeTab === 'submissions'
+              ? ' setup-designer-split--flowing'
+              : ''
+          }`}
+        >
           {/* Left Settings Panel */}
           <div className="setup-designer-sidebar">
           {activeTab === 'rules' && (
@@ -655,6 +665,14 @@ export const SetupPage: React.FC = () => {
               config={draftConfig}
               tiles={draftTiles}
               tileOrder={draftOrder}
+              isReadOnly={isReadOnly}
+              onDispatch={dispatch}
+            />
+          )}
+
+          {activeTab === 'submissions' && (
+            <SubmissionsTab
+              config={draftConfig}
               isReadOnly={isReadOnly}
               onDispatch={dispatch}
             />
@@ -709,7 +727,7 @@ export const SetupPage: React.FC = () => {
           )}
         </div>
 
-          {/* Right Side: Live Visibility Preview (Scoring tab) or Interactive Designer Canvas */}
+          {/* Right Side: Live Visibility Preview, Submissions Preview, or Interactive Designer Canvas */}
           <div className="setup-designer-canvas-col">
           {activeTab === 'scoring' ? (
             <VisibilityPreviewPane
@@ -723,6 +741,8 @@ export const SetupPage: React.FC = () => {
               teamProgress={teamProgress}
               adjustments={adjustments}
             />
+          ) : activeTab === 'submissions' ? (
+            <SubmissionsPreviewPane config={draftConfig} />
           ) : (
           <>
           <div

@@ -18,6 +18,7 @@ import {
   extractEventIdentityConfig,
   resolveMemberSnapshot,
 } from './roster';
+import { DEFAULT_NEW_EVENT_EVIDENCE_POLICY } from './evidenceLinks';
 
 // ============================================================================
 // Pure Event Directory, Defaults & Spoiler-Safe Projection Helpers
@@ -204,6 +205,7 @@ export function buildDefaultEventConfig(
     maxPageWidth: 1600,
     welcomeMessage: null,
     evidenceFieldLabel: 'Evidence links:',
+    evidenceLinkPolicy: null,
     loadFirstTeamByDefault: false,
     color: '#a0a0a0',
     statusStyles: null,
@@ -730,6 +732,7 @@ export function createEventLifecycleService(
         boardTitle: `${cleanTitle} Board`,
         organizationName: cleanOrg,
         description: cleanDescription,
+        evidenceLinkPolicy: DEFAULT_NEW_EVENT_EVIDENCE_POLICY,
         setupModeEnabled,
         createdAt: now,
         updatedAt: now,

@@ -1097,24 +1097,6 @@ export const EventRulesTab: React.FC<EventRulesTabProps> = ({
           })()}
         </div>
 
-        <div>
-          <label style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-secondary)', marginBottom: '4px' }}>
-            Evidence Label
-          </label>
-          <input
-            type="text"
-            className="input"
-            disabled={isReadOnly}
-            value={config.evidenceFieldLabel || 'Evidence links:'}
-            onChange={(e) =>
-              onDispatch({
-                type: 'update_config',
-                partial: { evidenceFieldLabel: e.target.value },
-              })
-            }
-          />
-        </div>
-
         <div
           style={{
             display: 'flex',
@@ -1342,12 +1324,6 @@ export const EventRulesTab: React.FC<EventRulesTabProps> = ({
                 key: 'unlockOnVerifiedOnly' as const,
                 label: 'Unlock Tile Prerequisites On Verified Only',
                 tip: 'Require moderator verification before unlocking downstream tiles on the same board.',
-                show: true,
-              },
-              {
-                key: 'captainOnlySubmissions' as const,
-                label: 'Captain-Only Submissions',
-                tip: 'Only designated team captains can submit or edit screenshots (enforced in security rules).',
                 show: true,
               },
             ]

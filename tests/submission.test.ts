@@ -90,6 +90,18 @@ describe('Submission & Moderation Workflow Domain Module', () => {
       );
       expect(invalidUrl.ok).toBe(false);
 
+      const dotlessHost = validateSubmissionEvidence(
+        [{ id: '1', label: 'Typo', url: 'https://sgfsdg' }],
+        'submitted'
+      );
+      expect(dotlessHost.ok).toBe(false);
+
+      const dotlessDraft = validateSubmissionEvidence(
+        [{ id: '1', label: 'Draft Typo', url: 'https://sgfsdg' }],
+        'partially_complete'
+      );
+      expect(dotlessDraft.ok).toBe(true);
+
       const valid = validateSubmissionEvidence(sampleEvidence, 'submitted');
       expect(valid.ok).toBe(true);
       if (valid.ok) {

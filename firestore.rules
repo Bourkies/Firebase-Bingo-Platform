@@ -62,7 +62,7 @@ rules_version = '2';
 //   - updatedAt: number | timestamp (optional)
 //
 // Document ID: main (or {docId}, excluding 'private')
-// Fields: EventConfig (description, rulesUrl, rulesLabel, showRulesWhenCensored, recapUrl, recapLabel, recapVisibility, visibilityConfig, coverImageUrl, censoredBoardImageUrl, boardImageUrl, boardImageLowResUrl, boardVisibility ['public' | 'members_only' | 'private'], setupModeEnabled, discordGuildId, displayNamePreference, theme, styles, scoringMode, useTilePoints, rankingConfig, scoreboardVisibility, boardUnlockOnVerifiedOnly, captainOnlySubmissions, boards, raceFinishConditions, etc.)
+// Fields: EventConfig (description, rulesUrl, rulesLabel, showRulesWhenCensored, recapUrl, recapLabel, recapVisibility, visibilityConfig, evidenceLinkPolicy, coverImageUrl, censoredBoardImageUrl, boardImageUrl, boardImageLowResUrl, boardVisibility ['public' | 'members_only' | 'private'], setupModeEnabled, discordGuildId, displayNamePreference, theme, styles, scoringMode, useTilePoints, rankingConfig, scoreboardVisibility, boardUnlockOnVerifiedOnly, captainOnlySubmissions, boards, raceFinishConditions, etc.)
 //
 // Subcollection: events/{eventId}/board
 // Document ID: tiles (or {docId})
@@ -450,19 +450,31 @@ service cloud.firestore {
       let v = data.get(field, null);
       return v == null || (
         v is map &&
-        v.size() <= 12 &&
+        v.size() <= 8 &&
         v.keys().hasOnly([
           'showRivalStage', 'showRivalScores', 'showProgressChart',
           'showActivityFeed', 'showActivityContributors', 'maskLockedBoardActivity',
           'standingsScope'
         ]) &&
-        isOptionalBool(v, 'showRivalStage') &&
-        isOptionalBool(v, 'showRivalScores') &&
-        isOptionalBool(v, 'showProgressChart') &&
-        isOptionalBool(v, 'showActivityFeed') &&
-        (!('showActivityContributors' in v) || v.showActivityContributors is bool) &&
-        (!('maskLockedBoardActivity' in v) || v.maskLockedBoardActivity is bool) &&
         (!('standingsScope' in v) || v.standingsScope == null || v.standingsScope in ['all', 'top_3'])
+      );
+    }
+
+    function isOptionalEvidenceLinkPolicy(data, field) {
+      let v = data.get(field, null);
+      return v == null || (
+        v is map &&
+        v.size() <= 12 &&
+        v.keys().hasOnly([
+          'allowAny', 'allowDiscord', 'discordRestrictGuilds', 'discordGuildIds',
+          'allowImages', 'imageScope', 'imageHosts', 'allowGalleries',
+          'allowClips', 'clipHosts', 'allowCustomDomains', 'customDomains'
+        ]) &&
+        (!('imageScope' in v) || v.imageScope == null || v.imageScope in ['trusted', 'any']) &&
+        isOptionalList(v, 'discordGuildIds', 10) &&
+        isOptionalList(v, 'imageHosts', 15) &&
+        isOptionalList(v, 'clipHosts', 15) &&
+        isOptionalList(v, 'customDomains', 20)
       );
     }
 
@@ -470,7 +482,7 @@ service cloud.firestore {
       return data.keys().hasOnly([
           'id', 'pageTitle', 'boardTitle', 'description', 'organizationName',
           'rulesUrl', 'rulesLabel', 'showRulesWhenCensored',
-          'recapUrl', 'recapLabel', 'recapVisibility', 'visibilityConfig',
+          'recapUrl', 'recapLabel', 'recapVisibility', 'visibilityConfig', 'evidenceLinkPolicy',
           'coverImageUrl', 'censoredBoardImageUrl', 'boardImageUrl', 'boardImageLowResUrl',
           'virtualWidth', 'virtualHeight', 'boardVisibility', 'setupModeEnabled',
           'censorTilesBeforeEvent', 'scoreOnVerifiedOnly', 'unlockOnVerifiedOnly',
@@ -485,32 +497,25 @@ service cloud.firestore {
         ]) &&
         isOptionalString(data, 'rulesUrl', 500) &&
         isOptionalString(data, 'rulesLabel', 40) &&
-        isOptionalBool(data, 'showRulesWhenCensored') &&
         isOptionalString(data, 'recapUrl', 500) &&
         isOptionalString(data, 'recapLabel', 40) &&
         (!('recapVisibility' in data) || data.recapVisibility == null || data.recapVisibility in ['archived_only', 'always', 'staff_only']) &&
         isOptionalVisibilityConfig(data, 'visibilityConfig') &&
+        isOptionalEvidenceLinkPolicy(data, 'evidenceLinkPolicy') &&
         isOptionalString(data, 'boardImageLowResUrl', 500) &&
         data.get('boardVisibility', 'public') in ['public', 'members_only', 'private'] &&
         (!('scoreboardVisibility' in data) || data.scoreboardVisibility == null || data.scoreboardVisibility in ['public', 'members_only', 'own_team_only', 'disabled']) &&
         (!('defaultTileLabelMode' in data) || data.defaultTileLabelMode == null || data.defaultTileLabelMode in ['name', 'id', 'both', 'none']) &&
-        isOptionalBool(data, 'showTilePointsBadge') &&
-        (!('tileLabelFontSize' in data) || data.tileLabelFontSize == null || (data.tileLabelFontSize is number && data.tileLabelFontSize >= 8 && data.tileLabelFontSize <= 120)) &&
         isOptionalBool(data, 'setupModeEnabled') &&
         isOptionalBool(data, 'censorTilesBeforeEvent') &&
         isOptionalBool(data, 'captainOnlySubmissions') &&
-        isOptionalBool(data, 'enableOverviewPage') &&
         data.get('adminPrivateViewPolicy', 'allow_toggle') in ['allow_toggle', 'force_own_team_if_player', 'all_teams'] &&
         (!('scoringMode' in data) || data.scoringMode == null || data.scoringMode in ['total_points', 'tile_count', 'board_race']) &&
-        isOptionalBool(data, 'useTilePoints') &&
         isOptionalMap(data, 'rankingConfig', 10) &&
         isOptionalList(data, 'boards', 30) &&
         isOptionalList(data, 'raceFinishConditions', 20) &&
         isOptionalMap(data, 'statusStyles', 20) &&
-        isOptionalMap(data, 'themeOverrides', 50) &&
-        isOptionalBool(data, 'boardUnlockOnVerifiedOnly') &&
-        isOptionalBool(data, 'scoreOnVerifiedOnly') &&
-        isOptionalBool(data, 'unlockOnVerifiedOnly');
+        isOptionalMap(data, 'themeOverrides', 50);
     }
 
     function isValidEventPrivateConfig(data) {

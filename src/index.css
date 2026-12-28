@@ -3661,3 +3661,269 @@ progress.cond-progress::-moz-progress-bar {
     display: none;
   }
 }
+
+/* Evidence Link Validation Rows & Policy HelpTip (Submission Modal + Designer Preview) */
+.sub-evidence-row {
+  padding: 10px;
+  border-radius: 8px;
+  background-color: var(--bg-surface-elevated);
+  border: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.sub-evidence-row.is-valid {
+  border-color: color-mix(in oklab, var(--status-verified-border) 55%, var(--border-subtle));
+}
+
+.sub-evidence-row.is-invalid {
+  border-color: color-mix(in oklab, var(--status-rejected-border) 70%, var(--border-subtle));
+  background-color: color-mix(in oklab, var(--status-rejected-bg) 35%, var(--bg-surface-elevated));
+}
+
+.sub-evidence-feedback {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  font-size: 0.76rem;
+  line-height: 1.35;
+}
+
+.sub-evidence-feedback.is-valid {
+  color: var(--status-verified-text);
+}
+
+.sub-evidence-feedback.is-invalid {
+  color: var(--status-rejected-text);
+}
+
+.sub-evidence-feedback-text {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.sub-evidence-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: var(--radius-full);
+  font-size: 0.69rem;
+  font-weight: 700;
+  white-space: nowrap;
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-surface);
+  color: var(--text-secondary);
+}
+
+.sub-evidence-pill--discord {
+  color: var(--status-submitted-text);
+  border-color: color-mix(in oklab, var(--status-submitted-border) 45%, var(--border-subtle));
+  background-color: var(--status-submitted-bg);
+}
+
+.sub-evidence-pill--clip {
+  color: var(--status-partially-complete-text);
+  border-color: color-mix(in oklab, var(--status-partially-complete-border) 45%, var(--border-subtle));
+  background-color: var(--status-partially-complete-bg);
+}
+
+.sub-policy-tip {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 0.78rem;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+
+.sub-policy-tip-title {
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.sub-policy-tip-list {
+  margin: 0;
+  padding-inline-start: 1.1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: var(--text-primary);
+}
+
+.sub-policy-tip-note {
+  padding: 7px 9px;
+  border-radius: var(--radius-sm);
+  background-color: var(--status-submitted-bg);
+  border: 1px solid color-mix(in oklab, var(--status-submitted-border) 35%, var(--border-subtle));
+  color: var(--text-primary);
+  font-size: 0.74rem;
+}
+
+.sub-policy-tip-footnote {
+  padding-top: 6px;
+  border-top: 1px solid var(--border-subtle);
+  font-size: 0.72rem;
+  color: var(--text-muted);
+}
+
+/* Designer Submissions Tab Controls */
+.ev-preset-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.ev-chip-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-inline-size: 0;
+}
+
+.ev-chip {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-surface);
+  color: var(--text-secondary);
+  font-family: var(--font-body);
+  font-size: 0.74rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background-color 0.14s ease, color 0.14s ease;
+}
+
+.ev-chip:hover:not(:disabled) {
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+}
+
+.ev-chip:focus-visible {
+  outline: 2px solid var(--accent-primary);
+  outline-offset: 2px;
+}
+
+.ev-chip.is-selected {
+  border-color: var(--accent-primary);
+  background-color: color-mix(in oklab, var(--accent-primary) 16%, var(--bg-surface));
+  color: var(--text-primary);
+}
+
+.ev-chip:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.ev-policy-section {
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-surface-elevated);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ev-policy-section.is-disabled {
+  opacity: 0.55;
+}
+
+.ev-policy-nest {
+  margin-inline-start: 22px;
+  padding-inline-start: 10px;
+  border-inline-start: 2px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ev-policy-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 0.82rem;
+  cursor: pointer;
+}
+
+.ev-policy-check input[type="checkbox"],
+.ev-policy-check input[type="radio"] {
+  margin-top: 2px;
+  accent-color: var(--accent-primary);
+  flex-shrink: 0;
+}
+
+.ev-preview-frame {
+  margin: 0 auto;
+  width: 100%;
+  transition: max-width 0.18s ease;
+}
+
+.ev-preview-frame--mobile {
+  max-width: 375px;
+}
+
+.ev-preview-modal {
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-strong);
+  background-color: var(--bg-surface);
+  box-shadow: var(--shadow-lg);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.ev-preview-modal-header {
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--border-subtle);
+  background-color: var(--bg-surface-elevated);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ev-preview-modal-body {
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.ev-preview-modal-footer {
+  padding: 10px 14px;
+  border-top: 1px solid var(--border-subtle);
+  background-color: var(--bg-surface-elevated);
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.visually-hidden:where(:not(:focus-within, :active)) {
+  position: absolute !important;
+  clip-path: inset(50%) !important;
+  overflow: hidden !important;
+  width: 1px !important;
+  height: 1px !important;
+  margin: -1px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  white-space: nowrap !important;
+}
