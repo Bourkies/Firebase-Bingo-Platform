@@ -214,3 +214,104 @@ export function filterBoardTilesBySearch<T extends { id: string; name: string },
     return false;
   });
 }
+
+/**
+ * Strips Markdown formatting, URLs, and Discord timestamp tags into a clean single-line
+ * string suitable for text search and compact result snippets.
+ */
+export function stripMarkdownForSearch(raw: string): string {
+  if (!raw) return '';
+  return raw
+    .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/<t:-?\d{1,13}(?::[tTdDfFR])?>/g, ' ')
+    .replace(/https?:\/\/\S+/gi, ' ')
+    .replace(/[*~_`]+/g, '')
+    .replace(/^\s*[-*]\s+/gm, '')
+    .replace(/^\s*\d+\.\s+/gm, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export interface SearchableBoardTileInput<
+  T extends { id: string; name: string; description?: string },
+  S extends string = string,
+> {
+  tile: T;
+  status: S;
+  boardId: string;
+  boardTitle: string;
+  boardOrder: number;
+}
+
+export interface BoardTileSearchResult<
+  T extends { id: string; name: string; description?: string },
+  S extends string = string,
+> extends SearchableBoardTileInput<T, S> {
+  plainDescription: string;
+}
+
+/**
+ * Searches visible/unlocked board tiles by ID, name, Markdown-stripped description,
+ * and status label. Respects `isCensored` so spoiler titles/descriptions cannot be probed.
+ */
+export function searchVisibleBoardTiles<
+  T extends { id: string; name: string; description?: string },
+  S extends string = string,
+>(
+  items: ReadonlyArray<SearchableBoardTileInput<T, S>>,
+  input: {
+    query: string;
+    isCensored: boolean;
+    getStatusLabel: (status: S) => string;
+  }
+): Array<BoardTileSearchResult<T, S>> {
+  const q = input.query.trim().toLowerCase();
+  if (!q) return [];
+
+  const scored: Array<{
+    rank: number;
+    idx: number;
+    result: BoardTileSearchResult<T, S>;
+  }> = [];
+
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i];
+    const idLower = item.tile.id.toLowerCase();
+    const nameLower = input.isCensored ? '' : (item.tile.name || '').toLowerCase();
+    const plainDescription = input.isCensored
+      ? ''
+      : stripMarkdownForSearch(item.tile.description || '');
+    const descLower = plainDescription.toLowerCase();
+    const statusLower = input.isCensored
+      ? ''
+      : input.getStatusLabel(item.status).toLowerCase();
+
+    let rank = -1;
+    if (idLower === q) rank = 0;
+    else if (idLower.startsWith(q)) rank = 1;
+    else if (idLower.includes(q)) rank = 2;
+    else if (!input.isCensored && nameLower.includes(q)) rank = 3;
+    else if (!input.isCensored && (descLower.includes(q) || statusLower.includes(q))) rank = 4;
+
+    if (rank === -1) continue;
+    scored.push({
+      rank,
+      idx: i,
+      result: {
+        ...item,
+        plainDescription,
+      },
+    });
+  }
+
+  scored.sort((a, b) => {
+    if (a.rank !== b.rank) return a.rank - b.rank;
+    if (a.result.boardOrder !== b.result.boardOrder) {
+      return a.result.boardOrder - b.result.boardOrder;
+    }
+    return a.idx - b.idx;
+  });
+
+  return scored.map((entry) => entry.result);
+}

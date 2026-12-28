@@ -7,6 +7,8 @@ import {
   loadBoardSessionState,
   resolveInitialBoardTeamId,
   saveBoardSessionState,
+  searchVisibleBoardTiles,
+  stripMarkdownForSearch,
 } from '../src/utils/boardViewport';
 
 function createMemoryStorage() {
@@ -288,5 +290,81 @@ describe('boardViewport utilities', () => {
         isCensored: true,
       }).map((i) => i.tile.id)
     ).toEqual(['P2']);
+  });
+
+  it('strips Markdown syntax, URLs, and Discord timestamps for clean search snippets', () => {
+    const raw =
+      '**Get** a [Barronite mace](https://oldschool.runescape.wiki/w/Barronite_mace)\n![Ref](https://i.postimg.cc/abc/drop.png)\n- Before <t:1798467000:R>';
+    const clean = stripMarkdownForSearch(raw);
+    expect(clean).toBe('Get a Barronite mace Ref Before');
+    expect(clean).not.toContain('https://');
+    expect(clean).not.toContain('postimg');
+    expect(clean).not.toContain('<t:');
+  });
+
+  it('searches across visible boards by ID, name, description, and status with censoring safety and ranking', () => {
+    const items = [
+      {
+        tile: { id: 'T12', name: 'Barrows Unique', description: 'Any brother item' },
+        status: 'unlocked',
+        boardId: 'b1',
+        boardTitle: 'Stage 1',
+        boardOrder: 0,
+      },
+      {
+        tile: { id: 'T1', name: 'Dragon Warhammer', description: 'See https://postimg.cc/xyz' },
+        status: 'verified',
+        boardId: 'b1',
+        boardTitle: 'Stage 1',
+        boardOrder: 0,
+      },
+      {
+        tile: { id: 'B2-T1', name: 'Zulrah Drop', description: 'Obtain **magic fang**' },
+        status: 'needs_action',
+        boardId: 'b2',
+        boardTitle: 'Stage 2',
+        boardOrder: 1,
+      },
+    ];
+    const getStatusLabel = (s: string) =>
+      s === 'verified' ? 'Verified' : s === 'needs_action' ? 'Needs Action' : 'Unlocked';
+
+    // Exact ID ranks ahead of prefix / substring ID matches
+    expect(
+      searchVisibleBoardTiles(items, { query: 't1', isCensored: false, getStatusLabel }).map(
+        (r) => r.tile.id
+      )
+    ).toEqual(['T1', 'T12', 'B2-T1']);
+
+    // Description match ignores raw Markdown URLs
+    expect(
+      searchVisibleBoardTiles(items, { query: 'postimg', isCensored: false, getStatusLabel })
+    ).toEqual([]);
+    expect(
+      searchVisibleBoardTiles(items, { query: 'magic fang', isCensored: false, getStatusLabel }).map(
+        (r) => r.tile.id
+      )
+    ).toEqual(['B2-T1']);
+
+    // Status match works across boards
+    expect(
+      searchVisibleBoardTiles(items, {
+        query: 'needs action',
+        isCensored: false,
+        getStatusLabel,
+      }).map((r) => r.tile.id)
+    ).toEqual(['B2-T1']);
+
+    // Censored mode matches ID only and strips description
+    expect(
+      searchVisibleBoardTiles(items, { query: 'magic fang', isCensored: true, getStatusLabel })
+    ).toEqual([]);
+    const censoredIdMatch = searchVisibleBoardTiles(items, {
+      query: 't12',
+      isCensored: true,
+      getStatusLabel,
+    });
+    expect(censoredIdMatch.map((r) => r.tile.id)).toEqual(['T12']);
+    expect(censoredIdMatch[0].plainDescription).toBe('');
   });
 });

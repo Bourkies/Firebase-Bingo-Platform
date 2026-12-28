@@ -45,6 +45,13 @@ interface VirtualCanvasProps {
   transformResetKey?: string;
   initialTransform?: BoardViewTransform | null;
   onTransformChange?: (transform: BoardViewTransform | null) => void;
+  focusTarget?: {
+    x: number;
+    y: number;
+    width?: number;
+    height?: number;
+    nonce: number;
+  } | null;
   children: React.ReactNode;
 }
 
@@ -75,6 +82,7 @@ export const VirtualCanvas: React.FC<VirtualCanvasProps> = ({
   transformResetKey,
   initialTransform = null,
   onTransformChange,
+  focusTarget = null,
   children,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -84,6 +92,8 @@ export const VirtualCanvas: React.FC<VirtualCanvasProps> = ({
   const onImageStatusChangeRef = useRef(onImageStatusChange);
   const initialTransformRef = useRef<BoardViewTransform | null>(initialTransform);
   const onTransformChangeRef = useRef(onTransformChange);
+  const focusTargetRef = useRef(focusTarget);
+  const virtualSizeRef = useRef({ width: virtualWidth, height: virtualHeight });
   const hasManualTransformRef = useRef(Boolean(initialTransform));
   const hintTimerRef = useRef<number | null>(null);
 
@@ -102,6 +112,14 @@ export const VirtualCanvas: React.FC<VirtualCanvasProps> = ({
   useEffect(() => {
     onTransformChangeRef.current = onTransformChange;
   }, [onTransformChange]);
+
+  useEffect(() => {
+    focusTargetRef.current = focusTarget;
+  }, [focusTarget]);
+
+  useEffect(() => {
+    virtualSizeRef.current = { width: virtualWidth, height: virtualHeight };
+  }, [virtualWidth, virtualHeight]);
 
   const [scale, setScale] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
@@ -490,6 +508,54 @@ export const VirtualCanvas: React.FC<VirtualCanvasProps> = ({
     const raf = window.requestAnimationFrame(() => fitToScreen(false));
     return () => window.cancelAnimationFrame(raf);
   }, [sizingMode, heightPreset, measuredContainerW, viewportH, isFullscreen, fitToScreen]);
+
+  // Imperative pan/zoom to center a specific tile (e.g. from Search "Locate" button)
+  const focusNonce = focusTarget?.nonce ?? 0;
+  useEffect(() => {
+    if (!focusNonce || !focusTargetRef.current) return;
+    let raf1 = 0;
+    let raf2 = 0;
+    raf1 = window.requestAnimationFrame(() => {
+      raf2 = window.requestAnimationFrame(() => {
+        const el = containerRef.current;
+        const target = focusTargetRef.current;
+        if (!el || !target) return;
+        const rect = el.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0) return;
+
+        const { width: vW, height: vH } = virtualSizeRef.current;
+        const fitScale = clamp(
+          Math.min((rect.width - 32) / vW, (rect.height - 32) / vH),
+          0.12,
+          2.5
+        );
+        let desiredMinScale = Math.min(2.2, fitScale * 1.45);
+        if (target.width && target.width > 0 && target.height && target.height > 0) {
+          const maxFitTileScale = Math.min(
+            (rect.width * 0.45) / target.width,
+            (rect.height * 0.45) / target.height
+          );
+          desiredMinScale = Math.min(desiredMinScale, maxFitTileScale);
+        }
+        const targetScale = clamp(Math.max(scaleRef.current, desiredMinScale), 0.12, 2.5);
+        const nextPan = {
+          x: rect.width / 2 - target.x * targetScale,
+          y: rect.height / 2 - target.y * targetScale,
+        };
+        setZoomRestoredBadge(false);
+        updateTransform(targetScale, nextPan, true);
+
+        const outOfView = rect.top < 0 || rect.bottom > window.innerHeight;
+        if (outOfView) {
+          el.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        }
+      });
+    });
+    return () => {
+      window.cancelAnimationFrame(raf1);
+      window.cancelAnimationFrame(raf2);
+    };
+  }, [focusNonce, updateTransform]);
 
   const handleZoom = useCallback(
     (delta: number, clientX?: number, clientY?: number) => {
