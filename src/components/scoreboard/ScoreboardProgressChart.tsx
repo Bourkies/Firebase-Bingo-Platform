@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import type { ScoreChartPoint } from '../../domain/scoring';
 import { resolveTeamColors } from '../../domain/teamColors';
+import { MOBILE_TOUCH_MEDIA_QUERY, isMobileTouchViewport } from '../../utils/boardViewport';
 import { computeTooltipCoords } from '../ui/FloatingPopoverTooltip';
 import { TeamIcon } from '../ui/TeamSwatch';
 import { ChartPointTooltip } from './ChartPointTooltip';
@@ -336,6 +337,20 @@ export const ScoreboardProgressChart: React.FC<ScoreboardProgressChartProps> = (
   const [activePoints, setActivePoints] = useState<ScoreChartPoint[]>([]);
   const [isPinnedTouch, setIsPinnedTouch] = useState(false);
   const [isPanning, setIsPanning] = useState(false);
+  const [isMobileTouch, setIsMobileTouch] = useState<boolean>(() => isMobileTouchViewport());
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mql = window.matchMedia(MOBILE_TOUCH_MEDIA_QUERY);
+    const onChange = () => setIsMobileTouch(mql.matches);
+    onChange();
+    if (typeof mql.addEventListener === 'function') {
+      mql.addEventListener('change', onChange);
+      return () => mql.removeEventListener('change', onChange);
+    }
+    mql.addListener(onChange);
+    return () => mql.removeListener(onChange);
+  }, []);
 
   const [isLegendOpen, setIsLegendOpen] = useState(false);
   const [teamSearch, setTeamSearch] = useState('');
@@ -599,6 +614,29 @@ export const ScoreboardProgressChart: React.FC<ScoreboardProgressChartProps> = (
     return () => el.removeEventListener('wheel', onWheel);
   }, [chartContainerEl, canZoom, clientToPlotFracs, dismissTooltip, minTs, maxTs, fullSpan, fullMaxScore]);
 
+  // Prevent browser page-zoom from hijacking 2-finger pinch gestures on non-mobile touch devices
+  useEffect(() => {
+    if (isMobileTouch) return;
+    const el = chartContainerEl;
+    if (!el || !canZoom) return;
+    const onTouchMove = (e: TouchEvent) => {
+      if (e.touches.length >= 2) {
+        e.preventDefault();
+      }
+    };
+    const onGesture = (e: Event) => {
+      e.preventDefault();
+    };
+    el.addEventListener('touchmove', onTouchMove, { passive: false });
+    el.addEventListener('gesturestart', onGesture, { passive: false });
+    el.addEventListener('gesturechange', onGesture, { passive: false });
+    return () => {
+      el.removeEventListener('touchmove', onTouchMove);
+      el.removeEventListener('gesturestart', onGesture);
+      el.removeEventListener('gesturechange', onGesture);
+    };
+  }, [chartContainerEl, canZoom, isMobileTouch]);
+
   // Dismiss pinned touch tooltip when tapping outside the chart
   useEffect(() => {
     if (!isPinnedTouch || !activePoints.length) return;
@@ -641,6 +679,7 @@ export const ScoreboardProgressChart: React.FC<ScoreboardProgressChartProps> = (
   };
 
   const handlePointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
+    if (isMobileTouch && e.pointerType === 'touch') return;
     if (e.pointerType === 'touch') {
       touchPointsRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (touchPointsRef.current.size === 2 && canZoom) {
@@ -684,6 +723,7 @@ export const ScoreboardProgressChart: React.FC<ScoreboardProgressChartProps> = (
   };
 
   const handlePointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
+    if (isMobileTouch && e.pointerType === 'touch') return;
     if (e.pointerType === 'touch' && touchPointsRef.current.has(e.pointerId)) {
       touchPointsRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
     }
@@ -751,6 +791,7 @@ export const ScoreboardProgressChart: React.FC<ScoreboardProgressChartProps> = (
   };
 
   const handlePointerUpOrCancel = (e: React.PointerEvent<SVGSVGElement>) => {
+    if (isMobileTouch && e.pointerType === 'touch') return;
     touchPointsRef.current.delete(e.pointerId);
     if (touchPointsRef.current.size < 2) {
       pinchStateRef.current = null;
@@ -1036,7 +1077,7 @@ export const ScoreboardProgressChart: React.FC<ScoreboardProgressChartProps> = (
               width: '100%',
               height: `${chartH}px`,
               display: 'block',
-              touchAction: isZoomed ? 'none' : 'pan-y',
+              touchAction: isMobileTouch ? 'auto' : isZoomed ? 'none' : 'pan-y',
               cursor: isPanning ? 'grabbing' : isZoomed ? 'grab' : 'default',
               userSelect: 'none',
             }}
@@ -1213,7 +1254,7 @@ export const ScoreboardProgressChart: React.FC<ScoreboardProgressChartProps> = (
             </g>
           </svg>
 
-          {canZoom && (
+          {canZoom && !isMobileTouch && (
             <div className="scoreboard-chart-hint">
               Ctrl + scroll or double-click • Drag to pan when zoomed
             </div>

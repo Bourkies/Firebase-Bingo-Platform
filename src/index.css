@@ -2289,13 +2289,47 @@ dialog.modal-dialog::backdrop {
 }
 
 /* VirtualCanvas Enhanced Toolbar, Hint Pill & Fullscreen */
+.board-canvas-shell {
+  container: board-canvas / inline-size;
+}
+
 .board-canvas-fullscreen {
   position: fixed;
-  inset: 12px;
+  inset:
+    max(8px, env(safe-area-inset-top, 0px))
+    max(8px, env(safe-area-inset-right, 0px))
+    max(8px, env(safe-area-inset-bottom, 0px))
+    max(8px, env(safe-area-inset-left, 0px));
   z-index: 950;
   height: auto !important;
   max-height: none !important;
   box-shadow: 0 24px 70px rgba(0, 0, 0, 0.85);
+}
+
+.board-canvas-mobile-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+  padding: 2px 2px 0;
+}
+
+.board-canvas-mobile-hint {
+  font-size: 0.76rem;
+  color: var(--text-muted);
+}
+
+.board-canvas-mobile-open-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  min-height: 36px;
+  margin-left: auto;
 }
 
 .board-canvas-hint {
@@ -2376,6 +2410,37 @@ dialog.modal-dialog::backdrop {
   border-right: 1px solid rgba(255, 255, 255, 0.18);
 }
 
+.board-canvas-preset-dropdown {
+  position: relative;
+  display: none;
+  padding-right: 6px;
+  margin-right: 2px;
+  border-right: 1px solid rgba(255, 255, 255, 0.18);
+}
+
+.board-canvas-preset-popover {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: 0;
+  z-index: 40;
+  min-width: 112px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 5px;
+  border-radius: 8px;
+  background: rgba(15, 23, 42, 0.96);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.5);
+}
+
+.board-canvas-preset-popover .board-canvas-toolbar-btn {
+  width: 100%;
+  justify-content: flex-start;
+}
+
 .board-canvas-zoom-readout {
   font-family: var(--font-mono);
   font-size: 0.72rem;
@@ -2387,6 +2452,7 @@ dialog.modal-dialog::backdrop {
 .board-canvas-toolbar-btn {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 4px;
   height: 26px;
   padding: 0 8px;
@@ -2410,6 +2476,63 @@ dialog.modal-dialog::backdrop {
   background: var(--accent-gradient);
   border-color: var(--border-active);
   color: var(--accent-text);
+}
+
+@media (pointer: coarse) {
+  .board-canvas-toolbar-btn {
+    min-height: 34px;
+    min-width: 34px;
+  }
+}
+
+@container board-canvas (inline-size < 640px) {
+  .board-canvas-toolbar {
+    bottom: 8px;
+    right: 8px;
+    max-width: calc(100% - 16px);
+    flex-wrap: nowrap;
+    gap: 3px;
+    padding: 4px 5px;
+  }
+
+  .board-canvas-preset-group--inline {
+    display: none;
+  }
+
+  .board-canvas-preset-dropdown {
+    display: inline-flex;
+  }
+
+  .board-canvas-zoom-readout,
+  .board-canvas-btn-label {
+    display: none;
+  }
+}
+
+@supports not (container-type: inline-size) {
+  @media (max-width: 640px) {
+    .board-canvas-toolbar {
+      bottom: 8px;
+      right: 8px;
+      max-width: calc(100% - 16px);
+      flex-wrap: nowrap;
+      gap: 3px;
+      padding: 4px 5px;
+    }
+
+    .board-canvas-preset-group--inline {
+      display: none;
+    }
+
+    .board-canvas-preset-dropdown {
+      display: inline-flex;
+    }
+
+    .board-canvas-zoom-readout,
+    .board-canvas-btn-label {
+      display: none;
+    }
+  }
 }
 
 /* Single 2-Row Below-Board Footer Card (`two_row_single`) */

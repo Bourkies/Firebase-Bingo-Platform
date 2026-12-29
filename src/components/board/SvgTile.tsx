@@ -288,14 +288,17 @@ export const SvgTile: React.FC<SvgTileProps> = ({
           onDragStart(e, tile);
         }
       }}
-      onMouseEnter={(e) => {
+      onPointerEnter={(e) => {
+        if (e.pointerType === 'touch') return;
         setIsHovered(true);
         onMouseEnter?.(e, tile);
       }}
-      onMouseMove={(e) => {
+      onPointerMove={(e) => {
+        if (e.pointerType === 'touch') return;
         onMouseMove?.(e, tile);
       }}
-      onMouseLeave={() => {
+      onPointerLeave={(e) => {
+        if (e.pointerType === 'touch') return;
         setIsHovered(false);
         onMouseLeave?.();
       }}

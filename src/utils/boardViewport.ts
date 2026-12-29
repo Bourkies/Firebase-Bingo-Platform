@@ -1,5 +1,21 @@
 export const BOARD_HERO_COLLAPSE_BREAKPOINT_PX = 900;
 
+export const MIN_CANVAS_SCALE = 0.06;
+export const MAX_CANVAS_SCALE = 3.5;
+
+export const MOBILE_TOUCH_MEDIA_QUERY = '(hover: none) and (pointer: coarse)';
+
+/**
+ * Detects phones and touch-primary tablets (`(hover: none) and (pointer: coarse)`),
+ * leaving desktop PCs and touchscreen laptops with a mouse/trackpad unaffected.
+ */
+export function isMobileTouchViewport(): boolean {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+    return false;
+  }
+  return window.matchMedia(MOBILE_TOUCH_MEDIA_QUERY).matches;
+}
+
 export type BoardCanvasHeightPreset = 'auto' | 'compact' | 'tall';
 
 export interface BoardViewTransform {
@@ -31,6 +47,132 @@ export function createEmptyBoardSessionState(): BoardSessionState {
     boardId: null,
     heightPreset: 'auto',
     transformsByBoardId: {},
+  };
+}
+
+/**
+ * Computes the scale that fits the virtual board inside the container with 16px breathing room
+ * on each side. Allows scaling below 0.12 so large boards fit cleanly on 320px–375px phones.
+ */
+export function computeFitScale(
+  containerWidth: number,
+  containerHeight: number,
+  virtualWidth: number,
+  virtualHeight: number
+): number {
+  if (
+    !Number.isFinite(containerWidth) ||
+    !Number.isFinite(containerHeight) ||
+    !Number.isFinite(virtualWidth) ||
+    !Number.isFinite(virtualHeight) ||
+    containerWidth <= 0 ||
+    containerHeight <= 0 ||
+    virtualWidth <= 0 ||
+    virtualHeight <= 0
+  ) {
+    return 1;
+  }
+  const scaleX = (containerWidth - 32) / virtualWidth;
+  const scaleY = (containerHeight - 32) / virtualHeight;
+  return Math.max(MIN_CANVAS_SCALE, Math.min(2.5, Math.min(scaleX, scaleY)));
+}
+
+/**
+ * Returns true when the canvas is meaningfully zoomed in past its Fit scale
+ * (with a 3% tolerance so floating-point rounding never traps touch scrolling).
+ */
+export function isCanvasZoomedIn(scale: number, fitScale: number): boolean {
+  return (
+    Number.isFinite(scale) &&
+    Number.isFinite(fitScale) &&
+    fitScale > 0 &&
+    scale > fitScale * 1.03
+  );
+}
+
+/**
+ * Softly clamps canvas pan coordinates so the board can never be flung off-screen,
+ * while guaranteeing the centered Fit position is always inside the allowed range
+ * and leaving comfortable edge clearance for floating toolbar controls.
+ */
+export function clampCanvasPan(input: {
+  panX: number;
+  panY: number;
+  scale: number;
+  containerWidth: number;
+  containerHeight: number;
+  virtualWidth: number;
+  virtualHeight: number;
+}): { x: number; y: number } {
+  const { panX, panY, scale, containerWidth, containerHeight, virtualWidth, virtualHeight } = input;
+  if (
+    containerWidth <= 0 ||
+    containerHeight <= 0 ||
+    virtualWidth <= 0 ||
+    virtualHeight <= 0 ||
+    scale <= 0
+  ) {
+    return { x: panX, y: panY };
+  }
+
+  const boardW = virtualWidth * scale;
+  const boardH = virtualHeight * scale;
+  const pad = Math.min(72, Math.max(20, Math.round(Math.min(containerWidth, containerHeight) * 0.18)));
+
+  const centeredX = (containerWidth - boardW) / 2;
+  const minX =
+    boardW <= containerWidth - pad * 2
+      ? Math.min(centeredX, pad)
+      : containerWidth - boardW - pad;
+  const maxX =
+    boardW <= containerWidth - pad * 2
+      ? Math.max(centeredX, containerWidth - boardW - pad)
+      : pad;
+
+  const centeredY = (containerHeight - boardH) / 2;
+  const minY =
+    boardH <= containerHeight - pad * 2
+      ? Math.min(centeredY, pad)
+      : containerHeight - boardH - pad;
+  const maxY =
+    boardH <= containerHeight - pad * 2
+      ? Math.max(centeredY, containerHeight - boardH - pad)
+      : pad;
+
+  return {
+    x: Math.max(minX, Math.min(maxX, panX)),
+    y: Math.max(minY, Math.min(maxY, panY)),
+  };
+}
+
+/**
+ * Computes scale and pan for a 2-finger pinch + simultaneous pan gesture,
+ * anchoring the virtual point under the initial midpoint to the current midpoint.
+ */
+export function computePinchTransform(input: {
+  startPanX: number;
+  startPanY: number;
+  startScale: number;
+  startMidX: number;
+  startMidY: number;
+  startDistance: number;
+  currentMidX: number;
+  currentMidY: number;
+  currentDistance: number;
+  minScale?: number;
+  maxScale?: number;
+}): { scale: number; panX: number; panY: number } {
+  const minScale = input.minScale ?? MIN_CANVAS_SCALE;
+  const maxScale = input.maxScale ?? MAX_CANVAS_SCALE;
+  const ratio = Math.max(10, input.currentDistance) / Math.max(10, input.startDistance);
+  const scale = Math.max(minScale, Math.min(maxScale, input.startScale * ratio));
+  const safeStartScale = input.startScale > 0 ? input.startScale : 1;
+  const vx = (input.startMidX - input.startPanX) / safeStartScale;
+  const vy = (input.startMidY - input.startPanY) / safeStartScale;
+  return {
+    scale,
+    panX: input.currentMidX - vx * scale,
+    panY: input.currentMidY - vy * scale,
   };
 }
 

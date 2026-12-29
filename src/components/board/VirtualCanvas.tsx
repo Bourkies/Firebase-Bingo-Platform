@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react';
-import { ZoomIn, ZoomOut, Maximize2, RotateCcw, Loader2, Minimize2 } from 'lucide-react';
+import { ZoomIn, ZoomOut, Maximize2, RotateCcw, Loader2, Minimize2, ChevronDown } from 'lucide-react';
 import { clamp } from '../../utils/geometry';
 import { createLogger } from '../../utils/logger';
 import { inspectPostimgUrl } from '../../services/imageResolver';
@@ -9,7 +9,15 @@ import {
   resolveProgressiveImageStrategy,
 } from '../../utils/boardImageCache';
 import {
+  MAX_CANVAS_SCALE,
+  MIN_CANVAS_SCALE,
+  MOBILE_TOUCH_MEDIA_QUERY,
+  clampCanvasPan,
   computeBoardCanvasHeightPx,
+  computeFitScale,
+  computePinchTransform,
+  isCanvasZoomedIn,
+  isMobileTouchViewport,
   type BoardCanvasHeightPreset,
   type BoardViewTransform,
 } from '../../utils/boardViewport';
@@ -86,8 +94,14 @@ export const VirtualCanvas: React.FC<VirtualCanvasProps> = ({
   children,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
+  const presetMenuRef = useRef<HTMLDivElement>(null);
   const scaleRef = useRef(1);
+  const fitScaleRef = useRef(1);
   const panRef = useRef({ x: 0, y: 0 });
+  const lastWindowSizeRef = useRef<{ width: number; height: number }>({
+    width: typeof window !== 'undefined' ? window.innerWidth : 1200,
+    height: typeof window !== 'undefined' ? window.innerHeight : 900,
+  });
   const onImageDimensionsRef = useRef(onImageDimensions);
   const onImageStatusChangeRef = useRef(onImageStatusChange);
   const initialTransformRef = useRef<BoardViewTransform | null>(initialTransform);
@@ -125,6 +139,8 @@ export const VirtualCanvas: React.FC<VirtualCanvasProps> = ({
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [isDragging, setIsDragging] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [isMobileTouch, setIsMobileTouch] = useState<boolean>(() => isMobileTouchViewport());
+  const [isPresetMenuOpen, setIsPresetMenuOpen] = useState(false);
   const [zoomRestoredBadge, setZoomRestoredBadge] = useState(false);
   const [showWheelHint, setShowWheelHint] = useState(false);
   const [measuredContainerW, setMeasuredContainerW] = useState<number>(() =>
@@ -142,27 +158,80 @@ export const VirtualCanvas: React.FC<VirtualCanvasProps> = ({
   const dragStartRef = useRef({ x: 0, y: 0 });
   const panStartRef = useRef({ x: 0, y: 0 });
   const didDragRef = useRef(false);
+  const activeMousePointerIdRef = useRef<number | null>(null);
+  const touchPointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
+  const touchPanStartRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    panStartX: number;
+    panStartY: number;
+    canPan: boolean;
+    didMove: boolean;
+  } | null>(null);
+  const pinchStartRef = useRef<{
+    ids: [number, number];
+    startMidX: number;
+    startMidY: number;
+    startDistance: number;
+    startScale: number;
+    startPanX: number;
+    startPanY: number;
+  } | null>(null);
+  const hadPinchInGestureRef = useRef(false);
+  const lastTouchTapRef = useRef<{ time: number; x: number; y: number } | null>(null);
+  const lastTouchEndMsRef = useRef(0);
 
-  const updateTransform = useCallback(
-    (nextScale: number, nextPan: { x: number; y: number }, persist = false) => {
-      scaleRef.current = nextScale;
-      panRef.current = nextPan;
-      setScale(nextScale);
-      setPan(nextPan);
-      if (persist) {
-        hasManualTransformRef.current = true;
-        onTransformChangeRef.current?.({ scale: nextScale, panX: nextPan.x, panY: nextPan.y });
+  const clampPan = useCallback(
+    (nextPanX: number, nextPanY: number, nextScale: number): { x: number; y: number } => {
+      const el = containerRef.current;
+      if (!el || el.clientWidth <= 0 || el.clientHeight <= 0) {
+        return { x: nextPanX, y: nextPanY };
       }
+      return clampCanvasPan({
+        panX: nextPanX,
+        panY: nextPanY,
+        scale: nextScale,
+        containerWidth: el.clientWidth,
+        containerHeight: el.clientHeight,
+        virtualWidth: virtualSizeRef.current.width,
+        virtualHeight: virtualSizeRef.current.height,
+      });
     },
     []
   );
 
+  const updateTransform = useCallback(
+    (nextScale: number, nextPan: { x: number; y: number }, persist = false) => {
+      const clampedPan = clampPan(nextPan.x, nextPan.y, nextScale);
+      scaleRef.current = nextScale;
+      panRef.current = clampedPan;
+      setScale(nextScale);
+      setPan(clampedPan);
+      if (persist) {
+        hasManualTransformRef.current = true;
+        onTransformChangeRef.current?.({ scale: nextScale, panX: clampedPan.x, panY: clampedPan.y });
+      }
+    },
+    [clampPan]
+  );
+
   // Track container width & window height for `aspect_tall` sizing
+  // Ignore minor mobile address-bar height deltas on touch devices when width is unchanged.
   useEffect(() => {
     if (sizingMode !== 'aspect_tall') return;
     const node = containerRef.current;
     const measure = () => {
-      setViewportH(window.innerHeight);
+      const nextW = window.innerWidth;
+      const nextH = window.innerHeight;
+      const isCoarse =
+        typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
+      const widthUnchanged = Math.abs(nextW - lastWindowSizeRef.current.width) < 2;
+      const smallHeightShift = Math.abs(nextH - lastWindowSizeRef.current.height) < 140;
+      if (!isCoarse || !widthUnchanged || !smallHeightShift) {
+        lastWindowSizeRef.current = { width: nextW, height: nextH };
+        setViewportH(nextH);
+      }
       if (node && node.clientWidth > 0) {
         setMeasuredContainerW((prev) =>
           Math.abs(prev - node.clientWidth) < 2 ? prev : Math.round(node.clientWidth)
@@ -182,16 +251,69 @@ export const VirtualCanvas: React.FC<VirtualCanvasProps> = ({
     };
   }, [sizingMode]);
 
-  // Dismiss fullscreen with Escape
+  // Dismiss preset dropdown on outside pointerdown or Escape
+  useEffect(() => {
+    if (!isPresetMenuOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (presetMenuRef.current && !presetMenuRef.current.contains(e.target as Node)) {
+        setIsPresetMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setIsPresetMenuOpen(false);
+      }
+    };
+    window.addEventListener('pointerdown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [isPresetMenuOpen]);
+
+  // Close preset dropdown when entering fullscreen
+  useEffect(() => {
+    if (isFullscreen) {
+      setIsPresetMenuOpen(false);
+    }
+  }, [isFullscreen]);
+
+  const isMobileNativeMode = isMobileTouch && wheelZoomMode === 'ctrl_required' && !isFullscreen;
+  const isMobileNativeModeRef = useRef(isMobileNativeMode);
+  useEffect(() => {
+    isMobileNativeModeRef.current = isMobileNativeMode;
+  }, [isMobileNativeMode]);
+
+  // Keep mobile touch-primary detection in sync with device/emulation changes
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mql = window.matchMedia(MOBILE_TOUCH_MEDIA_QUERY);
+    const onChange = () => setIsMobileTouch(mql.matches);
+    onChange();
+    if (typeof mql.addEventListener === 'function') {
+      mql.addEventListener('change', onChange);
+      return () => mql.removeEventListener('change', onChange);
+    }
+    mql.addListener(onChange);
+    return () => mql.removeListener(onChange);
+  }, []);
+
+  // Lock page scrolling behind the interactive fullscreen overlay and dismiss on Escape
   useEffect(() => {
     if (!isFullscreen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setIsFullscreen(false);
       }
     };
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKeyDown);
+    };
   }, [isFullscreen]);
 
   // Clean up hint toast timer
@@ -446,9 +568,8 @@ export const VirtualCanvas: React.FC<VirtualCanvasProps> = ({
       const { clientWidth, clientHeight } = containerRef.current;
       if (clientWidth <= 0 || clientHeight <= 0) return;
 
-      const scaleX = (clientWidth - 32) / virtualWidth;
-      const scaleY = (clientHeight - 32) / virtualHeight;
-      const initialScale = clamp(Math.min(scaleX, scaleY), 0.12, 2.5);
+      const initialScale = computeFitScale(clientWidth, clientHeight, virtualWidth, virtualHeight);
+      fitScaleRef.current = initialScale;
 
       const initialPanX = (clientWidth - virtualWidth * initialScale) / 2;
       const initialPanY = (clientHeight - virtualHeight * initialScale) / 2;
@@ -466,6 +587,29 @@ export const VirtualCanvas: React.FC<VirtualCanvasProps> = ({
     [virtualWidth, virtualHeight, updateTransform]
   );
 
+  // Keep fitScaleRef/fitScale synchronized when container dimensions change even after manual zoom
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const syncFit = () => {
+      if (el.clientWidth <= 0 || el.clientHeight <= 0) return;
+      const nextFit = computeFitScale(
+        el.clientWidth,
+        el.clientHeight,
+        virtualSizeRef.current.width,
+        virtualSizeRef.current.height
+      );
+      if (Math.abs(nextFit - fitScaleRef.current) > 0.001) {
+        fitScaleRef.current = nextFit;
+      }
+    };
+    syncFit();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(syncFit);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [virtualWidth, virtualHeight, isFullscreen]);
+
   // Restore saved session transform on board switch (or fit to screen when unset)
   const lastTransformKeyRef = useRef<string | null>(null);
   useEffect(() => {
@@ -473,6 +617,11 @@ export const VirtualCanvas: React.FC<VirtualCanvasProps> = ({
     const keyChanged = lastTransformKeyRef.current !== key;
     if (keyChanged) {
       lastTransformKeyRef.current = key;
+      const el = containerRef.current;
+      if (el && el.clientWidth > 0 && el.clientHeight > 0) {
+        const nextFit = computeFitScale(el.clientWidth, el.clientHeight, virtualWidth, virtualHeight);
+        fitScaleRef.current = nextFit;
+      }
       const saved = initialTransformRef.current;
       if (saved && !isFullscreen) {
         hasManualTransformRef.current = true;
@@ -523,13 +672,15 @@ export const VirtualCanvas: React.FC<VirtualCanvasProps> = ({
         const rect = el.getBoundingClientRect();
         if (rect.width <= 0 || rect.height <= 0) return;
 
+        if (isMobileNativeModeRef.current) {
+          el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          return;
+        }
+
         const { width: vW, height: vH } = virtualSizeRef.current;
-        const fitScale = clamp(
-          Math.min((rect.width - 32) / vW, (rect.height - 32) / vH),
-          0.12,
-          2.5
-        );
-        let desiredMinScale = Math.min(2.2, fitScale * 1.45);
+        const computedFit = computeFitScale(rect.width, rect.height, vW, vH);
+        fitScaleRef.current = computedFit;
+        let desiredMinScale = Math.min(2.2, computedFit * 1.45);
         if (target.width && target.width > 0 && target.height && target.height > 0) {
           const maxFitTileScale = Math.min(
             (rect.width * 0.45) / target.width,
@@ -537,7 +688,7 @@ export const VirtualCanvas: React.FC<VirtualCanvasProps> = ({
           );
           desiredMinScale = Math.min(desiredMinScale, maxFitTileScale);
         }
-        const targetScale = clamp(Math.max(scaleRef.current, desiredMinScale), 0.12, 2.5);
+        const targetScale = clamp(Math.max(scaleRef.current, desiredMinScale), MIN_CANVAS_SCALE, 2.5);
         const nextPan = {
           x: rect.width / 2 - target.x * targetScale,
           y: rect.height / 2 - target.y * targetScale,
@@ -557,11 +708,24 @@ export const VirtualCanvas: React.FC<VirtualCanvasProps> = ({
     };
   }, [focusNonce, updateTransform]);
 
+  const isSmartTouchMode = wheelZoomMode === 'ctrl_required' && !isFullscreen;
+
   const handleZoom = useCallback(
     (delta: number, clientX?: number, clientY?: number) => {
       const prevScale = scaleRef.current;
       const prevPan = panRef.current;
-      const newScale = clamp(prevScale * (1 + delta), 0.12, 3.5);
+      const minAllowed =
+        wheelZoomMode === 'ctrl_required' ? fitScaleRef.current : MIN_CANVAS_SCALE;
+      const newScale = clamp(prevScale * (1 + delta), minAllowed, MAX_CANVAS_SCALE);
+
+      if (
+        wheelZoomMode === 'ctrl_required' &&
+        delta < 0 &&
+        newScale <= fitScaleRef.current * 1.02
+      ) {
+        fitToScreen(true);
+        return;
+      }
 
       if (containerRef.current) {
         const rect = containerRef.current.getBoundingClientRect();
@@ -579,8 +743,33 @@ export const VirtualCanvas: React.FC<VirtualCanvasProps> = ({
         updateTransform(newScale, prevPan, true);
       }
     },
-    [updateTransform]
+    [fitToScreen, updateTransform, wheelZoomMode]
   );
+
+  // Prevent browser page-zoom from hijacking 2-finger pinch gestures in interactive mode only
+  useEffect(() => {
+    if (isMobileNativeMode) return;
+    const el = containerRef.current;
+    if (!el) return;
+
+    const onTouchMove = (e: TouchEvent) => {
+      if (e.touches.length >= 2) {
+        e.preventDefault();
+      }
+    };
+    const onGesture = (e: Event) => {
+      e.preventDefault();
+    };
+
+    el.addEventListener('touchmove', onTouchMove, { passive: false });
+    el.addEventListener('gesturestart', onGesture, { passive: false });
+    el.addEventListener('gesturechange', onGesture, { passive: false });
+    return () => {
+      el.removeEventListener('touchmove', onTouchMove);
+      el.removeEventListener('gesturestart', onGesture);
+      el.removeEventListener('gesturechange', onGesture);
+    };
+  }, [isMobileNativeMode]);
 
   // Non-passive wheel listener: always zooms in Designer, or requires Ctrl/Meta/Fullscreen on BoardPage
   useEffect(() => {
@@ -619,25 +808,133 @@ export const VirtualCanvas: React.FC<VirtualCanvasProps> = ({
     return { x, y };
   }, []);
 
-  const handlePointerDown = (e: React.PointerEvent) => {
+  const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.pointerType === 'touch') {
+      const rect = e.currentTarget.getBoundingClientRect();
+      touchPointersRef.current.set(e.pointerId, {
+        x: e.clientX - rect.left,
+        y: e.clientY - rect.top,
+      });
+
+      if (touchPointersRef.current.size === 1) {
+        hadPinchInGestureRef.current = false;
+        didDragRef.current = false;
+        const canPanNow = !disablePan;
+        touchPanStartRef.current = {
+          pointerId: e.pointerId,
+          startX: e.clientX,
+          startY: e.clientY,
+          panStartX: panRef.current.x,
+          panStartY: panRef.current.y,
+          canPan: canPanNow,
+          didMove: false,
+        };
+      } else if (touchPointersRef.current.size >= 2) {
+        const [[id1, p1], [id2, p2]] = Array.from(touchPointersRef.current.entries());
+        pinchStartRef.current = {
+          ids: [id1, id2],
+          startMidX: (p1.x + p2.x) / 2,
+          startMidY: (p1.y + p2.y) / 2,
+          startDistance: Math.max(10, Math.hypot(p2.x - p1.x, p2.y - p1.y)),
+          startScale: scaleRef.current,
+          startPanX: panRef.current.x,
+          startPanY: panRef.current.y,
+        };
+        hadPinchInGestureRef.current = true;
+        touchPanStartRef.current = null;
+        didDragRef.current = true;
+        if (!disablePan) {
+          setIsDragging(true);
+        }
+      }
+      return;
+    }
+
     if (disablePan) return;
     if (e.button !== 0 && e.button !== 1) return;
+    activeMousePointerIdRef.current = e.pointerId;
     setIsDragging(true);
     didDragRef.current = false;
     dragStartRef.current = { x: e.clientX, y: e.clientY };
     panStartRef.current = { ...panRef.current };
   };
 
-  const handlePointerMove = (e: React.PointerEvent) => {
+  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (onCanvasPointerMove) {
       onCanvasPointerMove(clientToVirtual(e.clientX, e.clientY), e);
     }
 
-    if (!isDragging || disablePan) return;
+    if (e.pointerType === 'touch') {
+      const rect = e.currentTarget.getBoundingClientRect();
+      if (touchPointersRef.current.has(e.pointerId)) {
+        touchPointersRef.current.set(e.pointerId, {
+          x: e.clientX - rect.left,
+          y: e.clientY - rect.top,
+        });
+      }
+
+      if (pinchStartRef.current && !disablePan) {
+        const p1 = touchPointersRef.current.get(pinchStartRef.current.ids[0]);
+        const p2 = touchPointersRef.current.get(pinchStartRef.current.ids[1]);
+        if (p1 && p2) {
+          const minScale = isSmartTouchMode ? fitScaleRef.current * 0.92 : MIN_CANVAS_SCALE;
+          const next = computePinchTransform({
+            startPanX: pinchStartRef.current.startPanX,
+            startPanY: pinchStartRef.current.startPanY,
+            startScale: pinchStartRef.current.startScale,
+            startMidX: pinchStartRef.current.startMidX,
+            startMidY: pinchStartRef.current.startMidY,
+            startDistance: pinchStartRef.current.startDistance,
+            currentMidX: (p1.x + p2.x) / 2,
+            currentMidY: (p1.y + p2.y) / 2,
+            currentDistance: Math.max(10, Math.hypot(p2.x - p1.x, p2.y - p1.y)),
+            minScale,
+            maxScale: MAX_CANVAS_SCALE,
+          });
+          setZoomRestoredBadge(false);
+          updateTransform(next.scale, { x: next.panX, y: next.panY }, true);
+        }
+        return;
+      }
+
+      const touchPan = touchPanStartRef.current;
+      if (touchPan && touchPan.pointerId === e.pointerId && touchPan.canPan && !disablePan) {
+        const dx = e.clientX - touchPan.startX;
+        const dy = e.clientY - touchPan.startY;
+        if (!touchPan.didMove) {
+          if (Math.hypot(dx, dy) <= 6) return;
+          touchPan.didMove = true;
+          didDragRef.current = true;
+          setIsDragging(true);
+          try {
+            e.currentTarget.setPointerCapture(e.pointerId);
+          } catch {
+            // Ignore pointer capture errors on synthetic events
+          }
+        }
+        setZoomRestoredBadge(false);
+        updateTransform(
+          scaleRef.current,
+          {
+            x: touchPan.panStartX + dx,
+            y: touchPan.panStartY + dy,
+          },
+          true
+        );
+      }
+      return;
+    }
+
+    if (activeMousePointerIdRef.current !== e.pointerId || disablePan) return;
     const dx = e.clientX - dragStartRef.current.x;
     const dy = e.clientY - dragStartRef.current.y;
-    if (Math.hypot(dx, dy) > 5) {
+    if (!didDragRef.current && Math.hypot(dx, dy) > 5) {
       didDragRef.current = true;
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        // Ignore pointer capture errors on synthetic events
+      }
     }
     setZoomRestoredBadge(false);
     updateTransform(
@@ -650,13 +947,122 @@ export const VirtualCanvas: React.FC<VirtualCanvasProps> = ({
     );
   };
 
-  const handlePointerUp = (e: React.PointerEvent) => {
-    setIsDragging(false);
+  const handlePointerUpOrCancel = (e: React.PointerEvent<HTMLDivElement>, isCancel: boolean) => {
+    try {
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    } catch {
+      // Ignore release errors on synthetic events
+    }
+
+    if (e.pointerType === 'touch') {
+      lastTouchEndMsRef.current = Date.now();
+      const finishedPan =
+        touchPanStartRef.current?.pointerId === e.pointerId ? touchPanStartRef.current : null;
+      touchPointersRef.current.delete(e.pointerId);
+
+      if (touchPointersRef.current.size === 1 && pinchStartRef.current) {
+        const [remainingId, remainingLocal] = Array.from(touchPointersRef.current.entries())[0];
+        const rect = containerRef.current?.getBoundingClientRect();
+        const canPanNow = !disablePan;
+        pinchStartRef.current = null;
+        touchPanStartRef.current = rect
+          ? {
+              pointerId: remainingId,
+              startX: rect.left + remainingLocal.x,
+              startY: rect.top + remainingLocal.y,
+              panStartX: panRef.current.x,
+              panStartY: panRef.current.y,
+              canPan: canPanNow,
+              didMove: true,
+            }
+          : null;
+      } else if (touchPointersRef.current.size === 0) {
+        const wasPinch = hadPinchInGestureRef.current;
+        pinchStartRef.current = null;
+        touchPanStartRef.current = null;
+        hadPinchInGestureRef.current = false;
+        setIsDragging(false);
+
+        if (wasPinch) {
+          if (isSmartTouchMode && scaleRef.current <= fitScaleRef.current * 1.03) {
+            fitToScreen(true);
+          }
+        } else if (
+          !isCancel &&
+          finishedPan &&
+          !finishedPan.didMove &&
+          wheelZoomMode === 'ctrl_required' &&
+          !disablePan
+        ) {
+          const now = Date.now();
+          const prevTap = lastTouchTapRef.current;
+          if (
+            prevTap &&
+            now - prevTap.time < 300 &&
+            Math.hypot(e.clientX - prevTap.x, e.clientY - prevTap.y) < 34
+          ) {
+            lastTouchTapRef.current = null;
+            didDragRef.current = true;
+            if (isCanvasZoomedIn(scaleRef.current, fitScaleRef.current)) {
+              fitToScreen(true);
+            } else if (containerRef.current) {
+              const rect = containerRef.current.getBoundingClientRect();
+              const anchorX = e.clientX - rect.left;
+              const anchorY = e.clientY - rect.top;
+              const prevScale = scaleRef.current;
+              const prevPan = panRef.current;
+              const targetScale = clamp(fitScaleRef.current * 2.1, 0.25, 2.5);
+              setZoomRestoredBadge(false);
+              updateTransform(
+                targetScale,
+                {
+                  x: anchorX - ((anchorX - prevPan.x) / prevScale) * targetScale,
+                  y: anchorY - ((anchorY - prevPan.y) / prevScale) * targetScale,
+                },
+                true
+              );
+            }
+          } else {
+            lastTouchTapRef.current = { time: now, x: e.clientX, y: e.clientY };
+          }
+        }
+      }
+      onCanvasPointerUp?.(e);
+      return;
+    }
+
+    if (activeMousePointerIdRef.current === e.pointerId) {
+      activeMousePointerIdRef.current = null;
+      setIsDragging(false);
+    }
     onCanvasPointerUp?.(e);
+  };
+
+  const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    handlePointerUpOrCancel(e, false);
+  };
+
+  const handlePointerCancel = (e: React.PointerEvent<HTMLDivElement>) => {
+    handlePointerUpOrCancel(e, true);
+  };
+
+  const handlePointerLeave = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.pointerType === 'touch') return;
+    try {
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        return;
+      }
+    } catch {
+      // Ignore capture check errors
+    }
+    handlePointerUpOrCancel(e, false);
   };
 
   const handleDoubleClick = (e: React.MouseEvent) => {
     if (disablePan || wheelZoomMode !== 'ctrl_required') return;
+    if (Date.now() - lastTouchEndMsRef.current < 500) return;
     handleZoom(0.4, e.clientX, e.clientY);
   };
 
@@ -682,48 +1088,57 @@ export const VirtualCanvas: React.FC<VirtualCanvasProps> = ({
   const useEnhancedToolbar = Boolean(onHeightPresetChange) || enableFullscreen;
 
   const containerClassName = [
+    'board-canvas-shell',
     fillHeight && !isFullscreen ? 'virtual-canvas--fill' : '',
     isFullscreen ? 'board-canvas-fullscreen' : '',
   ]
     .filter(Boolean)
     .join(' ');
 
+  const activePresetLabel =
+    heightPreset === 'auto' ? 'Auto' : heightPreset === 'compact' ? 'Compact' : 'Tall';
+
   return (
+    <>
     <div
       ref={containerRef}
-      className={containerClassName || undefined}
+      className={containerClassName}
       style={{
         position: isFullscreen ? 'fixed' : 'relative',
         width: isFullscreen ? 'auto' : '100%',
         ...(isFullscreen
           ? {}
-          : fillHeight
-            ? {}
-            : computedAspectHeightPx !== null
-              ? { height: `${computedAspectHeightPx}px` }
-              : {
-                  height: '75vh',
-                  minHeight: '560px',
-                }),
+          : isMobileNativeMode
+            ? { height: 'auto' }
+            : fillHeight
+              ? {}
+              : computedAspectHeightPx !== null
+                ? { height: `${computedAspectHeightPx}px` }
+                : {
+                    height: '75vh',
+                    minHeight: '560px',
+                  }),
         background:
           canvasBackgroundColor?.trim() ||
           'radial-gradient(ellipse at center, var(--bg-surface-elevated) 0%, var(--bg-app) 100%)',
         borderRadius: '12px',
         border: '1px solid var(--border-subtle)',
         overflow: 'hidden',
-        cursor: disablePan ? 'default' : isDragging ? 'grabbing' : 'grab',
+        cursor: isMobileNativeMode || disablePan ? 'default' : isDragging ? 'grabbing' : 'grab',
         userSelect: 'none',
-        touchAction: wheelZoomMode === 'ctrl_required' && !isFullscreen ? 'pan-y pinch-zoom' : 'none',
+        touchAction: isMobileNativeMode ? 'auto' : 'none',
+        ...(isFullscreen ? { overscrollBehavior: 'contain' as const } : {}),
       }}
-      onPointerDown={handlePointerDown}
-      onPointerMove={handlePointerMove}
-      onPointerUp={handlePointerUp}
-      onPointerLeave={handlePointerUp}
-      onDoubleClick={handleDoubleClick}
-      onClickCapture={handleClickCapture}
+      onPointerDown={isMobileNativeMode ? undefined : handlePointerDown}
+      onPointerMove={isMobileNativeMode ? undefined : handlePointerMove}
+      onPointerUp={isMobileNativeMode ? undefined : handlePointerUp}
+      onPointerCancel={isMobileNativeMode ? undefined : handlePointerCancel}
+      onPointerLeave={isMobileNativeMode ? undefined : handlePointerLeave}
+      onDoubleClick={isMobileNativeMode ? undefined : handleDoubleClick}
+      onClickCapture={isMobileNativeMode ? undefined : handleClickCapture}
     >
       {/* Top-center transient hint toast when scrolling bare wheel over canvas */}
-      {wheelZoomMode === 'ctrl_required' && (
+      {wheelZoomMode === 'ctrl_required' && !isMobileNativeMode && (
         <div
           className={`board-canvas-hint${showWheelHint ? ' is-visible' : ''}`}
           role="status"
@@ -734,9 +1149,9 @@ export const VirtualCanvas: React.FC<VirtualCanvasProps> = ({
       )}
 
       {/* Subtle top-left Zoom hint pill */}
-      {showZoomHintPill && !isFullscreen && (
+      {showZoomHintPill && !isFullscreen && !isMobileNativeMode && (
         <div className="board-canvas-corner-pill" aria-hidden="true">
-          <span>Ctrl + scroll to zoom</span>
+          <span className="board-canvas-hint-desktop">Ctrl + scroll to zoom</span>
           {zoomRestoredBadge && (
             <span className="board-canvas-restored-tag">Zoom Restored</span>
           )}
@@ -778,7 +1193,8 @@ export const VirtualCanvas: React.FC<VirtualCanvasProps> = ({
         </div>
       )}
 
-      {/* Floating Canvas Controls */}
+      {/* Floating Canvas Controls (hidden in mobile native mode so nothing overlaps the board) */}
+      {!isMobileNativeMode && (
       <div
         onPointerDown={(e) => e.stopPropagation()}
         onClick={(e) => e.stopPropagation()}
@@ -788,19 +1204,63 @@ export const VirtualCanvas: React.FC<VirtualCanvasProps> = ({
         {useEnhancedToolbar ? (
           <>
             {onHeightPresetChange && !isFullscreen && (
-              <div className="board-canvas-preset-group" role="group" aria-label="Canvas height preset">
-                {(['auto', 'compact', 'tall'] as const).map((presetKey) => (
+              <>
+                <div
+                  className="board-canvas-preset-group board-canvas-preset-group--inline"
+                  role="group"
+                  aria-label="Canvas height preset"
+                >
+                  {(['auto', 'compact', 'tall'] as const).map((presetKey) => (
+                    <button
+                      key={presetKey}
+                      type="button"
+                      className={`board-canvas-toolbar-btn${heightPreset === presetKey ? ' is-active' : ''}`}
+                      aria-pressed={heightPreset === presetKey}
+                      onClick={() => onHeightPresetChange(presetKey)}
+                    >
+                      {presetKey === 'auto' ? 'Auto' : presetKey === 'compact' ? 'Compact' : 'Tall'}
+                    </button>
+                  ))}
+                </div>
+
+                <div ref={presetMenuRef} className="board-canvas-preset-dropdown">
                   <button
-                    key={presetKey}
                     type="button"
-                    className={`board-canvas-toolbar-btn${heightPreset === presetKey ? ' is-active' : ''}`}
-                    aria-pressed={heightPreset === presetKey}
-                    onClick={() => onHeightPresetChange(presetKey)}
+                    className="board-canvas-toolbar-btn"
+                    aria-haspopup="menu"
+                    aria-expanded={isPresetMenuOpen}
+                    aria-label={`Canvas height: ${activePresetLabel}`}
+                    title="Canvas height preset"
+                    onClick={() => setIsPresetMenuOpen((prev) => !prev)}
                   >
-                    {presetKey === 'auto' ? 'Auto' : presetKey === 'compact' ? 'Compact' : 'Tall'}
+                    <span>{activePresetLabel}</span>
+                    <ChevronDown size={13} aria-hidden="true" />
                   </button>
-                ))}
-              </div>
+                  {isPresetMenuOpen && (
+                    <div
+                      className="board-canvas-preset-popover"
+                      role="menu"
+                      aria-label="Canvas height preset"
+                    >
+                      {(['auto', 'compact', 'tall'] as const).map((presetKey) => (
+                        <button
+                          key={presetKey}
+                          type="button"
+                          role="menuitemradio"
+                          aria-checked={heightPreset === presetKey}
+                          className={`board-canvas-toolbar-btn${heightPreset === presetKey ? ' is-active' : ''}`}
+                          onClick={() => {
+                            onHeightPresetChange(presetKey);
+                            setIsPresetMenuOpen(false);
+                          }}
+                        >
+                          {presetKey === 'auto' ? 'Auto' : presetKey === 'compact' ? 'Compact' : 'Tall'}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </>
             )}
             <span className="board-canvas-zoom-readout">{Math.round(scale * 100)}%</span>
             <button
@@ -810,7 +1270,7 @@ export const VirtualCanvas: React.FC<VirtualCanvasProps> = ({
               title="Zoom Out"
               aria-label="Zoom out"
             >
-              <ZoomOut size={14} />
+              <ZoomOut size={14} aria-hidden="true" />
             </button>
             <button
               type="button"
@@ -819,7 +1279,7 @@ export const VirtualCanvas: React.FC<VirtualCanvasProps> = ({
               title="Zoom In"
               aria-label="Zoom in"
             >
-              <ZoomIn size={14} />
+              <ZoomIn size={14} aria-hidden="true" />
             </button>
             <button
               type="button"
@@ -839,8 +1299,8 @@ export const VirtualCanvas: React.FC<VirtualCanvasProps> = ({
               title="Reset zoom, pan, and canvas height"
               aria-label="Reset view"
             >
-              <RotateCcw size={13} />
-              <span>Reset</span>
+              <RotateCcw size={13} aria-hidden="true" />
+              <span className="board-canvas-btn-label">Reset</span>
             </button>
             {enableFullscreen && (
               <button
@@ -848,9 +1308,14 @@ export const VirtualCanvas: React.FC<VirtualCanvasProps> = ({
                 className={`board-canvas-toolbar-btn${isFullscreen ? ' is-active' : ''}`}
                 onClick={() => setIsFullscreen((prev) => !prev)}
                 title={isFullscreen ? 'Exit fullscreen (Esc)' : 'Expand board fullscreen'}
+                aria-label={isFullscreen ? 'Exit fullscreen' : 'Expand board fullscreen'}
               >
-                {isFullscreen ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
-                <span>{isFullscreen ? 'Exit' : 'Expand'}</span>
+                {isFullscreen ? (
+                  <Minimize2 size={13} aria-hidden="true" />
+                ) : (
+                  <Maximize2 size={13} aria-hidden="true" />
+                )}
+                <span className="board-canvas-btn-label">{isFullscreen ? 'Exit' : 'Expand'}</span>
               </button>
             )}
           </>
@@ -894,20 +1359,32 @@ export const VirtualCanvas: React.FC<VirtualCanvasProps> = ({
           </>
         )}
       </div>
+      )}
 
-      {/* SVG Canvas Content with Transform Matrix */}
+      {/* SVG Canvas Content with Transform Matrix (or natural aspect ratio in mobile native mode) */}
       <svg
         width={virtualWidth}
         height={virtualHeight}
         viewBox={`0 0 ${virtualWidth} ${virtualHeight}`}
-        style={{
-          transform: `translate(${pan.x}px, ${pan.y}px) scale(${scale})`,
-          transformOrigin: '0 0',
-          position: 'absolute',
-          top: 0,
-          left: 0,
-          pointerEvents: 'all',
-        }}
+        style={
+          isMobileNativeMode
+            ? {
+                width: '100%',
+                height: 'auto',
+                display: 'block',
+                pointerEvents: 'all',
+                touchAction: 'auto',
+              }
+            : {
+                transform: `translate(${pan.x}px, ${pan.y}px) scale(${scale})`,
+                transformOrigin: '0 0',
+                position: 'absolute',
+                top: 0,
+                left: 0,
+                pointerEvents: 'all',
+                touchAction: 'none',
+              }
+        }
       >
         <defs>
           <filter id="selected-glow" x="-20%" y="-20%" width="140%" height="140%">
@@ -962,5 +1439,20 @@ export const VirtualCanvas: React.FC<VirtualCanvasProps> = ({
         {children}
       </svg>
     </div>
+
+    {isMobileNativeMode && enableFullscreen && (
+      <div className="board-canvas-mobile-bar">
+        <span className="board-canvas-mobile-hint">Pinch to zoom · Tap a tile</span>
+        <button
+          type="button"
+          className="btn btn-secondary board-canvas-mobile-open-btn"
+          onClick={() => setIsFullscreen(true)}
+        >
+          <Maximize2 size={14} aria-hidden="true" />
+          <span>Open Interactive Board</span>
+        </button>
+      </div>
+    )}
+    </>
   );
 };
