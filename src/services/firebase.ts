@@ -51,6 +51,7 @@ const isLocalHostname =
     window.location.hostname === '0.0.0.0' ||
     window.location.hostname.startsWith('192.168.') ||
     window.location.hostname.startsWith('10.') ||
+    window.location.hostname.startsWith('100.') ||
     window.location.hostname.startsWith('172.') ||
     window.location.hostname.endsWith('.local'));
 
@@ -72,7 +73,10 @@ const win = isBrowser ? (window as unknown as Record<string, unknown>) : null;
 
 if (win && isUsingEmulators && !win.__FIREBASE_EMULATORS_INITIALIZED__) {
   try {
-    const emulatorHost = window.location.hostname === 'localhost' ? 'localhost' : '127.0.0.1';
+    const emulatorHost =
+      window.location.hostname && window.location.hostname !== '0.0.0.0'
+        ? window.location.hostname
+        : '127.0.0.1';
     connectAuthEmulator(auth, `http://${emulatorHost}:9099`, { disableWarnings: true });
     connectFirestoreEmulator(db, emulatorHost, 8080);
     connectFunctionsEmulator(functions, emulatorHost, 5001);

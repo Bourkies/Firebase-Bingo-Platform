@@ -1,9 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import {
   BOARD_HERO_COLLAPSE_BREAKPOINT_PX,
+  MAX_CANVAS_SCALE,
+  MIN_CANVAS_SCALE,
+  MOBILE_TOUCH_MEDIA_QUERY,
+  clampCanvasPan,
   computeBoardCanvasHeightPx,
+  computeFitScale,
   computeFluidBoardHeroHeightPx,
+  computePinchTransform,
   filterBoardTilesBySearch,
+  isCanvasZoomedIn,
+  isMobileTouchViewport,
   loadBoardSessionState,
   resolveInitialBoardTeamId,
   saveBoardSessionState,
@@ -111,6 +119,11 @@ describe('boardViewport utilities', () => {
         preset: 'auto',
       })
     ).toBe(280);
+  });
+
+  it('exposes mobile touch media query and safely returns false outside browsers', () => {
+    expect(MOBILE_TOUCH_MEDIA_QUERY).toBe('(hover: none) and (pointer: coarse)');
+    expect(isMobileTouchViewport()).toBe(false);
   });
 
   it('persists and validates board session state safely', () => {
@@ -366,5 +379,145 @@ describe('boardViewport utilities', () => {
     });
     expect(censoredIdMatch.map((r) => r.tile.id)).toEqual(['T12']);
     expect(censoredIdMatch[0].plainDescription).toBe('');
+  });
+
+  it('computes fit scale cleanly for desktop and narrow 320px/375px mobile viewports', () => {
+    // 3000x2000 board on 320x280 phone must drop below legacy 0.12 floor to avoid clipping
+    const smallPhoneScale = computeFitScale(320, 280, 3000, 2000);
+    expect(smallPhoneScale).toBeCloseTo(288 / 3000, 4);
+    expect(smallPhoneScale).toBeLessThan(0.12);
+    expect(smallPhoneScale).toBeGreaterThanOrEqual(MIN_CANVAS_SCALE);
+
+    // 3000x2000 board on 375x320 phone
+    const phoneScale = computeFitScale(375, 320, 3000, 2000);
+    expect(phoneScale).toBeCloseTo(343 / 3000, 4);
+    expect(phoneScale).toBeLessThan(0.12);
+
+    // Desktop 1200x700 container
+    expect(computeFitScale(1200, 700, 3000, 2000)).toBeCloseTo(668 / 2000, 4);
+
+    // Huge board still respects MIN_CANVAS_SCALE floor
+    expect(computeFitScale(320, 240, 10000, 8000)).toBe(MIN_CANVAS_SCALE);
+
+    // Invalid dimensions fall back safely to 1
+    expect(computeFitScale(0, 500, 3000, 2000)).toBe(1);
+    expect(computeFitScale(500, 500, 0, 2000)).toBe(1);
+  });
+
+  it('detects zoomed-in state with a 3% tolerance around fit scale', () => {
+    expect(isCanvasZoomedIn(0.5, 0.5)).toBe(false);
+    expect(isCanvasZoomedIn(0.51, 0.5)).toBe(false);
+    expect(isCanvasZoomedIn(0.515, 0.5)).toBe(false);
+    expect(isCanvasZoomedIn(0.52, 0.5)).toBe(true);
+    expect(isCanvasZoomedIn(1.2, 0.3)).toBe(true);
+    expect(isCanvasZoomedIn(0.5, 0)).toBe(false);
+  });
+
+  it('softly clamps canvas pan so the board stays reachable and Fit stays centered', () => {
+    // Fit centered invariant on narrow phone
+    const fitScale = computeFitScale(375, 320, 3000, 2000);
+    const centeredX = (375 - 3000 * fitScale) / 2;
+    const centeredY = (320 - 2000 * fitScale) / 2;
+    expect(
+      clampCanvasPan({
+        panX: centeredX,
+        panY: centeredY,
+        scale: fitScale,
+        containerWidth: 375,
+        containerHeight: 320,
+        virtualWidth: 3000,
+        virtualHeight: 2000,
+      })
+    ).toEqual({ x: centeredX, y: centeredY });
+
+    // Trying to fling a zoomed-in board way off-screen clamps within edge clearance
+    const pad = Math.min(72, Math.max(20, Math.round(Math.min(375, 320) * 0.18)));
+    const zoomedScale = 0.5; // 1500x1000 rendered inside 375x320
+    const flungRight = clampCanvasPan({
+      panX: 5000,
+      panY: 5000,
+      scale: zoomedScale,
+      containerWidth: 375,
+      containerHeight: 320,
+      virtualWidth: 3000,
+      virtualHeight: 2000,
+    });
+    expect(flungRight).toEqual({ x: pad, y: pad });
+
+    const flungLeft = clampCanvasPan({
+      panX: -5000,
+      panY: -5000,
+      scale: zoomedScale,
+      containerWidth: 375,
+      containerHeight: 320,
+      virtualWidth: 3000,
+      virtualHeight: 2000,
+    });
+    expect(flungLeft).toEqual({
+      x: 375 - 1500 - pad,
+      y: 320 - 1000 - pad,
+    });
+  });
+
+  it('computes 2-finger pinch zoom anchored to midpoint with simultaneous pan and bounds', () => {
+    // Pure 2x zoom centered at midpoint (200, 150) keeps that virtual point stationary
+    const zoomed = computePinchTransform({
+      startPanX: 40,
+      startPanY: 30,
+      startScale: 0.5,
+      startMidX: 200,
+      startMidY: 150,
+      startDistance: 100,
+      currentMidX: 200,
+      currentMidY: 150,
+      currentDistance: 200,
+    });
+    expect(zoomed.scale).toBeCloseTo(1.0, 5);
+    const startVx = (200 - 40) / 0.5;
+    const startVy = (150 - 30) / 0.5;
+    expect((200 - zoomed.panX) / zoomed.scale).toBeCloseTo(startVx, 5);
+    expect((150 - zoomed.panY) / zoomed.scale).toBeCloseTo(startVy, 5);
+
+    // Pure 2-finger pan keeps scale constant and shifts pan by midpoint delta
+    const panned = computePinchTransform({
+      startPanX: 10,
+      startPanY: 20,
+      startScale: 1,
+      startMidX: 100,
+      startMidY: 100,
+      startDistance: 120,
+      currentMidX: 145,
+      currentMidY: 80,
+      currentDistance: 120,
+    });
+    expect(panned).toEqual({ scale: 1, panX: 55, panY: 0 });
+
+    // Clamps to minScale / maxScale
+    const tooSmall = computePinchTransform({
+      startPanX: 0,
+      startPanY: 0,
+      startScale: 0.2,
+      startMidX: 100,
+      startMidY: 100,
+      startDistance: 200,
+      currentMidX: 100,
+      currentMidY: 100,
+      currentDistance: 10,
+      minScale: 0.1,
+    });
+    expect(tooSmall.scale).toBe(0.1);
+
+    const tooLarge = computePinchTransform({
+      startPanX: 0,
+      startPanY: 0,
+      startScale: 2,
+      startMidX: 100,
+      startMidY: 100,
+      startDistance: 50,
+      currentMidX: 100,
+      currentMidY: 100,
+      currentDistance: 500,
+    });
+    expect(tooLarge.scale).toBe(MAX_CANVAS_SCALE);
   });
 });
