@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import {
   BookOpen,
-  Calendar,
+  Clock,
   Eye,
   EyeOff,
   Gauge,
@@ -13,8 +13,13 @@ import {
   Terminal,
   User,
 } from 'lucide-react';
-import type { EventMeta } from '@/types';
+import type { EventStatus } from '@/types';
 import type { AppRoute } from '@/types/ui';
+import {
+  resolveEventTimer,
+  shouldTickEventTimer,
+  type ResolvedEventTimer,
+} from '@/utils/eventTimer';
 
 export interface NavItemConfig {
   id: AppRoute;
@@ -27,20 +32,17 @@ export const NavbarBrand: React.FC<{
   variant: 'desktop' | 'mobile';
   title: string;
   subtitle?: string;
+  showBackCue?: boolean;
+  mobileSubline?: React.ReactNode;
   onClick: () => void;
-}> = ({ variant, title, subtitle, onClick }) => {
+}> = ({ variant, title, subtitle, showBackCue = false, mobileSubline, onClick }) => {
   if (variant === 'mobile') {
     return (
-      <div
+      <button
+        type="button"
         onClick={onClick}
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          gap: '0.55rem',
-          cursor: 'pointer',
-          minWidth: 0,
-          flex: '1 1 auto',
-        }}
+        className="navbar-mobile-brand-trigger"
+        aria-label={showBackCue ? `${title} — Back to All Events` : title}
       >
         <div
           style={{
@@ -60,33 +62,22 @@ export const NavbarBrand: React.FC<{
         >
           ⚔️
         </div>
-        <span
-          style={{
-            fontFamily: 'var(--font-heading)',
-            fontSize: '0.94rem',
-            fontWeight: 700,
-            letterSpacing: '0.03em',
-            whiteSpace: 'nowrap',
-            overflow: 'hidden',
-            textOverflow: 'ellipsis',
-          }}
-        >
-          {title}
-        </span>
-      </div>
+        <div className="navbar-mobile-brand-text">
+          <span className="navbar-mobile-brand-title">{title}</span>
+          {mobileSubline}
+        </div>
+      </button>
     );
   }
 
   return (
-    <div
-      style={{
-        display: 'flex',
-        alignItems: 'center',
-        gap: '0.5rem',
-        cursor: 'pointer',
-        minWidth: 0,
-      }}
+    <button
+      type="button"
       onClick={onClick}
+      className={
+        showBackCue ? 'navbar-brand-trigger nav-tip nav-tip--left' : 'navbar-brand-trigger'
+      }
+      data-tip={showBackCue ? 'Back to All Events' : undefined}
     >
       <div
         style={{
@@ -123,83 +114,127 @@ export const NavbarBrand: React.FC<{
           {title}
         </h1>
         <div
-          style={{
-            fontSize: '0.68rem',
-            color: 'var(--text-muted)',
-            lineHeight: 1.05,
-            whiteSpace: 'nowrap',
-          }}
+          className={showBackCue ? 'navbar-brand-sub navbar-brand-sub--cue' : 'navbar-brand-sub'}
         >
-          {subtitle}
+          {showBackCue ? `← ${subtitle}` : subtitle}
         </div>
       </div>
+    </button>
+  );
+};
+
+interface EventTimerControlProps {
+  startTime?: number | null;
+  endTime?: number | null;
+  status?: EventStatus | null;
+}
+
+function useLiveEventTimer(
+  startTime: number | null | undefined,
+  endTime: number | null | undefined,
+  status: EventStatus | null | undefined
+): ResolvedEventTimer | null {
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+
+  useEffect(() => {
+    const freshNow = Date.now();
+    setNowMs(freshNow);
+    if (!shouldTickEventTimer({ startTime, endTime, status, nowMs: freshNow })) {
+      return;
+    }
+    const timer = window.setInterval(() => {
+      const nextNow = Date.now();
+      setNowMs(nextNow);
+      if (!shouldTickEventTimer({ startTime, endTime, status, nowMs: nextNow })) {
+        window.clearInterval(timer);
+      }
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [startTime, endTime, status]);
+
+  return resolveEventTimer({ startTime, endTime, status, nowMs });
+}
+
+export const EventTimerPill: React.FC<EventTimerControlProps> = ({
+  startTime,
+  endTime,
+  status,
+}) => {
+  const timer = useLiveEventTimer(startTime, endTime, status);
+  if (!timer) return null;
+
+  return (
+    <span
+      className={`navbar-timer-pill navbar-timer-pill--${timer.phase} nav-tip nav-tip--left nav-tip--multiline`}
+      tabIndex={0}
+      data-tip={timer.tooltip}
+      aria-label={`${timer.drawerHeading}`}
+    >
+      <Clock size={13} aria-hidden="true" />
+      <span>{timer.label}</span>
+    </span>
+  );
+};
+
+export const MobileBrandTimerSubline: React.FC<EventTimerControlProps> = ({
+  startTime,
+  endTime,
+  status,
+}) => {
+  const timer = useLiveEventTimer(startTime, endTime, status);
+  if (!timer) return null;
+
+  return (
+    <span className={`navbar-mobile-brand-timer navbar-mobile-brand-timer--${timer.phase}`}>
+      <Clock size={11} aria-hidden="true" />
+      <span>{timer.label}</span>
+    </span>
+  );
+};
+
+export const MobileDrawerEventTimerCard: React.FC<EventTimerControlProps> = ({
+  startTime,
+  endTime,
+  status,
+}) => {
+  const timer = useLiveEventTimer(startTime, endTime, status);
+  if (!timer) return null;
+
+  return (
+    <div className={`mobile-drawer-timer-card mobile-drawer-timer-card--${timer.phase}`}>
+      <div className="mobile-drawer-timer-heading">
+        <Clock size={13} aria-hidden="true" />
+        <span>{timer.drawerHeading}</span>
+      </div>
+      {(timer.startFormatted || timer.endFormatted) && (
+        <div className="mobile-drawer-timer-dates">
+          {timer.startFormatted && <div>Starts: {timer.startFormatted}</div>}
+          {timer.endFormatted && <div>Ends: {timer.endFormatted}</div>}
+        </div>
+      )}
     </div>
   );
 };
 
-export const EventSwitcherSelect: React.FC<{
-  variant: 'desktop' | 'mobile';
-  eventId: string;
-  currentEventTitle: string;
-  visibleEvents: EventMeta[];
-  onSelectEvent: (nextEventId: string) => void;
-}> = ({ variant, eventId, currentEventTitle, visibleEvents, onSelectEvent }) => {
-  if (visibleEvents.length === 0) return null;
+export const EventLifecycleBadge: React.FC<{ status: EventStatus }> = ({ status }) => {
+  if (status === 'active') return null;
 
-  const missingCurrentOption = !visibleEvents.some((ev) => ev.id === eventId) ? (
-    <option value={eventId}>{currentEventTitle || eventId}</option>
-  ) : null;
-
-  const options = visibleEvents.map((ev) => (
-    <option key={ev.id} value={ev.id}>
-      {ev.title} ({ev.status})
-    </option>
-  ));
-
-  if (variant === 'mobile') {
-    return (
-      <div className="mobile-nav-drawer-section mobile-nav-drawer-divider">
-        <label
-          htmlFor="mobile-event-switcher"
-          className="mobile-nav-drawer-label"
-          style={{ display: 'inline-flex', alignItems: 'center', gap: '5px' }}
-        >
-          <Calendar size={12} />
-          <span>Switch Event</span>
-        </label>
-        <select
-          id="mobile-event-switcher"
-          className="input"
-          value={eventId}
-          onChange={(e) => onSelectEvent(e.target.value)}
-          style={{ fontSize: '0.84rem', padding: '0.45rem 0.6rem' }}
-        >
-          {missingCurrentOption}
-          {options}
-        </select>
-      </div>
-    );
-  }
+  const isDraft = status === 'draft';
+  const label = isDraft ? 'Draft' : 'Archived';
+  const tooltip = isDraft
+    ? 'Event Status: Draft\nHidden from directory unless permitted'
+    : 'Event Status: Archived\nRead-only historical event';
 
   return (
-    <div style={{ display: 'flex', alignItems: 'center', gap: '0.3rem', flexShrink: 1, minWidth: 0 }}>
-      <Calendar size={13} color="var(--text-muted)" style={{ flexShrink: 0 }} />
-      <select
-        aria-label="Switch Event"
-        className="input"
-        value={eventId}
-        onChange={(e) => onSelectEvent(e.target.value)}
-        style={{
-          width: 'auto',
-          minWidth: '110px',
-          maxWidth: '195px',
-          padding: '0 0.45rem',
-        }}
-      >
-        {missingCurrentOption}
-        {options}
-      </select>
-    </div>
+    <span
+      className={`navbar-lifecycle-badge navbar-lifecycle-badge--${status} nav-tip nav-tip--multiline`}
+      tabIndex={0}
+      data-tip={tooltip}
+      aria-label={`Event Status: ${label}`}
+    >
+      <span className="navbar-lifecycle-badge-dot" aria-hidden="true" />
+      <span>{label}</span>
+    </span>
   );
 };
 
@@ -327,14 +362,32 @@ export const ProfileAvatar: React.FC<{
 export const ConnectionStatusPill: React.FC<{
   isOnline: boolean;
   isDbConnected: boolean;
-}> = ({ isOnline, isDbConnected }) => {
+  variant?: 'dot' | 'label';
+}> = ({ isOnline, isDbConnected, variant = 'dot' }) => {
   const connected = isOnline && isDbConnected;
+  const tooltip = connected
+    ? 'Connected · Realtime sync active'
+    : 'Disconnected · Viewing cached data';
+
+  if (variant === 'dot') {
+    return (
+      <div
+        className={`navbar-conn-dot navbar-conn-dot--${connected ? 'connected' : 'disconnected'} nav-tip`}
+        data-tip={tooltip}
+        tabIndex={0}
+        aria-label={tooltip}
+      >
+        <span className="navbar-conn-dot-core" aria-hidden="true" />
+      </div>
+    );
+  }
+
   return (
     <div
       className="navbar-conn-pill nav-tip"
-      data-tip={connected ? 'Live · Realtime sync connected' : 'Offline · Viewing cached data'}
+      data-tip={tooltip}
       tabIndex={0}
-      aria-label={connected ? 'Firebase Realtime Connected' : 'Offline / Database Disconnected'}
+      aria-label={tooltip}
       style={{
         display: 'flex',
         alignItems: 'center',
@@ -358,7 +411,7 @@ export const ConnectionStatusPill: React.FC<{
           backgroundColor: connected ? 'var(--status-verified-border)' : 'var(--status-rejected-border)',
         }}
       />
-      <span>{connected ? 'Live' : 'Offline'}</span>
+      <span>{connected ? 'Connected' : 'Disconnected'}</span>
     </div>
   );
 };

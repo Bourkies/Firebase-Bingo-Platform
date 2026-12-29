@@ -81,17 +81,6 @@ import type {
   TileDefinition,
 } from '../../types';
 
-function formatCountdown(ms: number): string {
-  const totalSec = Math.max(0, Math.floor(ms / 1000));
-  const d = Math.floor(totalSec / 86400);
-  const h = Math.floor((totalSec % 86400) / 3600);
-  const m = Math.floor((totalSec % 3600) / 60);
-  const s = totalSec % 60;
-  if (d > 0) return `${d}d ${h}h ${m}m`;
-  if (h > 0) return `${h}h ${m}m ${s}s`;
-  return `${m}m ${s}s`;
-}
-
 export const BoardPage: React.FC = () => {
   const {
     eventId,
@@ -120,7 +109,6 @@ export const BoardPage: React.FC = () => {
   const subscriptionScope = useEventSubscriptionScope();
 
   const isArchived = policy.isArchived;
-  const isAdminGodView = policy.godView.isActive;
   const useTilePoints = resolveUseTilePoints(config);
   const hidePoints = !useTilePoints;
   const scoreOnVerifiedOnly = config.scoreOnVerifiedOnly !== false;
@@ -171,7 +159,6 @@ export const BoardPage: React.FC = () => {
     height: number;
     nonce: number;
   } | null>(null);
-  const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
   const persistSessionUpdate = useCallback(
     (updater: (prev: BoardSessionState) => BoardSessionState) => {
@@ -319,13 +306,6 @@ export const BoardPage: React.FC = () => {
   useEffect(() => {
     setActiveBoardId((prev) => (boards.some((b) => b.id === prev) ? prev : defaultBoardId));
   }, [eventId, boards, defaultBoardId]);
-
-  // Tick countdown clock once per second when startTime/endTime is active
-  useEffect(() => {
-    if (!config.startTime && !config.endTime) return;
-    const timer = setInterval(() => setNowMs(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, [config.startTime, config.endTime]);
 
   const userTeamId = policy.userTeamId;
   const isTeamLockedToOwn = policy.board.isTeamLockedToOwn;
@@ -1196,28 +1176,6 @@ export const BoardPage: React.FC = () => {
     }
   };
 
-  // Countdown calculation
-  let countdownBanner: { label: string; value: string; tone: string } | null = null;
-  if (config.startTime && nowMs < config.startTime) {
-    countdownBanner = {
-      label: 'Event Starts In',
-      value: formatCountdown(config.startTime - nowMs),
-      tone: '#f59e0b',
-    };
-  } else if (config.endTime && nowMs < config.endTime) {
-    countdownBanner = {
-      label: 'Event Ends In',
-      value: formatCountdown(config.endTime - nowMs),
-      tone: '#10b981',
-    };
-  } else if (config.endTime && nowMs >= config.endTime) {
-    countdownBanner = {
-      label: 'Event Window',
-      value: 'Ended',
-      tone: '#94a3b8',
-    };
-  }
-
   const activeBoardTitle = isMultiBoard
     ? formatVisibleBoardTitle(activeBoard, isActiveBoardUnlocked)
     : config.boardTitle || config.pageTitle;
@@ -1379,8 +1337,6 @@ export const BoardPage: React.FC = () => {
         useTilePoints={useTilePoints}
         scoreSummaryText={scoreSummaryText}
         compactScoreText={compactScoreText}
-        isAdminGodView={isAdminGodView}
-        countdownBanner={countdownBanner}
         needsActionCount={crossBoardNeedsActionCount}
         onFilterNeedsAction={handleJumpToNeedsAction}
         eventFallbackTitle={config.pageTitle}

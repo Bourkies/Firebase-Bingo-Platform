@@ -11,8 +11,11 @@ import { useNavbarLayout } from '@/components/layout/useNavbarLayout';
 import {
   ConnectionStatusPill,
   DesktopNavLinks,
-  EventSwitcherSelect,
+  EventLifecycleBadge,
+  EventTimerPill,
   GodViewToggleButton,
+  MobileBrandTimerSubline,
+  MobileDrawerEventTimerCard,
   MobileDrawerNavButtons,
   NavbarBrand,
   ProfileAvatar,
@@ -106,7 +109,6 @@ export const Navbar: React.FC = () => {
   const autoOpenedWelcomeKeyRef = useRef<string | null>(null);
 
   const inEventView = isEventRoute(currentRoute);
-  const visibleEvents = policy.nav.getVisibleEvents(events, eventId);
 
   const effectiveRulesUrl = resolveEventRulesUrl({
     config,
@@ -216,15 +218,29 @@ export const Navbar: React.FC = () => {
     ? config.pageTitle || 'RuneScape Bingo'
     : siteTitle || 'OSRS Clan Bingo';
 
+  const showEventTimer =
+    inEventView &&
+    isEventLoaded &&
+    !policy.eventAccess.isBlocked &&
+    currentEventStatus !== 'archived' &&
+    Boolean(config.startTime || config.endTime);
+
+  const showAdminStatusBadge =
+    inEventView &&
+    (policy.isEventAdmin || policy.isEventMod) &&
+    (currentEventStatus === 'draft' || currentEventStatus === 'archived');
+
   const hasDesktopAdminCluster =
-    inEventView && (policy.godView.showToggle || policy.preview.canUse);
+    inEventView && (showAdminStatusBadge || policy.godView.showToggle || policy.preview.canUse);
 
   const desktopFitSignature = JSON.stringify([
     inEventView,
     currentRoute,
     activeBrandTitle,
     config.organizationName || '',
-    visibleEvents.length,
+    showEventTimer,
+    showAdminStatusBadge,
+    currentEventStatus,
     showRulesNavButton,
     rulesButtonLabel,
     showRecapNavButton,
@@ -470,7 +486,7 @@ export const Navbar: React.FC = () => {
               .filter(Boolean)
               .join(' ')}
           >
-            {/* Row 1 Left: Brand + Home + Event Switcher */}
+            {/* Row 1 Left: Brand + Event Timer */}
             <div ref={layout.refs.brandGroupRef} className="navbar-brand-group">
               <NavbarBrand
                 variant="desktop"
@@ -478,30 +494,16 @@ export const Navbar: React.FC = () => {
                 subtitle={
                   inEventView ? config.organizationName || 'Community Platform' : 'Events Directory'
                 }
+                showBackCue={inEventView}
                 onClick={() => navigate('home')}
               />
 
-              {inEventView && (
-                <>
-                  <button
-                    type="button"
-                    className="btn btn-ghost"
-                    style={{ padding: '0 0.5rem', flexShrink: 0 }}
-                    onClick={() => navigate('home')}
-                    title="Back to all events"
-                  >
-                    <Home size={14} />
-                    <span>Home</span>
-                  </button>
-
-                  <EventSwitcherSelect
-                    variant="desktop"
-                    eventId={eventId}
-                    currentEventTitle={config.pageTitle || eventId}
-                    visibleEvents={visibleEvents}
-                    onSelectEvent={(nextEventId) => navigate('board', { eventId: nextEventId })}
-                  />
-                </>
+              {showEventTimer && (
+                <EventTimerPill
+                  startTime={config.startTime}
+                  endTime={config.endTime}
+                  status={currentEventStatus}
+                />
               )}
             </div>
 
@@ -528,6 +530,8 @@ export const Navbar: React.FC = () => {
             {/* Row 2 Right (or Row 1 before Account): Event Admin Tools */}
             {hasDesktopAdminCluster && (
               <div ref={layout.refs.adminClusterRef} className="navbar-admin-cluster">
+                {showAdminStatusBadge && <EventLifecycleBadge status={currentEventStatus} />}
+
                 {policy.godView.showToggle && (
                   <GodViewToggleButton
                     variant="desktop"
@@ -545,7 +549,11 @@ export const Navbar: React.FC = () => {
 
             {/* Row 1 Right: Status + Dev Persona + Data Saver + Theme + Single-Line Profile */}
             <div ref={layout.refs.accountClusterRef} className="navbar-account-cluster">
-              <ConnectionStatusPill isOnline={isOnline} isDbConnected={isDbConnected} />
+              <ConnectionStatusPill
+                isOnline={isOnline}
+                isDbConnected={isDbConnected}
+                variant="dot"
+              />
 
               {/* Dev Persona Switcher Button (DEV ONLY) */}
               {DevPersonaControl && (
@@ -660,6 +668,16 @@ export const Navbar: React.FC = () => {
           <NavbarBrand
             variant="mobile"
             title={activeBrandTitle}
+            showBackCue={inEventView}
+            mobileSubline={
+              showEventTimer ? (
+                <MobileBrandTimerSubline
+                  startTime={config.startTime}
+                  endTime={config.endTime}
+                  status={currentEventStatus}
+                />
+              ) : undefined
+            }
             onClick={() => navigate('home')}
           />
 
@@ -778,6 +796,20 @@ export const Navbar: React.FC = () => {
           </div>
 
           <div className="mobile-nav-drawer-body">
+            {showAdminStatusBadge && (
+              <div style={{ display: 'flex', alignItems: 'center' }}>
+                <EventLifecycleBadge status={currentEventStatus} />
+              </div>
+            )}
+
+            {showEventTimer && (
+              <MobileDrawerEventTimerCard
+                startTime={config.startTime}
+                endTime={config.endTime}
+                status={currentEventStatus}
+              />
+            )}
+
             {/* Primary Mobile Links */}
             <nav aria-label="Mobile navigation" className="mobile-nav-drawer-section">
               <MobileDrawerNavButtons
@@ -839,20 +871,6 @@ export const Navbar: React.FC = () => {
                 </button>
               )}
             </nav>
-
-            {/* Event Switcher */}
-            {inEventView && (
-              <EventSwitcherSelect
-                variant="mobile"
-                eventId={eventId}
-                currentEventTitle={config.pageTitle || eventId}
-                visibleEvents={visibleEvents}
-                onSelectEvent={(nextEventId) => {
-                  layout.setIsMobileMenuOpen(false);
-                  navigate('board', { eventId: nextEventId });
-                }}
-              />
-            )}
 
             {/* Separated Staff / Desktop Tools Section */}
             {hasMobileStaffSection && (
@@ -935,7 +953,11 @@ export const Navbar: React.FC = () => {
               </button>
             )}
 
-            <ConnectionStatusPill isOnline={isOnline} isDbConnected={isDbConnected} />
+            <ConnectionStatusPill
+              isOnline={isOnline}
+              isDbConnected={isDbConnected}
+              variant="label"
+            />
 
             {DevPersonaControl && (
               <React.Suspense fallback={null}>
