@@ -2,8 +2,6 @@ import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ChevronDown,
-  Clock,
-  Eye,
   Lock,
   Unlock,
 } from 'lucide-react';
@@ -17,12 +15,6 @@ import {
 import { formatVisibleBoardTitle } from '../../domain/visibilityProjection';
 import { BOARD_HERO_COLLAPSE_BREAKPOINT_PX } from '../../utils/boardViewport';
 import type { BoardIndexEntry, TeamDefinition } from '../../types';
-
-export interface BoardHeroCountdown {
-  label: string;
-  value: string;
-  tone: string;
-}
 
 export interface BoardHeroBoardMeta {
   score: number;
@@ -53,8 +45,6 @@ export interface BoardHeroProps {
   useTilePoints: boolean;
   scoreSummaryText: string;
   compactScoreText: string;
-  isAdminGodView: boolean;
-  countdownBanner: BoardHeroCountdown | null;
   needsActionCount: number;
   onFilterNeedsAction: () => void;
   eventFallbackTitle: string;
@@ -335,8 +325,6 @@ export const BoardHero: React.FC<BoardHeroProps> = ({
   useTilePoints,
   scoreSummaryText,
   compactScoreText,
-  isAdminGodView,
-  countdownBanner,
   needsActionCount,
   onFilterNeedsAction,
   eventFallbackTitle,
@@ -432,11 +420,6 @@ export const BoardHero: React.FC<BoardHeroProps> = ({
                 {isOwnTeam ? 'Your Team' : 'Rival'}
               </span>
             )}
-            {isAdminGodView && (
-              <span className="badge badge-verified" style={{ padding: '1px 6px', fontSize: '0.62rem' }}>
-                <Eye size={10} /> God View
-              </span>
-            )}
           </div>
           {captainNames.length > 0 && (
             <div style={{ fontSize: '0.72rem', color: 'var(--text-secondary)', marginTop: '2px' }}>
@@ -456,24 +439,6 @@ export const BoardHero: React.FC<BoardHeroProps> = ({
           <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)', marginTop: '2px' }}>
             {activeBoardTitle}
           </div>
-          {countdownBanner && (
-            <div
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '4px',
-                fontSize: '0.68rem',
-                color: countdownBanner.tone,
-                marginTop: '4px',
-                fontWeight: 600,
-              }}
-            >
-              <Clock size={11} />
-              <span>
-                {countdownBanner.label}: {countdownBanner.value}
-              </span>
-            </div>
-          )}
         </div>
       </div>
 
@@ -613,20 +578,6 @@ export const BoardHero: React.FC<BoardHeroProps> = ({
                         }
                       >
                         {isOwnTeam ? 'Your Team' : 'Rival'}
-                      </span>
-                    )}
-                    {isAdminGodView && (
-                      <span className="badge badge-verified" style={{ padding: '2px 7px', fontSize: '0.66rem' }}>
-                        <Eye size={11} /> God View
-                      </span>
-                    )}
-                    {countdownBanner && (
-                      <span
-                        className="board-hero-countdown-pill"
-                        style={{ borderColor: countdownBanner.tone, color: countdownBanner.tone }}
-                      >
-                        <Clock size={11} />
-                        {countdownBanner.label}: {countdownBanner.value}
                       </span>
                     )}
                   </div>

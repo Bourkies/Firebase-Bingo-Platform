@@ -8,7 +8,7 @@ export const Footer: React.FC = () => {
   const isDbConnected = useConnectionStore((state) => state.isDbConnected);
   const isConnected = isOnline && isDbConnected;
 
-  const statusLabel = isConnected ? 'Live' : 'Offline';
+  const statusLabel = isConnected ? 'Connected' : 'Disconnected';
   const dotColor = isConnected
     ? 'var(--status-verified-border)'
     : 'var(--status-rejected-border)';

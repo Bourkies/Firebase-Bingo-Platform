@@ -198,7 +198,7 @@ export const SMOKE_TEST_ITEMS: QaCheckItem[] = [
     section: 'Lifecycle, Views & Responsive UX',
     title: 'Archived event locks down writes cleanly',
     instructions:
-      'Open Winter Bingo 2025 (Archive) from Home or switcher, verify read-only badges appear, and try toggling lifecycle status back/forth cleanly.',
+      'Open Winter Bingo 2025 (Archive) from Home, verify read-only badges appear, and try toggling lifecycle status back/forth cleanly.',
     preset: 'standard',
     targetEventId: 'event_2025_archive',
     persona: 'event_admin',
@@ -220,7 +220,7 @@ export const SMOKE_TEST_ITEMS: QaCheckItem[] = [
     section: 'Lifecycle, Views & Responsive UX',
     title: 'Mobile compact navbar (< 1024px), auto-hide & hamburger drawer',
     instructions:
-      'Resize below 1024px (e.g. 375px phone). Verify the single-row navbar shows only brand title + avatar/Login + hamburger button, hides smoothly on scroll down, and reappears on a slight scroll up. Open the right-side drawer (verify Board/Scoreboard/Rules/Home + Event Switcher on top and Event Staff · Desktop Tools below with God View & View As), test Escape/backdrop close, test the avatar profile popover, and confirm ViewAsBanner scrolls away (non-sticky) on mobile.',
+      'On desktop (>= 1024px), verify the duplicate Home button and Event Switcher dropdown are gone, the event brand subtitle shows "← <Org>" (hover tooltip "Back to All Events"), the short 2-unit event timer pill sits beside the brand with exact countdown & local dates on hover (hidden when archived, always green while live), non-active Draft/Archived events show a staff badge next to God View, and connection status shows a dot-only indicator (Connected/Disconnected on hover). Resize below 1024px (e.g. 375px phone). Verify the navbar shows the 2-line brand with compact timer sub-line + avatar/Login + hamburger button, hides smoothly on scroll down, and reappears on a slight scroll up. Open the right-side drawer (verify exact timer & Start/End dates card, Draft/Archived badge if applicable, Board/Scoreboard/Rules/Home (All Events) with no Event Switcher dropdown, Connected/Disconnected footer status, and Event Staff · Desktop Tools with God View & View As), test Escape/backdrop close, test the avatar profile popover, and confirm ViewAsBanner scrolls away (non-sticky) on mobile.',
     preset: 'any',
     persona: 'event_admin',
     route: 'board',
@@ -435,7 +435,7 @@ export const SMOKE_TEST_ITEMS: QaCheckItem[] = [
     section: 'Cross-Theme & Player Polish',
     title: 'Light/Dark/Aussie contrast, modals, locked progress bars & mobile micro-polish',
     instructions:
-      'Cycle Dark, Light, and Australian themes across #home, #board, #overview, Submission Modal, Team Scorecard Modal, and a Locked Board. Verify: Home cards lift on hover, use 16:9 theme-aware thumbnails and show Playing/Staff pills; Submission Modal has a 2-tier header, uniform avatars (including fallback initials), inline All/Clear, and no duplicate Close button; Team Scorecard shows edge-feather hero (test with/without banner), matching left-bar highlight cards, and aligned roster names; Locked Board renders progress bars for point/tile unlock thresholds; Chart legend shows TeamIcons & smart 24h tooltip times; Toasts fit 375px width; Footer dot reflects Live/Offline status.',
+      'Cycle Dark, Light, and Australian themes across #home, #board, #overview, Submission Modal, Team Scorecard Modal, and a Locked Board. Verify: Home cards lift on hover, use 16:9 theme-aware thumbnails and show Playing/Staff pills; Submission Modal has a 2-tier header, uniform avatars (including fallback initials), inline All/Clear, and no duplicate Close button; Team Scorecard shows edge-feather hero (test with/without banner), matching left-bar highlight cards, and aligned roster names; Locked Board renders progress bars for point/tile unlock thresholds; Chart legend shows TeamIcons & smart 24h tooltip times; Toasts fit 375px width; Footer dot reflects Connected/Disconnected status.',
     preset: 'multiboard',
     targetEventId: MULTI_BOARD_SEED_EVENT_ID,
     persona: 'player_zamorak',
